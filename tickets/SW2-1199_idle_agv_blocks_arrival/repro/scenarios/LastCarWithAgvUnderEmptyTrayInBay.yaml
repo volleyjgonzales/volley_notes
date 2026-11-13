@@ -1,0 +1,13 @@
+test: RetrieveJob.LastCarWithAgvUnderEmptyTrayInBay
+description: >-
+  Scenario: On 5675_pecos_showcase, the end of the nightly drain of 2026-11-10 (SW2-1199): the
+  last car, payload 16, stands on tray 151 at P151. AGV 2 has just delivered empty tray 182 into
+  bay B148 and stands under it; the bay is back to ready to insert. AGV 1 stands under empty tray
+  161 at P130 and AGV 3 under empty tray 135 at P129. Test: The test plans one RETRIEVE job for
+  payload 16 through Plan(). Expected: The AGV under tray 182 takes it out of the bay, the job is
+  returned as executing, and no AGV is sent to a node where another AGV stands idle.
+initial_state: 5675_pecos_showcase/last_car_at_p151_agvs_under_empty_trays_one_in_bay
+request:
+  jobs:
+  - type: RETRIEVE
+    payload: 00000000-0000-0000-0000-000000000016

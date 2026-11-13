@@ -1,0 +1,9 @@
+test: RetrieveJob.Nov10D
+description: >-
+  Exploration for SW2-1199: the plan request of the 2026-11-10 Showcase drain at log line 57868.
+initial_state: 5675_pecos_showcase/nov10_D
+request:
+  jobs:
+  - type: RETRIEVE
+    payload: 00000000-0000-0000-0000-000000000016
+  - type: REBALANCE_GARAGE

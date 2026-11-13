@@ -1,0 +1,381 @@
+{
+ "type": "doc",
+ "version": 1,
+ "content": [
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "What happened on Nov 10, in short",
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "The Pecos Showcase nightly was retrieving payloads one after another through its single bay. An AGV had just delivered a payload to the bay and was still parked there, under the tray it had brought. Once the payload was taken, that tray was empty, and it had to be moved out of the bay before the next payload could come in."
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "The scheduler gave that job to a different AGV and left the one parked under the tray with nothing to do. The second AGV could not drive into the bay, because the first was still standing in it, so the scheduler could not produce a plan. It tried again 10 times within half a second, got the same result each time, and dropped the retrieve. The test then waited until it timed out."
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "Why the scheduler picked the wrong AGV",
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "bulletList",
+   "content": [
+    {
+     "type": "listItem",
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "When several trays have to move at the same time, the scheduler decides all the pairings together (which AGV goes to which tray) by solving a "
+        },
+        {
+         "type": "text",
+         "text": "linear bottleneck assignment problem",
+         "marks": [
+          {
+           "type": "link",
+           "attrs": {
+            "href": "https://en.wikipedia.org/wiki/Linear_bottleneck_assignment_problem"
+           }
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": ". It does not pick the best AGV for each tray one at a time. The scheduler's rule for a set of pairings is to make the longest drive any AGV has to its tray as short as possible; the shorter drives are not considered."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "listItem",
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "The AGV parked under the tray needs no drive at all. But if another tray needs a long drive anyway, sending a far-away AGV to the bay does not make the longest drive any longer, so the scheduler scores both sets of pairings the same."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "listItem",
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "When two sets of pairings score the same, the scheduler takes whichever one it comes across first in a lookup table. The order of that table is derived from memory addresses, so with exactly the same garage and requests, the first one could be the right pairing on one run and the wrong one on the next. That is why the nightly fails only now and then."
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "Correction to my earlier comment",
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "I wrote that passing nights hit the same warning 22\u201326 times and recover. That was wrong. The warning text is the same (\"aN cannot arrive at node 148: aM is idle there with no scheduled departure\"), but it comes from two different situations:"
+    }
+   ]
+  },
+  {
+   "type": "bulletList",
+   "content": [
+    {
+     "type": "listItem",
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "While the garage is being filled: an insert and a rebalance are planned together, and an AGV is told to bring a tray into the bay while another AGV is still parked there. The dispatcher gets past this by retrying with a smaller request. This is the one the passing nights hit; every warning in the runs I checked (Nov 9, 11, 12) is of this kind."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "listItem",
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "While the garage is being emptied: an AGV is told to fetch the empty tray from the bay while another AGV is parked under it. This is the one that failed on Nov 10, and it appears in none of the passing runs."
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "What is confirmed and what is not",
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "Three earlier failures of the same retrieve that morning (06:50:21, 06:50:39, 06:52:05) reproduce in scheduler scenario tests. The final request, with a single retrieve left, did not reproduce, so for that one this cause is likely but not proven."
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "Fix",
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ]
+    },
+    {
+     "type": "text",
+     "text": " (PR "
+    },
+    {
+     "type": "text",
+     "text": "#1065",
+     "marks": [
+      {
+       "type": "link",
+       "attrs": {
+        "href": "https://github.com/VolleyAutomation/volley/pull/1065"
+       }
+      }
+     ]
+    },
+    {
+     "type": "text",
+     "text": ", draft)"
+    }
+   ]
+  },
+  {
+   "type": "bulletList",
+   "content": [
+    {
+     "type": "listItem",
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "An available AGV standing on a ready tray's node takes that tray's move; the rest is matched as before, now in a way that does not vary between runs."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "listItem",
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "New test on the Showcase layout; it fails on every run without the fix."
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "Not covered by this fix",
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "bulletList",
+   "content": [
+    {
+     "type": "listItem",
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "An idle AGV that is in the way but not under the tray being moved (shared with "
+        },
+        {
+         "type": "text",
+         "text": "SW2-1210",
+         "marks": [
+          {
+           "type": "link",
+           "attrs": {
+            "href": "https://volleyautomation.atlassian.net/browse/SW2-1210"
+           }
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": ")."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "listItem",
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "Retries: all 10 requeues still fire within about half a second."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "listItem",
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "A separate failure in large requests, \"Pre-motion planning sanity check failed ... Cannot find path\", which looks related to "
+        },
+        {
+         "type": "text",
+         "text": "SW2-1215",
+         "marks": [
+          {
+           "type": "link",
+           "attrs": {
+            "href": "https://volleyautomation.atlassian.net/browse/SW2-1215"
+           }
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": "'s follow-up."
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "How to check",
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ]
+    },
+    {
+     "type": "text",
+     "text": " (in the devcontainer)"
+    }
+   ]
+  },
+  {
+   "type": "codeBlock",
+   "content": [
+    {
+     "type": "text",
+     "text": "git switch jmg/SW2-1199/idle-agv-under-tray\npoe build --packages-up-to scheduler\nSCHEDULER_CHECK_RECORDINGS=1 poe test-pkg scheduler\nbuild/scheduler/retrieve_job_tests --gtest_filter='RetrieveJob.QueuedRetrievesWithAgvUnderEmptyTrayInBay'"
+    }
+   ]
+  }
+ ]
+}

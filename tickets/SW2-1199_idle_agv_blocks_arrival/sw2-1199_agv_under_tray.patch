@@ -1,0 +1,2726 @@
+diff --git a/src/planner/scheduler/src/agv_assignment.cpp b/src/planner/scheduler/src/agv_assignment.cpp
+index 85df6135..69ccb4d6 100644
+--- a/src/planner/scheduler/src/agv_assignment.cpp
++++ b/src/planner/scheduler/src/agv_assignment.cpp
+@@ -9,14 +9,17 @@
+ #include <interfaces/msg/discrete_tray_state.hpp>
+ #include <interfaces/msg/garage_entity_id.hpp>
+ #include <interfaces/msg/garage_pose.hpp>
++#include <iterator>
+ #include <motion_planner/garage_graph_pathing.hpp>
+ #include <motion_planner/interval.hpp>
++#include <optional>
+ #include <rclcppx/logging.hpp>
+ #include <string>
+ #include <task_planner/assignment.hpp>
+ #include <unordered_map>
+ #include <unordered_set>
+ #include <utility>
++#include <vector>
+ 
+ #include "scheduler/move_events.hpp"
+ #include "scheduler/scheduler.hpp"
+@@ -34,6 +37,34 @@ struct std::hash<volley::scheduler::AgvAssignmentEdgeKey> {
+ 
+ namespace volley::scheduler {
+ 
++// Position of a tray move among the ready ones. Matching on it, not on the event pointer, keeps
++// the result independent of memory addresses.
++struct TrayMoveIndex {
++  size_t value = 0;
++  bool operator==(const TrayMoveIndex&) const = default;
++};
++
++}  // namespace volley::scheduler
++
++template <>
++struct std::hash<volley::scheduler::TrayMoveIndex> {
++  std::size_t operator()(const volley::scheduler::TrayMoveIndex& index) const {
++    return std::hash<size_t> {}(index.value);
++  }
++};
++
++template <>
++struct std::hash<std::pair<uint16_t, volley::scheduler::TrayMoveIndex>> {
++  std::size_t operator()(const std::pair<uint16_t, volley::scheduler::TrayMoveIndex>& key) const {
++    std::size_t result = 0;
++    boost::hash_combine(result, boost::hash_value(key.first));
++    boost::hash_combine(result, boost::hash_value(key.second.value));
++    return result;
++  }
++};
++
++namespace volley::scheduler {
++
+ struct AgvAssignmentState {
+   DiscreteGarageState working_state;
+   std::unordered_map<uint16_t, std::shared_ptr<ScheduleEvent>> last_event_by_agv = {};
+@@ -97,6 +128,73 @@ bool HasTrayMoveEvents(const EventDag& event_dag) {
+   });
+ }
+ 
++using RootEventByAgv = std::unordered_map<uint16_t, std::optional<ScheduleEventSPtr>>;
++
++// An AGV on a tray's node moves that tray: no other AGV can arrive there while it stays.
++RootEventByAgv AssignAgvsOnTrayNodes(const DiscreteGarageState& working_state,
++    const std::vector<uint16_t>& agv_ids, const std::vector<ScheduleEventSPtr>& tray_moves,
++    const AgvAssignmentEdgeCosts& edge_costs) {
++  RootEventByAgv tray_move_by_agv;
++  for(const auto& tray_move : tray_moves) {
++    const auto tray_id = dynamic_cast<const TrayMove&>(*tray_move).GetTrayId();
++    const auto tray = tray_id ? working_state.GetTray(*tray_id) : std::nullopt;
++    if(!tray) {
++      continue;
++    }
++    const auto agv_on_tray_node = std::ranges::find_if(agv_ids, [&](const uint16_t agv_id) {
++      return !tray_move_by_agv.contains(agv_id) && edge_costs.contains(std::make_pair(agv_id, tray_move)) &&
++             working_state.GetAgv(agv_id)->pose.node_id == tray->pose.node_id;
++    });
++    if(agv_on_tray_node != agv_ids.end()) {
++      tray_move_by_agv.emplace(*agv_on_tray_node, tray_move);
++    }
++  }
++  return tray_move_by_agv;
++}
++
++std::optional<RootEventByAgv> MatchAgvsToTrayMoves(const DiscreteGarageState& working_state,
++    const std::vector<uint16_t>& agv_ids, const std::vector<ScheduleEventSPtr>& tray_moves,
++    const AgvAssignmentEdgeCosts& edge_costs) {
++  auto tray_move_by_agv = AssignAgvsOnTrayNodes(working_state, agv_ids, tray_moves, edge_costs);
++
++  std::unordered_set<ScheduleEventSPtr> assigned_tray_moves;
++  for(const auto& [agv_id, tray_move] : tray_move_by_agv) {
++    assigned_tray_moves.insert(*tray_move);
++  }
++  std::vector<uint16_t> remaining_agv_ids;
++  std::ranges::copy_if(agv_ids, std::back_inserter(remaining_agv_ids),
++      [&](const uint16_t agv_id) { return !tray_move_by_agv.contains(agv_id); });
++  std::vector<TrayMoveIndex> remaining_tray_moves;
++  std::unordered_map<std::pair<uint16_t, TrayMoveIndex>, Interval::Duration> remaining_edge_costs;
++  for(size_t index = 0; index < tray_moves.size(); ++index) {
++    if(assigned_tray_moves.contains(tray_moves[index])) {
++      continue;
++    }
++    remaining_tray_moves.push_back({index});
++    for(const auto agv_id : remaining_agv_ids) {
++      if(const auto it = edge_costs.find(std::make_pair(agv_id, tray_moves[index])); it != edge_costs.end()) {
++        remaining_edge_costs.emplace(std::make_pair(agv_id, TrayMoveIndex {index}), it->second);
++      }
++    }
++  }
++  if(remaining_edge_costs.empty()) {
++    return tray_move_by_agv;
++  }
++
++  // max_cost is Duration::max() since no edge will have that value
++  const auto matching = BottleneckAssignment(
++      remaining_edge_costs, remaining_agv_ids, remaining_tray_moves, Interval::Duration::max());
++  if(matching.has_value()) {
++    for(const auto& [agv_id, index] : matching->first) {
++      tray_move_by_agv.emplace(agv_id, index ? std::optional(tray_moves[index->value]) : std::nullopt);
++    }
++  }
++  else if(tray_move_by_agv.empty()) {
++    return std::nullopt;
++  }
++  return tray_move_by_agv;
++}
++
+ }  // namespace
+ 
+ stdx::Result Scheduler::AssignAgvs(PlanContextSPtr ctx) const {
+@@ -158,14 +256,13 @@ stdx::Result Scheduler::AssignAgvs(PlanContextSPtr ctx) const {
+       return stdx::Unexpected("Failed to assign AGVs: no AGV has a cost for any tray move");
+     }
+ 
+-    // max_cost is Duration::max() since no edge will have that value
+-    auto assignment_opt =
+-        BottleneckAssignment(edge_costs, available_agv_ids, root_events, Interval::Duration::max());
+-    if(!assignment_opt.has_value()) {
++    const auto root_event_by_agv_opt =
++        MatchAgvsToTrayMoves(state.working_state, available_agv_ids, root_events, edge_costs);
++    if(!root_event_by_agv_opt.has_value()) {
+       return stdx::Unexpected("Failed to assign AGVs: no complete assignment");
+     }
+ 
+-    const auto& [root_event_by_agv, bottleneck_threshold] = *assignment_opt;
++    const auto& root_event_by_agv = *root_event_by_agv_opt;
+     if(root_event_by_agv.empty()) {
+       return stdx::Unexpected("Failed to assign AGVs: no AGV is assigned to any event");
+     }
+diff --git a/src/planner/scheduler/test/scenarios/initial_states/5675_pecos_showcase/twenty_cars_agv_under_empty_tray_in_bay_ready_to_insert.yaml b/src/planner/scheduler/test/scenarios/initial_states/5675_pecos_showcase/twenty_cars_agv_under_empty_tray_in_bay_ready_to_insert.yaml
+new file mode 100644
+index 00000000..4e585830
+--- /dev/null
++++ b/src/planner/scheduler/test/scenarios/initial_states/5675_pecos_showcase/twenty_cars_agv_under_empty_tray_in_bay_ready_to_insert.yaml
+@@ -0,0 +1,236 @@
++agvs:
++- id: 1
++  state: 4  # stopped
++  pose: {node_id: 148, heading: 90}
++- id: 2
++  state: 4  # stopped
++  pose: {node_id: 196, heading: -90}
++- id: 3
++  state: 4  # stopped
++  pose: {node_id: 195, heading: -90}
++trays:
++- id: 129
++  pose: {node_id: 129, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000025
++- id: 130
++  pose: {node_id: 148, heading: 90}
++- id: 135
++  pose: {node_id: 128, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000015
++- id: 150
++  pose: {node_id: 150, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000013
++- id: 151
++  pose: {node_id: 151, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000016
++- id: 154
++  pose: {node_id: 154, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000021
++- id: 155
++  pose: {node_id: 155, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000022
++- id: 157
++  pose: {node_id: 157, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000020
++- id: 160
++  pose: {node_id: 160, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000005
++- id: 161
++  pose: {node_id: 161, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000009
++- id: 167
++  pose: {node_id: 167, heading: 90}
++- id: 170
++  pose: {node_id: 170, heading: 90}
++- id: 171
++  pose: {node_id: 171, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000001
++- id: 172
++  pose: {node_id: 172, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000003
++- id: 173
++  pose: {node_id: 173, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000026
++- id: 174
++  pose: {node_id: 174, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000007
++- id: 175
++  pose: {node_id: 175, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000006
++- id: 176
++  pose: {node_id: 176, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000012
++- id: 182
++  pose: {node_id: 182, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000023
++- id: 183
++  pose: {node_id: 183, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000010
++- id: 188
++  pose: {node_id: 188, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000017
++- id: 193
++  pose: {node_id: 193, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000014
++- id: 195
++  pose: {node_id: 195, heading: 90}
++- id: 196
++  pose: {node_id: 196, heading: 90}
++- id: 199
++  pose: {node_id: 199, heading: 90}
++- id: 200
++  pose: {node_id: 200, heading: 90}
++  payload_id: 00000000-0000-0000-0000-000000000008
++bays:
++- id: 148
++  state: 3  # ready to insert
++vertical_conveyors:
++- id: 1
++  state: {value: 1}  # idle
++  current_floor: 0
++  requested_floor: 0
++- id: 2
++  state: {value: 1}  # idle
++  current_floor: 0
++  requested_floor: 0
++payloads:
++- payload:
++    id: 00000000-0000-0000-0000-000000000025
++    mass: 1000.0
++    length_m: 5.791
++    width_m: 2.21
++    height_m: 1.5
++  tray_id: 129
++- payload:
++    id: 00000000-0000-0000-0000-000000000015
++    mass: 1000.0
++    length_m: 5.791
++    width_m: 2.21
++    height_m: 1.5
++  tray_id: 135
++- payload:
++    id: 00000000-0000-0000-0000-000000000013
++    mass: 1000.0
++    length_m: 5.791
++    width_m: 2.21
++    height_m: 1.5
++  tray_id: 150
++- payload:
++    id: 00000000-0000-0000-0000-000000000016
++    mass: 1000.0
++    length_m: 5.791
++    width_m: 2.21
++    height_m: 1.5
++  tray_id: 151
++- payload:
++    id: 00000000-0000-0000-0000-000000000021
++    mass: 1000.0
++    length_m: 5.182
++    width_m: 2.2098
++    height_m: 1.5
++  tray_id: 154
++- payload:
++    id: 00000000-0000-0000-0000-000000000022
++    mass: 1000.0
++    length_m: 5.182
++    width_m: 2.2098
++    height_m: 1.5
++  tray_id: 155
++- payload:
++    id: 00000000-0000-0000-0000-000000000020
++    mass: 1000.0
++    length_m: 5.791
++    width_m: 2.21
++    height_m: 1.5
++  tray_id: 157
++- payload:
++    id: 00000000-0000-0000-0000-000000000005
++    mass: 1000.0
++    length_m: 5.182
++    width_m: 2.2098
++    height_m: 1.5
++  tray_id: 160
++- payload:
++    id: 00000000-0000-0000-0000-000000000009
++    mass: 1000.0
++    length_m: 5.182
++    width_m: 2.2098
++    height_m: 1.5
++  tray_id: 161
++- payload:
++    id: 00000000-0000-0000-0000-000000000001
++    mass: 1000.0
++    length_m: 5.791
++    width_m: 2.21
++    height_m: 1.5
++  tray_id: 171
++- payload:
++    id: 00000000-0000-0000-0000-000000000003
++    mass: 1000.0
++    length_m: 5.791
++    width_m: 2.21
++    height_m: 1.5
++  tray_id: 172
++- payload:
++    id: 00000000-0000-0000-0000-000000000026
++    mass: 1000.0
++    length_m: 5.791
++    width_m: 2.21
++    height_m: 1.5
++  tray_id: 173
++- payload:
++    id: 00000000-0000-0000-0000-000000000007
++    mass: 1000.0
++    length_m: 5.791
++    width_m: 2.21
++    height_m: 1.5
++  tray_id: 174
++- payload:
++    id: 00000000-0000-0000-0000-000000000006
++    mass: 1000.0
++    length_m: 5.791
++    width_m: 2.21
++    height_m: 1.5
++  tray_id: 175
++- payload:
++    id: 00000000-0000-0000-0000-000000000012
++    mass: 1000.0
++    length_m: 5.791
++    width_m: 2.21
++    height_m: 1.5
++  tray_id: 176
++- payload:
++    id: 00000000-0000-0000-0000-000000000023
++    mass: 1000.0
++    length_m: 5.791
++    width_m: 2.2098
++    height_m: 1.5
++  tray_id: 182
++- payload:
++    id: 00000000-0000-0000-0000-000000000010
++    mass: 1000.0
++    length_m: 5.791
++    width_m: 2.2098
++    height_m: 1.5
++  tray_id: 183
++- payload:
++    id: 00000000-0000-0000-0000-000000000017
++    mass: 1000.0
++    length_m: 5.791
++    width_m: 2.2098
++    height_m: 1.5
++  tray_id: 188
++- payload:
++    id: 00000000-0000-0000-0000-000000000014
++    mass: 1000.0
++    length_m: 5.791
++    width_m: 2.2098
++    height_m: 1.5
++  tray_id: 193
++- payload:
++    id: 00000000-0000-0000-0000-000000000008
++    mass: 1000.0
++    length_m: 5.791
++    width_m: 2.2098
++    height_m: 1.5
++  tray_id: 200
+diff --git a/src/planner/scheduler/test/scenarios/plan/move_job/TwoTrayMovesWithAgvUnderOneTray.yaml b/src/planner/scheduler/test/scenarios/plan/move_job/TwoTrayMovesWithAgvUnderOneTray.yaml
+index a6111803..1545cbed 100644
+--- a/src/planner/scheduler/test/scenarios/plan/move_job/TwoTrayMovesWithAgvUnderOneTray.yaml
++++ b/src/planner/scheduler/test/scenarios/plan/move_job/TwoTrayMovesWithAgvUnderOneTray.yaml
+@@ -22,94 +22,94 @@ output:
+     schedule:
+       nodes:
+         - guid: 1
+-          job_id: 1002
++          job_id: 1001
+           type: 1
+-          duration: 7.08333
++          duration: 6.00000
+           agv_id: 2
+           agv_command:
+             src:
+               pose: {node_id: 6}
+             dst:
+-              pose: {node_id: 9}
++              pose: {node_id: 6}
++              lift: true
+         - guid: 2
+-          job_id: 1002
++          job_id: 1001
+           type: 1
+           parents: [0]
+-          duration: 6.00000
++          duration: 10.4500
+           agv_id: 2
+           agv_command:
+             src:
+-              pose: {node_id: 9}
++              pose: {node_id: 6}
++              lift: true
+             dst:
+-              pose: {node_id: 9}
++              pose: {node_id: 8}
+               lift: true
+         - guid: 3
+           job_id: 1002
+           type: 1
+           parents: [1]
+-          duration: 10.4500
+-          agv_id: 2
++          duration: 7.08333
++          agv_id: 1
+           agv_command:
+             src:
+-              pose: {node_id: 9}
+-              lift: true
++              pose: {node_id: 3}
+             dst:
+-              pose: {node_id: 11}
+-              lift: true
++              pose: {node_id: 6}
+         - guid: 4
+           job_id: 1002
+           type: 1
+           parents: [2]
+-          duration: 5.50000
+-          agv_id: 2
++          duration: 4.08333
++          agv_id: 1
+           agv_command:
+             src:
+-              pose: {node_id: 11}
+-              lift: true
++              pose: {node_id: 6}
+             dst:
+-              pose: {node_id: 11}
++              pose: {node_id: 9}
+         - guid: 5
+-          job_id: 1001
++          job_id: 1002
+           type: 1
+           parents: [3]
+-          duration: 7.08333
++          duration: 6.00000
+           agv_id: 1
+           agv_command:
+             src:
+-              pose: {node_id: 3}
++              pose: {node_id: 9}
+             dst:
+-              pose: {node_id: 6}
++              pose: {node_id: 9}
++              lift: true
+         - guid: 6
+-          job_id: 1001
++          job_id: 1002
+           type: 1
+           parents: [4]
+-          duration: 6.00000
++          duration: 10.4500
+           agv_id: 1
+           agv_command:
+             src:
+-              pose: {node_id: 6}
++              pose: {node_id: 9}
++              lift: true
+             dst:
+-              pose: {node_id: 6}
++              pose: {node_id: 11}
+               lift: true
+         - guid: 7
+-          job_id: 1001
++          job_id: 1002
+           type: 1
+           parents: [5]
+-          duration: 10.4500
++          duration: 5.50000
+           agv_id: 1
+           agv_command:
+             src:
+-              pose: {node_id: 6}
++              pose: {node_id: 11}
+               lift: true
+             dst:
+-              pose: {node_id: 8}
+-              lift: true
++              pose: {node_id: 11}
+         - guid: 8
+           job_id: 1001
+           type: 1
+-          parents: [6]
++          parents: [1]
+           duration: 5.50000
+-          agv_id: 1
++          agv_id: 2
+           agv_command:
+             src:
+               pose: {node_id: 8}
+@@ -125,7 +125,7 @@ output:
+           guid: 1001
+           tray_id: 1
+           destination: {node_id: 8}
+-        node_indices: [4, 5, 6, 7]
++        node_indices: [0, 1, 7]
+       - job:
+           type: 2
+           type_name: MOVE_TRAY
+@@ -134,4 +134,4 @@ output:
+           guid: 1002
+           tray_id: 2
+           destination: {node_id: 11}
+-        node_indices: [0, 1, 2, 3]
++        node_indices: [2, 3, 4, 5, 6]
+diff --git a/src/planner/scheduler/test/scenarios/plan/retrieve_job/QueuedRetrievesWithAgvUnderEmptyTrayInBay.yaml b/src/planner/scheduler/test/scenarios/plan/retrieve_job/QueuedRetrievesWithAgvUnderEmptyTrayInBay.yaml
+new file mode 100644
+index 00000000..8b888480
+--- /dev/null
++++ b/src/planner/scheduler/test/scenarios/plan/retrieve_job/QueuedRetrievesWithAgvUnderEmptyTrayInBay.yaml
+@@ -0,0 +1,2137 @@
++test: RetrieveJob.QueuedRetrievesWithAgvUnderEmptyTrayInBay
++description: >-
++  Scenario: On 5675_pecos_showcase, a drain with twenty cars left: AGV 1 has just delivered a car
++  into bay B148 and stands there under the now empty tray 130, the bay is back to ready to insert,
++  AGV 2 stands under tray 196 at P196 and AGV 3 under tray 195 at P195. Test: The test plans three
++  RETRIEVE jobs and one REBALANCE_GARAGE job through Plan(). Expected: AGV 1 takes tray 130 out of
++  the bay itself, no AGV is sent to a node where another AGV stands, and every job is returned as
++  executing.
++initial_state: 5675_pecos_showcase/twenty_cars_agv_under_empty_tray_in_bay_ready_to_insert
++request:
++  jobs:
++  - type: RETRIEVE
++    payload: 00000000-0000-0000-0000-000000000021
++  - type: RETRIEVE
++    payload: 00000000-0000-0000-0000-000000000008
++  - type: RETRIEVE
++    payload: 00000000-0000-0000-0000-000000000010
++  - type: REBALANCE_GARAGE
++output:
++  response:
++    success: true
++    id: 1000
++    schedule:
++      nodes:
++        - guid: 1
++          job_id: 1001
++          type: 4
++          duration: 21.6700
++          vertical_conveyor_id: 1
++          vertical_conveyor_command:
++            command_id: VrcCommand
++            command_type: 1
++            requested_floor: 1
++        - guid: 2
++          job_id: 1001
++          type: 1
++          duration: 6.81000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 196, heading: -90}
++            dst:
++              pose: {node_id: 193, heading: -90}
++        - guid: 3
++          job_id: 1001
++          type: 1
++          parents: [1]
++          duration: 11.0960
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 193, heading: -90}
++            dst:
++              pose: {node_id: 192, heading: -90}
++        - guid: 4
++          job_id: 1001
++          type: 1
++          parents: [2]
++          duration: 6.30330
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 192, heading: -90}
++            dst:
++              pose: {node_id: 191, heading: -90}
++        - guid: 5
++          job_id: 1001
++          type: 1
++          parents: [3]
++          duration: 10.5860
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 191, heading: -90}
++            dst:
++              pose: {node_id: 185, heading: -90}
++        - guid: 6
++          job_id: 1001
++          type: 1
++          parents: [4, 0]
++          duration: 11.9129
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 185, heading: -90}
++            dst:
++              pose: {node_id: 184, heading: -90}
++        - guid: 7
++          job_id: 1001
++          type: 4
++          parents: [5, 0]
++          duration: 21.6700
++          vertical_conveyor_id: 1
++          vertical_conveyor_command: {command_id: VrcCommand, command_type: 1}
++        - guid: 8
++          job_id: 1002
++          type: 1
++          duration: 11.3033
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 195, heading: -90}
++            dst:
++              pose: {node_id: 194, heading: -90}
++        - guid: 9
++          job_id: 1002
++          type: 1
++          parents: [7, 4]
++          duration: 6.81000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 194, heading: -90}
++            dst:
++              pose: {node_id: 191, heading: -90}
++        - guid: 10
++          job_id: 1002
++          type: 1
++          parents: [8, 5]
++          duration: 10.5860
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 191, heading: -90}
++            dst:
++              pose: {node_id: 185, heading: -90}
++        - guid: 11
++          job_id: 1001
++          type: 2
++          duration: 14.0000
++          bay_id: 148
++          bay_command: {command_type: 3, command_id: 00000000-0000-0000-0000-000000000001}
++        - guid: 12
++          job_id: 1001
++          type: 1
++          parents: [10]
++          duration: 6.00000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 148, heading: 90}
++            dst:
++              pose: {node_id: 148, heading: 90}
++              lift: true
++        - guid: 13
++          job_id: 1001
++          type: 1
++          parents: [11]
++          duration: 10.6200
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 148, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 158, heading: 90}
++              lift: true
++        - guid: 14
++          job_id: 1001
++          type: 1
++          parents: [12]
++          duration: 3.81000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 158, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 163, heading: 90}
++              lift: true
++        - guid: 15
++          job_id: 1001
++          type: 1
++          parents: [13]
++          duration: 12.3846
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 163, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 164, heading: 90}
++              lift: true
++        - guid: 16
++          job_id: 1001
++          type: 1
++          parents: [14]
++          duration: 6.81000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 164, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 159, heading: 90}
++              lift: true
++        - guid: 17
++          job_id: 1001
++          type: 1
++          parents: [15]
++          duration: 3.81000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 159, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 153, heading: 90}
++              lift: true
++        - guid: 18
++          job_id: 1001
++          type: 1
++          parents: [16]
++          duration: 3.81000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 153, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 149, heading: 90}
++              lift: true
++        - guid: 19
++          job_id: 1001
++          type: 1
++          parents: [17]
++          duration: 7.58450
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 149, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 132, heading: 90}
++              lift: true
++        - guid: 20
++          job_id: 1001
++          type: 1
++          parents: [18]
++          duration: 11.3033
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 132, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 133, heading: 90}
++              lift: true
++        - guid: 21
++          job_id: 1001
++          type: 1
++          parents: [6, 19, 5]
++          duration: 12.3846
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 131, heading: -90}
++            dst:
++              pose: {node_id: 132, heading: -90}
++        - guid: 22
++          job_id: 1002
++          type: 4
++          parents: [20, 6]
++          duration: 21.6700
++          vertical_conveyor_id: 1
++          vertical_conveyor_command:
++            command_id: VrcCommand
++            command_type: 1
++            requested_floor: 1
++        - guid: 23
++          job_id: 1002
++          type: 1
++          parents: [9, 21]
++          duration: 11.9129
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 185, heading: -90}
++            dst:
++              pose: {node_id: 184, heading: -90}
++        - guid: 24
++          job_id: 1002
++          type: 4
++          parents: [22, 21]
++          duration: 21.6700
++          vertical_conveyor_id: 1
++          vertical_conveyor_command: {command_id: VrcCommand, command_type: 1}
++        - guid: 25
++          job_id: 1001
++          type: 1
++          parents: [19]
++          duration: 5.79120
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 133, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 135, heading: 90}
++              lift: true
++        - guid: 26
++          job_id: 1001
++          type: 1
++          parents: [20, 24]
++          duration: 6.30330
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 132, heading: -90}
++            dst:
++              pose: {node_id: 133, heading: -90}
++        - guid: 27
++          job_id: 1002
++          type: 1
++          parents: [23, 25, 22]
++          duration: 12.3846
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 131, heading: -90}
++            dst:
++              pose: {node_id: 132, heading: -90}
++        - guid: 28
++          job_id: 1001
++          type: 4
++          parents: [26, 23]
++          duration: 21.6700
++          vertical_conveyor_id: 1
++          vertical_conveyor_command:
++            command_id: VrcCommand
++            command_type: 1
++            requested_floor: 1
++        - guid: 29
++          job_id: 1002
++          type: 1
++          parents: [26]
++          duration: 10.5845
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 132, heading: -90}
++            dst:
++              pose: {node_id: 149, heading: -90}
++        - guid: 30
++          job_id: 1002
++          type: 1
++          parents: [28]
++          duration: 11.3033
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 149, heading: -90}
++            dst:
++              pose: {node_id: 150, heading: -90}
++        - guid: 31
++          job_id: 1002
++          type: 1
++          parents: [29]
++          duration: 6.00000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 150, heading: -90}
++            dst:
++              pose: {node_id: 150, heading: -90}
++              lift: true
++        - guid: 32
++          job_id: 1002
++          type: 1
++          parents: [30]
++          duration: 11.3033
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 150, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 149, heading: -90}
++              lift: true
++        - guid: 33
++          job_id: 1002
++          type: 1
++          parents: [31]
++          duration: 6.81000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 149, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 153, heading: -90}
++              lift: true
++        - guid: 34
++          job_id: 1002
++          type: 1
++          parents: [32]
++          duration: 5.50000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 153, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 153, heading: -90}
++        - guid: 35
++          job_id: 1001
++          type: 1
++          parents: [33]
++          duration: 6.81000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 153, heading: -90}
++            dst:
++              pose: {node_id: 159, heading: -90}
++        - guid: 36
++          job_id: 1001
++          type: 1
++          parents: [34]
++          duration: 3.81000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 159, heading: -90}
++            dst:
++              pose: {node_id: 164, heading: -90}
++        - guid: 37
++          job_id: 1001
++          type: 1
++          parents: [35]
++          duration: 11.3033
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 164, heading: -90}
++            dst:
++              pose: {node_id: 165, heading: -90}
++        - guid: 38
++          job_id: 1001
++          type: 1
++          parents: [36]
++          duration: 6.81000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 165, heading: -90}
++            dst:
++              pose: {node_id: 160, heading: -90}
++        - guid: 39
++          job_id: 1001
++          type: 1
++          parents: [37]
++          duration: 6.00000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 160, heading: -90}
++            dst:
++              pose: {node_id: 160, heading: -90}
++              lift: true
++        - guid: 40
++          job_id: 1001
++          type: 1
++          parents: [25]
++          duration: 6.81000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 133, heading: -90}
++            dst:
++              pose: {node_id: 129, heading: -90}
++        - guid: 41
++          job_id: 1001
++          type: 1
++          parents: [39]
++          duration: 6.00000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 129, heading: -90}
++            dst:
++              pose: {node_id: 129, heading: -90}
++              lift: true
++        - guid: 42
++          job_id: 1001
++          type: 1
++          parents: [40]
++          duration: 10.7912
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 129, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 130, heading: -90}
++              lift: true
++        - guid: 43
++          job_id: 1001
++          type: 1
++          parents: [41]
++          duration: 5.50000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 130, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 130, heading: -90}
++        - guid: 44
++          job_id: 1001
++          type: 1
++          parents: [38, 42]
++          duration: 6.81000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 160, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 165, heading: -90}
++              lift: true
++        - guid: 45
++          job_id: 1001
++          type: 1
++          parents: [43]
++          duration: 11.3033
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 165, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 164, heading: -90}
++              lift: true
++        - guid: 46
++          job_id: 1001
++          type: 1
++          parents: [44]
++          duration: 7.38460
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 164, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 163, heading: -90}
++              lift: true
++        - guid: 47
++          job_id: 1001
++          type: 1
++          parents: [45]
++          duration: 6.81000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 163, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 158, heading: -90}
++              lift: true
++        - guid: 48
++          job_id: 1001
++          type: 1
++          parents: [46]
++          duration: 7.62000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 158, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 148, heading: -90}
++              lift: true
++        - guid: 49
++          job_id: 1001
++          type: 4
++          parents: [47]
++          duration: 21.6700
++          vertical_conveyor_id: 2
++          vertical_conveyor_command:
++            command_id: VrcCommand
++            command_type: 1
++            requested_floor: 1
++        - guid: 50
++          job_id: 1001
++          type: 1
++          parents: [48, 47]
++          duration: 10.6215
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 190, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 197, heading: -90}
++              lift: true
++        - guid: 51
++          job_id: 1001
++          type: 4
++          parents: [49, 48]
++          duration: 21.6700
++          vertical_conveyor_id: 2
++          vertical_conveyor_command: {command_id: VrcCommand, command_type: 1}
++        - guid: 52
++          job_id: 1001
++          type: 1
++          parents: [49]
++          duration: 11.9129
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 197, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 198, heading: -90}
++              lift: true
++        - guid: 53
++          job_id: 1001
++          type: 1
++          parents: [51]
++          duration: 6.81000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 198, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 194, heading: -90}
++              lift: true
++        - guid: 54
++          job_id: 1001
++          type: 1
++          parents: [52]
++          duration: 3.81000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 194, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 191, heading: -90}
++              lift: true
++        - guid: 55
++          job_id: 1001
++          type: 1
++          parents: [53]
++          duration: 7.58600
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 191, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 185, heading: -90}
++              lift: true
++        - guid: 56
++          job_id: 1001
++          type: 1
++          parents: [54, 27]
++          duration: 11.9129
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 185, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 184, heading: -90}
++              lift: true
++        - guid: 57
++          job_id: 1001
++          type: 4
++          parents: [55, 27]
++          duration: 21.6700
++          vertical_conveyor_id: 1
++          vertical_conveyor_command: {command_id: VrcCommand, command_type: 1}
++        - guid: 58
++          job_id: 1001
++          type: 1
++          parents: [24]
++          duration: 5.50000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 135, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 135, heading: 90}
++        - guid: 59
++          job_id: 1001
++          type: 1
++          parents: [57, 39, 32]
++          duration: 10.7912
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 135, heading: 90}
++            dst:
++              pose: {node_id: 133, heading: 90}
++        - guid: 60
++          job_id: 1001
++          type: 1
++          parents: [58]
++          duration: 6.30330
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 133, heading: 90}
++            dst:
++              pose: {node_id: 132, heading: 90}
++        - guid: 61
++          job_id: 1001
++          type: 1
++          parents: [59]
++          duration: 10.5845
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 132, heading: 90}
++            dst:
++              pose: {node_id: 149, heading: 90}
++        - guid: 62
++          job_id: 1001
++          type: 1
++          parents: [56, 60, 55]
++          duration: 12.3846
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 131, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 132, heading: -90}
++              lift: true
++        - guid: 63
++          job_id: 1001
++          type: 1
++          parents: [61]
++          duration: 6.30330
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 132, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 133, heading: -90}
++              lift: true
++        - guid: 64
++          job_id: 1001
++          type: 1
++          parents: [62]
++          duration: 6.81000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 133, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 129, heading: -90}
++              lift: true
++        - guid: 65
++          job_id: 1001
++          type: 1
++          parents: [63]
++          duration: 5.50000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 129, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 129, heading: -90}
++        - guid: 66
++          job_id: 1002
++          type: 1
++          parents: [64]
++          duration: 6.81000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 129, heading: -90}
++            dst:
++              pose: {node_id: 133, heading: -90}
++        - guid: 67
++          job_id: 1002
++          type: 1
++          parents: [65]
++          duration: 11.3033
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 133, heading: -90}
++            dst:
++              pose: {node_id: 132, heading: -90}
++        - guid: 68
++          job_id: 1002
++          type: 1
++          parents: [66]
++          duration: 7.38460
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 132, heading: -90}
++            dst:
++              pose: {node_id: 131, heading: -90}
++        - guid: 69
++          job_id: 1002
++          type: 4
++          parents: [67, 56]
++          duration: 21.6700
++          vertical_conveyor_id: 1
++          vertical_conveyor_command:
++            command_id: VrcCommand
++            command_type: 1
++            requested_floor: 1
++        - guid: 70
++          job_id: 1002
++          type: 1
++          parents: [68, 67]
++          duration: 11.9129
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 184, heading: -90}
++            dst:
++              pose: {node_id: 185, heading: -90}
++        - guid: 71
++          job_id: 1002
++          type: 1
++          parents: [69]
++          duration: 10.5860
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 185, heading: -90}
++            dst:
++              pose: {node_id: 191, heading: -90}
++        - guid: 72
++          job_id: 1002
++          type: 1
++          parents: [70]
++          duration: 3.81000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 191, heading: -90}
++            dst:
++              pose: {node_id: 194, heading: -90}
++        - guid: 73
++          job_id: 1002
++          type: 1
++          parents: [71]
++          duration: 3.81000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 194, heading: -90}
++            dst:
++              pose: {node_id: 198, heading: -90}
++        - guid: 74
++          job_id: 1002
++          type: 1
++          parents: [72]
++          duration: 11.3033
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 198, heading: -90}
++            dst:
++              pose: {node_id: 199, heading: -90}
++        - guid: 75
++          job_id: 1002
++          type: 1
++          parents: [73]
++          duration: 6.00000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 199, heading: -90}
++            dst:
++              pose: {node_id: 199, heading: -90}
++              lift: true
++        - guid: 76
++          job_id: 1001
++          type: 1
++          parents: [60]
++          duration: 11.3033
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 149, heading: 90}
++            dst:
++              pose: {node_id: 150, heading: 90}
++        - guid: 77
++          job_id: 1001
++          type: 1
++          parents: [75]
++          duration: 6.81000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 150, heading: 90}
++            dst:
++              pose: {node_id: 154, heading: 90}
++        - guid: 78
++          job_id: 1001
++          type: 1
++          parents: [76]
++          duration: 6.00000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 154, heading: 90}
++            dst:
++              pose: {node_id: 154, heading: 90}
++              lift: true
++        - guid: 79
++          job_id: 1001
++          type: 1
++          parents: [77, 63]
++          duration: 6.81000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 154, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 160, heading: 90}
++              lift: true
++        - guid: 80
++          job_id: 1001
++          type: 1
++          parents: [78]
++          duration: 3.81000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 160, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 165, heading: 90}
++              lift: true
++        - guid: 81
++          job_id: 1001
++          type: 1
++          parents: [79]
++          duration: 11.3033
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 165, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 164, heading: 90}
++              lift: true
++        - guid: 82
++          job_id: 1001
++          type: 1
++          parents: [80]
++          duration: 7.38460
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 164, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 163, heading: 90}
++              lift: true
++        - guid: 83
++          job_id: 1001
++          type: 1
++          parents: [81]
++          duration: 6.81000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 163, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 158, heading: 90}
++              lift: true
++        - guid: 84
++          job_id: 1001
++          type: 1
++          parents: [82, 50]
++          duration: 7.62000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 158, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 148, heading: 90}
++              lift: true
++        - guid: 85
++          job_id: 1001
++          type: 1
++          parents: [83]
++          duration: 5.50000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 148, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 148, heading: 90}
++        - guid: 86
++          job_id: 1001
++          type: 2
++          parents: [84, 10]
++          duration: 60.0000
++          bay_id: 148
++          bay_command: {command_type: 2, command_id: 00000000-0000-0000-0000-000000000002}
++        - guid: 87
++          job_id: 1002
++          type: 2
++          parents: [85]
++          duration: 14.0000
++          bay_id: 148
++          bay_command: {command_type: 3, command_id: 00000000-0000-0000-0000-000000000001}
++        - guid: 88
++          job_id: 1002
++          type: 1
++          parents: [86, 84]
++          duration: 6.00000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 148, heading: 90}
++            dst:
++              pose: {node_id: 148, heading: 90}
++              lift: true
++        - guid: 89
++          job_id: 1002
++          type: 1
++          parents: [87, 64]
++          duration: 10.6200
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 148, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 158, heading: 90}
++              lift: true
++        - guid: 90
++          job_id: 1002
++          type: 4
++          parents: [88, 50]
++          duration: 21.6700
++          vertical_conveyor_id: 2
++          vertical_conveyor_command:
++            command_id: VrcCommand
++            command_type: 1
++            requested_floor: 1
++        - guid: 91
++          job_id: 1002
++          type: 1
++          parents: [88]
++          duration: 3.81000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 158, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 163, heading: 90}
++              lift: true
++        - guid: 92
++          job_id: 1002
++          type: 1
++          parents: [90]
++          duration: 12.3846
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 163, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 164, heading: 90}
++              lift: true
++        - guid: 93
++          job_id: 1002
++          type: 1
++          parents: [91]
++          duration: 6.30330
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 164, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 165, heading: 90}
++              lift: true
++        - guid: 94
++          job_id: 1002
++          type: 1
++          parents: [92]
++          duration: 6.81000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 165, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 160, heading: 90}
++              lift: true
++        - guid: 95
++          job_id: 1002
++          type: 1
++          parents: [93]
++          duration: 5.50000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 160, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 160, heading: 90}
++        - guid: 96
++          job_id: 1004
++          type: 1
++          parents: [94]
++          duration: 6.00000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 160, heading: 90}
++            dst:
++              pose: {node_id: 160, heading: 90}
++              lift: true
++        - guid: 97
++          job_id: 1004
++          type: 1
++          parents: [95]
++          duration: 6.81000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 160, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 154, heading: 90}
++              lift: true
++        - guid: 98
++          job_id: 1004
++          type: 1
++          parents: [96]
++          duration: 5.50000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 154, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 154, heading: 90}
++        - guid: 99
++          job_id: 1002
++          type: 1
++          parents: [74, 86]
++          duration: 11.3033
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 199, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 198, heading: -90}
++              lift: true
++        - guid: 100
++          job_id: 1002
++          type: 1
++          parents: [98]
++          duration: 6.81000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 198, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 194, heading: -90}
++              lift: true
++        - guid: 101
++          job_id: 1002
++          type: 1
++          parents: [99]
++          duration: 3.81000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 194, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 191, heading: -90}
++              lift: true
++        - guid: 102
++          job_id: 1002
++          type: 1
++          parents: [100]
++          duration: 7.58600
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 191, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 185, heading: -90}
++              lift: true
++        - guid: 103
++          job_id: 1002
++          type: 1
++          parents: [101]
++          duration: 11.9129
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 185, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 184, heading: -90}
++              lift: true
++        - guid: 104
++          job_id: 1002
++          type: 4
++          parents: [102, 68]
++          duration: 21.6700
++          vertical_conveyor_id: 1
++          vertical_conveyor_command: {command_id: VrcCommand, command_type: 1}
++        - guid: 105
++          job_id: 1002
++          type: 1
++          parents: [103, 102]
++          duration: 12.3846
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 131, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 132, heading: -90}
++              lift: true
++        - guid: 106
++          job_id: 1002
++          type: 1
++          parents: [104]
++          duration: 10.5845
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 132, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 149, heading: -90}
++              lift: true
++        - guid: 107
++          job_id: 1002
++          type: 1
++          parents: [105]
++          duration: 11.3033
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 149, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 150, heading: -90}
++              lift: true
++        - guid: 108
++          job_id: 1002
++          type: 1
++          parents: [106, 42]
++          duration: 6.81000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 130, heading: -90}
++            dst:
++              pose: {node_id: 135, heading: -90}
++        - guid: 109
++          job_id: 1002
++          type: 1
++          parents: [107]
++          duration: 10.7912
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 135, heading: -90}
++            dst:
++              pose: {node_id: 133, heading: -90}
++        - guid: 110
++          job_id: 1002
++          type: 1
++          parents: [108]
++          duration: 6.30330
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 133, heading: -90}
++            dst:
++              pose: {node_id: 132, heading: -90}
++        - guid: 111
++          job_id: 1002
++          type: 1
++          parents: [109]
++          duration: 7.38460
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 132, heading: -90}
++            dst:
++              pose: {node_id: 131, heading: -90}
++        - guid: 112
++          job_id: 1002
++          type: 4
++          parents: [110, 103]
++          duration: 21.6700
++          vertical_conveyor_id: 1
++          vertical_conveyor_command:
++            command_id: VrcCommand
++            command_type: 1
++            requested_floor: 1
++        - guid: 113
++          job_id: 1002
++          type: 1
++          parents: [111, 110]
++          duration: 11.9129
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 184, heading: -90}
++            dst:
++              pose: {node_id: 185, heading: -90}
++        - guid: 114
++          job_id: 1002
++          type: 1
++          parents: [112]
++          duration: 10.5860
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 185, heading: -90}
++            dst:
++              pose: {node_id: 191, heading: -90}
++        - guid: 115
++          job_id: 1002
++          type: 1
++          parents: [113]
++          duration: 3.81000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 191, heading: -90}
++            dst:
++              pose: {node_id: 194, heading: -90}
++        - guid: 116
++          job_id: 1002
++          type: 1
++          parents: [114]
++          duration: 3.81000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 194, heading: -90}
++            dst:
++              pose: {node_id: 198, heading: -90}
++        - guid: 117
++          job_id: 1002
++          type: 1
++          parents: [115]
++          duration: 11.3033
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 198, heading: -90}
++            dst:
++              pose: {node_id: 199, heading: -90}
++        - guid: 118
++          job_id: 1002
++          type: 1
++          parents: [116]
++          duration: 6.09600
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 199, heading: -90}
++            dst:
++              pose: {node_id: 200, heading: -90}
++        - guid: 119
++          job_id: 1002
++          type: 1
++          parents: [117]
++          duration: 6.00000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 200, heading: -90}
++            dst:
++              pose: {node_id: 200, heading: -90}
++              lift: true
++        - guid: 120
++          job_id: 1002
++          type: 1
++          parents: [118, 97]
++          duration: 11.0960
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 200, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 199, heading: -90}
++              lift: true
++        - guid: 121
++          job_id: 1002
++          type: 1
++          parents: [119]
++          duration: 6.30330
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 199, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 198, heading: -90}
++              lift: true
++        - guid: 122
++          job_id: 1002
++          type: 1
++          parents: [120]
++          duration: 6.91290
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 198, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 197, heading: -90}
++              lift: true
++        - guid: 123
++          job_id: 1002
++          type: 1
++          parents: [121, 89]
++          duration: 10.6215
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 197, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 190, heading: -90}
++              lift: true
++        - guid: 124
++          job_id: 1002
++          type: 4
++          parents: [122, 89]
++          duration: 21.6700
++          vertical_conveyor_id: 2
++          vertical_conveyor_command: {command_id: VrcCommand, command_type: 1}
++        - guid: 125
++          job_id: 1002
++          type: 1
++          parents: [123, 122]
++          duration: 5.50000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 148, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 148, heading: -90}
++        - guid: 126
++          job_id: 1002
++          type: 2
++          parents: [124, 86]
++          duration: 60.0000
++          bay_id: 148
++          bay_command: {command_type: 2, command_id: 00000000-0000-0000-0000-000000000002}
++        - guid: 127
++          job_id: 1003
++          type: 2
++          parents: [125]
++          duration: 14.0000
++          bay_id: 148
++          bay_command: {command_type: 3, command_id: 00000000-0000-0000-0000-000000000001}
++        - guid: 128
++          job_id: 1003
++          type: 1
++          parents: [126, 124]
++          duration: 6.00000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 148, heading: -90}
++            dst:
++              pose: {node_id: 148, heading: -90}
++              lift: true
++        - guid: 129
++          job_id: 1002
++          type: 1
++          parents: [106]
++          duration: 5.50000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 150, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 150, heading: -90}
++        - guid: 130
++          job_id: 1003
++          type: 4
++          parents: [127, 128, 123]
++          duration: 21.6700
++          vertical_conveyor_id: 2
++          vertical_conveyor_command:
++            command_id: VrcCommand
++            command_type: 1
++            requested_floor: 1
++        - guid: 131
++          job_id: 1003
++          type: 1
++          parents: [129, 127]
++          duration: 10.6215
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 190, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 197, heading: -90}
++              lift: true
++        - guid: 132
++          job_id: 1003
++          type: 1
++          parents: [130]
++          duration: 11.9129
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 197, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 198, heading: -90}
++              lift: true
++        - guid: 133
++          job_id: 1003
++          type: 1
++          parents: [131]
++          duration: 6.30330
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 198, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 199, heading: -90}
++              lift: true
++        - guid: 134
++          job_id: 1003
++          type: 1
++          parents: [132]
++          duration: 5.50000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 199, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 199, heading: -90}
++        - guid: 135
++          job_id: 1003
++          type: 1
++          parents: [133]
++          duration: 6.00000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 199, heading: -90}
++            dst:
++              pose: {node_id: 199, heading: -90}
++              lift: true
++        - guid: 136
++          job_id: 1003
++          type: 1
++          parents: [134]
++          duration: 11.0960
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 199, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 200, heading: -90}
++              lift: true
++        - guid: 137
++          job_id: 1003
++          type: 1
++          parents: [135]
++          duration: 5.50000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 200, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 200, heading: -90}
++        - guid: 138
++          job_id: 1003
++          type: 1
++          parents: [136]
++          duration: 11.0960
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 200, heading: -90}
++            dst:
++              pose: {node_id: 199, heading: -90}
++        - guid: 139
++          job_id: 1003
++          type: 1
++          parents: [137]
++          duration: 6.30330
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 199, heading: -90}
++            dst:
++              pose: {node_id: 198, heading: -90}
++        - guid: 140
++          job_id: 1003
++          type: 1
++          parents: [138]
++          duration: 6.81000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 198, heading: -90}
++            dst:
++              pose: {node_id: 194, heading: -90}
++        - guid: 141
++          job_id: 1003
++          type: 1
++          parents: [139]
++          duration: 3.81000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 194, heading: -90}
++            dst:
++              pose: {node_id: 191, heading: -90}
++        - guid: 142
++          job_id: 1003
++          type: 1
++          parents: [140]
++          duration: 7.58600
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 191, heading: -90}
++            dst:
++              pose: {node_id: 185, heading: -90}
++        - guid: 143
++          job_id: 1003
++          type: 1
++          parents: [141]
++          duration: 11.3033
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 185, heading: -90}
++            dst:
++              pose: {node_id: 186, heading: -90}
++        - guid: 144
++          job_id: 1003
++          type: 1
++          parents: [142]
++          duration: 6.09600
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 186, heading: -90}
++            dst:
++              pose: {node_id: 188, heading: -90}
++        - guid: 145
++          job_id: 1003
++          type: 1
++          parents: [143]
++          duration: 6.00000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 188, heading: -90}
++            dst:
++              pose: {node_id: 188, heading: -90}
++              lift: true
++        - guid: 146
++          job_id: 1003
++          type: 1
++          parents: [144]
++          duration: 11.0960
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 188, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 186, heading: -90}
++              lift: true
++        - guid: 147
++          job_id: 1003
++          type: 1
++          parents: [145]
++          duration: 6.30330
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 186, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 185, heading: -90}
++              lift: true
++        - guid: 148
++          job_id: 1003
++          type: 1
++          parents: [146]
++          duration: 10.5860
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 185, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 191, heading: -90}
++              lift: true
++        - guid: 149
++          job_id: 1003
++          type: 1
++          parents: [147]
++          duration: 3.81000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 191, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 194, heading: -90}
++              lift: true
++        - guid: 150
++          job_id: 1003
++          type: 1
++          parents: [148]
++          duration: 3.81000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 194, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 198, heading: -90}
++              lift: true
++        - guid: 151
++          job_id: 1003
++          type: 1
++          parents: [149]
++          duration: 11.3033
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 198, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 199, heading: -90}
++              lift: true
++        - guid: 152
++          job_id: 1003
++          type: 1
++          parents: [150]
++          duration: 5.50000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 199, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 199, heading: -90}
++        - guid: 153
++          job_id: 1003
++          type: 1
++          parents: [151]
++          duration: 11.3033
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 199, heading: -90}
++            dst:
++              pose: {node_id: 198, heading: -90}
++        - guid: 154
++          job_id: 1003
++          type: 1
++          parents: [152]
++          duration: 6.81000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 198, heading: -90}
++            dst:
++              pose: {node_id: 194, heading: -90}
++        - guid: 155
++          job_id: 1003
++          type: 1
++          parents: [153]
++          duration: 3.81000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 194, heading: -90}
++            dst:
++              pose: {node_id: 191, heading: -90}
++        - guid: 156
++          job_id: 1003
++          type: 1
++          parents: [154]
++          duration: 7.58600
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 191, heading: -90}
++            dst:
++              pose: {node_id: 185, heading: -90}
++        - guid: 157
++          job_id: 1003
++          type: 1
++          parents: [155]
++          duration: 4.82600
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 185, heading: -90}
++            dst:
++              pose: {node_id: 181, heading: -90}
++        - guid: 158
++          job_id: 1003
++          type: 1
++          parents: [156]
++          duration: 11.3033
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 181, heading: -90}
++            dst:
++              pose: {node_id: 182, heading: -90}
++        - guid: 159
++          job_id: 1003
++          type: 1
++          parents: [157]
++          duration: 6.09600
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 182, heading: -90}
++            dst:
++              pose: {node_id: 183, heading: -90}
++        - guid: 160
++          job_id: 1003
++          type: 1
++          parents: [158]
++          duration: 6.00000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 183, heading: -90}
++            dst:
++              pose: {node_id: 183, heading: -90}
++              lift: true
++        - guid: 161
++          job_id: 1003
++          type: 1
++          parents: [159]
++          duration: 7.82600
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 183, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 188, heading: -90}
++              lift: true
++        - guid: 162
++          job_id: 1003
++          type: 1
++          parents: [160]
++          duration: 11.0960
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 188, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 186, heading: -90}
++              lift: true
++        - guid: 163
++          job_id: 1003
++          type: 1
++          parents: [161]
++          duration: 6.30330
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 186, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 185, heading: -90}
++              lift: true
++        - guid: 164
++          job_id: 1003
++          type: 1
++          parents: [162]
++          duration: 10.5860
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 185, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 191, heading: -90}
++              lift: true
++        - guid: 165
++          job_id: 1003
++          type: 1
++          parents: [163]
++          duration: 3.81000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 191, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 194, heading: -90}
++              lift: true
++        - guid: 166
++          job_id: 1003
++          type: 1
++          parents: [164]
++          duration: 3.81000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 194, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 198, heading: -90}
++              lift: true
++        - guid: 167
++          job_id: 1003
++          type: 1
++          parents: [165]
++          duration: 11.9129
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 198, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 197, heading: -90}
++              lift: true
++        - guid: 168
++          job_id: 1003
++          type: 1
++          parents: [166]
++          duration: 10.6215
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 197, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 190, heading: -90}
++              lift: true
++        - guid: 169
++          job_id: 1003
++          type: 4
++          parents: [167, 129]
++          duration: 21.6700
++          vertical_conveyor_id: 2
++          vertical_conveyor_command: {command_id: VrcCommand, command_type: 1}
++        - guid: 170
++          job_id: 1003
++          type: 1
++          parents: [168, 167]
++          duration: 5.50000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 148, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 148, heading: -90}
++        - guid: 171
++          job_id: 1003
++          type: 2
++          parents: [169, 126]
++          duration: 60.0000
++          bay_id: 148
++          bay_command: {command_type: 2, command_id: 00000000-0000-0000-0000-000000000002}
++        - guid: 172
++          job_id: 1004
++          type: 2
++          parents: [170]
++          duration: 14.0000
++          bay_id: 148
++          bay_command: {command_type: 3, command_id: 00000000-0000-0000-0000-000000000001}
++        - guid: 173
++          job_id: 1004
++          type: 1
++          parents: [171, 169]
++          duration: 6.00000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 148, heading: -90}
++            dst:
++              pose: {node_id: 148, heading: -90}
++              lift: true
++        - guid: 174
++          job_id: 1004
++          type: 1
++          parents: [172]
++          duration: 10.6200
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 148, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 158, heading: -90}
++              lift: true
++        - guid: 175
++          job_id: 1004
++          type: 1
++          parents: [173]
++          duration: 3.81000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 158, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 163, heading: -90}
++              lift: true
++        - guid: 176
++          job_id: 1004
++          type: 1
++          parents: [174]
++          duration: 12.3846
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 163, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 164, heading: -90}
++              lift: true
++        - guid: 177
++          job_id: 1004
++          type: 1
++          parents: [175]
++          duration: 6.30330
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 164, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 165, heading: -90}
++              lift: true
++        - guid: 178
++          job_id: 1004
++          type: 1
++          parents: [176]
++          duration: 6.81000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 165, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 160, heading: -90}
++              lift: true
++        - guid: 179
++          job_id: 1004
++          type: 1
++          parents: [177]
++          duration: 5.50000
++          agv_id: 2
++          agv_command:
++            src:
++              pose: {node_id: 160, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 160, heading: -90}
++    scheduled_jobs:
++      - job:
++          type: 5
++          type_name: RETRIEVE
++          state: 1
++          state_name: STATE_EXECUTING
++          guid: 1001
++          payload_id: 33
++        node_indices: [0, 1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 25, 27, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85]
++        bay_id: 148
++        bay_arrival_node_guid: 86
++      - job:
++          type: 5
++          type_name: RETRIEVE
++          state: 1
++          state_name: STATE_EXECUTING
++          guid: 1002
++          payload_id: 8
++        node_indices: [7, 8, 9, 21, 22, 23, 26, 28, 29, 30, 31, 32, 33, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 86, 87, 88, 89, 90, 91, 92, 93, 94, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 128]
++        bay_id: 148
++        bay_arrival_node_guid: 126
++      - job:
++          type: 5
++          type_name: RETRIEVE
++          state: 1
++          state_name: STATE_EXECUTING
++          guid: 1003
++          payload_id: 16
++        node_indices: [126, 127, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170]
++        bay_id: 148
++        bay_arrival_node_guid: 171
++      - job:
++          type: 13
++          type_name: REBALANCE_GARAGE
++          state: 1
++          state_name: STATE_EXECUTING
++          guid: 1004
++        node_indices: [95, 96, 97, 171, 172, 173, 174, 175, 176, 177, 178]
+diff --git a/src/planner/scheduler/test/src/jobs/move_job_tests.cpp b/src/planner/scheduler/test/src/jobs/move_job_tests.cpp
+index e1d96005..a3156b6e 100644
+--- a/src/planner/scheduler/test/src/jobs/move_job_tests.cpp
++++ b/src/planner/scheduler/test/src/jobs/move_job_tests.cpp
+@@ -58,6 +58,11 @@ TEST(MoveJob, TwoTrayMovesWithAgvUnderOneTray) {
+   for(const auto& job : run.response.scheduled_jobs) {
+     EXPECT_EQ(interfaces::msg::SchedulerJob::STATE_EXECUTING, job.job.state);
+     EXPECT_FALSE(job.node_indices.empty()) << "tray " << job.job.tray_id << " has no actions";
++    const uint16_t expected_agv_id = job.job.tray_id == 1 ? 2 : 1;
++    for(const auto node_index : job.node_indices) {
++      EXPECT_EQ(expected_agv_id, run.response.schedule.nodes.at(node_index).agv_id)
++          << "tray " << job.job.tray_id << " is not moved by the AGV under tray 1";
++    }
+   }
+ }
+ 
+diff --git a/src/planner/scheduler/test/src/jobs/retrieve_job_tests.cpp b/src/planner/scheduler/test/src/jobs/retrieve_job_tests.cpp
+index 6e0d9e20..6dd4ad5f 100644
+--- a/src/planner/scheduler/test/src/jobs/retrieve_job_tests.cpp
++++ b/src/planner/scheduler/test/src/jobs/retrieve_job_tests.cpp
+@@ -164,6 +164,23 @@ TEST(RetrieveJob, ParksBlockerOnCriticalPath) {
+   EXPECT_EQ(interfaces::msg::SchedulerJob::STATE_EXECUTING, run.response.scheduled_jobs[0].job.state);
+ }
+ 
++TEST(RetrieveJob, QueuedRetrievesWithAgvUnderEmptyTrayInBay) {
++  const auto run = scenarios::Plan();
++  EXPECT_TRUE(run.response.success) << run.response.message;
++  ASSERT_EQ(4u, run.response.scheduled_jobs.size());
++  for(const auto& job : run.response.scheduled_jobs) {
++    EXPECT_EQ(interfaces::msg::SchedulerJob::STATE_EXECUTING, job.job.state) << job.job.note;
++  }
++
++  const auto& schedule = run.response.schedule.nodes;
++  const auto first_agv_action_in_bay = std::ranges::find_if(schedule, [](const auto& node) {
++    return node.type == interfaces::msg::ActionNode::TYPE_AGV_COMMAND &&
++           node.agv_command.dst.pose.node_id == 148;
++  });
++  ASSERT_NE(schedule.end(), first_agv_action_in_bay);
++  EXPECT_EQ(1u, first_agv_action_in_bay->agv_id) << "the AGV under the tray in the bay did not move it";
++}
++
+ TEST(RetrieveJob, Deterministic) {
+   scenarios::ExpectDeterministic();
+ }
