@@ -177,3 +177,25 @@ Play audio; full-range sound with bass confirms the fix.
 - **Cleanup:** delete `~/legion-kernel/linux-<KVER>` (~25 GB). Keep the `.deb` files and the saga repo.
 - **Security:** this kernel gets no Ubuntu security updates. It's a bridge.
 - **Exit plan:** when Ubuntu offers a 7.3+ kernel, switch to it (the driver is upstream there; the firmware is already installed) and remove the custom kernel.
+
+---
+
+## 6. Lid logo light (flashes while asleep)
+
+### Symptom
+The logo on the lid pulses while the laptop sleeps with the lid closed. Nothing in Linux exposes it: no `/sys/class/leds` entry, no `firmware-attributes` setting, and LenovoLegionLinux deliberately skips the Y-logo light on 83F5 (its WMI light methods don't drive this model's lighting).
+
+### Root cause
+The logo is on the Lenovo "Spectrum" lighting controller, reached over USB HID. Lenovo Legion Toolkit (Windows) switches it with a 960-byte feature report, id 7: `07 A5 C0 03` reads the state, `07 A6 C0 03 <0|1>` sets it. On this machine only the keyboard interface (ITE `048d:c197`, `/dev/hidraw4` at the time of writing) answers. The "Lenovo Lighting" interface (`048d:c193`) accepts the request but fails the read with `EPIPE`.
+
+### Fix
+[`legion_logo.py`](legion_logo.py) (stdlib only, finds the right hidraw node by vendor id and report descriptor):
+```bash
+sudo python3 -I legion_logo.py status    # 'on' or 'off'
+sudo python3 -I legion_logo.py off
+sudo python3 -I legion_logo.py on
+```
+Verified 2026-11-12: `off` reads back as off.
+
+### Open issue
+The setting doesn't survive a reboot, and possibly not a resume either. Making it stick means running `off` from a systemd unit at boot and from a `/usr/lib/systemd/system-sleep/` hook after resume.

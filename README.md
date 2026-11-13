@@ -5,7 +5,7 @@ Working notes for the Volley workspace, outside the code repositories. Nothing h
 
 | Folder | What's in it |
 |---|---|
-| `guides/` | How-tos: `claude_workflow/` (the Claude Code workflow, recon scripts, prompt library), `mqtt_broker/` (the broker setup guide and its diagrams), `host_setup/` (laptop kernel fixes) |
+| `guides/` | How-tos: `claude_workflow/` (the Claude Code workflow, recon scripts, prompt library), `mqtt_broker/` (the broker setup guide and its diagrams), `host_setup/` (laptop kernel fixes, the lid logo light script) |
 | `subsystems/` | One note per volley package (`01-common` … `24-central`), the Boost Graph primer, the swarm-deploy reference under `deploy/`, figures under `figures/` |
 | `research/` | Background reading: the MG-TAPF paper walkthrough, the action dependency graph tutorial, the bottleneck assignment explainer |
 | `specs/` | `agv_requirements/`: the illustrated AGV requirements and the site generator |
