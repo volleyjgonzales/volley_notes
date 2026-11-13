@@ -297,3 +297,59 @@ from the user (comment relay stays off).
 - 2026-11-10: user marked #1056 ready for review. Garage test (user, with the "Garage AGV test deployment" session): sw2-1170-8d106cc on comb (5675 Pecos), one insert and one retrieve, no issues; Testing line added to the PR body. bay21-guidance startup segfault during that deploy was judged unrelated (display mode mismatch in the guidance app).
 - 2026-11-10: CI run 42916326169 on 8d106cc8 passed (build job finished sim and vis); last Testing bullet changed to "CI passes, including the sim and vis builds" and checked.
 - 2026-11-10: Greptile summary on #1056 (commit 8d106cc8): confidence 5/5, "No actionable issues were found", no inline comments. Nothing to fix or reply to.
+
+## Next (2026-11-10)
+
+- SW2-1171 (motion-planning failure reasons + CHUGG clean-up) builds on this branch: it owns the four
+  discarded ApplyTo results in chugg_common.cpp and can then make ApplyTo [[nodiscard]]. Proposed as a
+  session card (task_959ba696) for 2026-11-11: branch from main if #1056 merged, else from this branch.
+- Other open epic tickets for the user: SW2-1204 (one library per planning stage; owns moving PlanMotions,
+  so after 1171), SW2-1203 / SW2-1205 (tray / AGV assignment modules), SW2-1172 (rclcppx at the
+  scheduler boundary), SW2-1192. SW2-1190 is In Progress with a pushed branch and no PR.
+- Follow-ups from this PR with no ticket yet: GUID byte-array bounds in Set(YAML), validate-before-
+  mutate in the event handlers, TrayPoseSetManually stale agv_id, the 0 "no tray/AGV" sentinel,
+  OnEvent/BoolStringPair in GarageSafetyChecker and ExecutionGarageState, odd failure texts.
+- 2026-11-11: #1056 still open. Local main 6adfe664 -> 649f95cf (#1030, central_api Python only); branch rebased, range-diff all `=`: 765ef8cf..d61ce468; no rebuild (no C++ change). Push denied by session permissions; handed to the user with --force-with-lease pinned to 8d106cc8. SW2-1171 session started (local_9039d876), branches from the rebased SW2-1170 branch after confirming with the user.
+- 2026-11-11: CI run 43059216809 on d61ce468: runtime-images/build-push failed (apt proxy 100.101.10.95 503 on runtime-debug; proxy still 500 when probed) and unit-tests common-py lost its runner after its steps succeeded. Both infrastructure, no code change; rerun is the user's call once the run ends and the proxy answers.
+- 2026-11-11: user reran the failed jobs. Rerun pending for runtime-images and common-py, other 35 checks pass. Apt proxy still 503 (~5 s) when probed during the rerun. #1056 mergeable, review required, head d61ce468 = origin, 0 behind main 649f95cf. SW2-1171 pushed as 97e29459, on top of origin 1170, no PR yet. A separate session ("Test failures investigation") is using the ~/volley checkout; checks here used remote refs only.
+- 2026-11-11: rerun of run 43059216809: common-py passed; runtime-images failed again on the apt proxy ("503 SSL error: Socket timeout", proxy still 500 when probed). 40 pass, 1 fail, 2 skipped. main last green 649f95cf at 2026-11-10 23:35Z, before the outage.
+- 2026-11-11: review comment (volleyjlessner, inline, discrete_garage_state.cpp:1307, comment 4541244236):
+  ApplyEvent(TrayExistenceChanged removal) clears agv.tray_id before the payload and state-match checks;
+  pre-existing, suggests a follow-up ticket. Verified at d61ce468 (and origin/main:1559). Reachable through
+  GarageTracker's remove-tray service: the event is built from the tray's own state, so the match check passes,
+  but a tray with a payload fails after the AGV already dropped it ("Note that this can fail, such as when the
+  tray has a payload", garage_tracker.cpp:850). The service then reports failure and publishes nothing, but
+  the tracker's in-memory state keeps the half-applied change, so it diverges from what was published. Same
+  class as Codex's validate-before-mutate follow-up. Reply drafted for the user; not posted.
+- 2026-11-11: two nits from volleyjlessner. (1) comment 4541302224, schedule_events.hpp:45: make ApplyTo
+  [[nodiscard]] -> already done in SW2-1171's 97e29459 (theme 1, with the chugg replays handled), stacked on
+  this branch, no PR yet. (2) comment 4541314048, discrete_garage_state.cpp:19: "OnEvent failed with event type"
+  names a removed method; suggests "Unknown or undeserializable event type {}". Only use of the text in src, no
+  test pins it. Not changed yet: the shared checkout is in use by the "Test failures investigation" session
+  (on jmg/SW2-1171 when checked). Replies drafted for the user; nothing posted.
+- 2026-11-11: user approved the message change and both reply texts (reply 1 without the sha). On SW2-1170:
+  fixup 1d87f582 (UnknownEvent text -> "Unknown or undeserializable event type {}") and reword 27bf95c5 for
+  commit 4 4c9134cc (message now names the one changed text). common_ros 233 and central 215 pass, 0
+  warnings, tidy 0, squash simulated clean. Checkout put back on detached 58e9aa5a (where the "Test failures
+  investigation" session left it). Squash, force push and restacking SW2-1171 handed to the user; replies
+  to be posted after the push, on the user's go. SW2-1171 already on origin (97e29459).
+- 2026-11-11: user squashed and pushed (1170 211e733f, 1171 7944054c on top). Replies posted on the user's word, exactly as approved: 4541474310 (nodiscard, in SW2-1171) and 4541474658 (message fixed). Threads not resolved (left to the reviewer/user).
+- 2026-11-11: user rebased both branches onto main c52582ee (#1055, VRC) and pushed; PR head 75548ae8. CI run
+  43073955715: system-tests Blift, Misc and Charging failed. All three lost their runner ("received a shutdown
+  signal"): Blift during the docker pull, Misc and Charging after their tests reported OK; no "System test
+  failed" line. The "All jobs ... failed to plan" warning also appears in main's Misc run. Infrastructure, no
+  code change; rerun once the run ends. main's own latest run (c52582ee) failed runtime-images on the apt proxy.
+- 2026-11-11: created SW2-1211 "Check before mutating in DiscreteGarageState's event handlers" (Task, assigned to the user, no epic; Bug type needs a Time of Occurrence field) for volleyjlessner's comment 4541244236. Reply drafted with the key, rephrased per the user; not posted yet.
+- 2026-11-11: reply posted on comment 4541244236 on the user's word (follow-up SW2-1211).
+- 2026-11-11 19:05: #1056 APPROVED by volleydambrosio; CI all green (41 pass) after rerun; mergeState BEHIND by 1 (#1035, no file overlap). New comments from volleypvancamp on discrete_garage_state.cpp:863 (agv_id <= 0? agv_id is uint16, == 0 already covers it; messages lack context, suggests a sweep) and :915 (praise). jlessner tray-removal thread still unresolved (replied, SW2-1211).
+- 2026-11-11: created SW2-1213 "Name the failed action in DiscreteGarageState's event failure messages" (Task,
+  assigned to the user, no epic) for volleypvancamp's comment; posted the user-approved replies 4542718121
+  (uint16, == 0 covers it) and 4542718447 (follow-up SW2-1213). No reply to the praise comment (4542101443).
+- User rebased #1056 with GitHub's "Update branch": 1170 now d9540a24 on main 40ef4104, range-diff all `=`.
+  Local main -> 40ef4104, local 1170 -> d9540a24 (branch -f, nothing pushed to 1170, approval kept).
+  SW2-1171 rebased onto it: 1f3dc7df (range-diff `=` vs 2d8b7ea2). Push of 1171 denied by session
+  permissions; handed to the user with the lease pinned to 2d8b7ea2.
+- 2026-11-11: Paula (Slack #software, thread on the review request, 12:13): "LGTM"; suggests the result-string detail work may fall under epic SW2-913 (Garage State Management, owner Matthew Zhong). Assessment: partial fit; that epic is about persisting/backing up/transferring garage state, not error texts, but it owns DiscreteGarageState and GarageTracker (SW2-1148 DGS JSON in review, SW2-1153/1155 tracker store), so parenting SW2-1213 and SW2-1211 there puts them in front of the people changing those files. Nothing changed in Jira yet.
+- 2026-11-11: user: move SW2-1211 and SW2-1213 under SW2-913. acli cannot set a parent on an existing item (edit has no parent field, no raw API); in-app browser not signed in to Atlassian. Parent change left to the user (Jira UI) or to the browser after sign-in. Slack message for Matthew Zhong drafted; the user posts it.
+- 2026-11-11: run 43092775195 attempt 1 (head d9540a24) failed 3 jobs, all at ~20:30 UTC, though the cause began ~20:18: GitHub artifact service returning HTML ("Unexpected token <, <!DOCTYPE"), 5 retries ~2 min each. Triple pick: both tests passed (20:15, 20:16), third artifact upload from 20:18:51 failed at 20:30:16. Scheduler unit tests: 19/19 passed at 20:17:24, coverage upload failed 20:18:45-20:30:03. Blift: build-artifact download failed 20:20:16-20:30:48, no test ran. Central exit -6 on SIGINT teardown in the triple-pick log (RCLError "typesupport identifier ... not supported" sending a goal during shutdown) happened after a passing test and did not fail the job. Teammate reran the failed jobs.
+- 2026-11-11 21:16 UTC: #1056 MERGED (merge commit 31b0b28f). Local main = origin/main 31b0b28f; SW2-1171 rebased on it by the user (09c59dca, one commit). Local SW2-1170 branch merged and its remote deleted: safe to delete. SW2-1190 has one unmerged commit (15f376b1), no PR, ticket In Progress, local = remote: keep.
