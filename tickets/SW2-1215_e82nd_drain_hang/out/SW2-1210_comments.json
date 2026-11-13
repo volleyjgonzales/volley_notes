@@ -1,0 +1,161 @@
+{
+  "changelog": null,
+  "editmeta": null,
+  "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+  "fields": {
+    "comment": {
+      "comments": [
+        {
+          "author": {
+            "accountId": "712020:421433b9-ad66-448a-988f-2346eb0dbdb0",
+            "accountType": "atlassian",
+            "active": true,
+            "avatarUrls": {
+              "16x16": "https://secure.gravatar.com/avatar/8a50df9c5a163ba2da5164eb3f5b73da?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FJG-1.png",
+              "24x24": "https://secure.gravatar.com/avatar/8a50df9c5a163ba2da5164eb3f5b73da?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FJG-1.png",
+              "32x32": "https://secure.gravatar.com/avatar/8a50df9c5a163ba2da5164eb3f5b73da?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FJG-1.png",
+              "48x48": "https://secure.gravatar.com/avatar/8a50df9c5a163ba2da5164eb3f5b73da?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FJG-1.png"
+            },
+            "displayName": "Jon M Gonzales",
+            "emailAddress": "jon@volleyautomation.com",
+            "self": "https://jira-prod-us-26-3.prod.atl-paas.net/rest/api/3/user?accountId=712020%3A421433b9-ad66-448a-988f-2346eb0dbdb0",
+            "timeZone": "America/Los_Angeles"
+          },
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "marks": [
+                      {
+                        "type": "strong"
+                      }
+                    ],
+                    "text": "Relation to ",
+                    "type": "text"
+                  },
+                  {
+                    "marks": [
+                      {
+                        "type": "strong"
+                      },
+                      {
+                        "attrs": {
+                          "href": "https://volleyautomation.atlassian.net/browse/SW2-1199"
+                        },
+                        "type": "link"
+                      }
+                    ],
+                    "text": "SW2-1199",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              },
+              {
+                "content": [
+                  {
+                    "text": "Both tickets end with an idle AGV parked in a bay and no plan to move it, but the scheduler fails at a different point in each. This ticket's failure is \"no AGV has a cost for any tray move\": the only AGV is inside a bay with the ODP closed, and the scheduler never opens it to release the AGV. ",
+                    "type": "text"
+                  },
+                  {
+                    "marks": [
+                      {
+                        "attrs": {
+                          "href": "https://volleyautomation.atlassian.net/browse/SW2-1199"
+                        },
+                        "type": "link"
+                      }
+                    ],
+                    "text": "SW2-1199",
+                    "type": "text"
+                  },
+                  {
+                    "text": "'s Showcase failure is \"aN cannot arrive at node 148: aM is idle there with no scheduled departure\" (from ",
+                    "type": "text"
+                  },
+                  {
+                    "marks": [
+                      {
+                        "type": "code"
+                      }
+                    ],
+                    "text": "Scheduler::OrderArrivalAfterPriorOccupant",
+                    "type": "text"
+                  },
+                  {
+                    "text": "): an idle AGV sits in a bay and nothing moves it.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              },
+              {
+                "content": [
+                  {
+                    "text": "A fix for either ticket has to make the scheduler plan a move for the idle AGV in the bay, so the two fixes share that part, but they aren't the same change: this ticket also needs the ODP opened before the AGV can leave. I haven't analysed this ticket's logs yet. Both tickets would also gain from spacing out requeue retries: in the logs above, the retained RETRIEVE fails its 10 retries within about 9 s, and in ",
+                    "type": "text"
+                  },
+                  {
+                    "marks": [
+                      {
+                        "attrs": {
+                          "href": "https://volleyautomation.atlassian.net/browse/SW2-1199"
+                        },
+                        "type": "link"
+                      }
+                    ],
+                    "text": "SW2-1199",
+                    "type": "text"
+                  },
+                  {
+                    "text": " within about 0.6 s.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc",
+            "version": 1
+          },
+          "created": "2026-11-11T13:43:57.788-0800",
+          "id": "19407",
+          "jsdPublic": true,
+          "self": "https://jira-prod-us-26-3.prod.atl-paas.net/rest/api/3/issue/22861/comment/19407",
+          "updateAuthor": {
+            "accountId": "712020:421433b9-ad66-448a-988f-2346eb0dbdb0",
+            "accountType": "atlassian",
+            "active": true,
+            "avatarUrls": {
+              "16x16": "https://secure.gravatar.com/avatar/8a50df9c5a163ba2da5164eb3f5b73da?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FJG-1.png",
+              "24x24": "https://secure.gravatar.com/avatar/8a50df9c5a163ba2da5164eb3f5b73da?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FJG-1.png",
+              "32x32": "https://secure.gravatar.com/avatar/8a50df9c5a163ba2da5164eb3f5b73da?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FJG-1.png",
+              "48x48": "https://secure.gravatar.com/avatar/8a50df9c5a163ba2da5164eb3f5b73da?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FJG-1.png"
+            },
+            "displayName": "Jon M Gonzales",
+            "emailAddress": "jon@volleyautomation.com",
+            "self": "https://jira-prod-us-26-3.prod.atl-paas.net/rest/api/3/user?accountId=712020%3A421433b9-ad66-448a-988f-2346eb0dbdb0",
+            "timeZone": "America/Los_Angeles"
+          },
+          "updated": "2026-11-11T13:43:57.788-0800"
+        }
+      ],
+      "maxResults": 1,
+      "self": "https://jira-prod-us-26-3.prod.atl-paas.net/rest/api/3/issue/22861/comment",
+      "startAt": 0,
+      "total": 1
+    }
+  },
+  "fieldsToInclude": null,
+  "id": "22861",
+  "key": "SW2-1210",
+  "names": null,
+  "operations": null,
+  "properties": null,
+  "renderedFields": null,
+  "schema": null,
+  "self": "https://jira-prod-us-26-3.prod.atl-paas.net/rest/api/3/issue/22861",
+  "transitions": null,
+  "versionedRepresentations": null
+}

@@ -1,0 +1,98 @@
+{
+ "type": "doc",
+ "version": 1,
+ "content": [
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "Relation to ",
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ]
+    },
+    {
+     "type": "text",
+     "text": "SW2-1199",
+     "marks": [
+      {
+       "type": "strong"
+      },
+      {
+       "type": "link",
+       "attrs": {
+        "href": "https://volleyautomation.atlassian.net/browse/SW2-1199"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "Both tickets end with an idle AGV parked in a bay and no plan to move it, but the scheduler fails at a different point in each. This ticket's failure is \"no AGV has a cost for any tray move\": the only AGV is inside a bay with the ODP closed, and the scheduler never opens it to release the AGV. "
+    },
+    {
+     "type": "text",
+     "text": "SW2-1199",
+     "marks": [
+      {
+       "type": "link",
+       "attrs": {
+        "href": "https://volleyautomation.atlassian.net/browse/SW2-1199"
+       }
+      }
+     ]
+    },
+    {
+     "type": "text",
+     "text": "'s Showcase failure is \"aN cannot arrive at node 148: aM is idle there with no scheduled departure\" (from "
+    },
+    {
+     "type": "text",
+     "text": "Scheduler::OrderArrivalAfterPriorOccupant",
+     "marks": [
+      {
+       "type": "code"
+      }
+     ]
+    },
+    {
+     "type": "text",
+     "text": "): an idle AGV sits in a bay and nothing moves it."
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "A fix for either ticket has to make the scheduler plan a move for the idle AGV in the bay, so the two fixes share that part, but they aren't the same change: this ticket also needs the ODP opened before the AGV can leave. I haven't analysed this ticket's logs yet. Both tickets would also gain from spacing out requeue retries: in the logs above, the retained RETRIEVE fails its 10 retries within about 9 s, and in "
+    },
+    {
+     "type": "text",
+     "text": "SW2-1199",
+     "marks": [
+      {
+       "type": "link",
+       "attrs": {
+        "href": "https://volleyautomation.atlassian.net/browse/SW2-1199"
+       }
+      }
+     ]
+    },
+    {
+     "type": "text",
+     "text": " within about 0.6 s."
+    }
+   ]
+  }
+ ]
+}

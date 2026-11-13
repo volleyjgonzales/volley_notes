@@ -1,0 +1,2436 @@
+{
+ "content": [
+  {
+   "content": [
+    {
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ],
+     "text": "Issue",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "text": "Since ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "attrs": {
+        "href": "https://github.com/VolleyAutomation/volley/pull/1036"
+       },
+       "type": "link"
+      }
+     ],
+     "text": "#1036",
+     "type": "text"
+    },
+    {
+     "text": " (",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "attrs": {
+        "href": "https://volleyautomation.atlassian.net/browse/SW2-905"
+       },
+       "type": "link"
+      }
+     ],
+     "text": "SW2-905",
+     "type": "text"
+    },
+    {
+     "text": ") merged on Nov 10, the nightly 175 E 82nd drain scenario hangs and the job hits its 20-minute step timeout (nightly run 42973875084, Nov 11). It passed every night before, and it reproduces locally on every run; the drain scenario uses a fixed seed.",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "The drain retrieves t9 first, then t11. After t11's payload is delivered, its empty tray is left in the bay with nowhere to go. Every later retrieve has to move that tray out of the bay before it can bring its own payload in, so each one fails with "
+    },
+    {
+     "type": "text",
+     "text": "Failed to find open space for t11",
+     "marks": [
+      {
+       "type": "code"
+      }
+     ]
+    },
+    {
+     "type": "text",
+     "text": ". The drain only issues retrieves, so the garage never changes and the failure repeats: the six queued retrieves each use up their 10 requeues within about a second and are dropped, and the test waits until the timeout. An insert would not be blocked, because it loads the payload onto the empty tray already in the bay ("
+    },
+    {
+     "type": "text",
+     "text": "ExpandReadyForInsertJob",
+     "marks": [
+      {
+       "type": "code"
+      }
+     ]
+    },
+    {
+     "type": "text",
+     "text": ")."
+    }
+   ]
+  },
+  {
+   "content": [
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "01_drain_states.png",
+     "type": "text"
+    },
+    {
+     "text": " shows the layout, the start, the stall, and where a passing run ends.",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "attrs": {
+    "layout": "align-start",
+    "localId": "ecf3bc8a0887",
+    "width": 1126,
+    "widthType": "pixel"
+   },
+   "content": [
+    {
+     "attrs": {
+      "alt": "01_drain_states-20261111-204544.png",
+      "collection": "",
+      "height": 1019,
+      "id": "f7e9863e-9495-47e5-bb85-d25e04dc564a",
+      "localId": "61929fa6b751",
+      "type": "file",
+      "width": 2358
+     },
+     "type": "media"
+    }
+   ],
+   "type": "mediaSingle"
+  },
+  {
+   "content": [
+    {
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ],
+     "text": "Cause",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "text": "In short: the garage is nearly full, so retrieving a car means moving other trays out of the way, and the scheduler chooses where each of those trays ends up. ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "attrs": {
+        "href": "https://github.com/VolleyAutomation/volley/pull/1036"
+       },
+       "type": "link"
+      }
+     ],
+     "text": "#1036",
+     "type": "text"
+    },
+    {
+     "text": " changed how it chooses. For the drain's second retrieve (t11), the new choices deliver the car but close the only route back to the one free stall. The empty tray is then stuck in the bay, and every later retrieve needs that bay.",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "text": "What changed: ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "attrs": {
+        "href": "https://github.com/VolleyAutomation/volley/pull/1036"
+       },
+       "type": "link"
+      }
+     ],
+     "text": "#1036",
+     "type": "text"
+    },
+    {
+     "text": " (commit ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "429ec661",
+     "type": "text"
+    },
+    {
+     "text": ", \"keep tray destinations clear of parked AGVs, moving the AGV when it must\") was written for inserts blocked by an AGV parked on a charger, but its rules apply to every plan. A tray is no longer given a destination where an AGV is parked, AGV moves made earlier in the plan are taken into account while trays are assigned, and a tray that would be left on a lane waypoint first tries to have an AGV moved so it can use a stall. With these rules the scheduler builds a different plan for t11 (",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "03_plan_divergence.png",
+     "type": "text"
+    },
+    {
+     "text": "). Which of the three rules makes the difference has not been isolated.",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "attrs": {
+    "layout": "align-start",
+    "localId": "4da6a2497bd1",
+    "width": 1126,
+    "widthType": "pixel"
+   },
+   "content": [
+    {
+     "attrs": {
+      "alt": "03_plan_divergence-20261111-204546.png",
+      "collection": "",
+      "height": 1770,
+      "id": "298f2fa5-b6c1-4d9d-b51c-cd212fe907d3",
+      "localId": "1728cf9ad39b",
+      "type": "file",
+      "width": 1222
+     },
+     "type": "media"
+    }
+   ],
+   "type": "mediaSingle"
+  },
+  {
+   "content": [
+    {
+     "text": "Before and after: the difference appears in the drain's second planning request (retrieve t9, then retrieve t11), 0.25 s into the run. On ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "1c5b0473",
+     "type": "text"
+    },
+    {
+     "text": ", before ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "attrs": {
+        "href": "https://github.com/VolleyAutomation/volley/pull/1036"
+       },
+       "type": "link"
+      }
+     ],
+     "text": "#1036",
+     "type": "text"
+    },
+    {
+     "text": ", the plan for t11 fails the pre-motion sanity check for an unrelated reason (",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "Cannot find path from 1@180 to 6@90",
+     "type": "text"
+    },
+    {
+     "text": "), so the dispatcher retrieves t6 next and t11 comes out 6th, once the garage has room. Since ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "attrs": {
+        "href": "https://github.com/VolleyAutomation/volley/pull/1036"
+       },
+       "type": "link"
+      }
+     ],
+     "text": "#1036",
+     "type": "text"
+    },
+    {
+     "text": ", the plan for t11 passes that check. It takes t11 out of E11 through P8, then puts t8 back on P8 while it returns t6, stashed on W2, to a stall.",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "text": "That leaves t11 with no way back (",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "02_stall_state.png",
+     "type": "text"
+    },
+    {
+     "text": "). E11 is the only free storage node, and the only open route to it passes P8. t8's XL payload (5.79 m) doesn't fit E11 (LARGE, 5.64 m), and every other XL stall is full, so the only free nodes that take it are W2, W3 and W5, all on t11's route.",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "attrs": {
+    "layout": "align-start",
+    "localId": "852b4f742c30",
+    "width": 931,
+    "widthType": "pixel"
+   },
+   "content": [
+    {
+     "attrs": {
+      "alt": "02_stall_state-20261111-204545.png",
+      "collection": "",
+      "height": 1437,
+      "id": "e0e5147a-23b5-4a12-808f-be72f524dd6c",
+      "localId": "1cac444d23fc",
+      "type": "file",
+      "width": 931
+     },
+     "type": "media"
+    }
+   ],
+   "type": "mediaSingle"
+  },
+  {
+   "content": [
+    {
+     "marks": [
+      {
+       "attrs": {
+        "href": "https://github.com/VolleyAutomation/volley/pull/1036"
+       },
+       "type": "link"
+      }
+     ],
+     "text": "#1036",
+     "type": "text"
+    },
+    {
+     "text": " exposed the problem but did not create it. Two older gaps in the scheduler let a retrieve box in its own tray:",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "content": [
+        {
+         "marks": [
+          {
+           "type": "code"
+          }
+         ],
+         "text": "Scheduler::ExpandRetrieveJob",
+         "type": "text"
+        },
+        {
+         "text": " (",
+         "type": "text"
+        },
+        {
+         "marks": [
+          {
+           "type": "code"
+          }
+         ],
+         "text": "job_expansion.cpp",
+         "type": "text"
+        },
+        {
+         "text": ") plans the retrieved tray into the bay, but nothing checks that the tray can leave the bay once its payload is out. That is left to the next job, which starts by reparking the tray in the bay.",
+         "type": "text"
+        }
+       ],
+       "type": "paragraph"
+      }
+     ],
+     "type": "listItem"
+    },
+    {
+     "content": [
+      {
+       "content": [
+        {
+         "marks": [
+          {
+           "type": "code"
+          }
+         ],
+         "text": "Scheduler::ResolveBlockingTrays",
+         "type": "text"
+        },
+        {
+         "text": " (",
+         "type": "text"
+        },
+        {
+         "marks": [
+          {
+           "type": "code"
+          }
+         ],
+         "text": "tray_assignment.cpp",
+         "type": "text"
+        },
+        {
+         "text": ") gives up when the destination it found (E11) has blocking trays that can't move. The waypoint-stash fallback (Tier 2 in ",
+         "type": "text"
+        },
+        {
+         "marks": [
+          {
+           "type": "code"
+          }
+         ],
+         "text": "FindDestinationForRootTray",
+         "type": "text"
+        },
+        {
+         "text": ") only runs when no destination is found at all, so the free W2, W3 and W5 are never tried for t11 itself.",
+         "type": "text"
+        }
+       ],
+       "type": "paragraph"
+      }
+     ],
+     "type": "listItem"
+    }
+   ],
+   "type": "bulletList"
+  },
+  {
+   "content": [
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "1c5b0473",
+     "type": "text"
+    },
+    {
+     "text": " only avoided the dead end because its plan for t11 was rejected for an unrelated reason. Any garage where a retrieve plan boxes in its own tray would hit it on either build.",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ],
+     "text": "Reproduction",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "content": [
+        {
+         "text": "In the devcontainer, from the workspace root, with the nightly's command (",
+         "type": "text"
+        },
+        {
+         "marks": [
+          {
+           "type": "code"
+          }
+         ],
+         "text": ".github/workflows/.call-site-scenario-tests.yml",
+         "type": "text"
+        },
+        {
+         "text": "):",
+         "type": "text"
+        }
+       ],
+       "type": "paragraph"
+      },
+      {
+       "content": [
+        {
+         "text": "git switch --detach 58e9aa5a\nrm -rf build/scenario build/launcher && poe build\nsource install/setup.bash\ntimeout 600 launch_test src/system_tests/tests/system_drain_garage.py \\\n  layout:=175_e82nd n_agvs:=2 real_time_factor:=10 > /tmp/e82_drain.log 2>&1\ngrep -c \"max requeue retries\" /tmp/e82_drain.log",
+         "type": "text"
+        }
+       ],
+       "type": "codeBlock"
+      },
+      {
+       "content": [
+        {
+         "text": "6 dropped retrieves means it failed; 0 and an ",
+         "type": "text"
+        },
+        {
+         "marks": [
+          {
+           "type": "code"
+          }
+         ],
+         "text": "OK",
+         "type": "text"
+        },
+        {
+         "text": " test result means it passed (about 5 minutes).",
+         "type": "text"
+        }
+       ],
+       "type": "paragraph"
+      }
+     ],
+     "type": "listItem"
+    },
+    {
+     "content": [
+      {
+       "content": [
+        {
+         "text": "The ",
+         "type": "text"
+        },
+        {
+         "marks": [
+          {
+           "type": "code"
+          }
+         ],
+         "text": "rm -rf",
+         "type": "text"
+        },
+        {
+         "text": " is needed after switching between commits from before and after the Nov 9 scenario and params renames, or ",
+         "type": "text"
+        },
+        {
+         "marks": [
+          {
+           "type": "code"
+          }
+         ],
+         "text": "poe build",
+         "type": "text"
+        },
+        {
+         "text": " fails with ",
+         "type": "text"
+        },
+        {
+         "marks": [
+          {
+           "type": "code"
+          }
+         ],
+         "text": "can't copy ... doesn't exist",
+         "type": "text"
+        },
+        {
+         "text": ".",
+         "type": "text"
+        }
+       ],
+       "type": "paragraph"
+      }
+     ],
+     "type": "listItem"
+    }
+   ],
+   "type": "bulletList"
+  },
+  {
+   "content": [
+    {
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ],
+     "text": "Evidence",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "attrs": {
+    "isNumberColumnEnabled": false,
+    "layout": "default"
+   },
+   "content": [
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "Run",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableHeader"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "Commit",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableHeader"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "Result",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableHeader"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "Retrieve order",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableHeader"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "Dropped",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableHeader"
+      }
+     ],
+     "type": "tableRow"
+    },
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "Nightly Nov 9",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "marks": [
+            {
+             "type": "code"
+            }
+           ],
+           "text": "2252c8a9",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "pass, 11 min",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "t9 t6 t4 t8 t12 t11 t10 t13",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "0",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      }
+     ],
+     "type": "tableRow"
+    },
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "Nightly Nov 10",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "marks": [
+            {
+             "type": "code"
+            }
+           ],
+           "text": "1c5b0473",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "pass, 11 min",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "same",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "0",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      }
+     ],
+     "type": "tableRow"
+    },
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "Local",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "marks": [
+            {
+             "type": "code"
+            }
+           ],
+           "text": "1c5b0473",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "pass, 299 s",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "same",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "0",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      }
+     ],
+     "type": "tableRow"
+    },
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "Local",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "marks": [
+            {
+             "type": "code"
+            }
+           ],
+           "text": "58e9aa5a",
+           "type": "text"
+          },
+          {
+           "text": " (",
+           "type": "text"
+          },
+          {
+           "marks": [
+            {
+             "attrs": {
+              "href": "https://github.com/VolleyAutomation/volley/pull/1036"
+             },
+             "type": "link"
+            }
+           ],
+           "text": "#1036",
+           "type": "text"
+          },
+          {
+           "text": " alone on ",
+           "type": "text"
+          },
+          {
+           "marks": [
+            {
+             "type": "code"
+            }
+           ],
+           "text": "1c5b0473",
+           "type": "text"
+          },
+          {
+           "text": ")",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "hang",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "t9, t11 (55 s), stuck",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "6",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      }
+     ],
+     "type": "tableRow"
+    },
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "Nightly Nov 11",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "marks": [
+            {
+             "type": "code"
+            }
+           ],
+           "text": "649f95cf",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "timeout, 21 min",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "t9, t11 (56 s), stuck",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "6",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      }
+     ],
+     "type": "tableRow"
+    },
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "Local",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "marks": [
+            {
+             "type": "code"
+            }
+           ],
+           "text": "649f95cf",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "hang",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "t9, t11 (56 s), stuck",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "6",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      }
+     ],
+     "type": "tableRow"
+    }
+   ],
+   "type": "table"
+  },
+  {
+   "content": [
+    {
+     "text": "Six other merges landed between ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "1c5b0473",
+     "type": "text"
+    },
+    {
+     "text": " and ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "649f95cf",
+     "type": "text"
+    },
+    {
+     "text": "; ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "58e9aa5a",
+     "type": "text"
+    },
+    {
+     "text": " rules them out. The nightly runs and the local runs make the same plans, move for move.",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "text": "The plan for t11 on ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "attrs": {
+        "href": "https://github.com/VolleyAutomation/volley/pull/1036"
+       },
+       "type": "link"
+      }
+     ],
+     "text": "#1036",
+     "type": "text"
+    },
+    {
+     "text": " (planning request 1, job 1), from the scheduler's ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "Planning N::",
+     "type": "text"
+    },
+    {
+     "text": " and trajectory log lines:",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "attrs": {
+    "isNumberColumnEnabled": false,
+    "layout": "default"
+   },
+   "content": [
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "#",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableHeader"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "Tray move",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableHeader"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "Path",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableHeader"
+      }
+     ],
+     "type": "tableRow"
+    },
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "1",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "empty t9 B1 \u2192 P6",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "B1 W3 W2 W5 P6",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      }
+     ],
+     "type": "tableRow"
+    },
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "2",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "t6 P8 \u2192 W5",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "P8 W5",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      }
+     ],
+     "type": "tableRow"
+    },
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "3",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "t11 E11 \u2192 P8",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "E11 P8",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      }
+     ],
+     "type": "tableRow"
+    },
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "4",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "t6 W5 \u2192 W2",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "W5 W2",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      }
+     ],
+     "type": "tableRow"
+    },
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "5",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "t11 P8 \u2192 W5",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "P8 W5",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      }
+     ],
+     "type": "tableRow"
+    },
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "6",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "t8 P9 \u2192 P8",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "P9 P8",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      }
+     ],
+     "type": "tableRow"
+    },
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "7",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "t9 P6 \u2192 P9",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "P6 P9",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      }
+     ],
+     "type": "tableRow"
+    },
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "8",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "t4 P4 \u2192 P6",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "P4 P6",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      }
+     ],
+     "type": "tableRow"
+    },
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "9",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "t6 W2 \u2192 P4",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "W2 W3 P4",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      }
+     ],
+     "type": "tableRow"
+    },
+    {
+     "content": [
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "10",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "t11 W5 \u2192 B1",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      },
+      {
+       "attrs": {},
+       "content": [
+        {
+         "content": [
+          {
+           "text": "W5 W2 W3 B1",
+           "type": "text"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "tableCell"
+      }
+     ],
+     "type": "tableRow"
+    }
+   ],
+   "type": "table"
+  },
+  {
+   "content": [
+    {
+     "text": "Move 1 is the one ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "1c5b0473",
+     "type": "text"
+    },
+    {
+     "text": " rejects. That move isn't the problem itself: at 20.6 s ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "1c5b0473",
+     "type": "text"
+    },
+    {
+     "text": " rejects t11's plan again with the same message, then accepts the same move inside t6's plan. The rest of its t11 plan isn't logged.",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "text": "Logs: nightly job logs via ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "gh api repos/VolleyAutomation/volley/actions/jobs/<job>/logs",
+     "type": "text"
+    },
+    {
+     "text": " (Nov 11 82nd job 130368380339, Nov 10 82nd job of run 42769824788). The retrieve orders, the stall state and the plan table above come from those logs and the local runs' logs, with the scripts in the volley_notes ticket folder (",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "replay_poses.py",
+     "type": "text"
+    },
+    {
+     "text": ", ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "extract_plans.py",
+     "type": "text"
+    },
+    {
+     "text": ").",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ],
+     "text": "Fix",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "text": "Branch ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "jmg/SW2-1215/retrieve-tray-putaway-check",
+     "type": "text"
+    },
+    {
+     "text": ", not pushed yet.",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "Scheduler::CheckRetrievedTraysCanLeaveBays",
+     "type": "text"
+    },
+    {
+     "text": " runs in ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "Scheduler::Plan",
+     "type": "text"
+    },
+    {
+     "text": " after AGV assignment. For each retrieve whose tray ends the plan in a bay, it takes the plan's end state (payload already removed), returns the bay to retrieve as the next retrieve would, and runs the same destination search as the next plan's repark (",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "ResolveBlockingTrays",
+     "type": "text"
+    },
+    {
+     "text": "). If the search finds no destination, the whole plan fails with ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "No repark destination found for retrieved t<N> from b<M>",
+     "type": "text"
+    },
+    {
+     "text": ", and the dispatcher plans other retrieves first. Panels 3 and 4 of ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "03_plan_divergence.png",
+     "type": "text"
+    },
+    {
+     "text": " are the two end states the check tells apart.",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "text": "Committed actions reserve resources only for a while, so a failed search is repeated on the garage state before those actions, with nothing reserved. The plan is rejected only if both searches fail.",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "text": "Differences from the original proposal:",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "content": [
+        {
+         "text": "The check runs after AGV assignment, not at the end of ",
+         "type": "text"
+        },
+        {
+         "marks": [
+          {
+           "type": "code"
+          }
+         ],
+         "text": "AssignTrays",
+         "type": "text"
+        },
+        {
+         "text": ", so the end state has the AGVs' final poses.",
+         "type": "text"
+        }
+       ],
+       "type": "paragraph"
+      }
+     ],
+     "type": "listItem"
+    },
+    {
+     "content": [
+      {
+       "content": [
+        {
+         "text": "The failure is not marked retryable. It fails every job in the plan, like the other stage failures.",
+         "type": "text"
+        }
+       ],
+       "type": "paragraph"
+      }
+     ],
+     "type": "listItem"
+    }
+   ],
+   "type": "bulletList"
+  },
+  {
+   "content": [
+    {
+     "text": "On the drain, the check rejects the first request that holds t9 and t11 together (0.46 s). The dispatcher then retrieves t9 alone, then t6, then t4, and the drain finishes: test OK, 282 s.",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ],
+     "text": "Known limits",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "content": [
+        {
+         "text": "A rejected retrieve is replanned the same way each time. If it is the only pending retrieve, it uses its 10 requeues in about half a second and is dropped. Before the fix that car would have been delivered and later retrieves blocked. Spacing out requeues (",
+         "type": "text"
+        },
+        {
+         "marks": [
+          {
+           "attrs": {
+            "href": "https://volleyautomation.atlassian.net/browse/SW2-1199"
+           },
+           "type": "link"
+          }
+         ],
+         "text": "SW2-1199",
+         "type": "text"
+        },
+        {
+         "text": ", ",
+         "type": "text"
+        },
+        {
+         "marks": [
+          {
+           "attrs": {
+            "href": "https://volleyautomation.atlassian.net/browse/SW2-1210"
+           },
+           "type": "link"
+          }
+         ],
+         "text": "SW2-1210",
+         "type": "text"
+        },
+        {
+         "text": ") would not help here, since the garage state does not change.",
+         "type": "text"
+        }
+       ],
+       "type": "paragraph"
+      }
+     ],
+     "type": "listItem"
+    },
+    {
+     "content": [
+      {
+       "content": [
+        {
+         "text": "The second search uses the state before the committed actions, not after. A committed move into the last free stall can make the check pass when it should not.",
+         "type": "text"
+        }
+       ],
+       "type": "paragraph"
+      }
+     ],
+     "type": "listItem"
+    },
+    {
+     "content": [
+      {
+       "content": [
+        {
+         "text": "On sites with several bays, a tray stuck in one bay rejects the plan although other bays still work. Two trays ending in two bays are checked independently and can both count the same free stall.",
+         "type": "text"
+        }
+       ],
+       "type": "paragraph"
+      }
+     ],
+     "type": "listItem"
+    }
+   ],
+   "type": "bulletList"
+  },
+  {
+   "content": [
+    {
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ],
+     "text": "Follow-up (not in this change)",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "text": "In ",
+     "type": "text"
+    },
+    {
+     "marks": [
+      {
+       "type": "code"
+      }
+     ],
+     "text": "ResolveBlockingTrays",
+     "type": "text"
+    },
+    {
+     "text": ", when no blocking tray of the found destination can move, retry the root tray's search with waypoint stashes allowed. At the stall this would put t11 on a free waypoint and clear the bay, which removes the first limit above. It changes behaviour more widely, because a stash in the lane can block other moves, so it needs its own scenario tests.",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ],
+     "text": "Tests",
+     "type": "text"
+    }
+   ],
+   "type": "paragraph"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "content": [
+        {
+         "marks": [
+          {
+           "type": "code"
+          }
+         ],
+         "text": "RetrieveJob.RejectsRetrieveThatStrandsItsTray",
+         "type": "text"
+        },
+        {
+         "text": ": from the drain's start state, retrieving t9 then t11 is rejected with the message above.",
+         "type": "text"
+        }
+       ],
+       "type": "paragraph"
+      }
+     ],
+     "type": "listItem"
+    },
+    {
+     "content": [
+      {
+       "content": [
+        {
+         "marks": [
+          {
+           "type": "code"
+          }
+         ],
+         "text": "RetrieveJob.PlansRetrieveWhoseTrayCanLeave",
+         "type": "text"
+        },
+        {
+         "text": ": from the same state, retrieving t9 then t6 plans.",
+         "type": "text"
+        }
+       ],
+       "type": "paragraph"
+      }
+     ],
+     "type": "listItem"
+    },
+    {
+     "content": [
+      {
+       "content": [
+        {
+         "text": "Scheduler tests: 209 pass, also with ",
+         "type": "text"
+        },
+        {
+         "marks": [
+          {
+           "type": "code"
+          }
+         ],
+         "text": "SCHEDULER_CHECK_RECORDINGS=1",
+         "type": "text"
+        },
+        {
+         "text": ".",
+         "type": "text"
+        }
+       ],
+       "type": "paragraph"
+      }
+     ],
+     "type": "listItem"
+    },
+    {
+     "content": [
+      {
+       "content": [
+        {
+         "text": "Run them in the devcontainer with ",
+         "type": "text"
+        },
+        {
+         "marks": [
+          {
+           "type": "code"
+          }
+         ],
+         "text": "build/scheduler/retrieve_job_tests --gtest_filter='RetrieveJob.*Retrieve*'",
+         "type": "text"
+        },
+        {
+         "text": ".",
+         "type": "text"
+        }
+       ],
+       "type": "paragraph"
+      }
+     ],
+     "type": "listItem"
+    },
+    {
+     "content": [
+      {
+       "content": [
+        {
+         "text": "Still open: a test that plans an accepted retrieve and then a real next retrieve, the check's cost on the Pecos all layout, and the other sites' fill and drain scenarios.",
+         "type": "text"
+        }
+       ],
+       "type": "paragraph"
+      }
+     ],
+     "type": "listItem"
+    }
+   ],
+   "type": "bulletList"
+  }
+ ],
+ "type": "doc",
+ "version": 1
+}

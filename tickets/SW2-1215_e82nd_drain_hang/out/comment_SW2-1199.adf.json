@@ -1,0 +1,609 @@
+{
+ "type": "doc",
+ "version": 1,
+ "content": [
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "The two nightly failures are different bugs:"
+    }
+   ]
+  },
+  {
+   "type": "table",
+   "attrs": {
+    "isNumberColumnEnabled": false,
+    "layout": "default"
+   },
+   "content": [
+    {
+     "type": "tableRow",
+     "content": [
+      {
+       "type": "tableHeader",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "Night"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "tableHeader",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "Job"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "tableHeader",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "Failure"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "tableHeader",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "Cause"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "tableHeader",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "Regression?"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "tableHeader",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "Ticket"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "tableRow",
+     "content": [
+      {
+       "type": "tableCell",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "Nov 10 ("
+          },
+          {
+           "type": "text",
+           "text": "1c5b0473",
+           "marks": [
+            {
+             "type": "code"
+            }
+           ]
+          },
+          {
+           "type": "text",
+           "text": ")"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "tableCell",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "Pecos Showcase"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "tableCell",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "\"aN cannot arrive at node 148: aM is idle there with no scheduled departure\""
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "tableCell",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "An idle AGV is left in bay 148 and nothing moves it out"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "tableCell",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "No: timing-dependent, passed again Nov 11"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "tableCell",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "SW2-1199",
+           "marks": [
+            {
+             "type": "link",
+             "attrs": {
+              "href": "https://volleyautomation.atlassian.net/browse/SW2-1199"
+             }
+            }
+           ]
+          },
+          {
+           "type": "text",
+           "text": " (this ticket)"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "tableRow",
+     "content": [
+      {
+       "type": "tableCell",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "Nov 11 ("
+          },
+          {
+           "type": "text",
+           "text": "649f95cf",
+           "marks": [
+            {
+             "type": "code"
+            }
+           ]
+          },
+          {
+           "type": "text",
+           "text": ")"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "tableCell",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "175 E 82nd"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "tableCell",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "\"Failed to find open space for t11\""
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "tableCell",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "A retrieve plan boxes in its own tray"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "tableCell",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "Yes, caused by "
+          },
+          {
+           "type": "text",
+           "text": "#1036",
+           "marks": [
+            {
+             "type": "link",
+             "attrs": {
+              "href": "https://github.com/VolleyAutomation/volley/pull/1036"
+             }
+            }
+           ]
+          },
+          {
+           "type": "text",
+           "text": " ("
+          },
+          {
+           "type": "text",
+           "text": "SW2-905",
+           "marks": [
+            {
+             "type": "link",
+             "attrs": {
+              "href": "https://volleyautomation.atlassian.net/browse/SW2-905"
+             }
+            }
+           ]
+          },
+          {
+           "type": "text",
+           "text": ")"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "tableCell",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "SW2-1215",
+           "marks": [
+            {
+             "type": "link",
+             "attrs": {
+              "href": "https://volleyautomation.atlassian.net/browse/SW2-1215"
+             }
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "Both jobs hang until the step's 20-min timeout (normal: 14\u201316 min Showcase, 11 min 82nd)."
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "Findings (Showcase, Nov 10)",
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "bulletList",
+   "content": [
+    {
+     "type": "listItem",
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "a2 finished an order and stopped in bay 148 with nothing scheduled. a1's retrieve needed bay 148, failed its 10 requeues within 0.6 s and was dropped, so the drain never finished."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "listItem",
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "Not a code regression: no scheduler code changed between "
+        },
+        {
+         "type": "text",
+         "text": "2252c8a9",
+         "marks": [
+          {
+           "type": "code"
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": " and "
+        },
+        {
+         "type": "text",
+         "text": "1c5b0473",
+         "marks": [
+          {
+           "type": "code"
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": ". The message comes from "
+        },
+        {
+         "type": "text",
+         "text": "Scheduler::OrderArrivalAfterPriorOccupant",
+         "marks": [
+          {
+           "type": "code"
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": " ("
+        },
+        {
+         "type": "text",
+         "text": "agv_assignment.cpp",
+         "marks": [
+          {
+           "type": "code"
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": "), unchanged since May."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "listItem",
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "Passing runs hit the same warning 22\u201326 times and recover once the idle AGV gets an order; this time it never did."
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "Fix direction",
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "bulletList",
+   "content": [
+    {
+     "type": "listItem",
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "When an idle AGV blocks an arrival, plan a move for it (relocate it or send it to a charger) instead of failing. "
+        },
+        {
+         "type": "text",
+         "text": "SW2-905",
+         "marks": [
+          {
+           "type": "link",
+           "attrs": {
+            "href": "https://volleyautomation.atlassian.net/browse/SW2-905"
+           }
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": "'s eviction-to-charger planning is a starting point."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "listItem",
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "Space out requeue retries: all 10 fire within about a second, which turns a transient block into a dropped job. This also applies to "
+        },
+        {
+         "type": "text",
+         "text": "SW2-1210",
+         "marks": [
+          {
+           "type": "link",
+           "attrs": {
+            "href": "https://volleyautomation.atlassian.net/browse/SW2-1210"
+           }
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": " and "
+        },
+        {
+         "type": "text",
+         "text": "SW2-1215",
+         "marks": [
+          {
+           "type": "link",
+           "attrs": {
+            "href": "https://volleyautomation.atlassian.net/browse/SW2-1215"
+           }
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": "."
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "How to check",
+     "marks": [
+      {
+       "type": "strong"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "codeBlock",
+   "content": [
+    {
+     "type": "text",
+     "text": "gh run list --repo VolleyAutomation/volley --workflow \"Nightly Tests\" --created 2026-11-07..2026-11-11 \\\n  --json databaseId,headSha,createdAt,conclusion --jq '.[]|[.databaseId,.headSha[0:8],.createdAt,.conclusion]|@tsv'\ngh api repos/VolleyAutomation/volley/actions/jobs/129674806415/logs | grep -c 'no scheduled departure'\ngit diff --stat 2252c8a9 1c5b0473 -- src/planner"
+    }
+   ]
+  }
+ ]
+}
