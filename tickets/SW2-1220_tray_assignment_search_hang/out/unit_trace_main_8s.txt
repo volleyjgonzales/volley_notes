@@ -1,0 +1,88 @@
+TMPDBG root=t9 immobile=1 iter_moves=0 prereqs=0 move t12 -> 5@90
+TMPDBG root=t4 immobile=2 iter_moves=0 prereqs=0 move t6 -> 12@90
+TMPDBG root=t9 immobile=1 iter_moves=0 prereqs=0 move t6 -> 12@90
+TMPDBG root=t9 immobile=1 iter_moves=1 prereqs=0 move t4 -> 11@90
+TMPDBG root=t4 immobile=2 iter_moves=0 prereqs=0 move t6 -> 12@90
+TMPDBG root=t4 immobile=2 iter_moves=1 prereqs=0 move t12 -> 2@90
+[ERROR] [1794562396.905255383] [scheduler]: Failed to find open space for any blocking trays of t4
+TMPDBG root=t9 immobile=1 iter_moves=0 prereqs=0 move t6 -> 12@90
+TMPDBG root=t9 immobile=1 iter_moves=1 prereqs=0 move t4 -> 11@90
+TMPDBG root=t9 immobile=1 iter_moves=2 prereqs=0 move t8 -> 3@-90
+TMPDBG root=t8 immobile=1 iter_moves=0 prereqs=0 move t9 -> 6@90
+TMPDBG root=t12 immobile=1 iter_moves=0 prereqs=0 move t9 -> 5@90
+TMPDBG root=t6 immobile=3 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t4 immobile=2 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t6 immobile=2 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t6 immobile=4 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t4 immobile=3 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t6 immobile=3 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t6 immobile=5 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t4 immobile=4 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t6 immobile=4 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t11 immobile=3 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t9 immobile=2 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t6 immobile=4 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t4 immobile=3 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t6 immobile=3 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t11 immobile=2 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t12 immobile=1 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t4 immobile=2 iter_moves=0 prereqs=0 move t6 -> 13@90
+TMPDBG root=t12 immobile=1 iter_moves=1 prereqs=0 move t6 -> 13@90
+TMPDBG root=t12 immobile=1 iter_moves=2 prereqs=0 move t4 -> 12@90
+TMPDBG root=t6 immobile=3 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t4 immobile=2 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t4 immobile=2 iter_moves=1 prereqs=0 move t9 -> 2@90
+[ERROR] [1794562396.913089449] [scheduler]: Failed to find open space for any blocking trays of t4
+TMPDBG root=t6 immobile=2 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t4 immobile=3 iter_moves=0 prereqs=0 move t9 -> 2@90
+[ERROR] [1794562396.913822624] [scheduler]: Failed to find open space for any blocking trays of t4
+TMPDBG root=t6 immobile=2 iter_moves=1 prereqs=0 move t9 -> 2@90
+[ERROR] [1794562396.914595283] [scheduler]: Failed to find open space for any blocking trays of t6
+TMPDBG root=t6 immobile=4 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t4 immobile=3 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t6 immobile=3 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t6 immobile=5 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t4 immobile=4 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t6 immobile=4 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t11 immobile=3 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t9 immobile=2 iter_moves=0 prereqs=0 move t13 -> 10@90
+TMPDBG root=t12 immobile=1 iter_moves=1 prereqs=1 move t9 -> 2@90
+TMPDBG root=t4 immobile=2 iter_moves=0 prereqs=0 move t6 -> 13@90
+[ERROR] [1794562396.916205601] [scheduler]: Failed to find open space for any blocking trays of t4
+TMPDBG root=t12 immobile=1 iter_moves=2 prereqs=0 move t6 -> 13@90
+TMPDBG root=t12 immobile=1 iter_moves=3 prereqs=0 move t4 -> 12@90
+TMPDBG root=t12 immobile=1 iter_moves=0 prereqs=0 move t11 -> 9@90
+TMPDBG root=t9 immobile=1 iter_moves=0 prereqs=0 move t8 -> 6@-90
+TMPDBG root=t10 immobile=0 iter_moves=0 prereqs=0 move t12 -> 11@90
+TMPDBG root=t8 immobile=2 iter_moves=0 prereqs=0 move t10 -> 2@180
+TMPDBG root=t8 immobile=2 iter_moves=1 prereqs=0 move t10 -> 3@180
+TMPDBG root=t8 immobile=2 iter_moves=2 prereqs=0 move t10 -> 2@180
+TMPDBG root=t8 immobile=2 iter_moves=3 prereqs=0 move t10 -> 3@180
+TMPDBG root=t8 immobile=2 iter_moves=4 prereqs=0 move t10 -> 2@180
+TMPDBG root=t8 immobile=2 iter_moves=5 prereqs=0 move t10 -> 3@180
+TMPDBG root=t8 immobile=2 iter_moves=6 prereqs=0 move t10 -> 2@180
+TMPDBG root=t8 immobile=2 iter_moves=7 prereqs=0 move t10 -> 3@180
+TMPDBG root=t8 immobile=2 iter_moves=8 prereqs=0 move t10 -> 2@180
+TMPDBG root=t8 immobile=2 iter_moves=9 prereqs=0 move t10 -> 3@180
+TMPDBG root=t8 immobile=2 iter_moves=10 prereqs=0 move t10 -> 2@180
+TMPDBG root=t8 immobile=2 iter_moves=11 prereqs=0 move t10 -> 3@180
+TMPDBG root=t8 immobile=2 iter_moves=12 prereqs=0 move t10 -> 2@180
+TMPDBG root=t8 immobile=2 iter_moves=13 prereqs=0 move t10 -> 3@180
+total_lines=40815
+40804
+TMPDBG root=t8 immobile=2 iter_moves=40749 prereqs=0 move t10 -> 3@180
+TMPDBG root=t8 immobile=2 iter_moves=40750 prereqs=0 move t10 -> 2@180
+TMPDBG root=t8 immobile=2 iter_moves=40751 prereqs=0 move t10 -> 3@180
+TMPDBG root=t8 immobile=2 iter_moves=40752 prereqs=0 move t10 -> 2@180
+  20377 TMPDBG root=t8 immobile=2  prereqs=0 move t10 -> 2@180
+  20376 TMPDBG root=t8 immobile=2  prereqs=0 move t10 -> 3@180
+      5 TMPDBG root=t6 immobile=4  prereqs=0 move t13 -> 10@90
+      5 TMPDBG root=t6 immobile=3  prereqs=0 move t13 -> 10@90
+      3 TMPDBG root=t4 immobile=3  prereqs=0 move t13 -> 10@90
+      2 TMPDBG root=t9 immobile=2  prereqs=0 move t13 -> 10@90
+      2 TMPDBG root=t9 immobile=1  prereqs=0 move t6 -> 12@90
+      2 TMPDBG root=t9 immobile=1  prereqs=0 move t4 -> 11@90
+      2 TMPDBG root=t6 immobile=5  prereqs=0 move t13 -> 10@90
+      2 TMPDBG root=t6 immobile=2  prereqs=0 move t13 -> 10@90
+      2 TMPDBG root=t4 immobile=4  prereqs=0 move t13 -> 10@90
+      2 TMPDBG root=t4 immobile=2  prereqs=0 move t6 -> 13@90

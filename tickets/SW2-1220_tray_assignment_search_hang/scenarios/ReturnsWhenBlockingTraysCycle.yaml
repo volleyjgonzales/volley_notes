@@ -1,0 +1,45 @@
+test: RetrieveJob.ReturnsWhenBlockingTraysCycle
+description: >-
+  Scenario: On 175_e82nd, five of eight payloads are retrieved: the empty tray 8 stands in bay B1
+  on AGV 1, the empty trays 4, 6, 9 and 12 fill P8, E11, P9 and P6, AGV 2 stands under tray 4,
+  and only P4 is free. Test: The test plans the three remaining RETRIEVE jobs (payloads 1, 6
+  and 8) through Plan(). Expected: Plan() returns.
+initial_state: 175_e82nd/five_retrieved_empty_t8_in_bay
+request:
+  jobs:
+  - type: RETRIEVE
+    payload: 00000000-0000-0000-0000-000000000001
+  - type: RETRIEVE
+    payload: 00000000-0000-0000-0000-000000000006
+  - type: RETRIEVE
+    payload: 00000000-0000-0000-0000-000000000008
+output:
+  response:
+    success: true
+    message: "Failed tray assignments: Failed to find open space for blocking tray t11"
+    id: 1000
+    scheduled_jobs:
+      - job:
+          type: 5
+          type_name: RETRIEVE
+          state: 3
+          state_name: STATE_ERROR
+          guid: 1001
+          note: Failed to find open space for blocking tray t11
+          payload_id: 1
+      - job:
+          type: 5
+          type_name: RETRIEVE
+          state: 3
+          state_name: STATE_ERROR
+          guid: 1002
+          note: Failed to find open space for blocking tray t11
+          payload_id: 6
+      - job:
+          type: 5
+          type_name: RETRIEVE
+          state: 3
+          state_name: STATE_ERROR
+          guid: 1003
+          note: Failed to find open space for blocking tray t11
+          payload_id: 8
