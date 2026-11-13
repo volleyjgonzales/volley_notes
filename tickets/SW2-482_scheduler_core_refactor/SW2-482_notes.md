@@ -3877,3 +3877,9 @@ the final SHA.)
        and the three jmg/test/… branches; the test branches are still on origin (deletion is a push: the user's). Left:
        jmg/SW2-1181, jmg/SW2-1182 (on main), jmg/SW2-1126 (merged, kept on request).
 
+  396. `done` (2026-11-11) CI time of the scheduler unit tests (a teammate's report): a step, not a trend. The
+       `scheduler` `colcon test` step went from 35-60 s to ~170 s (PR) / 250-490 s (main) on 2026-10-29 when #1007
+       (SW2-1126 scenario files) merged; flat since. ~94% is reloading the 294 MB `275_sunrise_b` collision-table
+       JSON (~15 loads per run: one per binary, one per `SchedulerParams` key); main also builds it cold (~87 s,
+       cache off on push); a third of runs hit a ~1.75x slower runner. Write-up, figures and recommendations:
+       `../../investigations/scheduler_ci_test_time/README.md`.
