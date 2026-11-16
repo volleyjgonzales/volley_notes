@@ -179,3 +179,25 @@ SCHEDULER_TEST_LOG=1 ./tray_assignment_tests --gtest_filter=TrayAssignment.Moves
   | grep -E "ollision table|OK"
 ls -la ~/.cache/volley/
 ```
+
+## Jira
+
+SW2-1222 "Cut the scheduler unit-test job time in CI: load each collision table once" created 2026-11-13 (Task, parent
+SW2-1067, relates to SW2-1126), after Paula raised the job time in review of PR #1066. Body = `ticket.md` here.
+
+## Runner hosting (AWS CLI check, 2026-11-13)
+
+Runners are pods on EKS `github-arc-cluster-A` (us-west-2), on Karpenter-launched spot instances in nodepools
+`build`, `test`, `system-test`. The `test` pool mixes instance generations (c3.4xlarge and c4.4xlarge next to c7i,
+c8i, m8i 4xlarge), which is a candidate explanation for the fast/slow runner modes (about 1.75x) found above; not
+yet verified per job. Spot reclaims (CloudTrail `BidEvictedEvent`) explain at least one of the cancelled jobs seen
+on 2026-11-13.
+
+## Runner shutdowns explained (2026-11-13)
+
+Every "The runner has received a shutdown signal" cancellation checked (three on PR #1066 on 11-13, main on 11-10
+and 11-06) lines up to the second with a Karpenter `spot_interrupted` node deletion in the cluster's CloudWatch logs
+(`/aws/containerinsights/github-arc-cluster-A/application`). Karpenter logged 78 spot interruptions from 11-06 to
+11-13: test pool 56, build pool 18, system-test pool 4. Config: `VolleyAutomation/github-arc-eks-configuration`
+(`cloud_runners/karpenter-*-nodes.tf`); build and system-test are spot only, test is "on-demand or spot". Not yet
+raised with the cluster owners (Juan Pablo Samper, Justin Abel).
