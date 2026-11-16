@@ -5,7 +5,7 @@ The scheduler can plan a retrieve that delivers the payload but leaves the empty
 This PR adds a check at the end of planning. For each retrieve in the plan, it asks whether the tray could be put away once its payload is out, using the same destination search the next plan would run. If the tray would have nowhere to go, the plan is rejected and the dispatcher retrieves something else first.
 
 - A tray that is only blocked by actions still in progress is not treated as stuck, since those clear by themselves.
-- Two scenario tests from the start of the 175 E 82nd drain cover both outcomes: retrieving t9 then t11 is rejected, retrieving t9 then t6 plans.
+- Three scenario tests on 175 E 82nd cover it: retrieving t9 then t11 is rejected, retrieving t9 then t6 plans, and a retrieve whose tray is blocked only by an AGV move in progress plans.
 
 ### Scope
 
@@ -29,7 +29,7 @@ This PR resolves the hang with a contained change. Plans that would strand a tra
 # Testing
 
 - [x] scheduler builds with 0 warnings; `prek` and `clang-tidy` pass
-- [x] scheduler 213 tests, also with `SCHEDULER_CHECK_RECORDINGS=1`
+- [x] scheduler 214 tests, also with `SCHEDULER_CHECK_RECORDINGS=1`
 - [x] 175 E 82nd fill and drain pass locally on this commit (drain 282 s, no dropped retrieves); the check rejects the request that holds t9 and t11 together, once
 - [x] Cost of the check, timed in local site runs: under 1 ms per drain (Pecos combined drain 0.2 ms in total, Pecos Showcase drain 0.8 ms in total, slowest single call 0.4 ms)
 - [x] The nightly's other six site groups pass locally on this commit, fill and drain (Pecos eng, QA, combined and Showcase, 550 W 21st, 38 Gramercy); the check rejects nothing on those sites
@@ -38,3 +38,6 @@ This PR resolves the hang with a contained change. Plans that would strand a tra
 
 Refs: SW2-1215
 
+
+
+[SW2-1220]: https://volleyautomation.atlassian.net/browse/SW2-1220?atlOrigin=eyJpIjoiNWRkNTljNzYxNjVmNDY3MDlhMDU5Y2ZhYzA5YTRkZjUiLCJwIjoiZ2l0aHViLWNvbS1KU1cifQ

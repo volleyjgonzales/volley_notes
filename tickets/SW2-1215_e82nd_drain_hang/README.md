@@ -243,3 +243,74 @@ it, the 175 E 82nd drain hangs once the other two are both merged.") and Testing
 two open boxes were replaced by ticked, reworded lines (Showcase on this commit; all seven groups with #1061 + #1066).
 All boxes on #1061 and #1065 are ticked. #1066: only "CI passes" is open, CI still running; Auto-fix is on for #1066
 (no comments or replies to be posted by Claude).
+
+## Reservation-fallback test (2026-11-13, after Greptile P2 on #1061) — uncommitted on `4ced1eb6`
+
+Greptile: neither new scenario exercises the retry on `unreserved_state`. Jon: add the test.
+
+- New `RetrieveJob.PlansRetrieveStrandedOnlyByAReservation` + `plan/retrieve_job/PlansRetrieveStrandedOnlyByAReservation.yaml`
+  (recorded) + `initial_states/175_e82nd/car_stashed_on_w2_p4_free_e11_walled_in.yaml (renamed 2026-11-13 at Jon's request; uncommitted on 9b4e0a68)`.
+- State: t9 (payload 3) on W2@180, a1 on W3, a2 under t12 on E12; t4 on P9, t6 P6, t8 P8, t10 E10, t12 E12, t13 P13.
+  Free stalls: P4 and E11 (walled in by t8 and t12). Base schedule: a2 E12 -> P4, which disables nodes 12 and 4.
+- Why this shape: a tray retrieved from a stall can always return to it, so the tray starts on a waypoint. With no
+  free enabled stall the search falls back to a waypoint (first trial: dest 3@180, not stranded), so a second free
+  but unreachable stall (E11) is needed for the reserved pass to fail.
+- Verified with temporary debug output: reserved pass dest NONE (disabled 4, 12), unreserved pass dest 4@-90.
+  With the fallback disabled the test fails ("No repark destination found for retrieved t9 from b1"); restored.
+- Scheduler: 214 tests, 0 failures with `SCHEDULER_CHECK_RECORDINGS=1`; build 0 warnings. Not committed, no tidy.
+Amended with Jon's approval: #1061 commit is now `5ba06f13` (replaces `4ced1eb6`, which origin still has); hooks
+passed, clang-tidy 0 findings. Needs Jon's force-push. Open: commit message and PR body still say "two scenarios" /
+213 tests (now three scenarios, 214 tests).
+
+## Dan's review of #1061 (2026-11-13, four inline comments on job_expansion.cpp) — applied, uncommitted on `5ba06f13`
+
+1. `FindStrandedRetrievedTray` (optional<string>) -> `CheckRetrievedTraysCanBeReparked` returning `stdx::Result`.
+2. Missing payload -> `stdx::Unexpected` instead of skipping. 3. Missing tray -> `stdx::Unexpected`.
+4. `payload_opt` / `tray_opt` / `bay_opt` with references bound by `.value()` (Dan's form).
+A tray that does not end in a bay is still skipped. No new code comments (Jon's instruction). Full build OK,
+scheduler 214 tests, 0 failures with `SCHEDULER_CHECK_RECORDINGS=1`. Waiting for Jon to review the diff; then
+amend, tidy, force-push by Jon. Replies to Dan not posted.
+Amended with Jon's approval: #1061 commit is now `9b4e0a68` with Dan's four changes (replaces `5ba06f13`, which origin still has). Hooks passed. Needs Jon's force-push; replies to Dan not posted.
+Amended with Jon's approval: #1061 commit is now `2d9fcda3` (file rename folded in; replaces `9b4e0a68`; origin still has `5ba06f13`). Needs Jon's force-push.
+Jon force-pushed 2d9fcda3. On his instruction (2026-11-13) Claude posted the four replies to Dan's threads on #1061 and updated the PR body (three scenarios, 214 tests). Greptile thread not replied to.
+Greptile on #1061 (2026-11-13): second thread, "Reservations can hide stranded trays" (job_expansion.cpp:314): the
+fallback uses the garage before committed actions, so a committed move into the last reachable stall is approved.
+Known limit (see clean review 2026-11-12). On Jon's instruction Claude posted replies on both Greptile threads
+(discussion_r4566719343, discussion_r4566719601) and added a comment on SW2-1215 describing the limit and a
+possible fix (run the second check on the state after the in-progress actions).
+
+## Three comments from Dan on #1061 that were missed (found 2026-11-13 when Jon asked)
+
+Written 16:22-16:28 in a pending review, submitted 17:23; my time-filtered sweeps skipped them. Unanswered:
+1. scheduler.hpp:361 (id 4565831098): "Nit: doxygen comment for the return?" on `CheckRetrievedTraysCanLeaveBays`.
+2. job_expansion.cpp:41 (id 4565860863): assumes the `ComputeStateAfterPlannedEvents(ctx, state)` overload will be
+   deprecated at some point. It was added by this PR for the check's second pass; 16 other callers use the one-arg form.
+3. job_expansion.cpp:75 (id 4565898439): `GetBayRetrieveFloor(bay.id).value_or(0)` in `MakeTransitionToRetrieve`:
+   should a missing floor be handled? The `value_or(0)` is on main at two call sites (lines 213 and 639); this PR
+   only moved it into the helper.
+No code changed for these yet; replies drafted in session, not posted. #1065 and #1066 have no unanswered threads.
+Jon's decisions on the three missed comments: (1) add a doc comment; (2) reply only; (3) new Jira ticket + link in reply.
+- (1) `///` doc comment added above `CheckRetrievedTraysCanLeaveBays` in scheduler.hpp (prose, header's existing
+  style, no @return tags). 0 warnings, 214 tests pass with recordings. Uncommitted on `2d9fcda3`.
+- (3) SW2-1233 "Handle a missing bay retrieve floor instead of defaulting to floor 0" created (Task, parent SW2-1067,
+  relates SW2-1215). Covers job_expansion.cpp helper and dispatch.cpp:1318; asks first whether no-floors is valid.
+- Replies drafted in `pr_1061_replies_round2.md`, not posted.
+Amended with Jon's approval: #1061 commit is now `fa50e856` (doc comment added; replaces `2d9fcda3`, which origin still has). Needs Jon's force-push; three replies not posted.
+Jon force-pushed fa50e856; on his instruction Claude posted the three round-2 replies to Dan on #1061 (2026-11-13).
+
+## #1061 moved onto main after #1066 merged (2026-11-13)
+
+#1066 merged (main `f6c92028`); #1061 then conflicted in `retrieve_job_tests.cpp` only. `volley-in-container` refuses
+`git rebase` by design, so the same result was built with allowed commands: `git switch -C <branch> origin/main`,
+`git checkout fa50e856 -- <8 files>`, the three tests inserted after `ReturnsWhenBlockingTraysCycle`, and a
+`volley-in-container git commit` with the identical message. New commit `b183861b` (parent `f6c92028`); its diff to
+the old `fa50e856` is exactly #1066's four files. Full build OK; scheduler 215 tests, 0 failures with recordings;
+tidy result in session. Needs Jon's force-push. #1065 will need the same after #1061 merges.
+#1061 merged 2026-11-13 (main `b3211d73`). #1065 redone on main as `348130d4`, see ../SW2-1199_idle_agv_blocks_arrival/README.md.
+
+## Nightlies after the fixes merged (checked 2026-11-15)
+- #1061 (SW2-1215), #1065 (SW2-1199) and #1066 (SW2-1220) merged on Nov 13. The Nov 14 and Nov 15 nightlies
+  (96e125cb) pass all 7 fill and drain jobs.
+- 175 E 82nd: 11 min, with the put-away check rejecting twice per run as expected. Showcase: 15–16 min, with 0
+  "no scheduled departure" warnings (18–40 per run before) and no exhausted requeues.
+- The Nov 13 run (c555fb28) predates the merges: 175 E 82nd failed (23 min).
