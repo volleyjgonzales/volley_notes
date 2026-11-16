@@ -465,3 +465,129 @@ rename, motion_planner-wide namespace).
   5. blocking_tray_search checks edge mask only, not target vertex.
   6. AddMotion false ignored in AppendToInitialState and ConvertPosePathToTrajectory.
 - Also: dead code (GetInitialState, SearchSolution::GetSource, BlockMotionLocation, RemoveInInterval), abbreviations in event_planning/event_trajectory_planner/garage_graph_pathing/traversability_mask, safe_interval_table comments, enum if-chains, bare NOLINTs in tests.
+
+## 2026-11-15: PR split proposal
+- Branch at `c52422a83`, 78 commits on main `96e125cbe` (origin still `7450890ca`, no PR). Proposal in
+  `pr_split_plan.md`: rebuild from the final tree rather than reorder (names churn across commits; git detects 2 of
+  ~30 file renames). 18 candidate PRs: behaviour (3) → dead code → scripted renames/namespace → sweep → structure
+  bottom-up. Recommended: two-commit "next PR + everything else" stack, carving lazily. Nothing rewritten yet;
+  three open questions for Jon at the end of the plan.
+- Revised the same day on Jon's word: treat the branch as one change (main → `c52422a83`), ignore the commits.
+  `pr_split_plan.md` now has 11 PRs: dead code, `GarageGraph` ranges, clear waypoints, scripted file/type renames,
+  namespace move, then in-place component rewrites bottom-up along the final include graph (intervals/search →
+  Motion/Trajectory → masks → path searches → SIPP → timeline + event planner + failure reasons). Behaviour changes
+  ride with their component. Each PR = final files checked out from `jmg/SW2-1171/final` plus minimal adapters.
+- History rewrite plan (`history_rewrite_plan.md`): 11 commits on `96e125cbe`, built on `jmg/SW2-1171/split` from a
+  frozen `jmg/SW2-1171/final` (+ tag, bundle). Commit 11 = `git restore --source=final :/`, so the tip equals the
+  final tree by construction; check tree hash `77e2d2d8ac78ba6fb183291416ce998eda636e1e`. Not started; two decisions
+  open (bundle location / push final; approval per commit or per series).
+- Rewrite started 2026-11-15 (Jon: approval for the whole series). Phase 0 done: branch `jmg/SW2-1171/final` and tag
+  `sw2-1171-final` at `c52422a83`, bundle `~/volley-backups/sw2-1171-final-c52422a8.bundle` (verified; not pushed),
+  `original_commits.md`. Work branch `jmg/SW2-1171/split` from `96e125cbe`:
+  1 `e9f833b96` dead code (CBS, CoalesceTrajectory, WheelTurnDuration, ComputeEdgeMarginalDurations; TimeAtDistance
+    stays: ConvertPosePathToTrajectory still uses it on main's code); 2 `caf49ec8c` GarageGraph ranges;
+  3 `110821746` clear waypoints (3-way applied from a2f108736, MoveAgvsUnderTrays with the old function name);
+  4 `8999cf706` renames by `rename_files_and_types.sh` (26 renames detected, 81-100%), plus motion_planner/.clang-tidy
+    and two test names (tidy flagged renamed lines). Each: build 0 warnings, tests green, recordings identical, tidy 0.
+  Stale gtest XMLs of renamed binaries removed from build/motion_planner/test_results (they inflated the count).
+- Rewrite done 2026-11-15: `jmg/SW2-1171/split` = 10 commits on `96e125cbe`, tree `77e2d2d8` == `c52422a83` (hash
+  checked; `git diff final HEAD` empty). 5 `72d953a31` namespace + *Msg aliases (qualify script; NOLINT on a const
+  member); 6 `894eecc6b` masks (final traversability_mask; IgnoredObstacles call rewrite; AGV-as-AGV behaviour);
+  7 `bbae77cf2` AgvMove GetDiscreteChange -> GetStateChange (planner_core, split out because the final scheduler files
+  use it); 8 `0d86234ef` search side (best_first_search, static_path_planning, tray_path_search, arrangement,
+  planning_inputs, TimeAtDistance; final scheduler stage files except PlanMotions; adapter in old SIPP +91/-193);
+  9 `c3fc9ffc3` cost_functions ContinuesRun/VelocityLimitsFor; 10 `6e533d432` core by `git restore --source=final :/`
+  (interval, SIT, SIPP, Motion/Trajectory, timeline, event planner, failure reasons; +2579/-4761).
+  Core could not be split without large throwaway rewrites of the old event planner (trials: final Interval+Trajectory
+  alone = 851 errors; SIPP+Interval = 190, AGV planner needs final Motion). Tip: build 0 warnings; common_ros 233,
+  cost_functions 27, motion_planner 75, planner_core 24, scheduler 221, advanced 15; recordings identical; tidy 0.
+  Original branch untouched (still `c52422a83`); swap and force-push on Jon's word.
+- 2026-11-15: on Jon's word, `jmg/SW2-1171/motion-failure-reasons` moved to `6e533d432` (the ten commits) and checked
+  out. Origin still `7450890ca`; Jon force-pushes with lease. `final`, tag and bundle kept.
+- 2026-11-16: Jon rebased the ten commits onto main `2eddd348e` and pushed: tip `29e7b1d64` (origin matches).
+  Range-diff: all ten patches identical; `git diff <merge-base> HEAD` is byte-identical to `git diff 96e125cbe
+  c52422a83`. From here review changes go straight into the ten commits; `final` is no longer the source of truth
+  (different base). Proposed: delete `split` and `final`, keep tag `sw2-1171-final` and the bundle until merged.
+- 2026-11-16: local `split` and `final` deleted on Jon's word; tag `sw2-1171-final` and the bundle kept until merge.
+- 2026-11-16: reviewability pass on the ten commits. pr_description.md rewritten for them (reading guide per commit,
+  behaviour changes, testing); review_prompt.md updated for Codex (ten commits, commit-structure goal). Suggested to
+  Jon: split commit 6's AGV-as-AGV change into its own fix commit; fix commit 10's stale "ContinuousState is
+  GarageTimeline" wording; per-commit build/test of 5-9 not recorded here (1-4 and tip were). Small cleanups found:
+  optional `*`/`->` outside checks (traversability_mask.cpp 128/151/153/155, garage_timeline.cpp 36, sipp.cpp 93/97,
+  event_trajectory_planner.cpp 727), AgvPoseChanged built in two sources, Trajectory::Append's double negative.
+- 2026-11-16: step 1 of the review plan done on Jon's approval: two behaviour fixes split out, 12 commits on
+  `2eddd348e`, tip `851e83f75`, tree byte-identical to `29e7b1d64` (tree hash compared; `git diff --stat` empty).
+  New: 6' `9f29e9eba` masks without the AGV-as-AGV change; `e3e310308` fix: bare AGV against a parked AGV
+  (BlockAgvs + AgvChecksParkedAgvAsAgv; tree = old 6); 7-9 `5d12cfe7c` `c001c4986` `3008f852c` (trees and messages
+  identical to old); `2897b1e12` fix: GetEndState stable-sorts changes by end, AddMotion returns insert().second
+  (port of fa0e98cac, 2 tests); 10' `851e83f75` reworded (GarageTimeline line, append-in-time-order bullet).
+  Verified at 6', fix A, fix B, tip: build 0 warnings, all tests pass, recordings identical; tidy on tip 0.
+  Tip counts: cost_functions 27, planner_core 24, motion_planner 75, scheduler 221, advanced 15, agvhito 15.
+  Backup tag `sw2-1171-before-fixes` = `29e7b1d64`. Not pushed (local ahead 7 / behind 5 of origin).
+  Mechanics: the wrapper refuses cherry-pick, so 7-9 were `git cherry-pick --no-commit` + `volley-in-container
+  git commit -C`; message files must sit inside ~/volley for the container (used .git/, removed after).
+- 2026-11-16: step 2 (unstaged, folds into the best-first search commit `c001c4986` in step 4): three tests in
+  best_first_search_tests.cpp on a `WeightedGraph` environment (out-edge lists, goal, optional heuristic):
+  LowersCostOfOpenVertex (4 vertices; path 0-1-2-3; discovered 4, expanded 3, lowered 1, open 1),
+  ConsistentHeuristicExpandsFewerStates (5 vertices; path 0-1-4 both ways; expanded 4 without, 2 with; lowered 1),
+  UnreachableGoal (3 vertices; no path; discovered 2, expanded 2, open 0). Costs chosen so no two open states tie
+  on f (the heap order of ties is unspecified). Build 0 warnings; all six packages pass (motion_planner 78),
+  recordings identical. Tidy only reads commits; a direct clang-tidy run fails on GCC-only flags in
+  compile_commands, so tidy for this waits for step 4.
+- 2026-11-16: step 3 (unstaged, folds into the last commit in step 4), motion_planner only, no behaviour change:
+  interval.hpp doc (touching intervals do not overlap; SafeIntervalTable counts both ends as inside);
+  Trajectory::Append one positive bool `is_starting_after_last` (IsBefore && last.begin < begin: equal to the old
+  test because last.begin <= last.end <= begin) + header states the zero-duration case; kStepCost comment = path
+  length penalty; State::IsStart -> IsZeroDurationWait; GetMotionsToAvoid -> BuildEventReservations (locals
+  `reservations`), the rule stated once on Commit's declaration, the three "Appended, not committed" comments
+  removed; throw docs fixed (doc, not code): tl::bad_expected_access when the initial timeline has no end state;
+  optional access at the listed sites plus the two `*collision_id` in BuildEventReservations; AgvPoseChange
+  inline in trajectory.hpp (the arrangement test target compiles sources directly and has no trajectory.cpp; an
+  out-of-line definition failed to link). Build 0 warnings; six packages pass, recordings identical.
+  Follow-up (not this PR): BuildEventReservations copies other AGVs' committed motions that Commit already
+  reserved, so they are carved twice.
+- 2026-11-16: step 4 done on Jon's approval. Review comment shortening first (interval.hpp class line, IsWithin
+  line in safe_interval_table.hpp, Append one sentence, kStepCost one line). Fold: step 2 into the best-first
+  search commit, step 3 into the last commit (cherry-pick --no-commit + container commit -C; the wrapper refuses
+  rebase). Checks: new tip minus `851e83f75` == the saved working diff; 8', 9', fix B' differ from the old ones by
+  best_first_search_tests.cpp only. Backup tag `sw2-1171-before-fold` = `851e83f75`; patches in the session
+  scratchpad. New list: 409391bb2 e1e435333 55e901e2c a7ec30526 a7ccad5ba 9f29e9eba e3e310308 5d12cfe7c
+  151f09f57 cefa12d7c 441d59392 d2f8f541f. Every commit: build 0 warnings, six packages pass, recordings
+  identical (git status clean); tidy on tip 0. motion_planner counts in the per-commit run (127-131) are
+  inflated by stale gtest XMLs of binaries from other commits; other packages exact. Not pushed (ahead 7 /
+  behind 5 of origin).
+- 2026-11-16: on Jon's word, backup tags `sw2-1171-before-fixes` (29e7b1d64) and `sw2-1171-before-fold`
+  (851e83f75) deleted. Kept: tag `sw2-1171-final` and the bundle until merge. No temporary branches remain.
+- 2026-11-16: Jon pushed the 12 commits (origin = d2f8f541f). On his word tag `sw2-1171-final` deleted; the original
+  78-commit history (c52422a83) now lives only in `~/volley-backups/sw2-1171-final-c52422a8.bundle` (verified
+  before deleting). To restore: `git fetch ~/volley-backups/sw2-1171-final-c52422a8.bundle
+  jmg/SW2-1171/final:refs/tags/sw2-1171-final`.
+- 2026-11-16: step 5 on Jon's word: pr_description.md edited in place for the twelve commits at d2f8f541f: commit
+  table with hashes, reading order for the last commit (7 layers), behaviour change -> test table (serialise
+  failure untested: only when ROS serialisation throws; the `Motion planning failed:` prefix itself not
+  asserted), rename script rerun commands, "Not in this PR" extended with the six review items, Testing updated
+  (motion_planner 78 at tip; per-commit run; tidy 0). common_ros 233 is still from 6e533d432.
+
+- 2026-11-16: split the twelve commits into five stacked PRs (1-3, 4-5, 6-8, 9, 10-12). Local branches `jmg/SW2-1171/1-planner-cleanup`, `2-motion-planner-renames`, `3-traversability-mask-builder`, `4-best-first-search` created at `55e901e2c`, `a7ccad5ba`, `5d12cfe7c`, `151f09f57`; PR 5 uses `jmg/SW2-1171/motion-failure-reasons`. Per-PR texts in `pr_descriptions_stacked.md`. Tip `d2f8f541f` rebuilt and tested with the recordings check (pass). Branches 1-4 not pushed and no PR opened yet.
+- 2026-11-16: five stacked PR drafts and Jira (relayed from Jon by the guide session). acli read-only: SW2-1171,
+  SW2-482 children and an open-ticket text search; nothing adaptable for groups 1-4 (near: SW2-1248, 1209, 1207,
+  397, 427 are bugs this stack does not fix). Recommended: keep SW2-1171 for the last PR (Summary -> "Report why
+  motion planning failed", new description) and four new Tasks SW2-AAAA..DDDD under SW2-482, chained by Blocks,
+  DDDD blocks SW2-1171, CCCC relates to SW2-1248. Drafts in jira_ticket_drafts.md (nothing created).
+  pr_descriptions_stacked.md edited: no "n/5" numbering, each text stands alone with a "Based on ... merge after
+  it" line, ticket placeholders in titles and Refs, table with local and proposed branch names. Claims checked
+  against the commits; corrected: boost heap is NOT removed (fibonacci_heap still included before and after
+  151f09f57), there was one search before (SingleSourceSearch), not two; one scenario description sentence
+  changed, not two; rename-script check needs clang-format after the script, and commit 4 also has one
+  hand-written NOLINTNEXTLINE (verified by rerunning the script on 55e901e2c, detached, then `git switch -f`
+  back; a chained `git reset -q` ran by mistake during that check, index only, on the detached throwaway state).
+  Local branches renamed without numbers: jmg/SW2-1171/{planner-cleanup, motion-planner-renames,
+  traversability-mask-builder, best-first-search}. Proposed fifth name: jmg/SW2-1171/report-motion-planning-failures
+  (not renamed: it is pushed and checked out). pr_description.md (single PR) still says "two search
+  implementations" in Why: wrong, left for its owner.
+
+- 2026-11-16: rebased the five local branches on main `7fb7b9a3c` with `git rebase --update-refs`; new tips: planner-cleanup `53bb93426`, motion-planner-renames `3ad22f198`, traversability-mask-builder `5b102052b`, best-first-search `e23211285`, motion-failure-reasons `37cfa8635` (build 0 warnings, tests and recordings pass at the tip; not pushed). The commit hashes in `pr_descriptions_stacked.md` and `jira_ticket_drafts.md` are the pre-rebase ones and need updating before the PRs open. Rewrote the four new ticket texts in plainer words for the whole team (format advice from the SW2-1215 session: bold section labels, ADF via its `md_to_adf.py`, preview before posting): `jira/SW2-AAAA.md` to `jira/SW2-DDDD.md`, ADF and `preview.html` in `jira/out/`. `jira_ticket_drafts.md` keeps the longer first drafts and the SW2-1171 rewrite. Nothing created in Jira yet.
+
+- 2026-11-16: created SW2-1249 (planner cleanup), SW2-1250 (renames), SW2-1251 (mask builder), SW2-1252 (best-first search): Tasks under SW2-482, Medium, label Scheduler_and_Dispatcher. Links read back from both sides: 1249 blocks 1250 blocks 1251 blocks 1252 blocks 1171; 1251 relates to 1248. Local branches renamed to `jmg/SW2-1249/planner-cleanup`, `jmg/SW2-1250/motion-planner-renames`, `jmg/SW2-1251/traversability-mask-builder`, `jmg/SW2-1252/best-first-search`. Ids and rebased hashes filled into `pr_descriptions_stacked.md` and `jira_ticket_drafts.md`. SW2-1171 summary and description not edited yet. Nothing pushed, no PR opened.
+
+- 2026-11-16: pushed `jmg/SW2-1249/planner-cleanup` and opened draft PR #1071 against main with the first text of `pr_descriptions_stacked.md`. Folder tidied: `README.md` added; the single-PR description and the two superseded plans moved to `archive/`; the throwaway `jira/out/` (ADF, create payloads, preview) removed.

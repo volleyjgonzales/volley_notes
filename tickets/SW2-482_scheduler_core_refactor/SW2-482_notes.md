@@ -3883,3 +3883,7 @@ the final SHA.)
        JSON (~15 loads per run: one per binary, one per `SchedulerParams` key); main also builds it cold (~87 s,
        cache off on push); a third of runs hit a ~1.75x slower runner. Write-up, figures and recommendations:
        `../../investigations/scheduler_ci_test_time/README.md`.
+- **SW2-1171 history rewritten (2026-11-15):** `jmg/SW2-1171/split`, ten commits, tree identical to the 78-commit
+  `c52422a83` (backup branch `jmg/SW2-1171/final`, tag `sw2-1171-final`, bundle in `~/volley-backups/`). Plan and
+  as-built in `SW2-1171_motion_failure_reasons/archive/` (`pr_split_plan.md`, `history_rewrite_plan.md`). Superseded on
+  2026-11-16 by twelve commits in five stacked PRs: see `SW2-1171_motion_failure_reasons/README.md`.
