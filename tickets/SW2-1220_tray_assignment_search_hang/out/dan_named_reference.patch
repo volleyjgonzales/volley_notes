@@ -1,0 +1,36 @@
+--- a/tray_assignment.cpp	2026-11-13 09:21:35.238265791 -0700
++++ b/tray_assignment.cpp	2026-11-13 09:21:41.513269127 -0700
+@@ -677,8 +677,9 @@
+       LOG_ERROR(logger_, "Failed to find open space for any blocking trays of t{}", request.tray_id);
+       return {};
+     }
++    auto& resolution = resolution_opt.value();
+ 
+-    for(auto& prereq : resolution_opt->prereq_moves) {
++    for(auto& prereq : resolution.prereq_moves) {
+       if(const auto applied = ApplyToWorkingState(*prereq.move, working_state); !applied) {
+         LOG_ERROR(logger_, "{}", applied.error());
+         return {};
+@@ -687,19 +688,19 @@
+     }
+ 
+     // TODO(any): Apply the preferred retrieval heading to this destination.
+-    auto new_move = MakeTrayMove(job_index, resolution_opt->tray_id, resolution_opt->dest);
++    auto new_move = MakeTrayMove(job_index, resolution.tray_id, resolution.dest);
+ 
+     if(const auto applied = ApplyToWorkingState(*new_move, working_state); !applied) {
+       LOG_ERROR(logger_, "{}", applied.error());
+       return {};
+     }
+     required_moves.push_back(
+-        {.move = std::move(new_move), .occupied_poses = std::move(resolution_opt->occupied_poses)});
++        {.move = std::move(new_move), .occupied_poses = std::move(resolution.occupied_poses)});
+ 
+     // The search depends only on where the trays stand, so a repeated arrangement would repeat forever.
+     if(!seen_arrangements.insert(GetTrayArrangement(working_state)).second) {
+       LOG_ERROR(logger_, "Blocking trays of t{} cycle: moving t{} to {} repeats an earlier arrangement",
+-          request.tray_id, resolution_opt->tray_id, resolution_opt->dest);
++          request.tray_id, resolution.tray_id, resolution.dest);
+       return {};
+     }
+   }

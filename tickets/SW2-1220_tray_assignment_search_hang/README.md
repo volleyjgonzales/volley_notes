@@ -121,3 +121,49 @@ All boxes on #1061 and #1065 are ticked. #1066: only "CI passes" is open, CI sti
   use `gh api repos/VolleyAutomation/volley/pulls/<n>/requested_reviewers -X POST -f 'reviewers[]=<login>'`.
 - #1066 CI green after rerunning one cancelled runner job (infra flake); "CI passes" ticked. All boxes on all three
   PRs are ticked. Greptile: no actionable issues. Slack review request: Jon pastes `slack_review_request.md` himself.
+
+## Review comment from Paula on #1066 (2026-11-13) — not replied to; Jon replies
+
+Paula (volleypvancamp): the change makes sense; wants Jon L and Dan to look too. Observation: the scheduler unit-test
+job is slow (>6 min) against 2-3 min for the other matrix groups; asks for a ticket to split or speed up the
+scheduler tests. No code change requested.
+
+Facts: #1066 CI run 43436049446: scheduler job 378 s; next slowest common_ros 221 s, central 198 s; the rest
+155-196 s. This PR's new test takes 0.22 s. No ticket created (needs Jon's go-ahead).
+
+Follow-up: Paula's point is already investigated in `investigations/scheduler_ci_test_time/README.md` (2026-11-11):
+step up on 2026-10-29 with #1007 (SW2-1126); ~94% of the time is loading the 294 MB `275_sunrise_b` collision table
+~15 times per run; slow runners multiply it by ~1.75. No Jira ticket or ticket draft for it was found (notes repo,
+that session's transcript, Jira search). Reply and ticket text redrafted from that write-up; nothing posted/created.
+SW2-1222 created for the scheduler test time (see `investigations/scheduler_ci_test_time/ticket.md`). Reply to Paula
+still to be posted by Jon.
+
+## Review comment from Dan on #1066 (2026-11-13), tray_assignment.cpp:680 — not replied to; Jon replies
+
+Dan (volleydambrosio): `resolution_opt` is dereferenced several times after the `has_value` check; asks for
+`auto& resolution = resolution_opt.value();` after the check and `resolution.` in place of `resolution_opt->` below.
+Four of the affected lines predate this PR; one (the cycle LOG_ERROR) is new.
+
+Prepared, NOT applied: `out/dan_named_reference.patch` (against `ea1c8c6a`, made from `git show` of the PR branch).
+Not built or tested: the workspace checkout was on `jmg/SW2-1171/motion-failure-reasons` when the comment arrived, so
+it was left alone. To do once the checkout is on the SW2-1220 branch: apply, build, scheduler tests with
+`SCHEDULER_CHECK_RECORDINGS=1`, tidy after commit (needs Jon's approval), Jon pushes.
+Update: Jon had the checkout switched to `jmg/SW2-1220/bound-blocking-tray-search`; Dan's patch applied (uncommitted
+on `ea1c8c6a`), full `poe build` OK (warning count not captured: only the tail of the output was logged), scheduler 212 tests, 0 failures with
+`SCHEDULER_CHECK_RECORDINGS=1`. Waiting for commit approval; then tidy, Jon pushes and posts the reply.
+Amended with Jon's approval: commit is now `a36420c3` (replaces `ea1c8c6a`, which is what origin still has). Hooks
+passed, clang-tidy 0 findings. Needs Jon's force-push, then his reply to Dan on the thread.
+Jon force-pushed `a36420c3`. Replies posted by Claude on Jon's explicit "ok, post" (2026-11-13), text as in
+`pr_1066_replies.md`: to Dan on his thread (discussion_r4565905208), to Paula as a PR comment
+(issuecomment-6858815244). Dan's thread not resolved (left to Dan/Jon).
+
+## Comment removal requested by Jon (2026-11-13) — prepared, not applied
+
+Jon: remove "// The search depends only on where the trays stand, so a repeated arrangement would repeat forever."
+(reads as context bleed). `out/remove_comment.patch` (against `a36420c3`) deletes that one line. Not applied: the
+checkout moved to the SW2-1215 branch for the #1061 test. Apply, amend with approval, tidy, Jon force-pushes.
+Update: checkout back on the SW2-1220 branch; comment removal applied (uncommitted on `a36420c3`), full build OK,
+scheduler 212 tests, 0 failures with recordings. Waiting for approval to amend.
+Amended with Jon's approval: commit is now `52e62e4c` (comment removed; replaces `a36420c3`, which origin still has). Hooks passed; tidy result above in session. Needs Jon's force-push.
+#1066 CI on 52e62e4c: build/workspace runner cancelled after a successful colcon build ("The operation was canceled" at sccache statistics), so tests were skipped and coverage/report failed for lack of data. Infra flake; failed jobs rerun 2026-11-13.
+#1066 CI on 52e62e4c, second flake: scheduler unit-test job cancelled at 'Upload collision table cache' (runner lost); failed job rerun again 2026-11-13.

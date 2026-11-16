@@ -1,0 +1,12 @@
+diff --git a/src/planner/scheduler/src/tray_assignment.cpp b/src/planner/scheduler/src/tray_assignment.cpp
+index 0f8c012b..457af215 100644
+--- a/src/planner/scheduler/src/tray_assignment.cpp
++++ b/src/planner/scheduler/src/tray_assignment.cpp
+@@ -697,7 +697,6 @@ TrayDestinationPlan Scheduler::ResolveBlockingTrays(
+     required_moves.push_back(
+         {.move = std::move(new_move), .occupied_poses = std::move(resolution.occupied_poses)});
+ 
+-    // The search depends only on where the trays stand, so a repeated arrangement would repeat forever.
+     if(!seen_arrangements.insert(GetTrayArrangement(working_state)).second) {
+       LOG_ERROR(logger_, "Blocking trays of t{} cycle: moving t{} to {} repeats an earlier arrangement",
+           request.tray_id, resolution.tray_id, resolution.dest);

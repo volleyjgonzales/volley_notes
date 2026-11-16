@@ -1,4 +1,4 @@
-From ea1c8c6a2ce3be1e11512f95b4464ba2cab608de Mon Sep 17 00:00:00 2001
+From 52e62e4cdb2189b16b0b9f052c082d46db5ae49e Mon Sep 17 00:00:00 2001
 From: Jon Gonzales <jon@volleyautomation.com>
 Date: Fri, 13 Nov 2026 12:53:50 +0000
 Subject: [PATCH] fix(scheduler): stop the blocking-tray search when tray
@@ -9,16 +9,16 @@ the scheduler in the 175 E 82nd drain. The search depends only on where the tray
 now returns as soon as an arrangement repeats and the request fails like any other tray
 assignment failure.
 ---
- src/planner/scheduler/src/tray_assignment.cpp | 30 +++++++++++++
+ src/planner/scheduler/src/tray_assignment.cpp | 36 +++++++++++++--
  .../five_retrieved_empty_t8_in_bay.yaml       | 37 +++++++++++++++
  .../ReturnsWhenBlockingTraysCycle.yaml        | 45 +++++++++++++++++++
  .../test/src/jobs/retrieve_job_tests.cpp      |  9 ++++
- 4 files changed, 121 insertions(+)
+ 4 files changed, 124 insertions(+), 3 deletions(-)
  create mode 100644 src/planner/scheduler/test/scenarios/initial_states/175_e82nd/five_retrieved_empty_t8_in_bay.yaml
  create mode 100644 src/planner/scheduler/test/scenarios/plan/retrieve_job/ReturnsWhenBlockingTraysCycle.yaml
 
 diff --git a/src/planner/scheduler/src/tray_assignment.cpp b/src/planner/scheduler/src/tray_assignment.cpp
-index 1b7fcccb..269575d4 100644
+index 1b7fcccb..457af215 100644
 --- a/src/planner/scheduler/src/tray_assignment.cpp
 +++ b/src/planner/scheduler/src/tray_assignment.cpp
 @@ -1,5 +1,6 @@
@@ -76,15 +76,35 @@ index 1b7fcccb..269575d4 100644
  
    // Resolve blocking trays one at a time, fewest extra moves first, then re-search for the root tray.
    // This pushes them deeper instead of reparking them across the garage.
-@@ -672,6 +695,13 @@ TrayDestinationPlan Scheduler::ResolveBlockingTrays(
+@@ -654,8 +677,9 @@ TrayDestinationPlan Scheduler::ResolveBlockingTrays(
+       LOG_ERROR(logger_, "Failed to find open space for any blocking trays of t{}", request.tray_id);
+       return {};
+     }
++    auto& resolution = resolution_opt.value();
+ 
+-    for(auto& prereq : resolution_opt->prereq_moves) {
++    for(auto& prereq : resolution.prereq_moves) {
+       if(const auto applied = ApplyToWorkingState(*prereq.move, working_state); !applied) {
+         LOG_ERROR(logger_, "{}", applied.error());
+         return {};
+@@ -664,14 +688,20 @@ TrayDestinationPlan Scheduler::ResolveBlockingTrays(
+     }
+ 
+     // TODO(any): Apply the preferred retrieval heading to this destination.
+-    auto new_move = MakeTrayMove(job_index, resolution_opt->tray_id, resolution_opt->dest);
++    auto new_move = MakeTrayMove(job_index, resolution.tray_id, resolution.dest);
+ 
+     if(const auto applied = ApplyToWorkingState(*new_move, working_state); !applied) {
+       LOG_ERROR(logger_, "{}", applied.error());
+       return {};
      }
      required_moves.push_back(
-         {.move = std::move(new_move), .occupied_poses = std::move(resolution_opt->occupied_poses)});
+-        {.move = std::move(new_move), .occupied_poses = std::move(resolution_opt->occupied_poses)});
++        {.move = std::move(new_move), .occupied_poses = std::move(resolution.occupied_poses)});
 +
-+    // The search depends only on where the trays stand, so a repeated arrangement would repeat forever.
 +    if(!seen_arrangements.insert(GetTrayArrangement(working_state)).second) {
 +      LOG_ERROR(logger_, "Blocking trays of t{} cycle: moving t{} to {} repeats an earlier arrangement",
-+          request.tray_id, resolution_opt->tray_id, resolution_opt->dest);
++          request.tray_id, resolution.tray_id, resolution.dest);
 +      return {};
 +    }
    }
