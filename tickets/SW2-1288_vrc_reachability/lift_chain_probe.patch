@@ -1,0 +1,126 @@
+diff --git a/src/planner/motion_planner/src/safe_interval_agv_planner.cpp b/src/planner/motion_planner/src/safe_interval_agv_planner.cpp
+index 993c6da1b..4acdfe055 100644
+--- a/src/planner/motion_planner/src/safe_interval_agv_planner.cpp
++++ b/src/planner/motion_planner/src/safe_interval_agv_planner.cpp
+@@ -73,6 +73,10 @@ std::optional<Trajectory> AgvPlanner::PlanEvents(std::vector<size_t> plan_events
+       graph_, edge_costs_, solve_goals, sit_, heuristics_, constraints, wheel_turn_time_, motion_params_);
+   auto solution = SingleSourceSearch(initial_state, Interval::Duration(0), sipp_env);
+ 
++  if(solution.GetTarget()) {
++    const auto& meta = solution.GetMetaData();
++    RCLCPP_INFO_STREAM(rclcpp::get_logger("sipp_agv"), "SCRATCH SIPP planned: n_closed=" << meta.n_closed << " n_discovered=" << meta.n_discovered << " initial pose: " << std::to_string(init_state.pose) << " start " << std::to_string(init_time));
++  }
+   if(!solution.GetTarget()) {
+     const auto& meta = solution.GetMetaData();
+     auto logger = rclcpp::get_logger("sipp_agv");
+diff --git a/src/planner/scheduler/src/validation.cpp b/src/planner/scheduler/src/validation.cpp
+index 9e45350d8..ca495d2ac 100644
+--- a/src/planner/scheduler/src/validation.cpp
++++ b/src/planner/scheduler/src/validation.cpp
+@@ -1,5 +1,7 @@
+ #include <interfaces/msg/garage_pose.hpp>
++#include <map>
+ #include <motion_planner/static_path_planning.hpp>
++#include <rclcppx/logging.hpp>
+ #include <unordered_set>
+ 
+ #include "scheduler/format.hpp"
+@@ -13,6 +15,7 @@ struct CandidateMove {
+   std::optional<uint16_t> tray_id = std::nullopt;
+   interfaces::msg::GaragePose start_pose;
+   interfaces::msg::GaragePose dest;
++  std::vector<interfaces::msg::GaragePose>* path_out = nullptr;
+ };
+ 
+ stdx::Result Scheduler::ValidateEventSequence(PlanContextSPtr ctx) const {
+@@ -21,6 +24,43 @@ stdx::Result Scheduler::ValidateEventSequence(PlanContextSPtr ctx) const {
+     return stdx::Unexpected("Invalid topological ordering");
+   }
+   auto working_state = ctx->initial_state;
++  std::map<uint32_t, ScheduleEventSPtr> last_lift_user;
++  const auto chain_lift_users = [&](const ScheduleEventSPtr& event, const std::vector<interfaces::msg::GaragePose>& path) {
++    std::set<uint32_t> lifts;
++    for(size_t i = 1; i < path.size(); ++i) {
++      const auto from = layout_->GetNodeById(path[i - 1].node_id);
++      const auto to = layout_->GetNodeById(path[i].node_id);
++      if(!from.has_value() || !to.has_value() || from.value().floor == to.value().floor) {
++        continue;
++      }
++      const auto from_vrc = layout_->GetVrcForNodeId(path[i - 1].node_id);
++      const auto to_vrc = layout_->GetVrcForNodeId(path[i].node_id);
++      if(!from_vrc.has_value() || !to_vrc.has_value() || from_vrc.value().id != to_vrc.value().id) {
++        throw std::logic_error(std::format("SCRATCH lift chain: floor change {} -> {} in {} not on one VRC",
++            path[i - 1].node_id, path[i].node_id, std::to_string(*event)));
++      }
++      lifts.insert(from_vrc.value().id);
++    }
++    for(const auto lift : lifts) {
++      LOG_INFO(logger_, "SCRATCH lift use: VRC {} by {}", lift, std::to_string(*event));
++      if(const auto it = last_lift_user.find(lift); it != last_lift_user.end()) {
++        const auto parent = ctx->event_dag.GetVertex(it->second);
++        const auto child = ctx->event_dag.GetVertex(event);
++        if(!parent.has_value() || !child.has_value() || ctx->event_dag.WouldCreateCycle(parent.value(), child.value())) {
++          throw std::logic_error(std::format("SCRATCH lift chain: cannot order {} before {} on VRC {}",
++              std::to_string(*it->second), std::to_string(*event), lift));
++        }
++        const bool is_present = ctx->event_dag.HasDependency(parent.value(), child.value());
++        const bool is_added = is_present || ctx->event_dag.AddDependency(parent.value(), child.value());
++        if(!is_added) {
++          throw std::logic_error(std::format("SCRATCH lift chain: edge not added on VRC {}", lift));
++        }
++        LOG_INFO(logger_, "SCRATCH lift chain VRC {}: {} [{}] -> {} [{}] {}", lift, std::to_string(*it->second),
++            parent.value(), std::to_string(*event), child.value(), is_present ? "already present" : "added");
++      }
++      last_lift_user[lift] = event;
++    }
++  };
+   for(const auto& event : *events) {
+     if(const auto* bay_transition = dynamic_cast<const BayTransition*>(event.get())) {
+       if(!IsBayOdpAreaClear(bay_transition->GetBayId(), working_state)) {
+@@ -32,12 +72,14 @@ stdx::Result Scheduler::ValidateEventSequence(PlanContextSPtr ctx) const {
+       const auto collision_id = CollisionEntityIdFromAgvState(agv, working_state, *layout_);
+       // No destination means a lift change: there is no destination or path to check.
+       if(const auto dest_opt = agv_move->GetDestination()) {
++        std::vector<interfaces::msg::GaragePose> path;
+         const auto move_check = ValidateMoveDestinationAndPath(ctx, working_state,
+-            {.collision_id = collision_id, .agv_id = agv.id, .start_pose = agv.pose, .dest = *dest_opt});
++            {.collision_id = collision_id, .agv_id = agv.id, .start_pose = agv.pose, .dest = *dest_opt, .path_out = &path});
+         if(!move_check) {
+           return stdx::Unexpected(
+               "Invalid destination for {} .: {}", std::to_string(*event), move_check.error());
+         }
++        chain_lift_users(event, path);
+       }
+     }
+     else if(const auto* tray_move = dynamic_cast<const TrayMove*>(event.get())) {
+@@ -47,16 +89,19 @@ stdx::Result Scheduler::ValidateEventSequence(PlanContextSPtr ctx) const {
+       if(!dest_opt.has_value()) {
+         return stdx::Unexpected("Tray move doesn't have destination! {}", std::to_string(*event));
+       }
++      std::vector<interfaces::msg::GaragePose> path;
+       const auto move_check = ValidateMoveDestinationAndPath(ctx, working_state,
+           {.collision_id = collision_id,
+               .agv_id = tray.agv_id,
+               .tray_id = tray.id,
+               .start_pose = tray.pose,
+-              .dest = *dest_opt});
++              .dest = *dest_opt,
++              .path_out = &path});
+       if(!move_check) {
+         return stdx::Unexpected(
+             "Invalid destination for {} .: {}", std::to_string(*event), move_check.error());
+       }
++      chain_lift_users(event, path);
+     }
+ 
+     if(const auto applied = event->ApplyTo(working_state); !applied) {
+@@ -99,6 +144,9 @@ stdx::Result Scheduler::ValidateMoveDestinationAndPath(
+   if(pose_path.empty()) {
+     return stdx::Unexpected("Cannot find path from {} to {}", move.start_pose, move.dest);
+   }
++  if(move.path_out != nullptr) {
++    *move.path_out = pose_path;
++  }
+ 
+   return {};
+ }

@@ -1,0 +1,89 @@
+diff --git a/src/planner/motion_planner/src/event_trajectory_planner.cpp b/src/planner/motion_planner/src/event_trajectory_planner.cpp
+index c1be1d033..a3ee6eede 100644
+--- a/src/planner/motion_planner/src/event_trajectory_planner.cpp
++++ b/src/planner/motion_planner/src/event_trajectory_planner.cpp
+@@ -173,6 +173,9 @@ Interval::Timepoint EventTrajectoryPlanner::GetDependencyCompletionTime(
+     if(dep_finished == Interval::Timepoint::max()) {
+       throw std::logic_error("Dependency has no completion interval");
+     }
++    if(event_id == 24) {
++      INFOS(logger_, std::format("SCRATCH dep of event {}: event {} finished {}", event_id, dep_id, std::to_string(dep_finished)));
++    }
+     if(dep_finished > all_dep_finished) {
+       all_dep_finished = dep_finished;
+     }
+diff --git a/src/planner/motion_planner/src/event_trajectory_planner_sequential.cpp b/src/planner/motion_planner/src/event_trajectory_planner_sequential.cpp
+index 7455bb68b..11be3954d 100644
+--- a/src/planner/motion_planner/src/event_trajectory_planner_sequential.cpp
++++ b/src/planner/motion_planner/src/event_trajectory_planner_sequential.cpp
+@@ -128,6 +128,9 @@ bool EventTrajectoryPlanner::PlanEventSequential(Node& node, EventDag::Vertex ev
+     // deconflict other agvs with wait
+     DeconflictAgvs(node, wait_for_deps);
+   }
++  if(event_id == 24) {
++    INFOS(logger_, std::format("SCRATCH event {} search starts {}", event_id, std::to_string(initial_time)));
++  }
+ 
+   // if the event corresponds to agv lifting, set the event tray id to the target tray
+   uint16_t tray_id = 0;
+@@ -139,6 +142,24 @@ bool EventTrajectoryPlanner::PlanEventSequential(Node& node, EventDag::Vertex ev
+   // set safe intervals for planning to include sequential planning assumption that entities
+   // stay static at their last state
+   auto orig_sit = SetEventSafeIntervals(node, working_state, agv_id, tray_id);
++  if(event_id == 24) {
++    const auto& sit = node.planners.at(agv_id).GetSafeIntervalTable();
++    for(const auto vertex : graph_.GetVertices()) {
++      std::string intervals;
++      for(const auto& interval : sit.GetAllSafeIntervals(collision_id, vertex)) {
++        intervals += std::to_string(interval) + " ";
++      }
++      INFOS(logger_, std::format("SCRATCH vertex {}@{} id {} safe {}", graph_.GetFromGraphRep(vertex).node_id, graph_.GetFromGraphRep(vertex).heading, static_cast<int>(collision_id), intervals));
++    }
++    for(auto [edge_it, edge_end] = graph_.GetEdges(); edge_it != edge_end; ++edge_it) {
++      const auto poses = graph_.GetFromGraphRep(*edge_it);
++      std::string intervals;
++      for(const auto& interval : sit.GetAllSafeIntervals(collision_id, *edge_it)) {
++        intervals += std::to_string(interval) + " ";
++      }
++      INFOS(logger_, std::format("SCRATCH edge {}@{} -> {}@{} id {} safe {}", poses[0].node_id, poses[0].heading, poses[1].node_id, poses[1].heading, static_cast<int>(collision_id), intervals));
++    }
++  }
+ 
+   auto traj_segment = node.planners.at(agv_id).PlanEvents({event_id}, agv_state, initial_time, constraints_);
+ 
+@@ -262,6 +283,9 @@ bool EventTrajectoryPlanner::PlanEventSequential(Node& node, EventDag::Vertex ev
+     // deconflict other agvs with wait
+     DeconflictAgvs(node, wait_for_deps);
+   }
++  if(event_id == 24) {
++    INFOS(logger_, std::format("SCRATCH event {} search starts {}", event_id, std::to_string(initial_time)));
++  }
+ 
+   // set safe intervals for planning to include sequential planning assumption that entities
+   // stay static at their last state
+diff --git a/src/planner/scheduler/src/validation.cpp b/src/planner/scheduler/src/validation.cpp
+index 9e45350d8..c6398aa92 100644
+--- a/src/planner/scheduler/src/validation.cpp
++++ b/src/planner/scheduler/src/validation.cpp
+@@ -1,6 +1,7 @@
+ #include <interfaces/msg/garage_pose.hpp>
+ #include <motion_planner/static_path_planning.hpp>
+ #include <unordered_set>
++#include <rclcppx/logging.hpp>
+ 
+ #include "scheduler/format.hpp"
+ #include "scheduler/scheduler.hpp"
+@@ -99,6 +100,13 @@ stdx::Result Scheduler::ValidateMoveDestinationAndPath(
+   if(pose_path.empty()) {
+     return stdx::Unexpected("Cannot find path from {} to {}", move.start_pose, move.dest);
+   }
++  if(move.agv_id == 2 && move.dest.node_id == 404) {
++    std::string route;
++    for(const auto& pose : pose_path) {
++      route += std::format("{} ", pose);
++    }
++    LOG_INFO(logger_, "SCRATCH validation route a2 {} -> {} (collision id {}): {}", move.start_pose, move.dest, move.collision_id, route);
++  }
+ 
+   return {};
+ }

@@ -1,0 +1,6 @@
+branch test/arkona-base
+head ff60ac50fb2b786f9e510af5b70272a0989ff8c5
+built_head ff60ac50fb2b786f9e510af5b70272a0989ff8c5
+scenario 25e8b607772ec3f2 203_arkona_court_full_trays_ratio05_start_in_auto.yaml
+events 203_arkona_court_events_fill_from_empty mode fill max_min 120
+status: clean

@@ -1,0 +1,6 @@
+branch test/arkona-base
+head ff60ac50fb2b786f9e510af5b70272a0989ff8c5
+built_head ff60ac50fb2b786f9e510af5b70272a0989ff8c5
+scenario 389a3b90aeee3ae5 203_arkona_court_115_loaded_ratio00_start_in_auto.yaml
+events 203_arkona_court_events_drain_115 mode drain max_min 90
+status: clean

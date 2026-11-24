@@ -1,0 +1,9 @@
+fix(scheduler): count agvs held in bays as obstacles in agv assignment
+
+AGV assignment gives no work to an AGV standing in a bay that is not ready to retrieve, yet
+routed the other AGVs as if it would move out of the way. Pre-motion validation counts it, so
+assignment could pick an AGV whose route passes the held one, and the plan failed only in
+validation. Assignment now ignores only the AGVs it can move, and its failure names the AGVs
+held in bays.
+
+Refs: SW2-1288

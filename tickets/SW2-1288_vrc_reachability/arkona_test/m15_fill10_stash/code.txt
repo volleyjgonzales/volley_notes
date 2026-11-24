@@ -1,0 +1,6 @@
+branch test/arkona-stash-stopgap
+head 1d4fbcbac9dbed562a6912d59b480918d2beac0f
+built_head 1d4fbcbac9dbed562a6912d59b480918d2beac0f
+scenario 52ac12b9f46a2f58 203_arkona_court_full_trays_ratio10_start_in_auto.yaml
+events 203_arkona_court_events_fill_from_empty mode fill max_min 120
+status: clean

@@ -1,0 +1,190 @@
+diff --git a/src/planner/scheduler/src/agv_assignment.cpp b/src/planner/scheduler/src/agv_assignment.cpp
+index 7c8576862..85cf1aba9 100644
+--- a/src/planner/scheduler/src/agv_assignment.cpp
++++ b/src/planner/scheduler/src/agv_assignment.cpp
+@@ -2,6 +2,7 @@
+ #include <boost/container_hash/hash.hpp>
+ #include <chrono>
+ #include <common/utils.hpp>
++#include <common_ros/print_utils.hpp>
+ #include <format>
+ #include <interfaces/msg/agv_lift_changed.hpp>
+ #include <interfaces/msg/agv_pose_changed.hpp>
+@@ -15,7 +16,9 @@
+ #include <motion_planner/static_path_planning.hpp>
+ #include <optional>
+ #include <rclcppx/logging.hpp>
++#include <set>
+ #include <string>
++#include <string_view>
+ #include <task_planner/assignment.hpp>
+ #include <unordered_map>
+ #include <unordered_set>
+@@ -201,6 +204,45 @@ std::optional<RootEventByAgv> MatchAgvsToTrayMoves(const DiscreteGarageState& wo
+   return tray_move_by_agv;
+ }
+ 
++[[nodiscard]] std::set<uint16_t> CollectAgvsHeldInBays(
++    const DiscreteGarageState& state, const std::vector<uint16_t>& agv_ids) {
++  std::set<uint16_t> held_agv_ids;
++  for(const auto agv_id : agv_ids) {
++    const auto bay_opt = state.GetBay(state.GetAgv(agv_id).value().pose.node_id);
++    if(!bay_opt.has_value()) {
++      continue;
++    }
++    const bool is_bay_ready_to_retrieve =
++        bay_opt.value().state == interfaces::msg::BayReport::STATE_READY_TO_RETRIEVE;
++    if(is_bay_ready_to_retrieve) {
++      continue;
++    }
++    held_agv_ids.insert(agv_id);
++  }
++  return held_agv_ids;
++}
++
++[[nodiscard]] std::string ListAgvsHeldInBays(
++    const DiscreteGarageState& state, const std::set<uint16_t>& agv_ids) {
++  std::string list;
++  for(const auto agv_id : agv_ids) {
++    const auto bay = state.GetBay(state.GetAgv(agv_id).value().pose.node_id).value();
++    list += std::format("{}a{} in {}", list.empty() ? "" : ", ", agv_id, std::to_string(bay));
++  }
++  return list;
++}
++
++[[nodiscard]] stdx::Result FailAgvAssignment(
++    std::string_view reason, const DiscreteGarageState& state, const std::vector<uint16_t>& agv_ids) {
++  const auto agvs_held_in_bays = CollectAgvsHeldInBays(state, agv_ids);
++  const bool is_any_agv_held_in_bay = !agvs_held_in_bays.empty();
++  if(is_any_agv_held_in_bay) {
++    return stdx::Unexpected("Failed to assign AGVs: {} (AGVs held in bays: {})", reason,
++        ListAgvsHeldInBays(state, agvs_held_in_bays));
++  }
++  return stdx::Unexpected("Failed to assign AGVs: {}", reason);
++}
++
+ }  // namespace
+ 
+ stdx::Result Scheduler::AssignAgvs(PlanContextSPtr ctx) const {
+@@ -259,13 +301,13 @@ stdx::Result Scheduler::AssignAgvs(PlanContextSPtr ctx) const {
+     const auto edge_costs = ComputeAgvAssignmentEdgeCosts(state, root_events, available_agv_ids);
+ 
+     if(edge_costs.empty()) {
+-      return stdx::Unexpected("Failed to assign AGVs: no AGV has a cost for any tray move");
++      return FailAgvAssignment("no AGV has a cost for any tray move", state.working_state, available_agv_ids);
+     }
+ 
+     const auto root_event_by_agv_opt =
+         MatchAgvsToTrayMoves(state.working_state, available_agv_ids, root_events, edge_costs);
+     if(!root_event_by_agv_opt.has_value()) {
+-      return stdx::Unexpected("Failed to assign AGVs: no complete assignment");
++      return FailAgvAssignment("no complete assignment", state.working_state, available_agv_ids);
+     }
+ 
+     const auto& root_event_by_agv = root_event_by_agv_opt.value();
+@@ -358,10 +400,15 @@ stdx::Result Scheduler::ApplyNonTrayRootEvents(
+ AgvAssignmentEdgeCosts Scheduler::ComputeAgvAssignmentEdgeCosts(const AgvAssignmentState& state,
+     const std::vector<ScheduleEventSPtr>& root_events, const std::vector<uint16_t>& agvs_to_assign) const {
+   const auto& working_state = state.working_state;
+-  const std::unordered_set<uint16_t> all_enabled_agvs(agvs_to_assign.begin(), agvs_to_assign.end());
+-  const auto path_filter =
+-      motion_planner::BuildTraversabilityMask(common::EnumInteger(CollisionEntityId::AGV), working_state,
+-          collision_table_, {.agvs = all_enabled_agvs});
++  const auto agvs_held_in_bays = CollectAgvsHeldInBays(working_state, agvs_to_assign);
++  std::unordered_set<uint16_t> movable_agvs;
++  for(const auto agv_id : agvs_to_assign) {
++    if(!agvs_held_in_bays.contains(agv_id)) {
++      movable_agvs.insert(agv_id);
++    }
++  }
++  const auto path_filter = motion_planner::BuildTraversabilityMask(
++      common::EnumInteger(CollisionEntityId::AGV), working_state, collision_table_, {.agvs = movable_agvs});
+   AgvAssignmentEdgeCosts edge_costs;
+   for(const std::shared_ptr<ScheduleEvent>& root_event : root_events) {
+     auto tray_move = dynamic_cast<TrayMove*>(root_event.get());
+@@ -370,8 +417,7 @@ AgvAssignmentEdgeCosts Scheduler::ComputeAgvAssignmentEdgeCosts(const AgvAssignm
+                                           ? motion_planner::Interval::Duration::zero()
+                                           : earliest_start_it->second;
+     for(const auto& agv_id : agvs_to_assign) {
+-      auto bay_opt = working_state.GetBay(working_state.GetAgv(agv_id)->pose.node_id);
+-      if(bay_opt.has_value() && bay_opt->state != interfaces::msg::BayReport::STATE_READY_TO_RETRIEVE) {
++      if(agvs_held_in_bays.contains(agv_id)) {
+         continue;
+       }
+       auto agv_wait = max(state.busy_duration_by_agv.at(agv_id) - event_earliest_start,
+diff --git a/src/planner/scheduler/test/src/stages/agv_assignment_tests.cpp b/src/planner/scheduler/test/src/stages/agv_assignment_tests.cpp
+index 38725a8d0..fb65a5844 100644
+--- a/src/planner/scheduler/test/src/stages/agv_assignment_tests.cpp
++++ b/src/planner/scheduler/test/src/stages/agv_assignment_tests.cpp
+@@ -3,14 +3,18 @@
+ #include <boost/range/iterator_range.hpp>
+ #include <interfaces/msg/agv_lift_changed.hpp>
+ #include <interfaces/msg/bay_command.hpp>
++#include <interfaces/msg/bay_report.hpp>
++#include <interfaces/msg/bay_state_changed.hpp>
+ #include <interfaces/msg/discrete_bay_state.hpp>
+ #include <interfaces/msg/garage_pose.hpp>
+ #include <interfaces/msg/guid.hpp>
+ #include <memory>
+ #include <rclcpp/time.hpp>
+ #include <string>
++#include <string_view>
+ 
+ #include "scheduler/scheduler.hpp"
++#include "scheduler/test/initial_states.hpp"
+ #include "scheduler/test/scenarios/shared_scheduler.hpp"
+ #include "scheduler/test/scenarios/stage.hpp"
+ 
+@@ -214,6 +218,52 @@ TEST(AgvAssignment, FailsWithNoAvailableAgv) {
+   EXPECT_EQ(ctx->event_dag.NumVertices(), 2);
+ }
+ 
++namespace {
++
++constexpr std::string_view kAgvInBlift148State =
++    "5675_pecos_all/agv_under_empty_tray_in_bl148_node_184_disabled";
++
++[[nodiscard]] std::shared_ptr<TrayMove> AddFloor1TrayMove(PlanContext& ctx) {
++  const auto tray_move = std::make_shared<TrayMove>(0u);
++  tray_move->SetTrayId(199);
++  tray_move->SetDestination(ConstructGaragePose(200, 90));
++  ctx.event_dag.AddEvent(tray_move);
++  return tray_move;
++}
++
++}  // namespace
++
++TEST(AgvAssignment, FailsWhenAgvHeldInBayBlocksTheOnlyRoute) {
++  const auto garage = initial_states::Load(kAgvInBlift148State);
++  const auto scheduler = scenarios::SharedScheduler(garage.layout_path, SchedulerParams {});
++  const auto ctx = std::make_shared<PlanContext>(MakeGuid(0, 0xDEADBEEF), garage.state, scenarios::kNow);
++
++  const auto tray_move = AddFloor1TrayMove(*ctx);
++
++  const auto agv_assignment = scheduler->AssignAgvs(ctx);
++  ASSERT_FALSE(agv_assignment);
++  EXPECT_NE(
++      agv_assignment.error().find("AGVs held in bays: a1 in b148 STATE_READY_TO_INSERT"), std::string::npos)
++      << agv_assignment.error();
++  EXPECT_FALSE(tray_move->GetAgvId().has_value());
++}
++
++TEST(AgvAssignment, AssignsMoveThroughBayReadyToRetrieve) {
++  auto garage = initial_states::Load(kAgvInBlift148State);
++  interfaces::msg::BayStateChanged bay_ready_to_retrieve;
++  bay_ready_to_retrieve.bay_id = 148;
++  bay_ready_to_retrieve.state_curr = garage.state.GetBay(148).value().state;
++  bay_ready_to_retrieve.state_next = interfaces::msg::BayReport::STATE_READY_TO_RETRIEVE;
++  ASSERT_TRUE(garage.state.ApplyEvent(bay_ready_to_retrieve));
++  const auto scheduler = scenarios::SharedScheduler(garage.layout_path, SchedulerParams {});
++  const auto ctx = std::make_shared<PlanContext>(MakeGuid(0, 0xDEADBEEF), garage.state, scenarios::kNow);
++  const auto tray_move = AddFloor1TrayMove(*ctx);
++
++  const auto agv_assignment = scheduler->AssignAgvs(ctx);
++  ASSERT_TRUE(agv_assignment) << agv_assignment.error();
++  EXPECT_TRUE(tray_move->GetAgvId().has_value());
++}
++
+ TEST(AgvAssignment, FailsWhenBayTransitionTrapsAgv) {
+   const auto garage = scenarios::Stage("agv_assignment").initial;
+ 

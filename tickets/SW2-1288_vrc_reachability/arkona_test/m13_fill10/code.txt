@@ -1,0 +1,6 @@
+branch test/arkona-fixes
+head 1262a34b46de37f04a9fa29e0b7a0a6141cd26a1
+built_head 1262a34b46de37f04a9fa29e0b7a0a6141cd26a1
+scenario 52ac12b9f46a2f58 203_arkona_court_full_trays_ratio10_start_in_auto.yaml
+events 203_arkona_court_events_fill_from_empty mode fill max_min 120
+status: clean

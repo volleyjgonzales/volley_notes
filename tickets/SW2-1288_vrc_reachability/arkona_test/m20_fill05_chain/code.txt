@@ -1,0 +1,6 @@
+branch test/arkona-lift-chain
+head 4ab565b98ab27db41db4304e82d0dd62488a0b32
+built_head 4ab565b98ab27db41db4304e82d0dd62488a0b32
+scenario 25e8b607772ec3f2 203_arkona_court_full_trays_ratio05_start_in_auto.yaml
+events 203_arkona_court_events_fill_from_empty mode fill max_min 150
+status: clean

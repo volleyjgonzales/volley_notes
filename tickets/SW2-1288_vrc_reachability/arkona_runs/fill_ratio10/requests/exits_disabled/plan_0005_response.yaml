@@ -1,0 +1,109 @@
+success: true
+message: 'Pre-motion planning sanity check failed: Invalid destination for Task ID: 0 AGV_MOVE Agv ID: 2 Discrete Change: a2 |Src: 227@-90 |Dst: 127@-90 .: Cannot find path from 227@-90 to 127@-90'
+id:
+  bytes:
+  - 0
+  - 0
+  - 0
+  - 0
+  - 0
+  - 0
+  - 0
+  - 86
+  - 0
+  - 0
+  - 8
+  - 227
+  - 117
+  - 174
+  - 250
+  - 64
+schedule:
+  header:
+    stamp:
+      sec: 0
+      nanosec: 0
+    frame_id: ''
+  nodes: []
+scheduled_jobs:
+- job:
+    type: 11
+    type_name: INSERT
+    state: 3
+    state_name: STATE_ERROR
+    guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 81
+      - 0
+      - 0
+      - 8
+      - 198
+      - 71
+      - 187
+      - 61
+      - 0
+    time_registered:
+      sec: 9647
+      nanosec: 700000000
+    time_planned:
+      sec: 9773
+      nanosec: 400000000
+    time_completed:
+      sec: 0
+      nanosec: 0
+    note: 'Pre-motion planning sanity check failed: Invalid destination for Task ID: 0 AGV_MOVE Agv ID: 2 Discrete Change: a2 |Src: 227@-90 |Dst: 127@-90 .: Cannot find path from 227@-90 to 127@-90'
+    agv_id: 0
+    bay_id: 1
+    tray_id: 0
+    payload_id:
+      bytes:
+      - 78
+      - 196
+      - 199
+      - 196
+      - 227
+      - 182
+      - 17
+      - 241
+      - 159
+      - 191
+      - 144
+      - 16
+      - 87
+      - 211
+      - 16
+      - 98
+    destination:
+      node_id: 0
+      heading: 0
+    allow_reciprocal: false
+    seconds_to_bay_arrival: 0.0
+    retain_job: false
+    needs_bay_in_retrieve: false
+  node_indices: []
+  bay_id: 0
+  bay_arrival_node_guid:
+    bytes:
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0

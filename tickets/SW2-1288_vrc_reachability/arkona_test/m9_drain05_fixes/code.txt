@@ -1,0 +1,6 @@
+branch test/arkona-fixes
+head 7a70ae6d72ebdcd512f0d4b4ce1481a8bdc8fc64
+built_head 7a70ae6d72ebdcd512f0d4b4ce1481a8bdc8fc64
+scenario dac18357b447488a 203_arkona_court_115_loaded_ratio05_start_in_auto.yaml
+events 203_arkona_court_events_drain_115 mode drain max_min 90
+status: clean

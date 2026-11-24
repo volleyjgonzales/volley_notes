@@ -1,0 +1,1298 @@
+diff --git a/src/planner/scheduler/src/agv_assignment.cpp b/src/planner/scheduler/src/agv_assignment.cpp
+index 7c8576862..85cf1aba9 100644
+--- a/src/planner/scheduler/src/agv_assignment.cpp
++++ b/src/planner/scheduler/src/agv_assignment.cpp
+@@ -2,6 +2,7 @@
+ #include <boost/container_hash/hash.hpp>
+ #include <chrono>
+ #include <common/utils.hpp>
++#include <common_ros/print_utils.hpp>
+ #include <format>
+ #include <interfaces/msg/agv_lift_changed.hpp>
+ #include <interfaces/msg/agv_pose_changed.hpp>
+@@ -15,7 +16,9 @@
+ #include <motion_planner/static_path_planning.hpp>
+ #include <optional>
+ #include <rclcppx/logging.hpp>
++#include <set>
+ #include <string>
++#include <string_view>
+ #include <task_planner/assignment.hpp>
+ #include <unordered_map>
+ #include <unordered_set>
+@@ -201,6 +204,45 @@ std::optional<RootEventByAgv> MatchAgvsToTrayMoves(const DiscreteGarageState& wo
+   return tray_move_by_agv;
+ }
+ 
++[[nodiscard]] std::set<uint16_t> CollectAgvsHeldInBays(
++    const DiscreteGarageState& state, const std::vector<uint16_t>& agv_ids) {
++  std::set<uint16_t> held_agv_ids;
++  for(const auto agv_id : agv_ids) {
++    const auto bay_opt = state.GetBay(state.GetAgv(agv_id).value().pose.node_id);
++    if(!bay_opt.has_value()) {
++      continue;
++    }
++    const bool is_bay_ready_to_retrieve =
++        bay_opt.value().state == interfaces::msg::BayReport::STATE_READY_TO_RETRIEVE;
++    if(is_bay_ready_to_retrieve) {
++      continue;
++    }
++    held_agv_ids.insert(agv_id);
++  }
++  return held_agv_ids;
++}
++
++[[nodiscard]] std::string ListAgvsHeldInBays(
++    const DiscreteGarageState& state, const std::set<uint16_t>& agv_ids) {
++  std::string list;
++  for(const auto agv_id : agv_ids) {
++    const auto bay = state.GetBay(state.GetAgv(agv_id).value().pose.node_id).value();
++    list += std::format("{}a{} in {}", list.empty() ? "" : ", ", agv_id, std::to_string(bay));
++  }
++  return list;
++}
++
++[[nodiscard]] stdx::Result FailAgvAssignment(
++    std::string_view reason, const DiscreteGarageState& state, const std::vector<uint16_t>& agv_ids) {
++  const auto agvs_held_in_bays = CollectAgvsHeldInBays(state, agv_ids);
++  const bool is_any_agv_held_in_bay = !agvs_held_in_bays.empty();
++  if(is_any_agv_held_in_bay) {
++    return stdx::Unexpected("Failed to assign AGVs: {} (AGVs held in bays: {})", reason,
++        ListAgvsHeldInBays(state, agvs_held_in_bays));
++  }
++  return stdx::Unexpected("Failed to assign AGVs: {}", reason);
++}
++
+ }  // namespace
+ 
+ stdx::Result Scheduler::AssignAgvs(PlanContextSPtr ctx) const {
+@@ -259,13 +301,13 @@ stdx::Result Scheduler::AssignAgvs(PlanContextSPtr ctx) const {
+     const auto edge_costs = ComputeAgvAssignmentEdgeCosts(state, root_events, available_agv_ids);
+ 
+     if(edge_costs.empty()) {
+-      return stdx::Unexpected("Failed to assign AGVs: no AGV has a cost for any tray move");
++      return FailAgvAssignment("no AGV has a cost for any tray move", state.working_state, available_agv_ids);
+     }
+ 
+     const auto root_event_by_agv_opt =
+         MatchAgvsToTrayMoves(state.working_state, available_agv_ids, root_events, edge_costs);
+     if(!root_event_by_agv_opt.has_value()) {
+-      return stdx::Unexpected("Failed to assign AGVs: no complete assignment");
++      return FailAgvAssignment("no complete assignment", state.working_state, available_agv_ids);
+     }
+ 
+     const auto& root_event_by_agv = root_event_by_agv_opt.value();
+@@ -358,10 +400,15 @@ stdx::Result Scheduler::ApplyNonTrayRootEvents(
+ AgvAssignmentEdgeCosts Scheduler::ComputeAgvAssignmentEdgeCosts(const AgvAssignmentState& state,
+     const std::vector<ScheduleEventSPtr>& root_events, const std::vector<uint16_t>& agvs_to_assign) const {
+   const auto& working_state = state.working_state;
+-  const std::unordered_set<uint16_t> all_enabled_agvs(agvs_to_assign.begin(), agvs_to_assign.end());
+-  const auto path_filter =
+-      motion_planner::BuildTraversabilityMask(common::EnumInteger(CollisionEntityId::AGV), working_state,
+-          collision_table_, {.agvs = all_enabled_agvs});
++  const auto agvs_held_in_bays = CollectAgvsHeldInBays(working_state, agvs_to_assign);
++  std::unordered_set<uint16_t> movable_agvs;
++  for(const auto agv_id : agvs_to_assign) {
++    if(!agvs_held_in_bays.contains(agv_id)) {
++      movable_agvs.insert(agv_id);
++    }
++  }
++  const auto path_filter = motion_planner::BuildTraversabilityMask(
++      common::EnumInteger(CollisionEntityId::AGV), working_state, collision_table_, {.agvs = movable_agvs});
+   AgvAssignmentEdgeCosts edge_costs;
+   for(const std::shared_ptr<ScheduleEvent>& root_event : root_events) {
+     auto tray_move = dynamic_cast<TrayMove*>(root_event.get());
+@@ -370,8 +417,7 @@ AgvAssignmentEdgeCosts Scheduler::ComputeAgvAssignmentEdgeCosts(const AgvAssignm
+                                           ? motion_planner::Interval::Duration::zero()
+                                           : earliest_start_it->second;
+     for(const auto& agv_id : agvs_to_assign) {
+-      auto bay_opt = working_state.GetBay(working_state.GetAgv(agv_id)->pose.node_id);
+-      if(bay_opt.has_value() && bay_opt->state != interfaces::msg::BayReport::STATE_READY_TO_RETRIEVE) {
++      if(agvs_held_in_bays.contains(agv_id)) {
+         continue;
+       }
+       auto agv_wait = max(state.busy_duration_by_agv.at(agv_id) - event_earliest_start,
+diff --git a/src/planner/scheduler/src/tray_assignment.cpp b/src/planner/scheduler/src/tray_assignment.cpp
+index 16d5a284c..159476944 100644
+--- a/src/planner/scheduler/src/tray_assignment.cpp
++++ b/src/planner/scheduler/src/tray_assignment.cpp
+@@ -154,6 +154,58 @@ void ChainTrayEvent(
+   return list;
+ }
+ 
++[[nodiscard]] bool IsBayLift(const Layout& layout, uint32_t node_id) {
++  const auto node_opt = layout.GetNodeById(node_id);
++  return node_opt.has_value() && node_opt->type == interfaces::msg::GarageNode::TYPE_BLIFT;
++}
++
++[[nodiscard]] bool IsVrcAvailable(
++    const Vrc& vrc, const DiscreteGarageState& state, const std::set<uint16_t>& trays_held_in_bays) {
++  const auto root_tray_opt = state.GetTrayOnNode(vrc.root_node_id);
++  const bool is_held_by_bay = root_tray_opt.has_value() && trays_held_in_bays.contains(root_tray_opt->id);
++  const bool is_any_other_stop_enabled = std::ranges::any_of(vrc.nodes,
++      [&](const auto& stop) { return stop.id != vrc.root_node_id && !state.IsNodeDisabled(stop.id); });
++  return !is_held_by_bay && is_any_other_stop_enabled;
++}
++
++[[nodiscard]] bool IsAnyOtherVrcAvailable(
++    const Layout& layout, const DiscreteGarageState& state, uint32_t vrc_root_node_id) {
++  const auto trays_held_in_bays = CollectTraysHeldInBays(state);
++  return std::ranges::any_of(layout.GetVrcs(), [&](const Vrc& vrc) {
++    return vrc.root_node_id != vrc_root_node_id && IsVrcAvailable(vrc, state, trays_held_in_bays);
++  });
++}
++
++[[nodiscard]] CollisionEntityId_t GetLargestPayloadCollisionId(const Layout& layout) {
++  const auto n_resource_windows = layout.GetResourceWindows().size();
++  if(n_resource_windows == 0) {
++    return common::EnumInteger(CollisionEntityId::TRAY);
++  }
++  return common::EnumInteger(CollisionEntityId::PAYLOAD) +
++         static_cast<CollisionEntityId_t>(n_resource_windows - 1);
++}
++
++[[nodiscard]] VertexCollisionIdMap CollectVrcStopAndNeighborPoses(
++    const GarageGraph& graph, const Layout& layout) {
++  std::unordered_set<uint32_t> node_ids;
++  for(const auto& vrc : layout.GetVrcs()) {
++    for(const auto& stop : vrc.nodes) {
++      node_ids.insert(stop.id);
++      for(const auto& neighbor : layout.GetNeighboringNodes(stop.id)) {
++        node_ids.insert(neighbor.id);
++      }
++    }
++  }
++  const auto collision_id = GetLargestPayloadCollisionId(layout);
++  VertexCollisionIdMap poses;
++  for(GarageGraph::Vertex vertex = 0; vertex < graph.NumVertices(); ++vertex) {
++    if(node_ids.contains(graph.GetPoseFromVertex(vertex).value().node_id)) {
++      poses.emplace(vertex, collision_id);
++    }
++  }
++  return poses;
++}
++
+ }  // namespace
+ 
+ // NOLINTNEXTLINE(google-readability-function-size)
+@@ -656,6 +708,28 @@ stdx::Result Scheduler::AssignDestinationAndUnblockingMoves(
+     }
+   }
+ 
++  const auto destination_pose = dest.value();
++  const auto source_pose = tray_opt.value().pose;
++  const auto tray_collision_id = common::EnumInteger(CollisionEntityId::TRAY);
++  if(const auto ordered = OrderAfterPriorOccupants(*ctx, state, destination_pose, tray_collision_id, event);
++      !ordered) {
++    return ordered;
++  }
++  if(const auto ordered = OrderAfterPriorOccupants(*ctx, state, source_pose, tray_collision_id, event);
++      !ordered) {
++    return ordered;
++  }
++  if(const auto registered = state.occupancy_history.AddOccupant(source_pose, tray_collision_id, event, true);
++      !registered) {
++    return registered;
++  }
++  const auto root_collision_id = ComputeTrayCollisionId(state.working_state, tray_id);
++  if(const auto registered =
++          state.occupancy_history.AddOccupant(destination_pose, root_collision_id, event, true);
++      !registered) {
++    return registered;
++  }
++
+   if(const auto applied = ApplyToWorkingState(*move, state.working_state); !applied) {
+     return applied;
+   }
+@@ -947,17 +1021,49 @@ std::optional<Scheduler::OpenSpaceSearchResult> Scheduler::FindDestinationForRoo
+   start_state.vert = motion_graph_.GetVertexFromPose(tray_opt->pose).value();
+ 
+   const auto path_filter = BuildImmobileTrayFilter(collision_entity, working_state, request.immobile_trays);
+-  const auto run_search = [&](bool is_retrieval_heading_enforced, bool is_waypoint_stash_allowed) {
++  const auto run_search = [&](bool is_retrieval_heading_enforced, bool is_waypoint_stash_allowed,
++                              const VertexCollisionIdMap& illegal_poses,
++                              std::optional<size_t> max_blocking_trays) {
+     motion_planner::OpenSpaceSearchEnvironment search_env(request.tray_id, collision_entity, motion_graph_,
+-        collision_table_, working_state, cost_model_, request.illegal_poses, path_filter, std::nullopt,
++        collision_table_, working_state, cost_model_, illegal_poses, path_filter, max_blocking_trays,
+         is_retrieval_heading_enforced, is_waypoint_stash_allowed);
+     return motion_planner::SingleSourceSearch(start_state, motion_planner::Interval::Duration(0), search_env);
+   };
++
++  const auto find_solution_moving_no_other_trays = [&]() {
++    constexpr size_t no_blocking_trays = 0;
++    auto solution = run_search(request.is_retrieval_heading_enforced, /*is_waypoint_stash_allowed=*/false,
++        request.illegal_poses, no_blocking_trays);
++    if(!solution.GetTarget().has_value() && request.is_waypoint_stash_allowed) {
++      // Illegal poses bar destinations only; routes still pass through them.
++      auto illegal_poses = request.illegal_poses;
++      illegal_poses.merge(CollectVrcStopAndNeighborPoses(motion_graph_, *layout_));
++      solution = run_search(/*is_retrieval_heading_enforced=*/false, /*is_waypoint_stash_allowed=*/true,
++          illegal_poses, no_blocking_trays);
++    }
++    return solution;
++  };
++  const auto find_solution = [&]() {
++    auto solution = run_search(request.is_retrieval_heading_enforced, /*is_waypoint_stash_allowed=*/false,
++        request.illegal_poses, std::nullopt);
++    if(!solution.GetTarget().has_value() && request.is_waypoint_stash_allowed) {
++      // Tier 2: allow a TYPE_WAYPOINT stash.
++      solution = run_search(/*is_retrieval_heading_enforced=*/false, /*is_waypoint_stash_allowed=*/true,
++          request.illegal_poses, std::nullopt);
++    }
++    return solution;
++  };
++
++  const auto root_node_id = tray_opt->pose.node_id;
++  const bool is_root_tray_in_bay_lift = IsBayLift(*layout_, root_node_id);
++  const bool is_another_vrc_in_layout = layout_->GetVrcs().size() > 1;
++  const bool is_any_other_vrc_available = IsAnyOtherVrcAvailable(*layout_, working_state, root_node_id);
++  const bool is_moving_other_trays_avoided =
++      is_root_tray_in_bay_lift && is_another_vrc_in_layout && !is_any_other_vrc_available;
+   auto search_solution =
+-      run_search(request.is_retrieval_heading_enforced, /*is_waypoint_stash_allowed=*/false);
+-  if(!search_solution.GetTarget().has_value() && request.is_waypoint_stash_allowed) {
+-    // Tier 2: allow a TYPE_WAYPOINT stash.
+-    search_solution = run_search(/*is_retrieval_heading_enforced=*/false, /*is_waypoint_stash_allowed=*/true);
++      is_moving_other_trays_avoided ? find_solution_moving_no_other_trays() : find_solution();
++  if(is_moving_other_trays_avoided && !search_solution.GetTarget().has_value()) {
++    search_solution = find_solution();
+   }
+ 
+   if(!search_solution.GetTarget().has_value()) {
+diff --git a/src/planner/scheduler/test/scenarios/initial_states/5675_pecos_all/agv_under_empty_tray_in_bl148_node_184_disabled.yaml b/src/planner/scheduler/test/scenarios/initial_states/5675_pecos_all/agv_under_empty_tray_in_bl148_node_184_disabled.yaml
+new file mode 100644
+index 000000000..4b8d36c2f
+--- /dev/null
++++ b/src/planner/scheduler/test/scenarios/initial_states/5675_pecos_all/agv_under_empty_tray_in_bl148_node_184_disabled.yaml
+@@ -0,0 +1,29 @@
++agvs:
++- id: 1
++  state: 4  # stopped
++  pose: {node_id: 148, heading: 90}
++- id: 2
++  state: 4  # stopped
++  pose: {node_id: 160, heading: 90}
++trays:
++- id: 148
++  pose: {node_id: 148, heading: 90}
++- id: 199
++  pose: {node_id: 199, heading: 90}
++bays:
++- id: 7
++  state: 2  # ready to retrieve
++- id: 21
++  state: 2  # ready to retrieve
++- id: 148
++  state: 3  # ready to insert
++vertical_conveyors:
++- id: 1
++  state: {value: 1}  # idle
++  current_floor: 1
++  requested_floor: 1
++- id: 2
++  state: {value: 1}  # idle
++  current_floor: 0
++  requested_floor: 0
++disabled_nodes: [184]
+diff --git a/src/planner/scheduler/test/scenarios/initial_states/5675_pecos_all/parking_full_but_p157_node_184_disabled_empty_tray_in_bl148.yaml b/src/planner/scheduler/test/scenarios/initial_states/5675_pecos_all/parking_full_but_p157_node_184_disabled_empty_tray_in_bl148.yaml
+new file mode 100644
+index 000000000..9d664779f
+--- /dev/null
++++ b/src/planner/scheduler/test/scenarios/initial_states/5675_pecos_all/parking_full_but_p157_node_184_disabled_empty_tray_in_bl148.yaml
+@@ -0,0 +1,91 @@
++agvs: []
++trays:
++- id: 148
++  pose: {node_id: 148, heading: 90}
++- id: 2
++  pose: {node_id: 2, heading: 90}
++- id: 3
++  pose: {node_id: 3, heading: 90}
++- id: 5
++  pose: {node_id: 5, heading: 90}
++- id: 6
++  pose: {node_id: 6, heading: 90}
++- id: 15
++  pose: {node_id: 15, heading: 90}
++- id: 17
++  pose: {node_id: 17, heading: 90}
++- id: 19
++  pose: {node_id: 19, heading: 90}
++- id: 20
++  pose: {node_id: 20, heading: 90}
++- id: 23
++  pose: {node_id: 23, heading: 90}
++- id: 24
++  pose: {node_id: 24, heading: 90}
++- id: 129
++  pose: {node_id: 129, heading: 90}
++- id: 130
++  pose: {node_id: 130, heading: 90}
++- id: 135
++  pose: {node_id: 135, heading: 90}
++- id: 150
++  pose: {node_id: 150, heading: 90}
++- id: 151
++  pose: {node_id: 151, heading: 90}
++- id: 154
++  pose: {node_id: 154, heading: 90}
++- id: 155
++  pose: {node_id: 155, heading: 90}
++- id: 160
++  pose: {node_id: 160, heading: 90}
++- id: 161
++  pose: {node_id: 161, heading: 90}
++- id: 167
++  pose: {node_id: 167, heading: 90}
++- id: 170
++  pose: {node_id: 170, heading: 90}
++- id: 171
++  pose: {node_id: 171, heading: 90}
++- id: 172
++  pose: {node_id: 172, heading: 90}
++- id: 173
++  pose: {node_id: 173, heading: 90}
++- id: 174
++  pose: {node_id: 174, heading: 90}
++- id: 175
++  pose: {node_id: 175, heading: 90}
++- id: 176
++  pose: {node_id: 176, heading: 90}
++- id: 182
++  pose: {node_id: 182, heading: 90}
++- id: 183
++  pose: {node_id: 183, heading: 90}
++- id: 188
++  pose: {node_id: 188, heading: 90}
++- id: 193
++  pose: {node_id: 193, heading: 90}
++- id: 195
++  pose: {node_id: 195, heading: 90}
++- id: 196
++  pose: {node_id: 196, heading: 90}
++- id: 199
++  pose: {node_id: 199, heading: 90}
++- id: 200
++  pose: {node_id: 200, heading: 90}
++bays:
++- id: 7
++  state: 2  # ready to retrieve
++- id: 21
++  state: 2  # ready to retrieve
++- id: 148
++  state: 3  # ready to insert
++vertical_conveyors:
++- id: 1
++  state: {value: 1}  # idle
++  current_floor: 1
++  requested_floor: 1
++- id: 2
++  state: {value: 1}  # idle
++  current_floor: 0
++  requested_floor: 0
++disabled_nodes: [184]
+diff --git a/src/planner/scheduler/test/scenarios/initial_states/5675_pecos_all/parking_full_empty_tray_in_bl148.yaml b/src/planner/scheduler/test/scenarios/initial_states/5675_pecos_all/parking_full_empty_tray_in_bl148.yaml
+new file mode 100644
+index 000000000..60582ce4d
+--- /dev/null
++++ b/src/planner/scheduler/test/scenarios/initial_states/5675_pecos_all/parking_full_empty_tray_in_bl148.yaml
+@@ -0,0 +1,92 @@
++agvs: []
++trays:
++- id: 148
++  pose: {node_id: 148, heading: 90}
++- id: 2
++  pose: {node_id: 2, heading: 90}
++- id: 3
++  pose: {node_id: 3, heading: 90}
++- id: 5
++  pose: {node_id: 5, heading: 90}
++- id: 6
++  pose: {node_id: 6, heading: 90}
++- id: 15
++  pose: {node_id: 15, heading: 90}
++- id: 17
++  pose: {node_id: 17, heading: 90}
++- id: 19
++  pose: {node_id: 19, heading: 90}
++- id: 20
++  pose: {node_id: 20, heading: 90}
++- id: 23
++  pose: {node_id: 23, heading: 90}
++- id: 24
++  pose: {node_id: 24, heading: 90}
++- id: 129
++  pose: {node_id: 129, heading: 90}
++- id: 130
++  pose: {node_id: 130, heading: 90}
++- id: 135
++  pose: {node_id: 135, heading: 90}
++- id: 150
++  pose: {node_id: 150, heading: 90}
++- id: 151
++  pose: {node_id: 151, heading: 90}
++- id: 154
++  pose: {node_id: 154, heading: 90}
++- id: 155
++  pose: {node_id: 155, heading: 90}
++- id: 157
++  pose: {node_id: 157, heading: 90}
++- id: 160
++  pose: {node_id: 160, heading: 90}
++- id: 161
++  pose: {node_id: 161, heading: 90}
++- id: 167
++  pose: {node_id: 167, heading: 90}
++- id: 170
++  pose: {node_id: 170, heading: 90}
++- id: 171
++  pose: {node_id: 171, heading: 90}
++- id: 172
++  pose: {node_id: 172, heading: 90}
++- id: 173
++  pose: {node_id: 173, heading: 90}
++- id: 174
++  pose: {node_id: 174, heading: 90}
++- id: 175
++  pose: {node_id: 175, heading: 90}
++- id: 176
++  pose: {node_id: 176, heading: 90}
++- id: 182
++  pose: {node_id: 182, heading: 90}
++- id: 183
++  pose: {node_id: 183, heading: 90}
++- id: 188
++  pose: {node_id: 188, heading: 90}
++- id: 193
++  pose: {node_id: 193, heading: 90}
++- id: 195
++  pose: {node_id: 195, heading: 90}
++- id: 196
++  pose: {node_id: 196, heading: 90}
++- id: 199
++  pose: {node_id: 199, heading: 90}
++- id: 200
++  pose: {node_id: 200, heading: 90}
++bays:
++- id: 7
++  state: 2  # ready to retrieve
++- id: 21
++  state: 2  # ready to retrieve
++- id: 148
++  state: 3  # ready to insert
++vertical_conveyors:
++- id: 1
++  state: {value: 1}  # idle
++  current_floor: 1
++  requested_floor: 1
++- id: 2
++  state: {value: 1}  # idle
++  current_floor: 0
++  requested_floor: 0
+diff --git a/src/planner/scheduler/test/scenarios/initial_states/5675_pecos_all/parking_full_node_184_disabled_empty_tray_in_bl148.yaml b/src/planner/scheduler/test/scenarios/initial_states/5675_pecos_all/parking_full_node_184_disabled_empty_tray_in_bl148.yaml
+new file mode 100644
+index 000000000..f1d2de9ac
+--- /dev/null
++++ b/src/planner/scheduler/test/scenarios/initial_states/5675_pecos_all/parking_full_node_184_disabled_empty_tray_in_bl148.yaml
+@@ -0,0 +1,93 @@
++agvs: []
++trays:
++- id: 148
++  pose: {node_id: 148, heading: 90}
++- id: 2
++  pose: {node_id: 2, heading: 90}
++- id: 3
++  pose: {node_id: 3, heading: 90}
++- id: 5
++  pose: {node_id: 5, heading: 90}
++- id: 6
++  pose: {node_id: 6, heading: 90}
++- id: 15
++  pose: {node_id: 15, heading: 90}
++- id: 17
++  pose: {node_id: 17, heading: 90}
++- id: 19
++  pose: {node_id: 19, heading: 90}
++- id: 20
++  pose: {node_id: 20, heading: 90}
++- id: 23
++  pose: {node_id: 23, heading: 90}
++- id: 24
++  pose: {node_id: 24, heading: 90}
++- id: 129
++  pose: {node_id: 129, heading: 90}
++- id: 130
++  pose: {node_id: 130, heading: 90}
++- id: 135
++  pose: {node_id: 135, heading: 90}
++- id: 150
++  pose: {node_id: 150, heading: 90}
++- id: 151
++  pose: {node_id: 151, heading: 90}
++- id: 154
++  pose: {node_id: 154, heading: 90}
++- id: 155
++  pose: {node_id: 155, heading: 90}
++- id: 157
++  pose: {node_id: 157, heading: 90}
++- id: 160
++  pose: {node_id: 160, heading: 90}
++- id: 161
++  pose: {node_id: 161, heading: 90}
++- id: 167
++  pose: {node_id: 167, heading: 90}
++- id: 170
++  pose: {node_id: 170, heading: 90}
++- id: 171
++  pose: {node_id: 171, heading: 90}
++- id: 172
++  pose: {node_id: 172, heading: 90}
++- id: 173
++  pose: {node_id: 173, heading: 90}
++- id: 174
++  pose: {node_id: 174, heading: 90}
++- id: 175
++  pose: {node_id: 175, heading: 90}
++- id: 176
++  pose: {node_id: 176, heading: 90}
++- id: 182
++  pose: {node_id: 182, heading: 90}
++- id: 183
++  pose: {node_id: 183, heading: 90}
++- id: 188
++  pose: {node_id: 188, heading: 90}
++- id: 193
++  pose: {node_id: 193, heading: 90}
++- id: 195
++  pose: {node_id: 195, heading: 90}
++- id: 196
++  pose: {node_id: 196, heading: 90}
++- id: 199
++  pose: {node_id: 199, heading: 90}
++- id: 200
++  pose: {node_id: 200, heading: 90}
++bays:
++- id: 7
++  state: 2  # ready to retrieve
++- id: 21
++  state: 2  # ready to retrieve
++- id: 148
++  state: 3  # ready to insert
++vertical_conveyors:
++- id: 1
++  state: {value: 1}  # idle
++  current_floor: 1
++  requested_floor: 1
++- id: 2
++  state: {value: 1}  # idle
++  current_floor: 0
++  requested_floor: 0
++disabled_nodes: [184]
+diff --git a/src/planner/scheduler/test/scenarios/plan/retrieve_job/QueuedRetrievesWithAgvUnderEmptyTrayInBay.yaml b/src/planner/scheduler/test/scenarios/plan/retrieve_job/QueuedRetrievesWithAgvUnderEmptyTrayInBay.yaml
+index fa83758ef..702e4dda8 100644
+--- a/src/planner/scheduler/test/scenarios/plan/retrieve_job/QueuedRetrievesWithAgvUnderEmptyTrayInBay.yaml
++++ b/src/planner/scheduler/test/scenarios/plan/retrieve_job/QueuedRetrievesWithAgvUnderEmptyTrayInBay.yaml
+@@ -1107,56 +1107,7 @@ output:
+         - guid: 95
+           job_id: 1002
+           type: 1
+-          parents: [93]
+-          duration: 5.50000
+-          agv_id: 1
+-          agv_command:
+-            src:
+-              pose: {node_id: 160, heading: 90}
+-              lift: true
+-            dst:
+-              pose: {node_id: 160, heading: 90}
+-        - guid: 96
+-          job_id: 1004
+-          type: 1
+-          parents: [94]
+-          duration: 6.00000
+-          agv_id: 1
+-          agv_command:
+-            src:
+-              pose: {node_id: 160, heading: 90}
+-            dst:
+-              pose: {node_id: 160, heading: 90}
+-              lift: true
+-        - guid: 97
+-          job_id: 1004
+-          type: 1
+-          parents: [95]
+-          duration: 6.81000
+-          agv_id: 1
+-          agv_command:
+-            src:
+-              pose: {node_id: 160, heading: 90}
+-              lift: true
+-            dst:
+-              pose: {node_id: 154, heading: 90}
+-              lift: true
+-        - guid: 98
+-          job_id: 1004
+-          type: 1
+-          parents: [96]
+-          duration: 5.50000
+-          agv_id: 1
+-          agv_command:
+-            src:
+-              pose: {node_id: 154, heading: 90}
+-              lift: true
+-            dst:
+-              pose: {node_id: 154, heading: 90}
+-        - guid: 99
+-          job_id: 1002
+-          type: 1
+-          parents: [74, 86]
++          parents: [74, 93]
+           duration: 11.3033
+           agv_id: 3
+           agv_command:
+@@ -1166,10 +1117,10 @@ output:
+             dst:
+               pose: {node_id: 198, heading: -90}
+               lift: true
+-        - guid: 100
++        - guid: 96
+           job_id: 1002
+           type: 1
+-          parents: [98]
++          parents: [94]
+           duration: 6.81000
+           agv_id: 3
+           agv_command:
+@@ -1179,10 +1130,10 @@ output:
+             dst:
+               pose: {node_id: 194, heading: -90}
+               lift: true
+-        - guid: 101
++        - guid: 97
+           job_id: 1002
+           type: 1
+-          parents: [99]
++          parents: [95]
+           duration: 3.81000
+           agv_id: 3
+           agv_command:
+@@ -1192,10 +1143,10 @@ output:
+             dst:
+               pose: {node_id: 191, heading: -90}
+               lift: true
+-        - guid: 102
++        - guid: 98
+           job_id: 1002
+           type: 1
+-          parents: [100]
++          parents: [96]
+           duration: 7.58600
+           agv_id: 3
+           agv_command:
+@@ -1205,10 +1156,10 @@ output:
+             dst:
+               pose: {node_id: 185, heading: -90}
+               lift: true
+-        - guid: 103
++        - guid: 99
+           job_id: 1002
+           type: 1
+-          parents: [101]
++          parents: [97]
+           duration: 11.9129
+           agv_id: 3
+           agv_command:
+@@ -1218,17 +1169,17 @@ output:
+             dst:
+               pose: {node_id: 184, heading: -90}
+               lift: true
+-        - guid: 104
++        - guid: 100
+           job_id: 1002
+           type: 4
+-          parents: [102, 68]
++          parents: [98, 68]
+           duration: 21.6700
+           vertical_conveyor_id: 1
+           vertical_conveyor_command: {command_id: VrcCommand, command_type: 1}
+-        - guid: 105
++        - guid: 101
+           job_id: 1002
+           type: 1
+-          parents: [103, 102]
++          parents: [99, 98]
+           duration: 12.3846
+           agv_id: 3
+           agv_command:
+@@ -1238,10 +1189,10 @@ output:
+             dst:
+               pose: {node_id: 132, heading: -90}
+               lift: true
+-        - guid: 106
++        - guid: 102
+           job_id: 1002
+           type: 1
+-          parents: [104]
++          parents: [100]
+           duration: 10.5845
+           agv_id: 3
+           agv_command:
+@@ -1251,10 +1202,10 @@ output:
+             dst:
+               pose: {node_id: 149, heading: -90}
+               lift: true
+-        - guid: 107
++        - guid: 103
+           job_id: 1002
+           type: 1
+-          parents: [105]
++          parents: [101]
+           duration: 11.3033
+           agv_id: 3
+           agv_command:
+@@ -1264,10 +1215,10 @@ output:
+             dst:
+               pose: {node_id: 150, heading: -90}
+               lift: true
+-        - guid: 108
++        - guid: 104
+           job_id: 1002
+           type: 1
+-          parents: [106, 42]
++          parents: [102, 42]
+           duration: 6.81000
+           agv_id: 2
+           agv_command:
+@@ -1275,10 +1226,10 @@ output:
+               pose: {node_id: 130, heading: -90}
+             dst:
+               pose: {node_id: 135, heading: -90}
+-        - guid: 109
++        - guid: 105
+           job_id: 1002
+           type: 1
+-          parents: [107]
++          parents: [103]
+           duration: 10.7912
+           agv_id: 2
+           agv_command:
+@@ -1286,10 +1237,10 @@ output:
+               pose: {node_id: 135, heading: -90}
+             dst:
+               pose: {node_id: 133, heading: -90}
+-        - guid: 110
++        - guid: 106
+           job_id: 1002
+           type: 1
+-          parents: [108]
++          parents: [104]
+           duration: 6.30330
+           agv_id: 2
+           agv_command:
+@@ -1297,10 +1248,10 @@ output:
+               pose: {node_id: 133, heading: -90}
+             dst:
+               pose: {node_id: 132, heading: -90}
+-        - guid: 111
++        - guid: 107
+           job_id: 1002
+           type: 1
+-          parents: [109]
++          parents: [105]
+           duration: 7.38460
+           agv_id: 2
+           agv_command:
+@@ -1308,20 +1259,20 @@ output:
+               pose: {node_id: 132, heading: -90}
+             dst:
+               pose: {node_id: 131, heading: -90}
+-        - guid: 112
++        - guid: 108
+           job_id: 1002
+           type: 4
+-          parents: [110, 103]
++          parents: [106, 99]
+           duration: 21.6700
+           vertical_conveyor_id: 1
+           vertical_conveyor_command:
+             command_id: VrcCommand
+             command_type: 1
+             requested_floor: 1
+-        - guid: 113
++        - guid: 109
+           job_id: 1002
+           type: 1
+-          parents: [111, 110]
++          parents: [107, 106]
+           duration: 11.9129
+           agv_id: 2
+           agv_command:
+@@ -1329,10 +1280,10 @@ output:
+               pose: {node_id: 184, heading: -90}
+             dst:
+               pose: {node_id: 185, heading: -90}
+-        - guid: 114
++        - guid: 110
+           job_id: 1002
+           type: 1
+-          parents: [112]
++          parents: [108]
+           duration: 10.5860
+           agv_id: 2
+           agv_command:
+@@ -1340,10 +1291,10 @@ output:
+               pose: {node_id: 185, heading: -90}
+             dst:
+               pose: {node_id: 191, heading: -90}
+-        - guid: 115
++        - guid: 111
+           job_id: 1002
+           type: 1
+-          parents: [113]
++          parents: [109]
+           duration: 3.81000
+           agv_id: 2
+           agv_command:
+@@ -1351,10 +1302,10 @@ output:
+               pose: {node_id: 191, heading: -90}
+             dst:
+               pose: {node_id: 194, heading: -90}
+-        - guid: 116
++        - guid: 112
+           job_id: 1002
+           type: 1
+-          parents: [114]
++          parents: [110]
+           duration: 3.81000
+           agv_id: 2
+           agv_command:
+@@ -1362,10 +1313,10 @@ output:
+               pose: {node_id: 194, heading: -90}
+             dst:
+               pose: {node_id: 198, heading: -90}
+-        - guid: 117
++        - guid: 113
+           job_id: 1002
+           type: 1
+-          parents: [115]
++          parents: [111]
+           duration: 11.3033
+           agv_id: 2
+           agv_command:
+@@ -1373,10 +1324,10 @@ output:
+               pose: {node_id: 198, heading: -90}
+             dst:
+               pose: {node_id: 199, heading: -90}
+-        - guid: 118
++        - guid: 114
+           job_id: 1002
+           type: 1
+-          parents: [116]
++          parents: [112]
+           duration: 6.09600
+           agv_id: 2
+           agv_command:
+@@ -1384,10 +1335,10 @@ output:
+               pose: {node_id: 199, heading: -90}
+             dst:
+               pose: {node_id: 200, heading: -90}
+-        - guid: 119
++        - guid: 115
+           job_id: 1002
+           type: 1
+-          parents: [117]
++          parents: [113]
+           duration: 6.00000
+           agv_id: 2
+           agv_command:
+@@ -1396,10 +1347,71 @@ output:
+             dst:
+               pose: {node_id: 200, heading: -90}
+               lift: true
++        - guid: 116
++          job_id: 1002
++          type: 1
++          parents: [102]
++          duration: 5.50000
++          agv_id: 3
++          agv_command:
++            src:
++              pose: {node_id: 150, heading: -90}
++              lift: true
++            dst:
++              pose: {node_id: 150, heading: -90}
++        - guid: 117
++          job_id: 1002
++          type: 1
++          parents: [93]
++          duration: 5.50000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 160, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 160, heading: 90}
++        - guid: 118
++          job_id: 1004
++          type: 1
++          parents: [116]
++          duration: 6.00000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 160, heading: 90}
++            dst:
++              pose: {node_id: 160, heading: 90}
++              lift: true
++        - guid: 119
++          job_id: 1004
++          type: 1
++          parents: [117]
++          duration: 6.81000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 160, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 154, heading: 90}
++              lift: true
+         - guid: 120
++          job_id: 1004
++          type: 1
++          parents: [118]
++          duration: 5.50000
++          agv_id: 1
++          agv_command:
++            src:
++              pose: {node_id: 154, heading: 90}
++              lift: true
++            dst:
++              pose: {node_id: 154, heading: 90}
++        - guid: 121
+           job_id: 1002
+           type: 1
+-          parents: [118, 97]
++          parents: [114, 119]
+           duration: 11.0960
+           agv_id: 2
+           agv_command:
+@@ -1409,10 +1421,10 @@ output:
+             dst:
+               pose: {node_id: 199, heading: -90}
+               lift: true
+-        - guid: 121
++        - guid: 122
+           job_id: 1002
+           type: 1
+-          parents: [119]
++          parents: [120]
+           duration: 6.30330
+           agv_id: 2
+           agv_command:
+@@ -1422,10 +1434,10 @@ output:
+             dst:
+               pose: {node_id: 198, heading: -90}
+               lift: true
+-        - guid: 122
++        - guid: 123
+           job_id: 1002
+           type: 1
+-          parents: [120]
++          parents: [121]
+           duration: 6.91290
+           agv_id: 2
+           agv_command:
+@@ -1435,10 +1447,10 @@ output:
+             dst:
+               pose: {node_id: 197, heading: -90}
+               lift: true
+-        - guid: 123
++        - guid: 124
+           job_id: 1002
+           type: 1
+-          parents: [121, 89]
++          parents: [122, 89]
+           duration: 10.6215
+           agv_id: 2
+           agv_command:
+@@ -1448,17 +1460,17 @@ output:
+             dst:
+               pose: {node_id: 190, heading: -90}
+               lift: true
+-        - guid: 124
++        - guid: 125
+           job_id: 1002
+           type: 4
+-          parents: [122, 89]
++          parents: [123, 89]
+           duration: 21.6700
+           vertical_conveyor_id: 2
+           vertical_conveyor_command: {command_id: VrcCommand, command_type: 1}
+-        - guid: 125
++        - guid: 126
+           job_id: 1002
+           type: 1
+-          parents: [123, 122]
++          parents: [124, 123]
+           duration: 5.50000
+           agv_id: 2
+           agv_command:
+@@ -1467,24 +1479,24 @@ output:
+               lift: true
+             dst:
+               pose: {node_id: 148, heading: -90}
+-        - guid: 126
++        - guid: 127
+           job_id: 1002
+           type: 2
+-          parents: [124, 86]
++          parents: [125, 86]
+           duration: 60.0000
+           bay_id: 148
+           bay_command: {command_type: 2, command_id: 00000000-0000-0000-0000-000000000002}
+-        - guid: 127
++        - guid: 128
+           job_id: 1003
+           type: 2
+-          parents: [125]
++          parents: [126]
+           duration: 14.0000
+           bay_id: 148
+           bay_command: {command_type: 3, command_id: 00000000-0000-0000-0000-000000000001}
+-        - guid: 128
++        - guid: 129
+           job_id: 1003
+           type: 1
+-          parents: [126, 124]
++          parents: [127, 125]
+           duration: 6.00000
+           agv_id: 2
+           agv_command:
+@@ -1493,22 +1505,10 @@ output:
+             dst:
+               pose: {node_id: 148, heading: -90}
+               lift: true
+-        - guid: 129
+-          job_id: 1002
+-          type: 1
+-          parents: [106]
+-          duration: 5.50000
+-          agv_id: 3
+-          agv_command:
+-            src:
+-              pose: {node_id: 150, heading: -90}
+-              lift: true
+-            dst:
+-              pose: {node_id: 150, heading: -90}
+         - guid: 130
+           job_id: 1003
+           type: 4
+-          parents: [127, 128, 123]
++          parents: [128, 115, 124]
+           duration: 21.6700
+           vertical_conveyor_id: 2
+           vertical_conveyor_command:
+@@ -1518,7 +1518,7 @@ output:
+         - guid: 131
+           job_id: 1003
+           type: 1
+-          parents: [129, 127]
++          parents: [129, 128]
+           duration: 10.6215
+           agv_id: 2
+           agv_command:
+@@ -1997,7 +1997,7 @@ output:
+         - guid: 171
+           job_id: 1003
+           type: 2
+-          parents: [169, 126]
++          parents: [169, 127]
+           duration: 60.0000
+           bay_id: 148
+           bay_command: {command_type: 2, command_id: 00000000-0000-0000-0000-000000000002}
+@@ -2115,9 +2115,9 @@ output:
+           state_name: STATE_EXECUTING
+           guid: 1002
+           payload_id: 8
+-        node_indices: [1, 8, 9, 21, 22, 23, 26, 28, 29, 30, 31, 32, 33, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 86, 87, 88, 89, 90, 91, 92, 93, 94, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 128]
++        node_indices: [1, 8, 9, 21, 22, 23, 26, 28, 29, 30, 31, 32, 33, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 120, 121, 122, 123, 124, 125, 126]
+         bay_id: 148
+-        bay_arrival_node_guid: 126
++        bay_arrival_node_guid: 127
+       - job:
+           type: 5
+           type_name: RETRIEVE
+@@ -2125,7 +2125,7 @@ output:
+           state_name: STATE_EXECUTING
+           guid: 1003
+           payload_id: 16
+-        node_indices: [126, 127, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170]
++        node_indices: [127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170]
+         bay_id: 148
+         bay_arrival_node_guid: 171
+       - job:
+@@ -2134,4 +2134,4 @@ output:
+           state: 1
+           state_name: STATE_EXECUTING
+           guid: 1004
+-        node_indices: [95, 96, 97, 171, 172, 173, 174, 175, 176, 177, 178]
++        node_indices: [117, 118, 119, 171, 172, 173, 174, 175, 176, 177, 178]
+diff --git a/src/planner/scheduler/test/src/stages/agv_assignment_tests.cpp b/src/planner/scheduler/test/src/stages/agv_assignment_tests.cpp
+index 38725a8d0..fb65a5844 100644
+--- a/src/planner/scheduler/test/src/stages/agv_assignment_tests.cpp
++++ b/src/planner/scheduler/test/src/stages/agv_assignment_tests.cpp
+@@ -3,14 +3,18 @@
+ #include <boost/range/iterator_range.hpp>
+ #include <interfaces/msg/agv_lift_changed.hpp>
+ #include <interfaces/msg/bay_command.hpp>
++#include <interfaces/msg/bay_report.hpp>
++#include <interfaces/msg/bay_state_changed.hpp>
+ #include <interfaces/msg/discrete_bay_state.hpp>
+ #include <interfaces/msg/garage_pose.hpp>
+ #include <interfaces/msg/guid.hpp>
+ #include <memory>
+ #include <rclcpp/time.hpp>
+ #include <string>
++#include <string_view>
+ 
+ #include "scheduler/scheduler.hpp"
++#include "scheduler/test/initial_states.hpp"
+ #include "scheduler/test/scenarios/shared_scheduler.hpp"
+ #include "scheduler/test/scenarios/stage.hpp"
+ 
+@@ -214,6 +218,52 @@ TEST(AgvAssignment, FailsWithNoAvailableAgv) {
+   EXPECT_EQ(ctx->event_dag.NumVertices(), 2);
+ }
+ 
++namespace {
++
++constexpr std::string_view kAgvInBlift148State =
++    "5675_pecos_all/agv_under_empty_tray_in_bl148_node_184_disabled";
++
++[[nodiscard]] std::shared_ptr<TrayMove> AddFloor1TrayMove(PlanContext& ctx) {
++  const auto tray_move = std::make_shared<TrayMove>(0u);
++  tray_move->SetTrayId(199);
++  tray_move->SetDestination(ConstructGaragePose(200, 90));
++  ctx.event_dag.AddEvent(tray_move);
++  return tray_move;
++}
++
++}  // namespace
++
++TEST(AgvAssignment, FailsWhenAgvHeldInBayBlocksTheOnlyRoute) {
++  const auto garage = initial_states::Load(kAgvInBlift148State);
++  const auto scheduler = scenarios::SharedScheduler(garage.layout_path, SchedulerParams {});
++  const auto ctx = std::make_shared<PlanContext>(MakeGuid(0, 0xDEADBEEF), garage.state, scenarios::kNow);
++
++  const auto tray_move = AddFloor1TrayMove(*ctx);
++
++  const auto agv_assignment = scheduler->AssignAgvs(ctx);
++  ASSERT_FALSE(agv_assignment);
++  EXPECT_NE(
++      agv_assignment.error().find("AGVs held in bays: a1 in b148 STATE_READY_TO_INSERT"), std::string::npos)
++      << agv_assignment.error();
++  EXPECT_FALSE(tray_move->GetAgvId().has_value());
++}
++
++TEST(AgvAssignment, AssignsMoveThroughBayReadyToRetrieve) {
++  auto garage = initial_states::Load(kAgvInBlift148State);
++  interfaces::msg::BayStateChanged bay_ready_to_retrieve;
++  bay_ready_to_retrieve.bay_id = 148;
++  bay_ready_to_retrieve.state_curr = garage.state.GetBay(148).value().state;
++  bay_ready_to_retrieve.state_next = interfaces::msg::BayReport::STATE_READY_TO_RETRIEVE;
++  ASSERT_TRUE(garage.state.ApplyEvent(bay_ready_to_retrieve));
++  const auto scheduler = scenarios::SharedScheduler(garage.layout_path, SchedulerParams {});
++  const auto ctx = std::make_shared<PlanContext>(MakeGuid(0, 0xDEADBEEF), garage.state, scenarios::kNow);
++  const auto tray_move = AddFloor1TrayMove(*ctx);
++
++  const auto agv_assignment = scheduler->AssignAgvs(ctx);
++  ASSERT_TRUE(agv_assignment) << agv_assignment.error();
++  EXPECT_TRUE(tray_move->GetAgvId().has_value());
++}
++
+ TEST(AgvAssignment, FailsWhenBayTransitionTrapsAgv) {
+   const auto garage = scenarios::Stage("agv_assignment").initial;
+ 
+diff --git a/src/planner/scheduler/test/src/stages/tray_assignment_tests.cpp b/src/planner/scheduler/test/src/stages/tray_assignment_tests.cpp
+index 25d24156f..f6daa2828 100644
+--- a/src/planner/scheduler/test/src/stages/tray_assignment_tests.cpp
++++ b/src/planner/scheduler/test/src/stages/tray_assignment_tests.cpp
+@@ -232,6 +232,75 @@ TEST(TrayAssignment, FailsMoveThatNeedsTrayOutOfBayThatIsNotReadyToRetrieve) {
+       << tray_assignment.error();
+ }
+ 
++TEST(TrayAssignment, OrdersMoveIntoSpotAfterTraySentToOpenSpaceLeavesIt) {
++  const auto garage = initial_states::Load(kBlift148ReadyToInsertState);
++  const auto scheduler = scenarios::SharedScheduler(garage.layout_path, SchedulerParams {});
++  const auto ctx = std::make_shared<PlanContext>(MakeGuid(0, 0xDEADBEEF), garage.state, scenarios::kNow);
++
++  const auto move_to_open_space = std::make_shared<TrayMove>(kJobIndex);
++  move_to_open_space->SetTrayId(kBliftTrayId);
++  ctx->event_dag.AddEvent(move_to_open_space);
++  const auto move_into_bay = std::make_shared<TrayMove>(kJobIndex);
++  move_into_bay->SetTrayId(kFloor1TrayId);
++  move_into_bay->SetDestination(ConstructGaragePose(kBliftId, 90));
++  ctx->event_dag.AddEvent(move_into_bay);
++
++  const auto tray_assignment = scheduler->AssignTrays(ctx);
++  ASSERT_TRUE(tray_assignment) << tray_assignment.error();
++  EXPECT_TRUE(ctx->event_dag.WouldCreateCycle(move_into_bay, move_to_open_space));
++}
++
++namespace {
++
++constexpr std::string_view kParkingFullVrc1DisabledState =
++    "5675_pecos_all/parking_full_node_184_disabled_empty_tray_in_bl148";
++constexpr std::string_view kParkingFullVrc1EnabledState = "5675_pecos_all/parking_full_empty_tray_in_bl148";
++constexpr std::string_view kOnlyP157FreeVrc1DisabledState =
++    "5675_pecos_all/parking_full_but_p157_node_184_disabled_empty_tray_in_bl148";
++constexpr uint32_t kBlift148NeighborWaypointId = 158;
++constexpr uint32_t kFreeParkingId = 157;
++const std::set<uint32_t> kVrcStopAndNeighborIds {131, 132, 184, 180, 185, 148, 158, 190, 197};
++
++}  // namespace
++
++TEST(TrayAssignment, StashesTrayOffVrcStopsWhenNoOtherVrcIsAvailable) {
++  const auto garage = initial_states::Load(kParkingFullVrc1DisabledState);
++  const auto scheduler = scenarios::SharedScheduler(garage.layout_path, SchedulerParams {});
++  const Layout layout(garage.layout_path);
++
++  const auto [dest, required_moves] =
++      scheduler->ResolveBlockingTrays(garage.state, {.tray_id = kBliftTrayId}, kJobIndex);
++
++  ASSERT_TRUE(dest.has_value());
++  EXPECT_EQ(
++      layout.GetNodeById(dest.value().node_id).value().type, interfaces::msg::GarageNode::TYPE_WAYPOINT);
++  EXPECT_FALSE(kVrcStopAndNeighborIds.contains(dest.value().node_id)) << dest.value().node_id;
++  EXPECT_TRUE(required_moves.empty());
++}
++
++TEST(TrayAssignment, ParksTrayInFreeSpotBeforeStashingWhenNoOtherVrcIsAvailable) {
++  const auto garage = initial_states::Load(kOnlyP157FreeVrc1DisabledState);
++  const auto scheduler = scenarios::SharedScheduler(garage.layout_path, SchedulerParams {});
++
++  const auto [dest, required_moves] =
++      scheduler->ResolveBlockingTrays(garage.state, {.tray_id = kBliftTrayId}, kJobIndex);
++
++  ASSERT_TRUE(dest.has_value());
++  EXPECT_EQ(dest.value().node_id, kFreeParkingId);
++  EXPECT_TRUE(required_moves.empty());
++}
++
++TEST(TrayAssignment, StashesTrayNextToItsBliftWhenAnotherVrcIsAvailable) {
++  const auto garage = initial_states::Load(kParkingFullVrc1EnabledState);
++  const auto scheduler = scenarios::SharedScheduler(garage.layout_path, SchedulerParams {});
++
++  const auto [dest, required_moves] =
++      scheduler->ResolveBlockingTrays(garage.state, {.tray_id = kBliftTrayId}, kJobIndex);
++
++  ASSERT_TRUE(dest.has_value());
++  EXPECT_EQ(dest.value().node_id, kBlift148NeighborWaypointId);
++}
++
+ TEST(TrayAssignment, ThenAgvAssignment) {
+   const auto garage = scenarios::Stage("tray_assignment").initial;
+ 
