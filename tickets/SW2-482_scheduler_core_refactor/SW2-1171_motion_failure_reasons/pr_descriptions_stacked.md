@@ -33,11 +33,9 @@ Three small commits, no behaviour change. Review commit by commit.
 | `60eca4f8c` Return ranges from `GarageGraph` and add edge source and target | small API (common_ros) | `GetVertices`, `GetEdges`, `GetInEdges`, `GetOutEdges` return `std::ranges::subrange`; callers that unpack the pair still compile. |
 | `53bb93426` Call the planner side of the clean garage job clear waypoints | rename (scheduler) | `ExpandCleanGarageJob` becomes `ExpandClearWaypointsJob`, and its AGV step moves into `MoveAgvsUnderTrays` beside `ReparkWaypointStashedTrays`. Scenario files are renamed; their recorded parts are unchanged. |
 
-Not in this PR: renaming the `CLEAN_GARAGE` job type and the `/central/clean_garage` service. They are API and keep their names; that rename needs the central and API owners.
-
 # Why
 
-The motion planner carried a conflict-based search that nothing calls, and "clean garage" did not say what the planning does: repark trays stashed on waypoints and move AGVs under trays. Removing and renaming first keeps the motion planner rewrites that follow smaller.
+The motion planner carried a conflict-based search that nothing calls. The planning behind the clean garage job reparks trays stashed on waypoints and moves AGVs under trays, so it is now named for that: clear waypoints. Removing and renaming first keeps the motion planner rewrites that follow smaller.
 
 # Testing
 
