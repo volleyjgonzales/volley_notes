@@ -1,0 +1,49 @@
+diff --git a/src/planner/motion_planner/src/safe_interval_agv_planner.cpp b/src/planner/motion_planner/src/safe_interval_agv_planner.cpp
+index 993c6da1b..60a15eb64 100644
+--- a/src/planner/motion_planner/src/safe_interval_agv_planner.cpp
++++ b/src/planner/motion_planner/src/safe_interval_agv_planner.cpp
+@@ -1,3 +1,5 @@
++#include <cstdio>
++#include <cstdlib>
+ #include "motion_planner/safe_interval_agv_planner.hpp"
+ 
+ #include <rclcpp/rclcpp.hpp>
+@@ -5,6 +7,20 @@
+ 
+ namespace volley::motion_planner {
+ 
++namespace {
++void RecordSearchSizeForMeasurement(bool is_found, size_t n_discovered, size_t n_closed, size_t n_goals) {
++  const char* path = std::getenv("SIPP_STATS_FILE");
++  if(path == nullptr) {
++    return;
++  }
++  if(std::FILE* file = std::fopen(path, "a"); file != nullptr) {
++    std::fprintf(file, "%d %zu %zu %zu\n", is_found ? 1 : 0, n_discovered, n_closed, n_goals);
++    std::fclose(file);
++  }
++}
++}  // namespace
++
++
+ AgvPlanner::AgvPlanner(const GarageGraph& graph, const CollisionTable& geometry,
+     const GarageGraph::EdgeVectorPropertyMap<Interval::Duration>& edge_costs,
+     const SippEnvironment::HeuristicMap& heuristics, const interfaces::msg::DiscreteAgvState& initial_state,
+@@ -33,6 +49,8 @@ std::optional<Trajectory> AgvPlanner::PlanTrajectory(const GraphConstraints& con
+   SippEnvironment sipp_env(
+       graph_, edge_costs_, solve_goals, sit_, heuristics_, constraints, wheel_turn_time_, motion_params_);
+   auto solution = SingleSourceSearch(initial_state, Interval::Duration(0), sipp_env);
++  RecordSearchSizeForMeasurement(solution.GetTarget().has_value(), solution.GetMetaData().n_discovered,
++      solution.GetMetaData().n_closed, all_goals_.size());
+ 
+   if(solution.GetTarget()) {
+     return SolutionToTrajectory(solution, all_events_, all_goals_);
+@@ -72,6 +90,8 @@ std::optional<Trajectory> AgvPlanner::PlanEvents(std::vector<size_t> plan_events
+   SippEnvironment sipp_env(
+       graph_, edge_costs_, solve_goals, sit_, heuristics_, constraints, wheel_turn_time_, motion_params_);
+   auto solution = SingleSourceSearch(initial_state, Interval::Duration(0), sipp_env);
++  RecordSearchSizeForMeasurement(solution.GetTarget().has_value(), solution.GetMetaData().n_discovered,
++      solution.GetMetaData().n_closed, solve_goals.size());
+ 
+   if(!solution.GetTarget()) {
+     const auto& meta = solution.GetMetaData();
