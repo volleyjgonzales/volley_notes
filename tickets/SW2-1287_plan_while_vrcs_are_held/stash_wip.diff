@@ -1,0 +1,181 @@
+diff --git a/src/planner/scheduler/src/tray_assignment.cpp b/src/planner/scheduler/src/tray_assignment.cpp
+index 4c9d6b7c8..189969301 100644
+--- a/src/planner/scheduler/src/tray_assignment.cpp
++++ b/src/planner/scheduler/src/tray_assignment.cpp
+@@ -154,6 +154,58 @@ void ChainTrayEvent(
+   return list;
+ }
+ 
++[[nodiscard]] bool IsBlift(const Layout& layout, uint32_t node_id) {
++  const auto node_opt = layout.GetNodeById(node_id);
++  return node_opt.has_value() && node_opt->type == interfaces::msg::GarageNode::TYPE_BLIFT;
++}
++
++[[nodiscard]] bool IsVrcAvailable(
++    const Vrc& vrc, const DiscreteGarageState& state, const std::set<uint16_t>& trays_held_in_bays) {
++  const auto root_tray_opt = state.GetTrayOnNode(vrc.root_node_id);
++  const bool is_held_by_bay = root_tray_opt.has_value() && trays_held_in_bays.contains(root_tray_opt->id);
++  const bool is_any_other_stop_enabled = std::ranges::any_of(vrc.nodes,
++      [&](const auto& stop) { return stop.id != vrc.root_node_id && !state.IsNodeDisabled(stop.id); });
++  return !is_held_by_bay && is_any_other_stop_enabled;
++}
++
++[[nodiscard]] bool IsAnyOtherVrcAvailable(
++    const Layout& layout, const DiscreteGarageState& state, uint32_t vrc_root_node_id) {
++  const auto trays_held_in_bays = CollectTraysHeldInBays(state);
++  return std::ranges::any_of(layout.GetVrcs(), [&](const Vrc& vrc) {
++    return vrc.root_node_id != vrc_root_node_id && IsVrcAvailable(vrc, state, trays_held_in_bays);
++  });
++}
++
++[[nodiscard]] CollisionEntityId_t LargestPayloadCollisionId(const Layout& layout) {
++  const auto n_resource_windows = layout.GetResourceWindows().size();
++  if(n_resource_windows == 0) {
++    return common::EnumInteger(CollisionEntityId::TRAY);
++  }
++  return common::EnumInteger(CollisionEntityId::PAYLOAD) +
++         static_cast<CollisionEntityId_t>(n_resource_windows - 1);
++}
++
++[[nodiscard]] VertexCollisionIdMap CollectVrcStopAndNeighborPoses(
++    const GarageGraph& graph, const Layout& layout) {
++  std::unordered_set<uint32_t> node_ids;
++  for(const auto& vrc : layout.GetVrcs()) {
++    for(const auto& stop : vrc.nodes) {
++      node_ids.insert(stop.id);
++      for(const auto& neighbor : layout.GetNeighboringNodes(stop.id)) {
++        node_ids.insert(neighbor.id);
++      }
++    }
++  }
++  const auto collision_id = LargestPayloadCollisionId(layout);
++  VertexCollisionIdMap poses;
++  for(GarageGraph::Vertex vertex = 0; vertex < graph.NumVertices(); ++vertex) {
++    if(node_ids.contains(graph.GetPoseFromVertex(vertex).value().node_id)) {
++      poses.emplace(vertex, collision_id);
++    }
++  }
++  return poses;
++}
++
+ }  // namespace
+ 
+ // NOLINTNEXTLINE(google-readability-function-size)
+@@ -947,17 +999,49 @@ std::optional<Scheduler::OpenSpaceSearchResult> Scheduler::FindDestinationForRoo
+   start_state.vert = motion_graph_.GetVertexFromPose(tray_opt->pose).value();
+ 
+   const auto path_filter = BuildImmobileTrayFilter(collision_entity, working_state, request.immobile_trays);
+-  const auto run_search = [&](bool is_retrieval_heading_enforced, bool is_waypoint_stash_allowed) {
++  const auto run_search = [&](bool is_retrieval_heading_enforced, bool is_waypoint_stash_allowed,
++                              const VertexCollisionIdMap& illegal_poses,
++                              std::optional<size_t> max_blocking_trays) {
+     motion_planner::OpenSpaceSearchEnvironment search_env(request.tray_id, collision_entity, motion_graph_,
+-        collision_table_, working_state, cost_model_, request.illegal_poses, path_filter, std::nullopt,
++        collision_table_, working_state, cost_model_, illegal_poses, path_filter, max_blocking_trays,
+         is_retrieval_heading_enforced, is_waypoint_stash_allowed);
+     return motion_planner::SingleSourceSearch(start_state, motion_planner::Interval::Duration(0), search_env);
+   };
++
++  const auto find_solution_without_blockers = [&]() {
++    constexpr size_t kNoBlockingTrays = 0;
++    auto solution = run_search(request.is_retrieval_heading_enforced, /*is_waypoint_stash_allowed=*/false,
++        request.illegal_poses, kNoBlockingTrays);
++    if(!solution.GetTarget().has_value() && request.is_waypoint_stash_allowed) {
++      // Illegal poses bar destinations only; routes still pass through them.
++      auto illegal_poses = request.illegal_poses;
++      illegal_poses.merge(CollectVrcStopAndNeighborPoses(motion_graph_, *layout_));
++      solution = run_search(/*is_retrieval_heading_enforced=*/false, /*is_waypoint_stash_allowed=*/true,
++          illegal_poses, kNoBlockingTrays);
++    }
++    return solution;
++  };
++  const auto find_solution = [&]() {
++    auto solution = run_search(request.is_retrieval_heading_enforced, /*is_waypoint_stash_allowed=*/false,
++        request.illegal_poses, std::nullopt);
++    if(!solution.GetTarget().has_value() && request.is_waypoint_stash_allowed) {
++      // Tier 2: allow a TYPE_WAYPOINT stash.
++      solution = run_search(/*is_retrieval_heading_enforced=*/false, /*is_waypoint_stash_allowed=*/true,
++          request.illegal_poses, std::nullopt);
++    }
++    return solution;
++  };
++
++  const auto root_node_id = tray_opt->pose.node_id;
++  const bool is_root_tray_in_blift = IsBlift(*layout_, root_node_id);
++  const bool is_another_vrc_in_layout = layout_->GetVrcs().size() > 1;
++  const bool is_any_other_vrc_available = IsAnyOtherVrcAvailable(*layout_, working_state, root_node_id);
++  const bool is_search_without_blockers_first =
++      is_root_tray_in_blift && is_another_vrc_in_layout && !is_any_other_vrc_available;
+   auto search_solution =
+-      run_search(request.is_retrieval_heading_enforced, /*is_waypoint_stash_allowed=*/false);
+-  if(!search_solution.GetTarget().has_value() && request.is_waypoint_stash_allowed) {
+-    // Tier 2: allow a TYPE_WAYPOINT stash.
+-    search_solution = run_search(/*is_retrieval_heading_enforced=*/false, /*is_waypoint_stash_allowed=*/true);
++      is_search_without_blockers_first ? find_solution_without_blockers() : find_solution();
++  if(is_search_without_blockers_first && !search_solution.GetTarget().has_value()) {
++    search_solution = find_solution();
+   }
+ 
+   if(!search_solution.GetTarget().has_value()) {
+diff --git a/src/planner/scheduler/test/src/stages/tray_assignment_tests.cpp b/src/planner/scheduler/test/src/stages/tray_assignment_tests.cpp
+index 25d24156f..2f3d0aef8 100644
+--- a/src/planner/scheduler/test/src/stages/tray_assignment_tests.cpp
++++ b/src/planner/scheduler/test/src/stages/tray_assignment_tests.cpp
+@@ -232,6 +232,57 @@ TEST(TrayAssignment, FailsMoveThatNeedsTrayOutOfBayThatIsNotReadyToRetrieve) {
+       << tray_assignment.error();
+ }
+ 
++namespace {
++
++constexpr std::string_view kParkingFullVrc1DisabledState =
++    "5675_pecos_all/parking_full_node_184_disabled_empty_tray_in_bl148";
++constexpr std::string_view kParkingFullVrc1EnabledState = "5675_pecos_all/parking_full_empty_tray_in_bl148";
++constexpr std::string_view kOnlyP157FreeVrc1DisabledState =
++    "5675_pecos_all/parking_full_but_p157_node_184_disabled_empty_tray_in_bl148";
++constexpr uint32_t kBlift148NeighborWaypointId = 158;
++constexpr uint32_t kFreeParkingId = 157;
++const std::set<uint32_t> kVrcStopAndNeighborIds {131, 132, 184, 180, 185, 148, 158, 190, 197};
++
++}  // namespace
++
++TEST(TrayAssignment, StashesTrayOffVrcStopsWhenNoOtherVrcIsAvailable) {
++  const auto garage = initial_states::Load(kParkingFullVrc1DisabledState);
++  const auto scheduler = scenarios::SharedScheduler(garage.layout_path, SchedulerParams {});
++  const Layout layout(garage.layout_path);
++
++  const auto [dest, required_moves] =
++      scheduler->ResolveBlockingTrays(garage.state, {.tray_id = kBliftTrayId}, kJobIndex);
++
++  ASSERT_TRUE(dest.has_value());
++  EXPECT_EQ(
++      layout.GetNodeById(dest.value().node_id).value().type, interfaces::msg::GarageNode::TYPE_WAYPOINT);
++  EXPECT_FALSE(kVrcStopAndNeighborIds.contains(dest.value().node_id)) << dest.value().node_id;
++  EXPECT_TRUE(required_moves.empty());
++}
++
++TEST(TrayAssignment, ParksTrayInFreeSpotBeforeStashingWhenNoOtherVrcIsAvailable) {
++  const auto garage = initial_states::Load(kOnlyP157FreeVrc1DisabledState);
++  const auto scheduler = scenarios::SharedScheduler(garage.layout_path, SchedulerParams {});
++
++  const auto [dest, required_moves] =
++      scheduler->ResolveBlockingTrays(garage.state, {.tray_id = kBliftTrayId}, kJobIndex);
++
++  ASSERT_TRUE(dest.has_value());
++  EXPECT_EQ(dest.value().node_id, kFreeParkingId);
++  EXPECT_TRUE(required_moves.empty());
++}
++
++TEST(TrayAssignment, StashesTrayNextToItsBliftWhenAnotherVrcIsAvailable) {
++  const auto garage = initial_states::Load(kParkingFullVrc1EnabledState);
++  const auto scheduler = scenarios::SharedScheduler(garage.layout_path, SchedulerParams {});
++
++  const auto [dest, required_moves] =
++      scheduler->ResolveBlockingTrays(garage.state, {.tray_id = kBliftTrayId}, kJobIndex);
++
++  ASSERT_TRUE(dest.has_value());
++  EXPECT_EQ(dest.value().node_id, kBlift148NeighborWaypointId);
++}
++
+ TEST(TrayAssignment, ThenAgvAssignment) {
+   const auto garage = scenarios::Stage("tray_assignment").initial;
+ 

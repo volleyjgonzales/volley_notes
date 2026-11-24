@@ -1,0 +1,8 @@
+fix(scheduler): park a tray leaving a bay lift without moving other trays when no other vrc is free
+
+When the tray of a job stands in a bay lift and every other VRC is held by a tray in its bay or has
+its stops disabled, only that bay lift's VRC can take an AGV to another floor. Tray assignment now
+looks first for a destination that needs no other tray moved: a free parking spot, then a waypoint
+stash that is not at or next to a VRC stop. Otherwise the existing search runs unchanged.
+
+Refs: SW2-1287
