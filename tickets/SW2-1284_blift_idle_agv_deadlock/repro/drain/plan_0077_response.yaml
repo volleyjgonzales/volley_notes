@@ -1,0 +1,109 @@
+success: true
+message: ''
+id:
+  bytes:
+  - 0
+  - 0
+  - 0
+  - 0
+  - 0
+  - 0
+  - 0
+  - 140
+  - 0
+  - 0
+  - 24
+  - 166
+  - 201
+  - 139
+  - 126
+  - 64
+schedule:
+  header:
+    stamp:
+      sec: 0
+      nanosec: 0
+    frame_id: ''
+  nodes: []
+scheduled_jobs:
+- job:
+    type: 13
+    type_name: REBALANCE_GARAGE
+    state: 1
+    state_name: STATE_EXECUTING
+    guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 139
+      - 0
+      - 0
+      - 24
+      - 166
+      - 174
+      - 185
+      - 9
+      - 192
+    time_registered:
+      sec: 27104
+      nanosec: 175000000
+    time_planned:
+      sec: 27104
+      nanosec: 775000000
+    time_completed:
+      sec: 0
+      nanosec: 0
+    note: ''
+    agv_id: 0
+    bay_id: 0
+    tray_id: 0
+    payload_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+    destination:
+      node_id: 0
+      heading: 0
+    allow_reciprocal: false
+    seconds_to_bay_arrival: 0.0
+    retain_job: false
+    needs_bay_in_retrieve: false
+  node_indices: []
+  bay_id: 0
+  bay_arrival_node_guid:
+    bytes:
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0

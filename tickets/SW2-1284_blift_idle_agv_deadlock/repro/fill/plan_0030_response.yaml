@@ -1,0 +1,109 @@
+success: true
+message: 'Failed AGV assignments: Failed to assign AGVs: a2 cannot arrive at node 1: a3 is idle there with no scheduled departure'
+id:
+  bytes:
+  - 0
+  - 0
+  - 0
+  - 0
+  - 0
+  - 0
+  - 0
+  - 83
+  - 0
+  - 0
+  - 6
+  - 219
+  - 209
+  - 14
+  - 155
+  - 192
+schedule:
+  header:
+    stamp:
+      sec: 0
+      nanosec: 0
+    frame_id: ''
+  nodes: []
+scheduled_jobs:
+- job:
+    type: 11
+    type_name: INSERT
+    state: 3
+    state_name: STATE_ERROR
+    guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 81
+      - 0
+      - 0
+      - 6
+      - 219
+      - 168
+      - 210
+      - 237
+      - 0
+    time_registered:
+      sec: 7540
+      nanosec: 500000000
+    time_planned:
+      sec: 7542
+      nanosec: 975000000
+    time_completed:
+      sec: 0
+      nanosec: 0
+    note: 'Failed to assign AGVs: a2 cannot arrive at node 1: a3 is idle there with no scheduled departure'
+    agv_id: 0
+    bay_id: 2
+    tray_id: 0
+    payload_id:
+      bytes:
+      - 73
+      - 202
+      - 253
+      - 56
+      - 226
+      - 213
+      - 17
+      - 241
+      - 158
+      - 16
+      - 144
+      - 16
+      - 87
+      - 209
+      - 57
+      - 109
+    destination:
+      node_id: 0
+      heading: 0
+    allow_reciprocal: false
+    seconds_to_bay_arrival: 0.0
+    retain_job: false
+    needs_bay_in_retrieve: false
+  node_indices: []
+  bay_id: 0
+  bay_arrival_node_guid:
+    bytes:
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0

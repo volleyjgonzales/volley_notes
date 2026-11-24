@@ -1,0 +1,2832 @@
+success: true
+message: ''
+id:
+  bytes:
+  - 0
+  - 0
+  - 0
+  - 0
+  - 0
+  - 0
+  - 0
+  - 68
+  - 0
+  - 0
+  - 5
+  - 223
+  - 124
+  - 133
+  - 246
+  - 64
+schedule:
+  header:
+    stamp:
+      sec: 0
+      nanosec: 0
+    frame_id: ''
+  nodes:
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 235
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 4
+    parents: []
+    duration: 46.86842346191406
+    status: 0
+    outside_split: false
+    agv_id: 0
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 0
+          heading: 0
+        lift: false
+      dst:
+        pose:
+          node_id: 0
+          heading: 0
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 1
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: VrcCommand
+      command_type: 1
+      requested_floor: 1
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 203
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 0
+    duration: 11.858001708984375
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 135
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 162
+          heading: 90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 204
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 1
+    duration: 7.013166427612305
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 162
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 161
+          heading: 90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 205
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 2
+    duration: 11.522699356079102
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 161
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 160
+          heading: 90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 206
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 3
+    duration: 5.638801574707031
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 160
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 159
+          heading: 90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 207
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 4
+    duration: 6.657499313354492
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 159
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 132
+          heading: 90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 208
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 5
+    duration: 6.0
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 132
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 132
+          heading: 90
+        lift: true
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 209
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 6
+    duration: 6.657499313354492
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 132
+          heading: 90
+        lift: true
+      dst:
+        pose:
+          node_id: 159
+          heading: 90
+        lift: true
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 210
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 7
+    duration: 3.7445945739746094
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 159
+          heading: 90
+        lift: true
+      dst:
+        pose:
+          node_id: 158
+          heading: 90
+        lift: true
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 211
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 8
+    duration: 6.810000419616699
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 158
+          heading: 90
+        lift: true
+      dst:
+        pose:
+          node_id: 134
+          heading: 90
+        lift: true
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 212
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 9
+    duration: 6.0
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 134
+          heading: 90
+        lift: true
+      dst:
+        pose:
+          node_id: 134
+          heading: 90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 213
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 10
+    duration: 6.810000419616699
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 134
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 158
+          heading: 90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 214
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 11
+    duration: 3.7445945739746094
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 158
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 159
+          heading: 90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 215
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 12
+    duration: 5.638801574707031
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 159
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 160
+          heading: 90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 216
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 13
+    duration: 6.657499313354492
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 160
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 130
+          heading: 90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 217
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 14
+    duration: 6.0
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 130
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 130
+          heading: 90
+        lift: true
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 218
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 15
+    duration: 10.638801574707031
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 130
+          heading: 90
+        lift: true
+      dst:
+        pose:
+          node_id: 132
+          heading: 90
+        lift: true
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 219
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 16
+    duration: 6.0
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 132
+          heading: 90
+        lift: true
+      dst:
+        pose:
+          node_id: 132
+          heading: 90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 220
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 17
+    duration: 6.657499313354492
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 132
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 159
+          heading: 90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 221
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 18
+    duration: 10.638801574707031
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 159
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 160
+          heading: 90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 222
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 19
+    duration: 6.522699356079102
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 160
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 161
+          heading: 90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 223
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 20
+    duration: 7.013166427612305
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 161
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 162
+          heading: 90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 224
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 21
+    duration: 11.858001708984375
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 162
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 135
+          heading: 90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 201
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 2
+    parents: []
+    duration: 14.0
+    status: 0
+    outside_split: false
+    agv_id: 0
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 0
+          heading: 0
+        lift: false
+      dst:
+        pose:
+          node_id: 0
+          heading: 0
+        lift: false
+    bay_id: 1
+    bay_command:
+      command_type: 3
+      command_id: 00000000-0000-0000-0000-000000000001
+      floor: 1
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 236
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 4
+    parents:
+    - 22
+    - 23
+    - 0
+    duration: 46.86842346191406
+    status: 0
+    outside_split: false
+    agv_id: 0
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 0
+          heading: 0
+        lift: false
+      dst:
+        pose:
+          node_id: 0
+          heading: 0
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 1
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: VrcCommand
+      command_type: 1
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 226
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 24
+    - 22
+    duration: 6.0
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 1
+          heading: 90
+        lift: false
+      dst:
+        pose:
+          node_id: 1
+          heading: 90
+        lift: true
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 237
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 4
+    parents:
+    - 25
+    - 24
+    duration: 46.86842346191406
+    status: 0
+    outside_split: false
+    agv_id: 0
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 0
+          heading: 0
+        lift: false
+      dst:
+        pose:
+          node_id: 0
+          heading: 0
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 1
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: VrcCommand
+      command_type: 1
+      requested_floor: 1
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 228
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 26
+    - 25
+    duration: 11.858001708984375
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 135
+          heading: 90
+        lift: true
+      dst:
+        pose:
+          node_id: 162
+          heading: 90
+        lift: true
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 229
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 27
+    duration: 7.013166427612305
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 162
+          heading: 90
+        lift: true
+      dst:
+        pose:
+          node_id: 161
+          heading: 90
+        lift: true
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 230
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 28
+    duration: 14.097122192382812
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 161
+          heading: 90
+        lift: true
+      dst:
+        pose:
+          node_id: 161
+          heading: 180
+        lift: true
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 231
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 29
+    duration: 9.239978790283203
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 161
+          heading: 180
+        lift: true
+      dst:
+        pose:
+          node_id: 161
+          heading: -90
+        lift: true
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 232
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 30
+    duration: 11.522699356079102
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 161
+          heading: -90
+        lift: true
+      dst:
+        pose:
+          node_id: 160
+          heading: -90
+        lift: true
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 233
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 31
+    duration: 6.657499313354492
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 160
+          heading: -90
+        lift: true
+      dst:
+        pose:
+          node_id: 130
+          heading: -90
+        lift: true
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+  - guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 1
+      - 234
+    job_id:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    type: 1
+    parents:
+    - 32
+    duration: 6.0
+    status: 0
+    outside_split: false
+    agv_id: 2
+    agv_command:
+      id: ''
+      src:
+        pose:
+          node_id: 130
+          heading: -90
+        lift: true
+      dst:
+        pose:
+          node_id: 130
+          heading: -90
+        lift: false
+    bay_id: 0
+    bay_command:
+      command_type: 0
+      command_id: ''
+      floor: 0
+    vecs_id: 0
+    vecs_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+    vrc_id: 0
+    vrc_command:
+      header:
+        stamp:
+          sec: 0
+          nanosec: 0
+        frame_id: ''
+      command_id: ''
+      command_type: 0
+      requested_floor: 0
+scheduled_jobs:
+- job:
+    type: 11
+    type_name: INSERT
+    state: 1
+    state_name: STATE_EXECUTING
+    guid:
+      bytes:
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 0
+      - 63
+      - 0
+      - 0
+      - 5
+      - 206
+      - 189
+      - 117
+      - 143
+      - 0
+    time_registered:
+      sec: 6385
+      nanosec: 500000000
+    time_planned:
+      sec: 6458
+      nanosec: 175000000
+    time_completed:
+      sec: 0
+      nanosec: 0
+    note: ''
+    agv_id: 0
+    bay_id: 1
+    tray_id: 0
+    payload_id:
+      bytes:
+      - 27
+      - 229
+      - 197
+      - 156
+      - 226
+      - 213
+      - 17
+      - 241
+      - 158
+      - 16
+      - 144
+      - 16
+      - 87
+      - 209
+      - 57
+      - 109
+    destination:
+      node_id: 0
+      heading: 0
+    allow_reciprocal: false
+    seconds_to_bay_arrival: 0.0
+    retain_job: false
+    needs_bay_in_retrieve: false
+  node_indices:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 4
+  - 5
+  - 6
+  - 7
+  - 8
+  - 9
+  - 10
+  - 11
+  - 12
+  - 13
+  - 14
+  - 15
+  - 16
+  - 17
+  - 18
+  - 19
+  - 20
+  - 21
+  - 22
+  - 23
+  - 24
+  - 25
+  - 26
+  - 27
+  - 28
+  - 29
+  - 30
+  - 31
+  - 32
+  - 33
+  bay_id: 0
+  bay_arrival_node_guid:
+    bytes:
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0

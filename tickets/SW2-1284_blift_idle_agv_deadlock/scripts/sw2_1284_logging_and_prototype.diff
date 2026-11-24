@@ -1,0 +1,139 @@
+diff --git a/src/planner/motion_planner/src/tray_path_search.cpp b/src/planner/motion_planner/src/tray_path_search.cpp
+index a50685970..d7d631754 100644
+--- a/src/planner/motion_planner/src/tray_path_search.cpp
++++ b/src/planner/motion_planner/src/tray_path_search.cpp
+@@ -52,6 +52,13 @@ std::vector<std::pair<BlockingTrayState, Interval::Duration>> BlockingTraySearch
+         if(table_.Query(other_collision_id, collision_id_, tray.pose, garage_edge)) {
+           // If this is a new blocking tray, add it to the set and increase the cost
+           if(neighbor.blocking_trays.insert(tray.id).second) {
++            if(tray.pose.node_id <= 2) {
++              RCLCPP_INFO(rclcpp::get_logger("sw2_1284"),
++                  "SW2-1284 blocker: root t%u (cid %zu) edge %u@%d -> %u@%d hits t%u (cid %zu) at %u@%d",
++                  tray_id_, collision_id_, garage_edge[0].node_id, garage_edge[0].heading,
++                  garage_edge[1].node_id, garage_edge[1].heading, tray.id,
++                  static_cast<size_t>(other_collision_id), tray.pose.node_id, tray.pose.heading);
++            }
+             // TODO(Any): No more magic numbers, use real data to determine
+             // at what point it makes more sense to repark vs route around
+             cost += 30s;
+diff --git a/src/planner/scheduler/src/agv_assignment.cpp b/src/planner/scheduler/src/agv_assignment.cpp
+index 87faea948..9dd517c31 100644
+--- a/src/planner/scheduler/src/agv_assignment.cpp
++++ b/src/planner/scheduler/src/agv_assignment.cpp
+@@ -269,6 +269,12 @@ stdx::Result Scheduler::AssignAgvs(PlanContextSPtr ctx) const {
+     }
+ 
+     const auto& root_event_by_agv = root_event_by_agv_opt.value();
++    for(const auto& [sw2_agv, sw2_event] : root_event_by_agv) {
++      LOG_INFO(logger_, "SW2-1284 match: a{} <- {}", sw2_agv, sw2_event ? sw2_event.value()->ToString() : "none");
++    }
++    for(const auto& [sw2_key, sw2_cost] : edge_costs) {
++      LOG_INFO(logger_, "SW2-1284 cost: a{} for {} = {}", sw2_key.first, sw2_key.second->ToString(), sw2_cost);
++    }
+     if(root_event_by_agv.empty()) {
+       return stdx::Unexpected("Failed to assign AGVs: no AGV is assigned to any event");
+     }
+@@ -372,6 +378,8 @@ AgvAssignmentEdgeCosts Scheduler::ComputeAgvAssignmentEdgeCosts(const AgvAssignm
+     for(const auto& agv_id : agvs_to_assign) {
+       auto bay_opt = working_state.GetBay(working_state.GetAgv(agv_id)->pose.node_id);
+       if(bay_opt.has_value() && bay_opt->state != interfaces::msg::BayReport::STATE_READY_TO_RETRIEVE) {
++        LOG_INFO(logger_, "SW2-1284 cost skip: a{} in b{} (state {}) for {}", agv_id, bay_opt->id,
++            static_cast<int>(bay_opt->state), root_event->ToString());
+         continue;
+       }
+       auto agv_wait = max(state.busy_duration_by_agv.at(agv_id) - event_earliest_start,
+diff --git a/src/planner/scheduler/src/job_expansion.cpp b/src/planner/scheduler/src/job_expansion.cpp
+index 1f2ece64e..f4f37fddc 100644
+--- a/src/planner/scheduler/src/job_expansion.cpp
++++ b/src/planner/scheduler/src/job_expansion.cpp
+@@ -221,6 +221,8 @@ stdx::Expected<void, JobFailure> Scheduler::ExpandRetrieveJob(
+     return stdx::Unexpected(JobFailure {.message = "No Bay available for retrieve!", .is_retryable = true});
+   }
+   auto& planned_bay = *bay_opt;
++  LOG_INFO(logger_, "SW2-1284 retrieve of t{} chose b{} (state {})", payload.tray_id, planned_bay.id,
++      static_cast<int>(planned_bay.state));
+ 
+   if(planned_bay.state == interfaces::msg::BayReport::STATE_READY_TO_INSERT ||
+       planned_bay.state == interfaces::msg::BayReport::STATE_VEHICLE_INSERTED) {
+diff --git a/src/planner/scheduler/src/tray_assignment.cpp b/src/planner/scheduler/src/tray_assignment.cpp
+index bca9384ed..982692f97 100644
+--- a/src/planner/scheduler/src/tray_assignment.cpp
++++ b/src/planner/scheduler/src/tray_assignment.cpp
+@@ -2,6 +2,8 @@
+ #include <common_ros/garage_occupancy_checker.hpp>
+ #include <compare>
+ #include <format>
++#include <numeric>
++#include <interfaces/msg/bay_report.hpp>
+ #include <interfaces/msg/discrete_payload_state.hpp>
+ #include <interfaces/msg/garage_node.hpp>
+ #include <interfaces/msg/garage_pose.hpp>
+@@ -118,6 +120,20 @@ void ChainTrayEvent(
+   return node_opt.has_value() && node_opt->type == interfaces::msg::GarageNode::TYPE_WAYPOINT;
+ }
+ 
++// A bay that is not ready to retrieve is open to a patron or holds an inserted car: its tray stays.
++[[nodiscard]] std::set<uint16_t> CollectTraysInClosedBays(const DiscreteGarageState& state, uint16_t root_tray_id) {
++  std::set<uint16_t> tray_ids;
++  for(const auto& [tray_id, tray] : state.GetTrays()) {
++    const auto bay_opt = state.GetBay(tray.pose.node_id);
++    const bool is_in_closed_bay =
++        bay_opt.has_value() && bay_opt->state != interfaces::msg::BayReport::STATE_READY_TO_RETRIEVE;
++    if(is_in_closed_bay && tray_id != root_tray_id) {
++      tray_ids.insert(tray_id);
++    }
++  }
++  return tray_ids;
++}
++
+ }  // namespace
+ 
+ // NOLINTNEXTLINE(google-readability-function-size)
+@@ -184,7 +200,8 @@ stdx::Result Scheduler::AssignTrays(PlanContextSPtr ctx) const {
+     auto tray_opt = state.working_state.GetTray(tray_id);
+ 
+     // Only disabled AGVs and trays block: the others can be moved. The TRAY id also collides with bays.
+-    const auto path_filter = BuildImmobileTrayFilter(tray_collision_id, state.working_state, {});
++    const auto path_filter = BuildImmobileTrayFilter(
++        tray_collision_id, state.working_state, CollectTraysInClosedBays(state.working_state, tray_id));
+     const auto usable_dest = ResolveDestinationHeading(path_filter, tray_id, *move->GetDestination());
+     if(!usable_dest) {
+       return stdx::Unexpected(usable_dest.error());
+@@ -667,6 +684,7 @@ TrayDestinationPlan Scheduler::ResolveBlockingTrays(
+       CollisionEntityIdFromTrayState(tray_opt.value(), working_state, *(motion_graph_.GetLayout()));
+ 
+   auto resolve_request = request;
++  resolve_request.immobile_trays.merge(CollectTraysInClosedBays(working_state, request.tray_id));
+   if(!request.is_parked_agv_overlap_allowed) {
+     resolve_request.illegal_poses.merge(
+         CollectIllegalPosesOfParkedAgvs(motion_graph_, working_state, tray_opt->agv_id));
+@@ -711,6 +729,13 @@ TrayDestinationPlan Scheduler::ResolveBlockingTrays(
+       required_moves.push_back(std::move(prereq));
+     }
+ 
++    {
++      const auto blocker = working_state.GetTray(resolution.tray_id).value();
++      const auto bay_opt = working_state.GetBay(blocker.pose.node_id);
++      LOG_INFO(logger_, "SW2-1284 unblock for t{}: move t{} from {} (bay state {}) to {}", request.tray_id,
++          resolution.tray_id, blocker.pose, bay_opt.has_value() ? static_cast<int>(bay_opt->state) : -1,
++          resolution.dest);
++    }
+     // TODO(any): Apply the preferred retrieval heading to this destination.
+     auto new_move = MakeTrayMove(job_index, resolution.tray_id, resolution.dest);
+ 
+@@ -919,6 +944,15 @@ std::optional<Scheduler::OpenSpaceSearchResult> Scheduler::FindDestinationForRoo
+   OpenSpaceSearchResult open_space {search_solution.GetTarget().value(), request.illegal_poses};
+   const auto original_tray_path = search_solution.GetPath(open_space.target);
+   if(original_tray_path.has_value()) {
++    std::string sw2_1284_path;
++    for(const auto& [state, _] : original_tray_path.value()) {
++      sw2_1284_path += std::format(" {}[{}]", motion_graph_.GetPoseFromVertex(state.vert).value(),
++          std::accumulate(state.blocking_trays.begin(), state.blocking_trays.end(), std::string(),
++              [](std::string acc, uint16_t id) { return acc + std::format("t{},", id); }));
++    }
++    LOG_INFO(logger_, "SW2-1284 open-space t{} (cid {}) immobile={} -> {}:{}", request.tray_id, collision_entity,
++        request.immobile_trays.size(), motion_graph_.GetPoseFromVertex(open_space.target.vert).value(),
++        sw2_1284_path);
+     for(const auto& [state, _] : original_tray_path.value()) {
+       if(state.vert == open_space.target.vert) {
+         continue;
