@@ -222,6 +222,50 @@
   only (item 156).
 - **Baseline on main `61e7b0d7`:** scheduler 187 tests as colcon counts them (92
   `TEST` cases, 19 binaries), planner_core 23, scheduler_advanced_tests 16.
+- **SW2-1203 approved (2026-11-23; answers in `plan.md` section 7):** start now,
+  resolve conflicts with #1084 / SW2-1190 on rebase; module under
+  `task_planning/tray_assignment/` (Jon kept the task planning / motion planning /
+  action graph split); GarageServices ownership asked of the parent. Planned in folder
+  `SW2-1203_tray_assignment/` (`plan.md`, `code_notes.md`), surveyed on main
+  `e63b9195b` (SW2-1170, 1172, 1171 merged). Six behaviour-neutral commits into
+  `volley::scheduler::tray_assignment`; replaces PROMPT.md's phase C1 text. Not
+  started: SW2-1190 (local, no PR), SW2-1192 (To Do), PR #1084 and local 1288,
+  1290, 1310 all change the functions to move (plan Q1). Branch
+  `jmg/SW2-1203/tray-assignment-module`; commit 1 `3c89b4d04` (GarageServices as
+  const references, Jon's choice), commit 2 `aa8c3a251` (ChooseEmptyTray), commit 3
+  `067ccd289` (ResolveBlockingTrays, plain moves), commit 4 `62348b386` (AGV
+  eviction search), commit 5 `0d4f51b97` (main-loop decisions), commit 6 `ec3b22114` (one
+  emission function). All six planned commits done, recordings identical on each.
+  `ApplyTrayMove` tests folded into commit 3; shas now `3c89b4d04`, `aa8c3a251`,
+  `f51bf59d0`, `36580fda0`, `a658d495f`, `9d587397f`; backup deleted on
+  Jon's word. PR text drafted (`pr_description.md`). Pushed
+  on Jon's word (2026-11-23): origin matches `9d587397f`; no PR yet. Codex
+  review 1 assessed (`codex_review_1_assessment.md`); swept-edge rescan fix is
+  commit 7, clean-ups folded; tip `7ef2599b1` (seven commits), force-pushed by Jon
+  (origin matches); backup branch deleted. No PR yet. Codex review 2
+  (`codex_review_2_assessment.md`): swept-edge regression test, new Sunrise state
+  and contiguity check amended into commit 7, now `7aee35a37`, force-pushed
+  by Jon (origin matches). Follow-ups in Jira (created on Jon's word):
+  SW2-1354..1359, plus SW2-1323 and SW2-1290 (existing); PR text has the keys;
+  comment drafts for SW2-1323 and SW2-484 on hold (`jira_followups.md`).
+  **Draft PR #1099** opened 2026-11-24 (no reviewers), head `7aee35a37`.
+  Conventions audit folded into all seven commits (`conventions_audit.md`): local
+  tip `30721f1ec`, checks green, force-pushed by Jon. Rebased onto main `2863c7a50`
+  by the parent session on Jon's word: tip `30abf03ae`; `git range-diff` shows the
+  seven patches identical, and main's new commits touch no scheduler,
+  motion_planner, common_ros or planner_core file. CI reruns on `30abf03ae`.
+  API cleanup (`api_cleanup_proposal.md`) folded into the seven, and #1084 (merged as `b19de26a6`) ported into
+  the module (2026-11-24): held-tray helpers in `masks`, used by `ChooseEmptyTray`, `FindTrayParkingPlan`, the
+  main-loop mask and the failure texts; #1084's three `ResolveBlockingTrays` tests moved to
+  `tray_blocking_trays_tests`. Scripts: scratchpad `port.py`/`port_sites.py`. Local tip `92de6b818` on
+  `b19de26a6`; every commit builds, module tests pass, recording check unchanged, tidy 0. Awaiting Jon's
+  force-push (lease `30abf03ae`). Left: rebase over SW2-1190 when it merges; PR body update (text ready).
+- **Job expansion as free functions surveyed (2026-11-23, `job_expansion_free_functions/survey.md`):** feasible and
+  recommended once SW2-1203 merges. Design (a), a module over `GarageServices` + `PlanContext&`, as its own ticket (draft
+  in the survey) in parallel with SW2-484 and before SW2-1204. Seven open questions for Jon; nothing created in Jira.
+  Jon agreed; Codex review folded in (survey section 9): charger search and travel duration in a shared utility, ratio read
+  timing kept, insert request in Plan()'s success branch with a focused test. Q3: public setter struct for the callbacks (Jon). Ticket created: SW2-1353 (blocked by SW2-1203, blocks SW2-1204). SW2-1204 and SW2-1205 scope lines updated in Jira and
+  `jira_ticket_drafts.md` the same day.
 
 ## Commit 1 as first built: parity references (A1, A2); superseded by the scenario files (history)
 
