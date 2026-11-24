@@ -3,3 +3,11 @@
 __pycache__/
 # Packet captures from garage tests (tens of MB each)
 **/captures/
+# Logs and run artifacts (sim/replay output, rosbags, log dumps); the notes quote what matters
+*.log
+*.log.gz
+*.mcap
+**/plans_bag*/
+**/replay_*/
+**/arkona_test/*/failures.txt
+tickets/SW2-1284_blift_idle_agv_deadlock/repro/drain_plans.txt
