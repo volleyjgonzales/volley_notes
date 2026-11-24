@@ -120,10 +120,11 @@ cpp:
     from: planner-core
     file: include/planner_core/event_dag.hpp
     parts: ["class Dag {"]
-  - names: [ScheduleEventDag, "volley::ScheduleEventDag", "ScheduleEventDag&", EventDag]
+  - names: [EventDag, "volley::EventDag", "EventDag&", ScheduleEventDag, "volley::ScheduleEventDag", "ScheduleEventDag&"]
+    title: "EventDag (was ScheduleEventDag)"
     from: planner-core
     file: include/planner_core/event_dag.hpp
-    parts: ["class ScheduleEventDag : public Dag<ScheduleEvent>"]
+    parts: ["class EventDag : public Dag<ScheduleEvent>"]
   # ---- scheduler
   - names: [PlanContext, PlanContextSPtr, "std::shared_ptr<PlanContext>", ScheduleContext, ScheduleContextSPtr]
     from: scheduler
@@ -137,26 +138,10 @@ cpp:
     from: scheduler
     file: include/scheduler/scheduler.hpp
     parts: ["class Scheduler {"]
-  - names: [OpenSpaceSearchResult]
-    from: scheduler
-    file: include/scheduler/scheduler.hpp
-    parts: ["struct OpenSpaceSearchResult {"]
-  - names: [BlockingTrayResolution]
-    from: scheduler
-    file: include/scheduler/scheduler.hpp
-    parts: ["struct BlockingTrayResolution {"]
-  - names: [SchedulerSPtr]
-    from: scheduler
-    file: include/scheduler/scheduler.hpp
-    parts: ["using SchedulerSPtr"]
-  - names: [AgvAssignmentEdgeKey]
-    from: scheduler
-    file: include/scheduler/scheduler.hpp
-    parts: ["using AgvAssignmentEdgeKey"]
   - names: [SchedulerComponent]
     from: scheduler
     file: src/scheduler_component.cpp
-    parts: ["static void ReadMotionCostParams(", "class SchedulerComponent : public Component {"]
+    parts: ["using SchedulerComponent = "]
   - names: [JobFailure, "stdx::Expected<void, JobFailure>", Fail]
     title: "JobFailure and Fail"
     from: scheduler
@@ -175,114 +160,121 @@ cpp:
     from: common-ros
     file: include/common_ros/collision_geometry.hpp
     parts: ["using Pose = GaragePoseMsg", "using Edge = std::array<Pose", "using PoseOrEdge", "using PoseSet", "using EdgeSet", "using ResMap", "using PosePoseMap", "using PoseEdgeMap", "using EdgePoseMap", "using EdgeEdgeMap"]
-  - names: [EdgeVectorPropertyMap, "EdgeVectorPropertyMap<T>", VertexVectorPropertyMap, "VertexVectorPropertyMap<T>"]
-    title: "GarageGraph property maps"
-    from: common-ros
-    file: include/common_ros/garage_graph.hpp
-    parts: ["using VertexVectorPropertyMap", "using EdgeVectorPropertyMap"]
 
-  # ---- motion_planner (sources/repomix-motion-planner.xml)
-  - names: [ContinuousState, "volley::ContinuousState", "std::optional<volley::ContinuousState>", "ContinuousState::GetTrajectories", TrajectoryMap, "ContinuousState::TrajectoryMap"]
+  # ---- motion_planner (sources/repomix-motion-planner.xml), main at 0c91dfda0. Old names (CHUGG, SIPP,
+  # ContinuousState, the static filters, the tray searches) stay in `names` so older text still links.
+  - names: [GarageTimeline, "motion_planner::GarageTimeline", ContinuousState, "volley::ContinuousState", "std::optional<volley::ContinuousState>", "ContinuousState::GetTrajectories", "GarageTimeline::GetTrajectories"]
     from: motion-planner
-    file: include/motion_planner/continuous_state.hpp
-    parts: ["class ContinuousState {"]
-  - names: [Trajectory, "volley::Trajectory"]
+    file: include/motion_planner/garage_timeline.hpp
+    parts: ["class GarageTimeline {"]
+  - names: [Trajectory, "volley::Trajectory", "motion_planner::Trajectory", TrajectoryMap, "ContinuousState::TrajectoryMap"]
     from: motion-planner
     file: include/motion_planner/trajectory.hpp
-    parts: ["class Trajectory {"]
-  - names: [Motion, "volley::Motion", "const volley::Motion&", "Motion::Pose", "Motion::Edge"]
+    parts: ["class Trajectory {", "using TrajectoryMap"]
+  - names: [Motion, "volley::Motion", "motion_planner::Motion", "const volley::Motion&", "Motion::Pose", "Motion::Edge"]
     from: motion-planner
     file: include/motion_planner/trajectory.hpp
     parts: ["class Motion {"]
-  - names: [MotionHasher, "volley::MotionHasher"]
-    from: motion-planner
-    file: include/motion_planner/trajectory.hpp
-    parts: ["struct MotionHasher {"]
   - names: [Interval, "volley::Interval", "Interval::Duration", "Interval::Timepoint", "volley::Interval::Duration", "volley::Interval::Timepoint"]
     from: motion-planner
     file: include/motion_planner/interval.hpp
     parts: ["class Interval {"]
-  - names: [IntervalSet]
+  - names: [SubtractInterval, IntervalSet]
+    title: "SubtractInterval (replaces IntervalSet)"
     from: motion-planner
     file: include/motion_planner/interval.hpp
-    parts: ["class IntervalSet {"]
-  - names: [Chugg, "volley::Chugg", SolveSequential, "Chugg::SolveSequential", "volley::Chugg::SolveSequential", SolveCbs, "Chugg::SolveCbs", "Chugg::Node"]
+    parts: ["void SubtractInterval("]
+  - names: [PlanEventTrajectories, "motion_planner::PlanEventTrajectories", EventTrajectoryPlanner, Chugg, "volley::Chugg", SolveSequential, "Chugg::SolveSequential", "volley::Chugg::SolveSequential"]
+    title: "PlanEventTrajectories (was Chugg)"
     from: motion-planner
-    file: include/motion_planner/chugg.hpp
-    parts: ["class Chugg {"]
-  - names: [SippAgv, "volley::SippAgv"]
+    file: include/motion_planner/event_trajectory_planner.hpp
+    parts: ["[[nodiscard]] stdx::Expected<GarageTimeline> PlanEventTrajectories("]
+  - names: [PlanningInputs, "motion_planner::PlanningInputs", EdgeDurations, ShortestDurations]
     from: motion-planner
-    file: include/motion_planner/sipp_agv.hpp
-    parts: ["class SippAgv {"]
-  - names: [SippEnvironment, "volley::SippEnvironment", "SippEnvironment::HeuristicMap"]
+    file: include/motion_planner/planning_inputs.hpp
+    parts: ["using EdgeDurations", "using ShortestDurations", "struct PlanningInputs {"]
+  - names: [AgvPlanner, "safe_interval_path_planning::AgvPlanner", SafeIntervalAgvPlanner, SippAgv, "volley::SippAgv"]
+    title: "safe_interval_path_planning::AgvPlanner (was SippAgv)"
+    from: motion-planner
+    file: include/motion_planner/safe_interval_agv_planner.hpp
+    parts: ["class AgvPlanner {"]
+  - names: [SafeIntervalEnvironment, SippEnvironment, "volley::SippEnvironment"]
+    title: "SafeIntervalEnvironment (was SippEnvironment)"
+    from: motion-planner
+    file: src/safe_interval_path_planning.cpp
+    parts: ["class SafeIntervalEnvironment : public SearchEnvironment"]
+  - names: ["safe_interval_path_planning::State", SippState]
+    title: "safe_interval_path_planning::State (was SippState)"
     from: motion-planner
     file: include/motion_planner/safe_interval_path_planning.hpp
-    parts: ["class SippEnvironment : public SearchEnvironment"]
-  - names: [SippState]
+    parts: ["class State {"]
+  - names: ["safe_interval_path_planning::Goal", SippGoal]
+    title: "safe_interval_path_planning::Goal (was SippGoal)"
     from: motion-planner
     file: include/motion_planner/safe_interval_path_planning.hpp
-    parts: ["class SippState {"]
-  - names: [SippGoal]
+    parts: ["class Goal {"]
+  - names: [FindSafeIntervalPath, "safe_interval_path_planning::FindSafeIntervalPath"]
     from: motion-planner
     file: include/motion_planner/safe_interval_path_planning.hpp
-    parts: ["class SippGoal {"]
+    parts: ["std::optional<std::vector<State>> FindSafeIntervalPath("]
   - names: [SafeIntervalTable, "volley::SafeIntervalTable"]
     from: motion-planner
     file: include/motion_planner/safe_interval_table.hpp
     parts: ["class SafeIntervalTable {"]
   - names: [SearchEnvironment, "SearchEnvironment<State, Cost>"]
     from: motion-planner
-    file: include/motion_planner/path_search.hpp
+    file: include/motion_planner/best_first_search.hpp
     parts: ["class SearchEnvironment {"]
-  - names: [SingleSourceSearch, "volley::SingleSourceSearch", SearchSolution]
-    title: "SingleSourceSearch (A*)"
+  - names: [BestFirstSearch, "motion_planner::BestFirstSearch", SearchResult, SingleSourceSearch, "volley::SingleSourceSearch", SearchSolution]
+    title: "BestFirstSearch (was SingleSourceSearch)"
     from: motion-planner
-    file: include/motion_planner/path_search.hpp
-    parts: ["constexpr unsigned int kMaxExpansions", {start: "SearchSolution<State, Cost, StateHash> SingleSourceSearch(", lines: 1}, "class SearchSolution {"]
-  - names: [BlockingTrayState, "volley::BlockingTrayState"]
+    file: include/motion_planner/best_first_search.hpp
+    parts: ["inline constexpr unsigned int kMaxExpansions", {start: "SearchResult<typename Environment::State> BestFirstSearch(", lines: 1}, "struct SearchResult {"]
+  - names: ["tray_path_search::PathStep", "tray_path_search::Path", BlockingTrayState, "volley::BlockingTrayState"]
+    title: "tray_path_search::PathStep (was BlockingTrayState)"
     from: motion-planner
-    file: include/motion_planner/blocking_tray_search.hpp
-    parts: ["struct BlockingTrayState {"]
-  - names: [BlockingTraySearchEnvironment, "volley::BlockingTraySearchEnvironment"]
+    file: include/motion_planner/tray_path_search.hpp
+    parts: ["struct PathStep {", "using Path = "]
+  - names: ["tray_path_search::FindPath", "tray_path_search::Inputs", BlockingTraySearchEnvironment, "volley::BlockingTraySearchEnvironment"]
+    title: "tray_path_search::FindPath (was BlockingTraySearchEnvironment)"
     from: motion-planner
-    file: include/motion_planner/blocking_tray_search.hpp
-    parts: ["class BlockingTraySearchEnvironment : public"]
-  - names: [OpenSpaceSearchEnvironment, "volley::OpenSpaceSearchEnvironment"]
+    file: include/motion_planner/tray_path_search.hpp
+    parts: ["struct Inputs {", "std::optional<Path> FindPath("]
+  - names: [FindPathToOpenSpace, "tray_path_search::FindPathToOpenSpace", OpenSpaceOptions, OpenSpaceSearchEnvironment, "volley::OpenSpaceSearchEnvironment"]
+    title: "tray_path_search::FindPathToOpenSpace (was OpenSpaceSearchEnvironment)"
     from: motion-planner
-    file: include/motion_planner/blocking_tray_search.hpp
-    parts: ["class OpenSpaceSearchEnvironment : public"]
-  - names: [EmptyTraySearchEnvironment, "volley::EmptyTraySearchEnvironment"]
+    file: include/motion_planner/tray_path_search.hpp
+    parts: ["struct OpenSpaceOptions {", "std::optional<Path> FindPathToOpenSpace("]
+  - names: [FindNearestEmptyTray, "tray_path_search::FindNearestEmptyTray", EmptyTraySearchEnvironment, "volley::EmptyTraySearchEnvironment"]
+    title: "tray_path_search::FindNearestEmptyTray (was EmptyTraySearchEnvironment)"
     from: motion-planner
-    file: include/motion_planner/blocking_tray_search.hpp
-    parts: ["class EmptyTraySearchEnvironment : public"]
-  - names: [FindAgvUnderTrayAssignment, "volley::FindAgvUnderTrayAssignment", HideAgvs, AgvSearchEnvironment]
-    title: "FindAgvUnderTrayAssignment"
+    file: include/motion_planner/tray_path_search.hpp
+    parts: ["std::optional<interfaces::msg::DiscreteTrayState> FindNearestEmptyTray("]
+  - names: [FindAgvArrangementUnderTrays, "motion_planner::FindAgvArrangementUnderTrays", FindReachablePosesUnderTrays, AgvArrangement, FindAgvUnderTrayAssignment, "volley::FindAgvUnderTrayAssignment", HideAgvs, AgvSearchEnvironment]
+    title: "FindAgvArrangementUnderTrays (was FindAgvUnderTrayAssignment)"
     from: motion-planner
-    file: include/motion_planner/agv_hiding_search.hpp
-    parts: ["std::optional<std::unordered_map<uint16_t, interfaces::msg::GaragePose>> FindAgvUnderTrayAssignment(", "class AgvSearchEnvironment : public"]
-  - names: [FindPosePath, "volley::FindPosePath", GetPosePath, ConvertPosePathToTrajectory, "volley::ConvertPosePathToTrajectory", GarageGraphEnvironment]
-    title: "FindPosePath, ConvertPosePathToTrajectory"
+    file: include/motion_planner/agv_arrangement_under_trays.hpp
+    parts: ["using AgvArrangement", "std::vector<interfaces::msg::GaragePose> FindReachablePosesUnderTrays(", "std::optional<AgvArrangement> FindAgvArrangementUnderTrays("]
+  - names: [FindPosePath, "volley::FindPosePath", "motion_planner::FindPosePath", GetPosePath, ComputePathDuration, ConvertPosePathToTrajectory, "volley::ConvertPosePathToTrajectory", GarageGraphEnvironment]
+    title: "FindPosePath, ComputePathDuration"
     from: motion-planner
-    file: include/motion_planner/garage_graph_pathing.hpp
-    parts: ["std::vector<interfaces::msg::GaragePose> FindPosePath(", "Trajectory ConvertPosePathToTrajectory("]
-  - names: [ComputeEdgeDurations, "volley::ComputeEdgeDurations", ComputeEdgeMarginalDurations, "volley::ComputeEdgeMarginalDurations", ComputeAllPairsShortestPathCosts, "volley::ComputeAllPairsShortestPathCosts", GetEdgeDurations, GetAllPairsMinCost]
+    file: include/motion_planner/static_path_planning.hpp
+    parts: ["std::vector<interfaces::msg::GaragePose> FindPosePath(", "Interval::Duration ComputePathDuration("]
+  - names: [ComputeEdgeDurations, "volley::ComputeEdgeDurations", ComputeShortestDurations, ComputeAllPairsShortestPathCosts, "volley::ComputeAllPairsShortestPathCosts", GetEdgeDurations, GetAllPairsMinCost]
     title: "Edge durations and the all-pairs heuristic"
     from: motion-planner
-    file: include/motion_planner/garage_graph_pathing.hpp
-    parts: ["volley::GarageGraph::EdgeVectorPropertyMap<Interval::Duration> ComputeEdgeDurations(", "volley::GarageGraph::EdgeVectorPropertyMap<Interval::Duration> ComputeEdgeMarginalDurations(", {start: "std::vector<std::vector<Cost>> ComputeAllPairsShortestPathCosts(", lines: 3}]
-  - names: [CoalesceTrajectory]
+    file: include/motion_planner/static_path_planning.hpp
+    parts: ["EdgeDurations ComputeEdgeDurations(", "ShortestDurations ComputeShortestDurations("]
+  - names: [TraversabilityMask, "motion_planner::TraversabilityMask", TraversabilityMasks, GraphFilterProperties, "volley::GraphFilterProperties", "std::optional<volley::GraphFilterProperties>"]
+    title: "TraversabilityMask (was GraphFilterProperties)"
     from: motion-planner
-    file: include/motion_planner/coalesce_trajectory.hpp
-    parts: ["Trajectory CoalesceTrajectory("]
-  - names: [GraphFilterProperties, "volley::GraphFilterProperties", "std::optional<volley::GraphFilterProperties>"]
+    file: include/motion_planner/traversability_mask.hpp
+    parts: ["class TraversabilityMask {", "using TraversabilityMasks"]
+  - names: [BuildTraversabilityMask, BuildTraversabilityMasks, BuildKeepOutMasks, IgnoredObstacles, BuildStaticObstacleFilter, "volley::BuildStaticObstacleFilter", BuildStaticObstacleFilters, BuildKeepOutFilters, "volley::BuildKeepOutFilters", GetStaticFilter, GetDisabledEntitiesFilters]
+    title: "Traversability mask builders (were the static filters)"
     from: motion-planner
-    file: include/motion_planner/static_graph_filtering.hpp
-    parts: ["class GraphFilterProperties {"]
-  - names: [BuildStaticObstacleFilter, "volley::BuildStaticObstacleFilter", BuildStaticObstacleFilters, BuildKeepOutFilters, "volley::BuildKeepOutFilters", GetStaticFilter, GetDisabledEntitiesFilters]
-    title: "Static filters"
-    from: motion-planner
-    file: include/motion_planner/static_graph_filtering.hpp
-    parts: ["GraphFilterProperties BuildStaticObstacleFilter(", "std::unordered_map<volley::CollisionEntityId_t, GraphFilterProperties> BuildStaticObstacleFilters(", "std::unordered_map<volley::CollisionEntityId_t, GraphFilterProperties> BuildKeepOutFilters("]
+    file: include/motion_planner/traversability_mask.hpp
+    parts: ["struct IgnoredObstacles {", "TraversabilityMask BuildTraversabilityMask(", "TraversabilityMasks BuildTraversabilityMasks(", "TraversabilityMasks BuildKeepOutMasks("]
 
   # ---- cost_functions (sources/repomix-cost-functions.xml)
   - names: [MotionCostModel, "cost::MotionCostModel", "volley::cost::MotionCostModel", "const cost::MotionCostModel&"]
@@ -293,27 +285,42 @@ cpp:
     from: cost-functions
     file: include/cost_functions/motion_cost_model.hpp
     parts: ["struct MotionCostParams {", "struct VelocityLimits {", "struct EventDurations {"]
-  - names: [VelocityLimits, "cost::VelocityLimits"]
-    from: cost-functions
-    file: include/cost_functions/motion_cost_model.hpp
-    parts: ["struct VelocityLimits {"]
-  - names: [EventDurations, "cost::EventDurations"]
-    from: cost-functions
-    file: include/cost_functions/motion_cost_model.hpp
-    parts: ["struct EventDurations {"]
   - names: [CostVector, "cost::CostVector", "cost::CostVector*", CostEntry, "cost::CostEntry"]
     from: cost-functions
     file: include/cost_functions/cost_functions.hpp
     parts: ["struct CostEntry {", "struct CostVector {"]
-  - names: [Trapezoid, "cost::Trapezoid", TrapezoidDuration, TimeAtDistance, "cost::TimeAtDistance", SecondsF, "cost::SecondsF"]
-    title: "Trapezoid, TimeAtDistance"
+  - names: [Trapezoid, "cost::Trapezoid", TrapezoidDuration, SecondsF, "cost::SecondsF"]
+    title: "Trapezoid, TrapezoidDuration"
     from: cost-functions
     file: include/cost_functions/cost_functions.hpp
-    parts: ["using SecondsF", "float Trapezoid(", "SecondsF TrapezoidDuration(", "float TimeAtDistance("]
+    parts: ["using SecondsF", "float Trapezoid(", "SecondsF TrapezoidDuration("]
   - names: [MotionRun, "cost::MotionRun", CoalesceMotionRuns, "cost::CoalesceMotionRuns"]
     from: cost-functions
     file: include/cost_functions/motion_run.hpp
     parts: ["struct MotionRun {", "std::vector<MotionRun> CoalesceMotionRuns("]
+
+  # ---- central (sources/repomix-central.xml): the Dispatch tab
+  - names: [ExecutionState, "volley::ExecutionState"]
+    from: central
+    file: include/central/execution_state.hpp
+    parts: ["class ExecutionState {"]
+  - names: [ExecutionGarageState]
+    from: central
+    file: include/central/execution_garage_state.hpp
+    parts: ["class ExecutionGarageState {"]
+  - names: [Schedule, "volley::Schedule"]
+    only_prefix: "ds-"
+    from: central
+    file: include/central/schedule.hpp
+    parts: ["class Schedule {"]
+  - names: [LastPlanCallData, plan_call_data_]
+    from: central
+    file: include/central/dispatch.hpp
+    parts: ["struct LastPlanCallData {"]
+  - names: [PlanRequestStrategy, NextSimplerPlanRequestStrategy]
+    from: central
+    file: include/central/dispatch.hpp
+    parts: ["enum PlanRequestStrategy {"]
 
   # ---- the shared utility library (common/types.hpp, stdx) is still NOT in the snapshots. These
   # sketches are reconstructed from call sites, so they show only what is seen in use.
@@ -333,79 +340,19 @@ cpp:
       /* Unexpected(std::string) */                        // return stdx::Unexpected("...")
       }
 
-  # ---- proposed code (Issue & proposal tab): extracted from its own C++ blocks, shown only there
+  # ---- proposed code (Refactor tab): extracted from its own C++ blocks, shown only there
   - names: [GarageServices]
-    title: "GarageServices (proposed)"
+    title: "GarageServices (SW2-1203 branch, not on main)"
     from: content
-    file: 07-issue-and-proposal.html
+    file: 11-refactor.html
     only_prefix: "pr-"
     parts: ["struct GarageServices {"]
-  - names: [Input, "tray_assignment::Input"]
-    title: "tray_assignment::Input (proposed)"
+  - names: [TrayChoice, PlannedTrayMove, TrayParkingPlan, ParkingRequest, RootTrayPath]
+    title: "tray_assignment module types (SW2-1203 branch, not on main)"
     from: content
-    file: 07-issue-and-proposal.html
+    file: 11-refactor.html
     only_prefix: "pr-"
-    parts: ["struct Input {"]
-  - names: [TrayFill]
-    title: "TrayFill (proposed)"
-    from: content
-    file: 07-issue-and-proposal.html
-    only_prefix: "pr-"
-    parts: ["struct TrayFill {"]
-  - names: [DagEdit, AddEvent, AddDependency]
-    title: "DagEdit (proposed)"
-    from: content
-    file: 07-issue-and-proposal.html
-    only_prefix: "pr-"
-    parts: ["struct AddEvent", "struct AddDependency", "using DagEdit"]
-  - names: [Result, "tray_assignment::Result", "stdx::Expected<Result>"]
-    title: "tray_assignment::Result (proposed)"
-    from: content
-    file: 07-issue-and-proposal.html
-    only_prefix: "pr-"
-    parts: ["struct Result {"]
-  - names: [Solver, "tray_assignment::Solver"]
-    title: "tray_assignment::Solver (proposed)"
-    from: content
-    file: 07-issue-and-proposal.html
-    only_prefix: "pr-"
-    parts: ["class Solver {"]
-  - names: [DefaultSolver, "DefaultSolver::Solve", Pass, "DefaultSolver::Pass"]
-    title: "DefaultSolver (proposed)"
-    from: content
-    file: 07-issue-and-proposal.html
-    only_prefix: "pr-"
-    parts: ["class DefaultSolver final", "class DefaultSolver::Pass {"]
-  - names: [TrayChoice, PlannedTrayMove, BlockingResolution, ResolveRequest, ParkingPlan]
-    title: "detail search types (proposed)"
-    from: content
-    file: 07-issue-and-proposal.html
-    only_prefix: "pr-"
-    parts: ["struct TrayChoice", "struct PlannedTrayMove", "struct BlockingResolution", "struct ResolveRequest {", "struct ParkingPlan"]
-  - names: [AssetType, AssetId, AssetIdHash]
-    title: "AssetId (proposed)"
-    from: content
-    file: 07-issue-and-proposal.html
-    only_prefix: "pr-"
-    parts: ["enum class AssetType", "struct AssetId {", "struct AssetIdHash {"]
-  - names: [ScheduledJob]
-    title: "ScheduledJob (proposed)"
-    from: content
-    file: 07-issue-and-proposal.html
-    only_prefix: "pr-"
-    parts: ["struct ScheduledJob {"]
-  - names: [Pose]
-    title: "Pose (proposed alias)"
-    from: content
-    file: 07-issue-and-proposal.html
-    only_prefix: "pr-"
-    parts: ["using Pose                = interfaces::msg::GaragePose"]
-  - names: [BayStateChange]
-    title: "BayStateChange (proposed rename)"
-    from: content
-    file: 07-issue-and-proposal.html
-    only_prefix: ["pr-", "nm-"]
-    parts: ["class BayStateChange : public ScheduleEvent", "using BayTransition [[deprecated"]
+    parts: ["struct TrayChoice {", "struct PlannedTrayMove {", "struct TrayParkingPlan {", "struct ParkingRequest {", "struct RootTrayPath {"]
   # ---- the Action graph tab's compiled example
   - names: [Action, Dependency, Adg]
     title: "Action, Dependency, Adg (Action graph tab example)"

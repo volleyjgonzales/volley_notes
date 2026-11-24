@@ -76,7 +76,7 @@ def _bar(d: Doc, x0, px, row_y, t0, t1, text, color, *, h=26, dash=None, fill_a=
 # 84 — why timestamps are not enough
 # ======================================================================================
 
-@figure("84_adg_delay", "Why a timed plan needs an ADG", DOC5)
+@figure("84_adg_delay", "Why a timed plan needs an ADG", "07-action-graph.html")
 def adg_delay():
     d = Doc("84_adg_delay", "Why a timed plan needs an ADG",
             "Three Gantt panels for two AGVs crossing cell B: the plan, execution by the clock after a delay "
@@ -570,29 +570,33 @@ def adg_critical_path():
 # 87 — the ADG the scheduler builds
 # ======================================================================================
 
-@figure("87_adg_in_scheduler", "The action DAG the scheduler builds", DOC5)
+@figure("87_adg_in_scheduler", "The action DAG the scheduler builds", "07-action-graph.html")
 def adg_in_scheduler():
     d = Doc("87_adg_in_scheduler", "The action DAG the scheduler builds",
-            "Illustrative retrieve: the event DAG, CHUGG's timed motions per entity, the action DAG with "
+            "Illustrative retrieve: the event DAG, the planned timeline's motions per entity, the action DAG with "
             "same-entity, occupancy and event-level edges before and after RemoveRedundantEdges, and the Schedule array.")
     EV, CH = T.teal, T.sky
     # ---- 1. event DAG ----
     d.text(0, 0, "1  Event DAG (ctx->event_dag): what, and in which order", size=14, weight=600, fill=T.fg)
-    e0 = vnode(d, 90, 60, "e0 AgvMove", "AGV-1 -> P1", EV, w=160)
-    e1 = vnode(d, 300, 60, "e1 TrayMove", "T5 P1 -> B4 by AGV-1", EV, w=190)
-    e3 = vnode(d, 520, 60, "e3 BayTransition", "B4 PROCESS_RETRIEVE", EV, w=190)
-    e2 = vnode(d, 90, 135, "e2 AgvMove", "AGV-2: W2 -> W3", EV, w=160)
-    arrow(d, e0, e1, EV)
-    arrow(d, e1, e3, EV)
-    # ---- 2. CHUGG output ----
+    ex = [90, 285, 480, 675, 880]
+    e0 = vnode(d, ex[0], 60, "e0 AgvMove", "AGV-1 -> P1", EV, w=160)
+    e1 = vnode(d, ex[1], 60, "e1 AgvMove", "AGV-1 lift", EV, w=160)
+    e2 = vnode(d, ex[2], 60, "e2 TrayMove", "T5 P1 -> B4", EV, w=160)
+    e3 = vnode(d, ex[3], 60, "e3 AgvMove", "AGV-1 lower", EV, w=160)
+    e4 = vnode(d, ex[4], 60, "e4 BayTransition", "B4 PROCESS_RETRIEVE", EV, w=190)
+    e5 = vnode(d, ex[0], 135, "e5 AgvMove", "AGV-2: W2 -> W3", EV, w=160)
+    for u, v in ((e0, e1), (e1, e2), (e2, e3), (e3, e4)):
+        arrow(d, u, v, EV)
+    # ---- 2. motion planner output ----
     gy = 200
-    d.text(0, gy, "2  CHUGG's motions (waits dropped), sorted by start time", size=14, weight=600, fill=T.fg)
+    d.text(0, gy, "2  Motions of the planned GarageTimeline (waits dropped), sorted by start time", size=14,
+           weight=600, fill=T.fg)
     px, x0 = 34, 90
     motions = {
-        "AGV-1": [(0, 3, "a1 W1->P1", "e0"), (3, 5, "a2 lift", "e1"), (5, 8, "a3 P1->W2", "e1"),
-                  (8, 11, "a4 W2->B4", "e1"), (11, 13, "a5 lower", "e1")],
-        "AGV-2": [(0, 2, "b1 W2->W3", "e2")],
-        "bay B4": [(13, 20, "c1 retrieve", "e3")],
+        "AGV-1": [(0, 3, "a1 W1->P1", "e0"), (3, 5, "a2 lift", "e1"), (5, 8, "a3 P1->W2", "e2"),
+                  (8, 11, "a4 W2->B4", "e2"), (11, 13, "a5 lower", "e3")],
+        "AGV-2": [(0, 2, "b1 W2->W3", "e5")],
+        "bay B4": [(13, 20, "c1 retrieve", "e4")],
     }
     colm = {"AGV-1": A1, "AGV-2": A2, "bay B4": A3}
     for i, (ent, ms) in enumerate(motions.items()):
@@ -618,7 +622,7 @@ def adg_in_scheduler():
         arrow(d, u, v, T1)
     arrow(d, b1, a3, T2, dash="7 4", via=[(b1.x1 + 30, b1.cy), (a3.cx, b1.cy)], label="occupancy: W2",
           label_at=((b1.x1 + a3.cx) / 2 + 20, b1.cy - 14))
-    arrow(d, a5, c1, TE, dash="3 3", label="event e1 -> e3", label_at=((a5.x1 + c1.x0) / 2, yA - 40))
+    arrow(d, a5, c1, TE, dash="3 3", label="event e3 -> e4", label_at=((a5.x1 + c1.x0) / 2, yA - 40))
     # redundant edge a1 -> a3 (occupancy, same entity), removed by RemoveRedundantEdges
     connect(d, [(a1.cx, a1.y0), (a1.cx, yA - 52), (a3.cx - 20, yA - 52), (a3.cx - 20, a3.y0)], kind="flow",
             color=RED, dash="4 3", size=8, sw=1.4)
@@ -639,7 +643,7 @@ def adg_in_scheduler():
         d.text(x + 10, yy + 34, f"TYPE_{ty}", size=10.5, family="mono", fill=T.muted)
         d.text(x + 10, yy + 50, f"parents {par}", size=11, family="mono", fill=T.fg2)
     frame(d, title="The action DAG the scheduler builds",
-          subtitle="BuildActionGraph turns CHUGG's timed motions into an ADG: a chain per entity (Type 1), "
+          subtitle="BuildActionGraph turns the planned timeline's motions into an ADG: a chain per entity (Type 1), "
                    "an edge from every earlier occupant of an overlapping footprint (Type 2), and an edge from the "
                    "last action of each event to the first action of every event that depends on it. "
                    "RemoveRedundantEdges() removes implied edges after each step; the result is sent as Schedule.nodes.",
@@ -649,8 +653,9 @@ def adg_in_scheduler():
                   ("dasharrow", RED, "redundant, removed")],
           footnote="Illustrative names and times, not a Pecos run. Edge rules from src/action_graph.cpp: "
                    "BuildActionDagFromMotions, TransferEventDagDepsToActionDag, BuildScheduledActionsArray. The "
-                   "event-level edge e0 -> e1 maps to a1 -> a2, which already exists. The order shown is one valid "
-                   "topological order.")
+                   "event-level edges e0 -> e1, e1 -> e2 and e2 -> e3 map to a1 -> a2, a2 -> a3 and a4 -> a5, which "
+                   "already exist. Lift and lower are AgvMove events of their own, added by AGV assignment. The order "
+                   "shown is one valid topological order.")
     return d
 
 
@@ -879,4 +884,95 @@ def adg_topo_vs_parallel():
                   ("line", T.green, "by dependencies"), ("line", RED, "array order (wrong)")],
           footnote="Durations as in the critical-path figure. The serial chart is what would happen if a consumer "
                    "ignored parents and ran Schedule.nodes in index order.")
+    return d
+
+
+# ======================================================================================
+# 187 — VRC commands in the action DAG (InsertVrcActionsIntoDag)
+# ======================================================================================
+
+@figure("187_vrc_commands_in_action_dag", "VRC commands in the action DAG", "07-action-graph.html")
+def vrc_commands_in_action_dag():
+    d = Doc("187_vrc_commands_in_action_dag", "VRC commands in the action DAG",
+            "InsertVrcActionsIntoDag on two rides that share VRC r1: the motions in start order, the walk that "
+            "tracks the carriage floor, and the action DAG with the approach, the two rides and the access-order edge.")
+    VRC, ACC = T.amber, T.red
+    # ---- 1. motions ----
+    d.text(0, 0, "1  AGV motions of the planned timeline, in start order (r1 starts at floor 1)", size=14,
+           weight=600, fill=T.fg)
+    px, x0 = 12.5, 90
+    lanes = {
+        "AGV-1": [(0, 10, "a1 7->8 (F1)"), (10, 20, "a2 8->14 ride"), (20, 30, "a3 14->13 (F2)")],
+        "AGV-2": [(40, 50, "b1 23->24 (F3)"), (50, 60, "b2 24->34 ride"), (60, 70, "b3 34->33 (F4)")],
+    }
+    colm = {"AGV-1": A1, "AGV-2": A2}
+    for i, (ent, ms) in enumerate(lanes.items()):
+        yy = 40 + i * 44
+        d.text(0, yy, ent, size=12, family="mono", weight=600, fill=colm[ent])
+        for t0, t1, lab in ms:
+            _bar(d, x0, px, yy, t0, t1, lab, VRC if "ride" in lab else colm[ent], h=28)
+    _axis(d, x0, 40 + 2 * 44 - 12, px, 0, 70, step=10, label="t [s]")
+    # ---- 2. the walk ----
+    wy = 180
+    d.text(0, wy, "2  The walk: actions in motion order, the carriage floor as simulated so far", size=14,
+           weight=600, fill=T.fg)
+    cols = [("action", 150), ("carriage", 90), ("needs", 70), ("inserted", 260), ("access-order edge", 330)]
+    rows = [("a1 7->8", "F1", "F1", "-", "- (first access)"),
+            ("a2 8->14 ride", "F1", "F1", "a2 replaced by v1: MOVE to F2", "a1 -> a2 (already in the chain)"),
+            ("a3 14->13", "F2", "F2", "-", "- (a3 is the ride's exit: the last access)"),
+            ("b1 23->24", "F2", "F3", "approach v2: MOVE to F3", "a3 -> v2 (new: waits for AGV-1 to leave)"),
+            ("b2 24->34 ride", "F3", "F3", "b2 replaced by v3: MOVE to F4", "b1 -> b2 (already in the chain)"),
+            ("b3 34->33", "F4", "F4", "-", "- (b3 is the last access)")]
+    W = sum(w for _, w in cols)
+    hy = wy + 18
+    d.rect(0, hy, W, 26, rx=6, fill=T.muted_bg)
+    x = 0
+    for c, w in cols:
+        d.text(x + 10, hy + 13, c, size=11, family="mono", weight=600, fill=T.fg2)
+        x += w
+    for r, row in enumerate(rows):
+        y = hy + 30 + r * 26
+        if r % 2 == 0:
+            d.rect(0, y - 2, W, 26, rx=4, fill=T.tint(T.card, 0.6, T.bg), layer="bg")
+        x = 0
+        for (c, w), v in zip(cols, row):
+            col = T.fg
+            if c == "inserted" and v != "-":
+                col = VRC
+            if c == "access-order edge" and v.startswith("a3 -> v2"):
+                col = ACC
+            d.text(x + 10, y + 11, v, size=11, family="mono", fill=col)
+            x += w
+    # ---- 3. action DAG ----
+    ay = hy + 30 + len(rows) * 26 + 34
+    d.text(0, ay, "3  Action DAG after InsertVrcActionsIntoDag (before the last RemoveRedundantEdges())", size=14,
+           weight=600, fill=T.fg)
+    yA, yB = ay + 70, ay + 170
+    a1 = vnode(d, 90, yA, "a1", "AGV-1 7->8", A1, w=130, h=46)
+    v1 = vnode(d, 290, yA, "v1", "r1 MOVE to F2", VRC, w=130, h=46)
+    a3 = vnode(d, 490, yA, "a3", "AGV-1 14->13", A1, w=130, h=46)
+    v2 = vnode(d, 490, yB, "v2", "r1 MOVE to F3", VRC, w=130, h=46)
+    b1 = vnode(d, 690, yB, "b1", "AGV-2 23->24", A2, w=130, h=46)
+    v3 = vnode(d, 890, yB, "v3", "r1 MOVE to F4", VRC, w=130, h=46)
+    b3 = vnode(d, 890, yA, "b3", "AGV-2 34->33", A2, w=130, h=46)
+    arrow(d, a1, v1, T1)
+    arrow(d, v1, a3, T1)
+    arrow(d, v2, b1, VRC, dash="5 3", label="approach", label_at=((v2.x1 + b1.x0) / 2, yB - 14))
+    arrow(d, b1, v3, T1)
+    arrow(d, v3, b3, T1)
+    arrow(d, a3, v2, ACC, sw=2.2, label="access order", label_at=(a3.cx + 52, (a3.y1 + v2.y0) / 2))
+    frame(d, title="VRC commands in the action DAG",
+          subtitle="The motion planner plans a ride as the AGV's own cross-floor motion. InsertVrcActionsIntoDag walks the "
+                   "AGV actions in planned motion order, keeps the carriage floor per VRC, inserts an approach move "
+                   "when the carriage is on the wrong floor, replaces each ride by a VRC move in place, and orders "
+                   "every access after the previous one on that VRC.",
+          badge_key="as-built",
+          legend=[("arrow", T1, "edge already in the DAG (entity chain)"), ("box", VRC, "VRC command"),
+                  ("dasharrow", VRC, "approach -> the access it serves"),
+                  ("arrow", ACC, "access order: previous access -> this access")],
+          footnote="The case of the test VrcInsertionCycle.ParallelRoutesUseCarriageInMotionOrder "
+                   "(scheduler_advanced_tests, layout 550_w21st): the VRC commands come out with floors 2, 3, 4, and "
+                   "v2 has the exit a3 among its parents. Without PR #1095 an access found the carriage already at "
+                   "its floor got no edge, and the walk followed a topological order that could interleave the two "
+                   "routes. Times are illustrative; every motion is one edge.")
     return d

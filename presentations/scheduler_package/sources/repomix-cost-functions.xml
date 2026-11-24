@@ -62,6 +62,7 @@ This section contains the contents of the repository's files.
 
 #include <chrono>
 #include <numeric>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -76,15 +77,19 @@ float Trapezoid(float distance, float vmax, float amax);
 
 SecondsF TrapezoidDuration(float distance, float vmax, float amax);
 
-// Returns the time elapsed in a trapezoidal/triangular profile of
-// (total_length, vmax, amax) when arclength s has been covered. The profile
-// starts and ends at rest. Used to chop a coalesced motion into per-edge
-// sub-intervals so per-node timing remains correct for collision deconfliction
-// even though the run itself is one continuous trapezoid.
-//
-// Requires 0 <= s <= total_length and amax > 0. TimeAtDistance(0, ...) == 0,
-// and TimeAtDistance(total_length, ...) == Trapezoid(total_length, ...).
-float TimeAtDistance(float s, float total_length, float vmax, float amax);
+/// Part of a continuous motion with its own speed limit.
+struct SpeedLimitedSegment {
+  float length = 0.0f;  ///< [m] for linear, [rad] for rotation
+  float vmax = 0.0f;    ///< [m/s] for linear, [rad/s] for rotation
+};
+
+/// @param segments Segments in travel order; each needs vmax > 0 and length >= 0.
+/// @param amax Acceleration limit shared by all segments; must be > 0.
+/// @param v_start Speed entering the first segment, lowered if it can't brake to rest in time.
+/// @return Elapsed time [s] at the end of each segment for a motion ending at rest that
+/// doesn't stop between segments. One segment from rest gives Trapezoid().
+std::vector<float> SegmentEndTimes(
+    std::span<const SpeedLimitedSegment> segments, float amax, float v_start = 0.0f);
 
 struct CostEntry {
   SecondsF duration_;        // e.g. 1.7 seconds
@@ -144,21 +149,29 @@ struct EventDurations {
   // VRC gate timings — single value covers all gates on all floors.
   float vrc_door_open = 0.0f;
   float vrc_door_close = 0.0f;
-  // AGV time to physically reorient drive wheels when switching between LOCOMOTE / STRAFE /
-  // ROTATE motion modes. Charged once per mode change.
+  /// AGV time to turn its drive wheels, charged per MotionCostModel::IsWheelTurnRequired.
   float agv_wheel_turn = 0.0f;
+};
+
+/// One graph edge of a MotionRun.
+struct RunEdge {
+  double length = 0.0;         ///< [m] for linear, [rad] for rotation
+  bool is_restricted = false;  ///< src or dst is a restricted node type
 };
 
 // All cost-relevant kinematic parameters consumed by the scheduler.
 //
 // The defaults match the values in launcher/params/params.yaml so unit tests that don't go
 // through the launch pipeline get reasonable (non-zero) Trapezoid inputs. Production callers
-// always read the values explicitly via SchedulerComponent.
+// always read the values explicitly via SchedulerRos.
 struct MotionCostParams {
   VelocityLimits locomote {.speed = 1.0f, .loaded_speed = 0.8f, .accel = 0.2f};
-  VelocityLimits strafe {.speed = 0.6f, .loaded_speed = 0.32f, .accel = 0.2f};
+  VelocityLimits strafe {.speed = 0.4f, .loaded_speed = 0.32f, .accel = 0.2f};
   VelocityLimits rotate {.speed = 0.17f, .loaded_speed = 0.136f, .accel = 0.035f};
   VelocityLimits vrc_transit {.speed = 0.254f, .accel = 0.2f};
+  /// Scales the unloaded AGV speed on edges touching a restricted node (bay, charger, lift,
+  /// blift). Not applied to VRC_TRANSITION edges.
+  float restricted_speed_multiplier = 0.4f;
   EventDurations events {
       .agv_lift_up = 6.0f,
       .agv_lift_down = 5.5f,
@@ -172,6 +185,11 @@ struct MotionCostParams {
   };
 };
 
+// The speed and acceleration limits of a motion mode: the lowest of its speed, its loaded speed when loaded,
+// and its restricted speed on a restricted edge. A VRC ride has one speed.
+VelocityLimits VelocityLimitsFor(const MotionCostParams& params, volley::TransitionType type,
+    bool is_agv_loaded, bool is_restricted_edge = false);
+
 // Maps a graph Transition (length + type) to a Trapezoid-profile duration.
 //
 // All Duration*-style methods come in two flavors:
@@ -184,27 +202,34 @@ public:
 
   const MotionCostParams& Params() const { return params_; }
 
-  SecondsF Duration(const volley::Transition& transition, bool is_agv_loaded = false) const;
+  SecondsF Duration(const volley::Transition& transition, bool is_agv_loaded = false,
+      bool is_restricted_edge = false) const;
   SecondsF Duration(const volley::Transition& transition, CostVector& audit, std::string label,
-      bool is_agv_loaded = false) const;
+      bool is_agv_loaded = false, bool is_restricted_edge = false) const;
 
-  // A run's duration is one Trapezoid over its total_length, regardless of how
-  // many graph edges it contains. This is the apples-to-apples form: a chain
-  // of N codirectional edges that the AGV blows through without stopping, or
-  // a chain of same-sign rotations on one node, costs only one accel+decel
-  // pair instead of N.
+  /// @return One Trapezoid over the run's total_length, assuming no edge is restricted.
+  /// Use RunEdgeEndTimes when edges have different speed limits.
   SecondsF Duration(const MotionRun& run, bool is_agv_loaded = false) const;
-  SecondsF Duration(
-      const MotionRun& run, CostVector& audit, std::string label, bool is_agv_loaded = false) const;
 
-  // Wheel-turn time when transitioning between two motion modes. Returns the configured
-  // `agv_wheel_turn` time when the pair is a real mode change, otherwise 0.
+  /// @param entry_speed Speed entering the first edge; 0 when the run starts from rest.
+  /// @return Elapsed time at the end of each edge of a run driven without stopping, each edge
+  /// at its own speed limit. The last entry is the run's duration.
+  std::vector<SecondsF> RunEdgeEndTimes(volley::TransitionType type, std::span<const RunEdge> edges,
+      bool is_agv_loaded = false, float entry_speed = 0.0f) const;
+
+  /// @return True when driving @p curr after @p prev turns the wheels between locomote and
+  ///   strafe/rotate. Strafe <-> rotate (about 5 degrees) and VRC rides don't count.
+  static bool IsWheelTurnRequired(volley::TransitionType prev, volley::TransitionType curr);
+
+  /// @return `agv_wheel_turn` when IsWheelTurnRequired(@p prev, @p curr), otherwise 0.
   SecondsF WheelTurnDuration(volley::TransitionType prev, volley::TransitionType curr) const;
 
+  /// @return VRC gate close plus open time, paid once per ride.
+  SecondsF VrcDoorsDuration() const;
+
   // Returns the speed/accel pair driving Trapezoid math for the given transition type.
-  // Used by run-level callers that need vmax/amax to slice a run into per-edge sub-intervals
-  // via TimeAtDistance.
-  VelocityLimits VelocityLimitsFor(volley::TransitionType type, bool is_agv_loaded = false) const;
+  VelocityLimits VelocityLimitsFor(
+      volley::TransitionType type, bool is_agv_loaded = false, bool is_restricted_edge = false) const;
 
   // Pushes a fixed-duration event into the audit and returns it. Used for non-graph events
   // (lift up/down, bay door open/close, VECS transition) so they show up in the audit alongside
@@ -244,6 +269,11 @@ struct MotionRun {
   double total_length = 0.0;  // [m] for linear, [rad] for rotation
 };
 
+// Whether the edge `middle` -> `next` carries on the run of the edge `previous` -> `middle` without a stop,
+// both edges being of `type`. Throws std::invalid_argument for a linear move whose node is not in the layout.
+bool ContinuesRun(const volley::GarageGraph& graph, const GaragePoseMsg& previous,
+    const GaragePoseMsg& middle, const GaragePoseMsg& next, volley::TransitionType type);
+
 // Walk a pose path and group consecutive edges into MotionRuns. The path must
 // have at least 2 poses and every consecutive pair must correspond to a graph
 // edge with a known Transition. Throws std::invalid_argument otherwise.
@@ -256,6 +286,7 @@ std::vector<MotionRun> CoalesceMotionRuns(
 <file path="src/cost_functions.cpp">
 #include "cost_functions/cost_functions.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <numeric>
 
@@ -326,34 +357,47 @@ SecondsF TrapezoidDuration(float distance, float vmax, float amax) {
   return SecondsF(Trapezoid(distance, vmax, amax));
 }
 
-float TimeAtDistance(float s, float total_length, float vmax, float amax) {
-  if(s <= 0.0f) {
-    return 0.0f;
+std::vector<float> SegmentEndTimes(std::span<const SpeedLimitedSegment> segments, float amax, float v_start) {
+  const size_t n = segments.size();
+  if(n == 0) {
+    return {};
   }
-  if(s >= total_length) {
-    return Trapezoid(total_length, vmax, amax);
+  // boundary[i] is the speed entering segment i, capped by both neighbors' limits.
+  std::vector<float> boundary(n + 1, 0.0f);
+  boundary[0] = std::min(v_start, segments[0].vmax);
+  for(size_t i = 1; i < n; ++i) {
+    boundary[i] = std::min(segments[i - 1].vmax, segments[i].vmax);
   }
-  const float d_full = (vmax * vmax) / amax;
-  if(total_length < d_full) {
-    // Triangular profile: peak at midpoint. Symmetric about d/2.
-    const float d_half = total_length / 2.0f;
-    if(s <= d_half) {
-      return std::sqrt(2.0f * s / amax);
+  // Forward pass: reachable by accelerating.
+  for(size_t i = 1; i < n; ++i) {
+    boundary[i] = std::min(
+        boundary[i], std::sqrt(boundary[i - 1] * boundary[i - 1] + 2.0f * amax * segments[i - 1].length));
+  }
+  // Backward pass: able to brake in time. Also caps v_start.
+  for(size_t i = n; i-- > 0;) {
+    boundary[i] = std::min(
+        boundary[i], std::sqrt(boundary[i + 1] * boundary[i + 1] + 2.0f * amax * segments[i].length));
+  }
+
+  std::vector<float> end_times;
+  end_times.reserve(n);
+  float elapsed = 0.0f;
+  for(size_t i = 0; i < n; ++i) {
+    const float length = segments[i].length;
+    if(length > 0.0f) {
+      const float v_in = boundary[i];
+      const float v_out = boundary[i + 1];
+      // Peak speed of accelerate-then-brake, capped at the limit.
+      const float v_peak =
+          std::min(segments[i].vmax, std::sqrt(amax * length + 0.5f * (v_in * v_in + v_out * v_out)));
+      const float accel_length = (v_peak * v_peak - v_in * v_in) / (2.0f * amax);
+      const float brake_length = (v_peak * v_peak - v_out * v_out) / (2.0f * amax);
+      const float cruise_length = std::max(0.0f, length - accel_length - brake_length);
+      elapsed += (v_peak - v_in) / amax + (v_peak - v_out) / amax + cruise_length / v_peak;
     }
-    const float total_time = 2.0f * std::sqrt(total_length / amax);
-    return total_time - std::sqrt(2.0f * (total_length - s) / amax);
+    end_times.push_back(elapsed);
   }
-  // Trapezoidal profile.
-  const float d_accel = 0.5f * (vmax * vmax) / amax;
-  const float t_accel = vmax / amax;
-  if(s <= d_accel) {
-    return std::sqrt(2.0f * s / amax);
-  }
-  if(s <= total_length - d_accel) {
-    return t_accel + (s - d_accel) / vmax;
-  }
-  const float total_time = vmax / amax + total_length / vmax;
-  return total_time - std::sqrt(2.0f * (total_length - s) / amax);
+  return end_times;
 }
 
 }  // namespace volley::cost
@@ -362,6 +406,7 @@ float TimeAtDistance(float s, float total_length, float vmax, float amax) {
 <file path="src/motion_cost_model.cpp">
 #include "cost_functions/motion_cost_model.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 
 #include "common_ros/garage_graph.hpp"
@@ -369,14 +414,15 @@ float TimeAtDistance(float s, float total_length, float vmax, float amax) {
 
 namespace volley::cost {
 
-SecondsF MotionCostModel::Duration(const volley::Transition& transition, bool is_agv_loaded) const {
-  const auto limits = VelocityLimitsFor(transition.type, is_agv_loaded);
+SecondsF MotionCostModel::Duration(
+    const volley::Transition& transition, bool is_agv_loaded, bool is_restricted_edge) const {
+  const auto limits = VelocityLimitsFor(transition.type, is_agv_loaded, is_restricted_edge);
   return TrapezoidDuration(static_cast<float>(transition.length), limits.speed, limits.accel);
 }
 
-SecondsF MotionCostModel::Duration(
-    const volley::Transition& transition, CostVector& audit, std::string label, bool is_agv_loaded) const {
-  auto d = Duration(transition, is_agv_loaded);
+SecondsF MotionCostModel::Duration(const volley::Transition& transition, CostVector& audit, std::string label,
+    bool is_agv_loaded, bool is_restricted_edge) const {
+  auto d = Duration(transition, is_agv_loaded, is_restricted_edge);
   audit.push({d, std::move(label)});
   return d;
 }
@@ -388,50 +434,80 @@ SecondsF MotionCostModel::Duration(const MotionRun& run, bool is_agv_loaded) con
   return Duration(volley::Transition {run.total_length, run.type}, is_agv_loaded);
 }
 
-SecondsF MotionCostModel::Duration(
-    const MotionRun& run, CostVector& audit, std::string label, bool is_agv_loaded) const {
-  auto d = Duration(run, is_agv_loaded);
-  audit.push({d, std::move(label)});
-  return d;
+std::vector<SecondsF> MotionCostModel::RunEdgeEndTimes(volley::TransitionType type,
+    std::span<const RunEdge> edges, bool is_agv_loaded, float entry_speed) const {
+  std::vector<SpeedLimitedSegment> segments;
+  segments.reserve(edges.size());
+  for(const auto& edge : edges) {
+    segments.push_back({.length = static_cast<float>(edge.length),
+        .vmax = VelocityLimitsFor(type, is_agv_loaded, edge.is_restricted).speed});
+  }
+  // Acceleration doesn't depend on load or restriction.
+  const float accel = VelocityLimitsFor(type, is_agv_loaded).accel;
+  std::vector<SecondsF> end_times;
+  end_times.reserve(edges.size());
+  for(const float t : SegmentEndTimes(segments, accel, entry_speed)) {
+    end_times.emplace_back(t);
+  }
+  return end_times;
 }
 
-VelocityLimits MotionCostModel::VelocityLimitsFor(volley::TransitionType type, bool is_agv_loaded) const {
+VelocityLimits MotionCostModel::VelocityLimitsFor(
+    volley::TransitionType type, bool is_agv_loaded, bool is_restricted_edge) const {
+  return cost::VelocityLimitsFor(params_, type, is_agv_loaded, is_restricted_edge);
+}
+
+VelocityLimits VelocityLimitsFor(const MotionCostParams& params, volley::TransitionType type,
+    bool is_agv_loaded, bool is_restricted_edge) {
+  const VelocityLimits* mode = nullptr;
   switch(type) {
   case volley::TransitionType::LOCOMOTE:
-    return {.speed = is_agv_loaded ? params_.locomote.loaded_speed : params_.locomote.speed,
-        .accel = params_.locomote.accel};
+    mode = &params.locomote;
+    break;
   case volley::TransitionType::STRAFE:
-    return {.speed = is_agv_loaded ? params_.strafe.loaded_speed : params_.strafe.speed,
-        .accel = params_.strafe.accel};
+    mode = &params.strafe;
+    break;
   case volley::TransitionType::ROTATION:
-    return {.speed = is_agv_loaded ? params_.rotate.loaded_speed : params_.rotate.speed,
-        .accel = params_.rotate.accel};
+    mode = &params.rotate;
+    break;
   case volley::TransitionType::VRC_TRANSITION:
-    // No load-based speed reduction for VRC moves
-    return params_.vrc_transit;
+    // The VRC carriage moves at its own speed regardless of load or node type.
+    return params.vrc_transit;
+  default:
+    throw std::invalid_argument("VelocityLimitsFor: unknown TransitionType");
   }
-  throw std::invalid_argument("MotionCostModel::VelocityLimitsFor: unknown TransitionType");
+
+  // Use the smallest applicable limit, as agvhito's MakeOrderEdge does.
+  float speed = mode->speed;
+  if(is_agv_loaded) {
+    speed = std::min(speed, mode->loaded_speed);
+  }
+  if(is_restricted_edge) {
+    speed = std::min(speed, mode->speed * params.restricted_speed_multiplier);
+  }
+  return {.speed = speed, .accel = mode->accel};
 }
 
-SecondsF MotionCostModel::WheelTurnDuration(volley::TransitionType prev, volley::TransitionType curr) const {
+bool MotionCostModel::IsWheelTurnRequired(volley::TransitionType prev, volley::TransitionType curr) {
   using volley::TransitionType;
   // 90 degree turn for LOCOMOTE <--> STRAFE, so apply the cost
   // 95 degree turn LOCOMOTE <--> ROTATE, so apply the cost
   //  5 degree turn for STRAFE <--> ROTATE, so essentially no cost (0.08s)
-  auto is_costed_transition = false;
-
-  if(prev == TransitionType::LOCOMOTE) {
-    if(curr == TransitionType::STRAFE || curr == TransitionType::ROTATION) {
-      is_costed_transition = true;
-    }
+  const auto is_wheel_mode = [](TransitionType t) {
+    return t == TransitionType::LOCOMOTE || t == TransitionType::STRAFE || t == TransitionType::ROTATION;
+  };
+  if(!is_wheel_mode(prev) || !is_wheel_mode(curr)) {
+    return false;
   }
-  else if(prev == TransitionType::STRAFE || prev == TransitionType::ROTATION) {
-    if(curr == TransitionType::LOCOMOTE) {
-      is_costed_transition = true;
-    }
-  }
+  return (prev == TransitionType::LOCOMOTE) != (curr == TransitionType::LOCOMOTE);
+}
 
-  return is_costed_transition ? SecondsF(params_.events.agv_wheel_turn) : SecondsF(0);
+SecondsF MotionCostModel::WheelTurnDuration(volley::TransitionType prev, volley::TransitionType curr) const {
+  return IsWheelTurnRequired(prev, curr) ? SecondsF(params_.events.agv_wheel_turn) : SecondsF(0);
+}
+
+SecondsF MotionCostModel::VrcDoorsDuration() const {
+  return SecondsF(params_.events.vrc_door_close + params_.events.vrc_door_open);
 }
 
 SecondsF MotionCostModel::Event(SecondsF duration, CostVector& audit, std::string label) {
@@ -466,35 +542,26 @@ Eigen::Vector2d Displacement(
   return Eigen::Vector2d {dst_opt->x - src_opt->x, dst_opt->y - src_opt->y};
 }
 
-// Returns true if extending `run` with the new edge (last_pose -> next_pose) is
-// physically continuous: same TransitionType plus codirectional motion (linear
-// runs), same-sign rotation at the same node (rotation runs), or same VRC carriage
-// going in the same vertical direction (VRC runs).
-bool ExtendsRun(const MotionRun& run, const GaragePoseMsg& next_pose, volley::TransitionType next_type,
-    const volley::GarageGraph& graph) {
-  if(run.type != next_type) {
-    return false;
-  }
-  const GaragePoseMsg& run_end = run.poses.back();
-  const GaragePoseMsg& run_prev = run.poses[run.poses.size() - 2];
+}  // namespace
 
-  if(next_type == volley::TransitionType::VRC_TRANSITION) {
+bool ContinuesRun(const volley::GarageGraph& graph, const GaragePoseMsg& previous,
+    const GaragePoseMsg& middle, const GaragePoseMsg& next, volley::TransitionType type) {
+  if(type == volley::TransitionType::VRC_TRANSITION) {
     // A VRC carriage moves continuously between floors — there's no stop at
     // intermediate floors, so a multi-floor ride is one trapezoid (matches
-    // mock_hw_driver.cpp's Motion1D and chugg_sequential's VrcTransition timing,
-    // both of which compute one trapezoid over the full z delta). Coalesce
+    // mock_hw_driver.cpp's Motion1D, which computes one trapezoid over the full z delta). Coalesce
     // adjacent VRC edges when both belong to the same VRC entity AND the carriage
     // is traveling in the same vertical direction. Different VRC entities or a
     // direction reversal force a stop, so they remain separate runs.
     auto layout = graph.GetLayout();
-    auto run_vrc = layout->GetVrcForNodeId(run_end.node_id);
-    auto next_vrc = layout->GetVrcForNodeId(next_pose.node_id);
+    auto run_vrc = layout->GetVrcForNodeId(middle.node_id);
+    auto next_vrc = layout->GetVrcForNodeId(next.node_id);
     if(!run_vrc || !next_vrc || run_vrc->id != next_vrc->id) {
       return false;
     }
-    auto z_run_prev = layout->GetFloorZForNodeId(run_prev.node_id);
-    auto z_run_end = layout->GetFloorZForNodeId(run_end.node_id);
-    auto z_next = layout->GetFloorZForNodeId(next_pose.node_id);
+    auto z_run_prev = layout->GetFloorZForNodeId(previous.node_id);
+    auto z_run_end = layout->GetFloorZForNodeId(middle.node_id);
+    auto z_next = layout->GetFloorZForNodeId(next.node_id);
     if(!z_run_prev || !z_run_end || !z_next) {
       return false;
     }
@@ -506,16 +573,15 @@ bool ExtendsRun(const MotionRun& run, const GaragePoseMsg& next_pose, volley::Tr
     return (prev_dz > 0.0f) == (next_dz > 0.0f);
   }
 
-  if(next_type == volley::TransitionType::ROTATION) {
+  if(type == volley::TransitionType::ROTATION) {
     // Rotations stay at the same node and must share the sign of the wrapped
     // heading delta with the rest of the run.
-    if(run_end.node_id != next_pose.node_id) {
+    if(middle.node_id != next.node_id) {
       return false;
     }
     const int prev_delta =
-        volley::Wrap(static_cast<int>(run_end.heading) - static_cast<int>(run_prev.heading));
-    const int next_delta =
-        volley::Wrap(static_cast<int>(next_pose.heading) - static_cast<int>(run_end.heading));
+        volley::Wrap(static_cast<int>(middle.heading) - static_cast<int>(previous.heading));
+    const int next_delta = volley::Wrap(static_cast<int>(next.heading) - static_cast<int>(middle.heading));
     if(prev_delta == 0 || next_delta == 0) {
       return false;
     }
@@ -525,12 +591,10 @@ bool ExtendsRun(const MotionRun& run, const GaragePoseMsg& next_pose, volley::Tr
   // LOCOMOTE / STRAFE: codirectional displacement. Tolerance matches the sim's
   // FindCollinearMotion (~0.57°): tight enough to reject right-angle changes
   // and direction reversals, loose enough to absorb float noise.
-  const Eigen::Vector2d prev_disp = Displacement(run_prev, run_end, graph);
-  const Eigen::Vector2d next_disp = Displacement(run_end, next_pose, graph);
+  const Eigen::Vector2d prev_disp = Displacement(previous, middle, graph);
+  const Eigen::Vector2d next_disp = Displacement(middle, next, graph);
   return volley::AreSameDirection(prev_disp, next_disp, 0.01);
 }
-
-}  // namespace
 
 std::vector<MotionRun> CoalesceMotionRuns(
     const std::vector<GaragePoseMsg>& pose_path, const volley::GarageGraph& graph) {
@@ -560,7 +624,8 @@ std::vector<MotionRun> CoalesceMotionRuns(
   for(size_t i = 2; i < pose_path.size(); ++i) {
     const auto& next_pose = pose_path[i];
     auto t = get_transition(pose_path[i - 1], next_pose);
-    if(ExtendsRun(current, next_pose, t.type, graph)) {
+    if(current.type == t.type && ContinuesRun(graph, current.poses[current.poses.size() - 2],
+                                     current.poses.back(), next_pose, t.type)) {
       current.poses.push_back(next_pose);
       current.total_length += t.length;
     }
@@ -608,9 +673,9 @@ if(BUILD_TESTING)
       ${PROJECT_NAME}
   )
 
-  # VRC-bearing test layout. Lives here because motion_run + coalesce_trajectory +
-  # SIPP all need a layout with multiple VRCs to verify same-carriage / same-
-  # direction coalescing rules; common_ros itself doesn't run any VRC tests.
+  # VRC-bearing test layout. Lives here because motion_run and the safe interval search both need a
+  # layout with multiple VRCs to verify same-carriage / same-direction coalescing rules; common_ros
+  # itself doesn't run any VRC tests.
   install(FILES test/test_vrc_layout.yaml DESTINATION share/${PROJECT_NAME}/test)
 endif()
 

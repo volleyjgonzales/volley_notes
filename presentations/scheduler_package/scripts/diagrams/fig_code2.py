@@ -360,7 +360,7 @@ def retrieve_walkthrough():
         d.rect(px - 10, -6, pw + 16, yy - 4, rx=10, fill="none", stroke=T.sky, sw=1.6, layer="over")
     note(d, px, yy + 6, pw,
          "Destinations P23 and P19 and the AGV order are one plausible outcome of the searches, chosen to "
-         "illustrate the mechanics. The real choices come from OpenSpaceSearch and BottleneckAssignment.",
+         "illustrate the mechanics. The real choices come from FindPathToOpenSpace and BottleneckAssignment.",
          title="Illustrative choices")
     # bands
     y = mb.y1 + 60

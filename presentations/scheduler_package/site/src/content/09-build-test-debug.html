@@ -1,0 +1,500 @@
+<!--
+  09 — source of truth for the "Build, test and debug" tab. Edit this file; the site build (site/) renders it.
+  Plan and rules for the rework: docs_plan/PLAN.md. Build check: see PLAN.md section 10.
+
+  Conventions (shared by all twelve tabs)
+  - <h2 data-num> / <h3 data-num> / <h4 data-num>: numbered at build time ("<h2>.<k>", "<h2>.<k>.<j>").
+    No number in the text.
+  - Every heading and figure has a stable id. Ids keep the prefix of the tab they were first written in
+    ("bg-", "ad-", "ly-", "nm-", ...), so links survive moves between tabs. New ids in this tab use "dv-".
+  - <a class="ref" href="#id">section 7</a> / <a class="ref" href="#…-fig-…">Figure 3</a>: the build
+    replaces the number with the current one; a reference into another tab also names that tab.
+  - <figure id="…-fig-NAME"><img src="figures/NAME.svg" alt="…"><figcaption>…</figcaption></figure>:
+    numbered at build time; NAME is the SVG from scripts/diagrams.
+  - <span class="math">TeX</span>, <div class="math">TeX</div>: rendered to MathML at build time.
+  - Links to another tab: <a href="#doc-KEY">Tab name</a> (keys in site/src/data/docs.ts). Keyword links
+    (glossary.yaml) and code highlighting are added at build time.
+  - The tab opens with <blockquote class="scope"> (PLAN.md section 6). Detail that is correct but not needed
+    by every reader goes in <details class="deep-dive"><summary>Deep dive: …</summary> … </details>.
+-->
+<h1>09 — Build, test and debug</h1>
+<p><em>How to build the planner packages, run their tests, write and re-record a scenario-file test, step through a plan in the viewer, and find out why a plan failed or looks wrong. For an engineer who is about to change the scheduler.</em></p>
+<blockquote class="scope">
+  <p><strong>You will learn:</strong> where the build and the tests run and which commands to use; how to run all the scheduler tests, one binary or one test; how scenario files are laid out, declared, added and re-recorded; how to open a plan in the viewer and step through it; how to read a failure and print the event DAG; how to check that a change kept behaviour; a route through the source by symbol.</p>
+  <p><strong>Read first:</strong> <a href="#doc-overview">Overview</a> and the <code>Plan()</code> steps in <a href="#doc-plan-call">Plan call and data</a>. <strong>Not covered here:</strong> what each stage does (the pipeline tabs, <a href="#doc-task-planning">Task planning</a> to <a href="#doc-dispatch">Dispatch</a>), running the whole stack in the simulator (<a href="#doc-simulation">Simulation</a>), the refactor's parity and benchmark plans (<a href="#doc-refactor">Refactor</a>).</p>
+  <p><strong>Checked against:</strong> <code>main</code> at <code>0c91dfda0</code> (2026-11-24): the CMake files and <code>package.xml</code> of the planner packages, <code>planner/scheduler/test/</code> with its scenario README and viewer, the other planner packages' tests, <code>pyproject.toml</code>, <code>.colcon/</code> and the CI workflows. No command in this tab was run for it; each is taken from a file on <code>main</code> (<code>pyproject.toml</code>, the CMake files, the scenarios <code>README.md</code>, <code>docs/guides/</code>) or from the code it calls.</p>
+</blockquote>
+
+<h2 data-num id="bg-packages-build-system-and-dependencies">Build the planner packages</h2>
+<p>Everything builds and runs inside the volley devcontainer, with colcon driven through the repository's <code>poe</code> tasks. <code>poe build-pkg scheduler</code> builds the scheduler and every package it depends on, with tests switched on; the test binaries land in <code>build/scheduler/</code>. The sections below say where commands run, give the steps, and list what the <code>scheduler</code> package builds.</p>
+
+<h3 data-num id="dv-where-commands-run">Where commands run</h3>
+<p>The toolchain, ROS and every library live in the devcontainer, not on the host. The source tree is bind-mounted, so you edit on the host and build in the container. The team starts the container with <code>devc start</code> (the <a href="https://github.com/VolleyAutomation/devc">devc</a> wrapper around the Dev Containers CLI) and opens a shell in it with <code>devc attach</code>; <code>docs/guides/getting-started.md</code> in the repository installs <code>devc</code>. In that shell, <code>direnv</code> (<code>.envrc</code>) sources <code>/opt/ros/$ROS_DISTRO/setup.sh</code> and, once it exists, <code>install/setup.sh</code>, so test binaries find their libraries and layouts without a manual <code>source</code>.</p>
+<p>The task runner is <a href="https://poethepoet.natn.io/">Poe the Poet</a>. The tasks that matter here, from <code>pyproject.toml</code>:</p>
+<table>
+  <thead><tr><th>Task</th><th>Runs</th></tr></thead>
+  <tbody>
+    <tr><td><code>poe build-pkg &lt;pkg&gt;</code></td><td><code>colcon build --packages-up-to &lt;pkg&gt;</code></td></tr>
+    <tr><td><code>poe build [colcon args]</code></td><td><code>colcon build</code> with the arguments appended (for example <code>poe build --packages-up-to scheduler</code>)</td></tr>
+    <tr><td><code>poe test-pkg &lt;pkg&gt;</code></td><td><code>colcon test --packages-up-to &lt;pkg&gt;</code>, then <code>colcon test-result --verbose</code>. This tests every dependency of the package too, and reports every result under <code>build/</code></td></tr>
+    <tr><td><code>poe clean-pkg &lt;pkg&gt;</code></td><td><code>colcon clean packages --packages-select &lt;pkg&gt;</code></td></tr>
+    <tr><td><code>poe scheduler-test-viewer</code></td><td><code>src/planner/scheduler/tools/view_scheduler_tests</code> (<a class="ref" href="#dv-plan-viewer">section 4</a>)</td></tr>
+    <tr><td><code>poe coverage</code></td><td>a build with the <code>coverage-gcc</code> mixin, all tests, then a <code>gcovr</code> report in <code>coverage/</code></td></tr>
+  </tbody>
+</table>
+<p>The devcontainer sets <code>COLCON_DEFAULTS_FILE</code> to <code>.colcon/defaults.yaml</code>, so a bare <code>colcon build</code> uses the team's flags: <code>--symlink-install</code>, tests built (<code>build-testing-on</code>), <code>compile_commands.json</code> written (<code>compile-commands</code>), Ninja, the mold linker, sccache, and <code>RelWithDebInfo</code> at <code>-O2 -g</code> with assertions kept (the <code>rel-with-deb-info-assert</code> mixin). CI uses <code>.colcon/ci.defaults.yaml</code>, which adds <code>coverage-gcc</code>.</p>
+<p class="small">Every command in this tab is for a shell inside the container, at the workspace root.</p>
+
+<h3 data-num id="dv-build-steps">Build steps</h3>
+<ol>
+  <li>On the host, from the workspace: <code>devc start</code>, then <code>devc attach</code>. Expected: a shell inside the container, in the workspace root.</li>
+  <li>Build the scheduler and its dependencies:
+    <pre><code class="language-bash">poe build-pkg scheduler</code></pre>
+    Expected: colcon's summary ends with every package finished and none failed. <code>build/scheduler/</code> holds <code>scheduler_node</code> and one test binary per test file.</li>
+  <li>To build the advanced tests as well (they test-depend on <code>scheduler</code>, so this also builds the scheduler):
+    <pre><code class="language-bash">poe build-pkg scheduler_advanced_tests</code></pre></li>
+  <li>After the first full build, rebuild only what you changed: <code>colcon build --packages-select scheduler</code> (or <code>motion_planner scheduler</code> when you changed both). A change to a header in <code>planner_core</code> or <code>motion_planner</code> needs those packages rebuilt before the scheduler.</li>
+  <li>For editor navigation, point clangd at <code>build/compile_commands.json</code>; the default mixin writes it, so "go to definition" works across <code>planner_core</code>, <code>motion_planner</code> and <code>common_ros</code>.</li>
+</ol>
+<p>A green build does not mean any test ran. Building only compiles the test binaries; the next section runs them.</p>
+
+<h3 data-num id="dv-what-the-scheduler-package-builds">What the scheduler package builds</h3>
+<p><code>planner/scheduler/CMakeLists.txt</code> declares four kinds of target, through the repository's <code>volley_cmake</code> macros (<code>volley_add_library</code>, <code>volley_add_component</code>, <code>volley_add_gtest</code>, which wraps <code>ament_add_gtest</code> and names the ctest test after the target).</p>
+<table>
+  <thead><tr><th>Target</th><th>Built from</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td><code>scheduler</code> (shared library)</td><td><code>src/scheduler.cpp</code>, the stage files <code>job_expansion.cpp</code>, <code>tray_assignment.cpp</code>, <code>agv_assignment.cpp</code>, <code>validation.cpp</code>, <code>action_graph.cpp</code>, and <code>bay_rebalancing.cpp</code>, <code>move_events.cpp</code>, <code>utils.cpp</code></td><td>The planner; every test links it</td></tr>
+    <tr><td><code>scheduler_component</code>, executable <code>scheduler_node</code></td><td><code>src/scheduler_component.cpp</code>, <code>src/scheduler_ros.cpp</code></td><td>Plugin <code>volley::scheduler::SchedulerComponent</code>, an <code>rclcppx::Component&lt;SchedulerRos&gt;</code></td></tr>
+    <tr><td><code>scheduler_test_support</code> (static, only with <code>BUILD_TESTING</code>)</td><td><code>test/src/initial_states.cpp</code>, <code>test/src/scenarios/*.cpp</code></td><td>Loads, plans and records the scenario files; compiled with <code>SCHEDULER_SCENARIO_DIR</code> set to the source tree's <code>test/scenarios</code></td></tr>
+    <tr><td>One gtest per file in the <code>scheduler_tests</code> list</td><td><code>test/src/stages/*</code>, <code>test/src/jobs/*</code>, <code>test/src/utils/*</code></td><td>Named after the file (<code>retrieve_job_tests</code>); link <code>scheduler_test_support</code>; ctest timeout 240 s each</td></tr>
+    <tr><td><code>scheduler_ros_tests</code></td><td><code>test/src/scheduler_ros_tests.cpp</code></td><td>Links <code>scheduler_component</code>, where the node reads its parameters</td></tr>
+  </tbody>
+</table>
+<p><code>package.xml</code> declares <code>common</code>, <code>common_ros</code>, <code>cost_functions</code>, <code>interfaces</code>, <code>motion_planner</code>, <code>planner_core</code>, <code>task_planner</code>, <code>vrc_interfaces</code>, <code>stdx</code>, <code>rclcpp</code>, <code>rclcpp_components</code>, <code>rclcppx</code>, <code>rcl_interfaces</code>, <code>std_srvs</code>, <code>backward_ros</code> and Boost; for the tests, <code>site_config</code> (the layouts) and <code>yaml-cpp</code>. The direction is <code>scheduler → planner_core, motion_planner, task_planner, cost_functions, common_ros</code>; only <code>scheduler_advanced_tests</code> depends on <code>scheduler</code>. A test file you add goes into the <code>scheduler_tests</code> list in <code>CMakeLists.txt</code>, or it is not built.</p>
+
+<h2 data-num id="vr-build-and-run-commands">Run the tests</h2>
+<p>The scheduler's tests are plain GoogleTest binaries: no ROS graph, no simulator. Run them all through colcon, one binary directly from <code>build/scheduler/</code>, or one test with <code>--gtest_filter</code>. Three environment variables change what a run does; they are listed at the end of this section.</p>
+
+<h3 data-num id="dv-run-all-tests">All the scheduler tests</h3>
+<ol>
+  <li>Build first (<a class="ref" href="#dv-build-steps">section 1.2</a>).</li>
+  <li>Run the package's tests as CI does, one package only:
+    <pre><code class="language-bash">colcon test --packages-select scheduler
+colcon test-result --test-result-base build/scheduler --verbose</code></pre>
+    or the team's task, which also tests every package the scheduler depends on:
+    <pre><code class="language-bash">poe test-pkg scheduler</code></pre></li>
+  <li>Expected: <code>colcon test-result</code> prints a summary line with the number of tests, errors, failures and skipped, and, with <code>--verbose</code>, the output of each failed test. CI runs <code>colcon test --packages-select scheduler</code> in its own job of the unit-test matrix (<code>.github/workflows/.call-unit-test-matrix.yml</code>); <code>motion_planner</code>, <code>task_planner</code> and <code>scheduler_advanced_tests</code> have their own jobs, and <code>planner_core</code> and <code>cost_functions</code> run in the "everything-else" job.</li>
+</ol>
+<p>Read the counts. <code>colcon test</code> can succeed with nothing run if the binaries were not built with tests on.</p>
+
+<h3 data-num id="dv-run-one-binary">One binary, one test</h3>
+<ol>
+  <li>Pick the binary: it is named after the test file (<code>test/src/jobs/retrieve_job_tests.cpp</code> → <code>build/scheduler/retrieve_job_tests</code>). The table in <a class="ref" href="#vr-what-the-existing-tests-cover">section 5</a> maps stages to files.</li>
+  <li>Run it from the workspace root, with gtest's own flags:
+    <pre><code class="language-bash">build/scheduler/retrieve_job_tests                                    # every test in the file
+build/scheduler/retrieve_job_tests --gtest_filter='RetrieveJob.From*'   # a subset
+build/scheduler/retrieve_job_tests --gtest_filter=RetrieveJob.FromStall # one test
+build/scheduler/retrieve_job_tests --gtest_list_tests                   # what the binary holds</code></pre>
+    Expected: gtest's <code>[  PASSED  ]</code> line. The binaries print only errors from the scheduler; a failure shows the assertion or the first differing line of a recording.</li>
+  <li>Through colcon instead, by ctest name: <code>colcon test --packages-select scheduler --ctest-args -R retrieve_job_tests</code>.</li>
+  <li>Under a debugger: <code>gdb --args build/scheduler/retrieve_job_tests --gtest_filter=RetrieveJob.FromStall</code>, with breakpoints on <code>volley::scheduler::Scheduler::AssignTrays</code> or any other stage. The build carries <code>-g</code> at <code>-O2</code>, so some locals are optimised out.</li>
+</ol>
+
+<h3 data-num id="dv-test-environment-variables">Environment variables</h3>
+<p>The test support reads three variables. It checks only whether each is <em>set</em>, so <code>SCHEDULER_CHECK_RECORDINGS=0</code> turns the comparison on too; unset a variable to turn it off.</p>
+<table>
+  <thead><tr><th>Variable</th><th>Read in</th><th>Effect</th></tr></thead>
+  <tbody>
+    <tr><td><code>SCHEDULER_TEST_LOG</code></td><td><code>scenarios::SharedScheduler</code> (<code>shared_scheduler.cpp</code>)</td><td>Keeps the <code>scheduler</code>, <code>garage_graph</code> and <code>pose_graph</code> loggers at their normal level. Without it they are set to ERROR, so the expected <code>Failed job</code> warnings and the collision-table messages stay out of the output</td></tr>
+    <tr><td><code>SCHEDULER_CHECK_RECORDINGS</code></td><td><code>scenarios::ExpectRecorded</code> (<code>recording.cpp</code>)</td><td>Also compares each scenario's recorded part with what the run produced, failing on the first differing line (<a class="ref" href="#dv-compare-before-and-after">section 7</a>). CI does not set it</td></tr>
+    <tr><td><code>RECORD_REFERENCE_OUTPUT</code></td><td><code>scenarios::ExpectRecorded</code></td><td>Rewrites the recorded part of every scenario file the run touches, instead of comparing (<a class="ref" href="#vr-updating-a-golden-file">section 3.6</a>)</td></tr>
+  </tbody>
+</table>
+
+<h3 data-num id="dv-why-the-first-test-is-slow">Why the first test of a binary is slow</h3>
+<p>Each binary builds one <code>Scheduler</code> per layout and parameter set (<code>scenarios::SharedScheduler</code>), and the <code>Scheduler</code> constructor loads that layout's collision table. The table is cached as JSON in <code>~/.cache/volley/</code>; for <code>275_sunrise_b</code> it is a few hundred megabytes and takes seconds to parse, and the first run on a machine without the cache builds it from scratch, which takes more than a minute. So the first test of each binary takes several seconds and the next ones a fraction of that, and <code>scheduler_state_tests</code>, whose tests use different <code>SchedulerParams</code>, pays the load more than once. A slow first test is not a regression.</p>
+
+<h3 data-num id="dv-other-planner-packages">The other planner packages</h3>
+<p><code>planner_core</code>, <code>motion_planner</code>, <code>cost_functions</code> and <code>task_planner</code> have tests of their own, and <code>scheduler_advanced_tests</code> exists only to run full <code>Plan()</code> calls on garage states written inline as YAML. None uses scenario files or recordings. Run them the same way, by package (<code>colcon test --packages-select planner_core motion_planner scheduler_advanced_tests</code>) or by binary from <code>build/&lt;package&gt;/</code>; each test file is one binary named after it, and most <code>motion_planner</code> binaries are built with AddressSanitizer (the <code>ASAN</code> option of <code>volley_add_gtest</code>). <a class="ref" href="#vr-what-the-existing-tests-cover">Section 5</a> lists what each covers. After a change in <code>motion_planner</code> or <code>planner_core</code>, run that package and then the scheduler, whose tests exercise the change through <code>Plan()</code>.</p>
+
+<h2 data-num id="dv-scenario-file-tests">Scenario-file tests</h2>
+<p>Every planning test of the scheduler reads its input from a YAML <strong>scenario file</strong> named after the test, and the same file holds what the scheduler produced when the file was last recorded. The test asserts what the result must satisfy; the recorded part is compared only on request, to show that a change kept the output. This is the main way to test planning (PR #1007; the viewer in <a class="ref" href="#dv-plan-viewer">section 4</a> reads the same files). The reference for the format is <code>planner/scheduler/test/scenarios/README.md</code>; this section is the working summary.</p>
+
+<h3 data-num id="vr-where-results-are-stored">Where the files are</h3>
+<pre><code class="language-text">planner/scheduler/test/scenarios/
+├── README.md                              the format, how to run and record, the viewer
+├── initial_states/&lt;layout&gt;/&lt;name&gt;.yaml    what stands in the garage; the folder is the layout's name
+├── plan/&lt;suite&gt;/&lt;Name&gt;[.&lt;suffix&gt;].yaml     through Scheduler::Plan, one folder per job test suite
+│     retrieve_job/FromStall.yaml          RetrieveJob.FromStall
+│     bay_job/Transitions.to_insert.yaml   a suffix tells apart several scenarios of one test
+└── task_planning/
+      tray_assignment/&lt;Name&gt;.yaml          Scheduler::AssignTrays alone
+      agv_assignment/&lt;Name&gt;.yaml           Scheduler::AssignAgvs alone</code></pre>
+<p>The test support finds a file from gtest's current test: <code>scenarios::PlanPath</code> turns the suite name into snake case (<code>RetrieveJob</code> → <code>retrieve_job</code>) and appends the test name; <code>scenarios::StagePath</code> uses the stage folder you pass. So <code>RetrieveJob.FromReadyCharger</code> in <code>retrieve_job_charger_tests.cpp</code> also reads from <code>plan/retrieve_job/</code>, because its suite is <code>RetrieveJob</code>. Initial states are separate files so that scenarios starting from the same garage share one. A layout name is resolved under <code>src/config/site_config/layouts/</code>; the folders under <code>initial_states/</code> show which layouts are in use (real sites such as <code>275_sunrise_b</code>, <code>5675_pecos_combined</code> and <code>38_gramercy</code>, and the synthetic <code>tiny_lot</code> for the blocking-tray fallbacks that need a full lot). There is no <code>motion_planning/</code> folder: no scenario looks at motion planning alone.</p>
+
+<h3 data-num id="dv-scenario-file-format">The file format</h3>
+<p>A scenario file has an <strong>authored part</strong>, written by hand and kept byte for byte, then a <strong>recorded part</strong> (<code>input</code>, <code>output</code>) that recording rewrites. Everything above the first <code>input:</code> or <code>output:</code> line is authored (<code>scenarios::AuthoredText</code>). A plan scenario, <code>plan/retrieve_job/FromStall.yaml</code>, with its recording cut:</p>
+<pre><code class="language-yaml">test: RetrieveJob.FromStall
+description: >-
+  Scenario: On 275_sunrise_b, AGV 1 stands at P2067, tray 1 carries payload 1 at P2066, and bay
+  B2068 is ready to retrieve. Test: The test plans one RETRIEVE job for payload 1 through Plan().
+  Expected: AGV 1 carries tray 1 into B2068 @ 0°, a PROCESS_RETRIEVE command to the bay ends the
+  schedule, and the job is returned as executing.
+initial_state: 275_sunrise_b/car_at_p2066_bay_ready_to_retrieve
+scheduler:
+  target_insert_ready_bay_fraction: 0.5
+request:
+  jobs:
+  - type: RETRIEVE
+    payload: 00000000-0000-0000-0000-000000000001
+output:
+  response:
+    success: true
+    id: 1000
+    ...</code></pre>
+<p>The loader refuses a key it does not know (<code>ExpectKeys</code> in <code>yaml.cpp</code>, <code>kScenarioKeys</code> in <code>file.cpp</code>), so a typo fails the test instead of being ignored.</p>
+<table>
+  <thead><tr><th>Key</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>test</code></td><td>The gtest that owns the file, <code>Suite.Name</code>. A file that names another test makes the test fail before anything is compared or overwritten (<code>ExpectOwnTest</code> throws)</td></tr>
+    <tr><td><code>description</code></td><td>A few sentences: the scenario, what the test does, the expected outcome. The viewer shows it</td></tr>
+    <tr><td><code>initial_state</code></td><td><code>&lt;layout&gt;/&lt;name&gt;</code>, a file under <code>initial_states/</code></td></tr>
+    <tr><td><code>scheduler</code></td><td><code>SchedulerParams</code> that differ from the defaults; only <code>target_insert_ready_bay_fraction</code> is accepted</td></tr>
+    <tr><td><code>request.jobs</code></td><td>The pending jobs, in order. Each has <code>type</code> (<code>RETRIEVE</code>, <code>INSERT</code>, <code>MOVE_AGV</code>, <code>MOVE_TRAY</code>, <code>REPARK_TRAY</code>, <code>CHARGE_PAYLOAD</code>, <code>CHARGE_AGV</code>, <code>READY_FOR_RETRIEVE</code>, <code>READY_FOR_INSERT</code>, <code>TRANSITION_BAY_TO_INSERT</code>, <code>TRANSITION_BAY_TO_RETRIEVE</code>, <code>CLEAN_GARAGE</code>, …), then as the job needs <code>agv_id</code>, <code>tray_id</code>, <code>bay_id</code>, <code>payload</code> (a GUID), <code>destination</code> (<code>node_id</code>, <code>heading</code>), <code>note</code>, <code>allow_reciprocal</code>. The loader numbers the job GUIDs from 1001 (the request is 1000)</td></tr>
+    <tr><td><code>request.base_schedule</code></td><td>AGV commands already running: <code>agv_id</code>, <code>from</code>, <code>to</code></td></tr>
+    <tr><td><code>request.unassignable_agvs</code>, <code>request.unevictable_agvs</code></td><td>AGV ids, copied into the <code>PlanRequest</code> fields of the same names (not yet in the README's table)</td></tr>
+    <tr><td><code>input</code>, <code>output</code></td><td>Recorded; never edit by hand (<a class="ref" href="#vr-compare-meaning-not-pointers-or-guids">section 3.3</a>)</td></tr>
+  </tbody>
+</table>
+<p>A stage scenario (<code>task_planning/…</code>) has only <code>test</code>, <code>description</code> and <code>initial_state</code>: the test builds the event DAG in code, because events are the scheduler's own objects.</p>
+<p>An initial-state file lists the parts of a <code>DiscreteGarageState</code>: <code>agvs</code>, <code>trays</code>, <code>bays</code>, <code>ev_chargers</code>, <code>vertical_conveyors</code>, <code>payloads</code>, <code>disabled_nodes</code>, and <code>is_faulted</code>. Each entry has an <code>id</code>, a <code>pose</code> (<code>node_id</code>, <code>heading</code>) where it can move, and a numeric <code>state</code> with its meaning as a comment; fields at their default are left out. Two names are spelled out in these files and mapped back on load: <code>ev_chargers</code> is the message's <code>vexen</code> (VECS) and <code>vertical_conveyors</code> is <code>vrcs</code>. The scenario above starts from <code>initial_states/275_sunrise_b/car_at_p2066_bay_ready_to_retrieve.yaml</code>, which lists one AGV (<code>state: 4  # stopped</code>, <code>pose: {node_id: 2067, heading: 90}</code>), one tray carrying the payload at node 2066, bay 2068 ready to retrieve, and the payload's size.</p>
+
+<h3 data-num id="vr-compare-meaning-not-pointers-or-guids">What the recorded part holds</h3>
+<p>The recorded part is a canonical description of the result, so that two runs can be compared as text: event pointers change every run and action GUIDs come from a static counter (<code>GenerateNextActionGuid</code> in <code>action_graph.cpp</code>), so neither can be compared directly.</p>
+<ul>
+  <li><strong>An event DAG</strong> (stage scenarios: <code>input.dag</code> as the test built it, <code>output.dag</code> after the stage) is written by <code>scenarios::Dag</code>: <code>events</code>, one <code>ScheduleEvent::ToString()</code> per event plus <code>#n</code> to number identical strings, sorted; <code>edges</code>, <code>[from, to]</code> positions in that list, sorted; <code>first_event_by_tray</code>, tray id to position.</li>
+  <li><strong>A response</strong> (plan scenarios: <code>output.response</code>) is the <code>PlanResponse</code> as <code>interfaces::msg::to_yaml</code> prints it, with each action GUID replaced by <code>MakeGuid(0, position + 1)</code> (also in the charger and conveyor command ids and in <code>bay_arrival_node_guid</code>) and <code>scheduled_jobs</code> sorted by job GUID. The document is then compacted (<code>scenarios::Compact</code>): a field at its default is left out, so <strong>an absent field holds its default</strong>; a GUID whose value fits its last four bytes is one number; a map of at most two scalars goes on one line. Action nodes stay in schedule order. The success flag, job states and failure notes are part of the response, so they are compared too.</li>
+</ul>
+<p>A stage recording, <code>task_planning/tray_assignment/MovesOneBlocker.yaml</code> after its authored part: the stage added a move of tray 2 to <code>2061@90</code> and an edge from it to the root move.</p>
+<pre><code class="language-yaml">input:
+  dag:
+    events:
+      - "Task ID: 0 TRAY_MOVE Tray ID: 1 Dest: 2068@0 Agv ID: Unassigned #0"
+    edges: []
+    first_event_by_tray: {}
+output:
+  dag:
+    events:
+      - "Task ID: 0 TRAY_MOVE Tray ID: 1 Dest: 2068@0 Agv ID: Unassigned #0"
+      - "Task ID: 0 TRAY_MOVE Tray ID: 2 Dest: 2061@90 Agv ID: Unassigned #0"
+    edges:
+      - [1, 0]
+    first_event_by_tray:
+      1: 0
+      2: 1</code></pre>
+<p>Two limits follow from the form. A plan scenario records the response only, not the event DAG it was built from, so a change in task planning that ends in the same action graph passes. And a stage scenario records the DAG as the stage left it: <code>AssignAgvs</code>'s output is after <code>RemoveRedundantEdges</code>, <code>AssignTrays</code>'s is not reduced.</p>
+
+<h3 data-num id="vr-how-a-stage-level-test-is-built">How a test is declared</h3>
+<p>A test is an ordinary <code>TEST(Suite, Name)</code> in <code>namespace volley::scheduler::test</code>, which calls the test support unqualified. Three shapes cover the planning tests.</p>
+<p><strong>A plan test</strong> calls <code>scenarios::Plan()</code>, which loads the running test's file, builds the request, plans it on the shared scheduler, checks the file (and compares or records it when asked) and returns a <code>Run</code> with <code>scenario</code>, <code>scheduler</code>, <code>request</code> and <code>response</code>. The test then asserts on the response. From <code>test/src/jobs/retrieve_job_tests.cpp</code>, trimmed:</p>
+<pre><code class="language-cpp">TEST(RetrieveJob, FromStall) {
+  const auto run = scenarios::Plan();
+  EXPECT_TRUE(run.response.success) &lt;&lt; run.response.message;
+  for(const auto&amp; job : run.response.scheduled_jobs) {
+    ASSERT_EQ(job.job.state, interfaces::msg::SchedulerJob::STATE_EXECUTING);
+  }
+  const auto&amp; schedule = run.response.schedule.nodes;
+  // ... every AGV command starts where the previous one ended; the AGV lifts and lowers ...
+  EXPECT_EQ(schedule.back().bay_command.command_type,
+      interfaces::msg::BayCommand::COMMAND_TYPE_PROCESS_RETRIEVE);
+}</code></pre>
+<p>A test with several scenarios passes the suffix: <code>scenarios::Plan("to_insert")</code> reads <code>Transitions.to_insert.yaml</code>.</p>
+<p><strong>A stage test</strong> loads its initial state with <code>scenarios::Stage("tray_assignment")</code> or <code>("agv_assignment")</code>, builds a <code>PlanContext</code> and its event DAG in code, takes <code>scenarios::Dag(*ctx)</code> before the stage, runs the stage and hands both to <code>scenarios::ExpectStage</code>. From <code>test/src/stages/tray_assignment_tests.cpp</code>, complete:</p>
+<pre><code class="language-cpp">TEST(TrayAssignment, MovesOneBlocker) {
+  const auto garage = scenarios::Stage("tray_assignment").initial;
+
+  SchedulerParams params {};
+  const auto scheduler = scenarios::SharedScheduler(garage.layout_path, params);
+  interfaces::msg::Guid request_id = MakeGuid(0, 0xDEADBEEF);
+  const auto ctx = std::make_shared&lt;PlanContext&gt;(request_id, garage.state, scenarios::kNow);
+
+  const auto tray_move = std::make_shared&lt;TrayMove&gt;(0u);
+  tray_move-&gt;SetTrayId(1);
+  tray_move-&gt;SetDestination(ConstructGaragePose(2068, 0));
+  ctx-&gt;event_dag.AddEvent(tray_move);
+  const auto dag_before_tray = scenarios::Dag(*ctx);
+  const auto tray_assignment = scheduler-&gt;AssignTrays(ctx);
+  scenarios::ExpectStage("tray_assignment", dag_before_tray, *ctx);
+  EXPECT_TRUE(tray_assignment) &lt;&lt; tray_assignment.error();
+}</code></pre>
+<p>The test keeps its own <code>shared_ptr</code> to each event it adds, so after the stage it can read what the stage wrote into them (<code>tray_move-&gt;GetAgvId()</code> in the AGV tests). <code>scenarios::kNow</code> is the planning time of every scenario, the ROS-time epoch.</p>
+<p><strong>The determinism test.</strong> Each job suite has one <code>TEST(&lt;Suite&gt;, Deterministic) { scenarios::ExpectDeterministic(); }</code> (the two <code>*_charger_tests</code> files share their suite with <code>retrieve_job_tests</code> and <code>repark_tray_job_tests</code>, which hold it). It plans every <code>.yaml</code> file in the suite's <code>plan/</code> folder twice and expects the same canonical response, whether or not the comparison is on; the recordings depend on it.</p>
+<p>Tests that call one helper (<code>SanityCheck.*</code> on <code>ValidateEventSequence</code>, <code>AssignmentCost.*</code>, <code>MotionPlanning.PreservesEventFailureReason</code> on <code>PlanMotions</code>) load an initial state with <code>initial_states::Load("&lt;layout&gt;/&lt;name&gt;")</code> and have no scenario file.</p>
+
+<h3 data-num id="dv-add-a-scenario">Add a scenario</h3>
+<ol>
+  <li><strong>Pick or write the initial state.</strong> Look under <code>initial_states/&lt;layout&gt;/</code> for a garage that fits; the viewer shows each one drawn. If none does, add a file named after what stands in the garage (<code>agv_at_p2067_tray_in_bay</code>), in the format of <a class="ref" href="#dv-scenario-file-format">section 3.2</a>. Test data files are <code>.yaml</code>; the team's hooks reject <code>.yml</code>.</li>
+  <li><strong>Write the authored part.</strong> Create <code>plan/&lt;suite&gt;/&lt;Name&gt;.yaml</code> (or <code>task_planning/&lt;stage&gt;/&lt;Name&gt;.yaml</code>) with <code>test</code>, <code>description</code>, <code>initial_state</code> and, for a plan scenario, <code>scheduler</code> and <code>request</code>. Write the description in the three parts the other files use: "Scenario: … Test: … Expected: …".</li>
+  <li><strong>Declare the test</strong> in the matching file under <code>test/src/jobs/</code> or <code>test/src/stages/</code>, with the suite and name the file's <code>test</code> key gives, calling <code>scenarios::Plan()</code> or the stage pattern of <a class="ref" href="#vr-how-a-stage-level-test-is-built">section 3.4</a>, and assert what must hold. A new test file also needs a line in the <code>scheduler_tests</code> list of <code>CMakeLists.txt</code>.</li>
+  <li><strong>Build and record it.</strong>
+    <pre><code class="language-bash">colcon build --packages-select scheduler
+RECORD_REFERENCE_OUTPUT=1 build/scheduler/retrieve_job_tests --gtest_filter=RetrieveJob.MyNewCase</code></pre>
+    Expected: <code>Recorded "…/plan/retrieve_job/MyNewCase.yaml"</code> on standard output, and the file now ends with an <code>output</code> block. Without a recording the test fails with "No recorded output in …".</li>
+  <li><strong>Check the recording.</strong> Read the <code>output</code> block, or render it in the viewer (<a class="ref" href="#dv-plan-viewer">section 4</a>) and step through the plan. The recording is "what the scheduler did", not "what is right"; the assertions say what is right.</li>
+  <li><strong>Run the binary again</strong> with <code>SCHEDULER_CHECK_RECORDINGS=1</code>, in a fresh process. Expected: it passes, and <code>git status</code> shows no further change under <code>test/scenarios/</code>.</li>
+</ol>
+<p>A file in a <code>plan/</code> folder whose name matches no test is still planned by the suite's <code>Deterministic</code> test, but nothing records or checks it.</p>
+
+<h3 data-num id="vr-updating-a-golden-file">Re-record after an intended change</h3>
+<p>Re-record only in a commit that changes behaviour on purpose: a fix, a tuned cost, a new rule. Never re-record to make an unexplained difference go away.</p>
+<ol>
+  <li>Run the tests with the comparison on, to see which recordings moved:
+    <pre><code class="language-bash">SCHEDULER_CHECK_RECORDINGS=1 colcon test --packages-select scheduler
+colcon test-result --test-result-base build/scheduler --verbose</code></pre>
+    Expected: each moved scenario fails with "recorded output of &lt;file&gt;" and its first differing line.</li>
+  <li>For each failure, decide whether the change explains it. Open the old plan in the viewer (render it before you re-record) to see what the scheduler used to do.</li>
+  <li>Re-record the binaries whose scenarios moved, one at a time, with a filter if only some tests should change:
+    <pre><code class="language-bash">RECORD_REFERENCE_OUTPUT=1 build/scheduler/insert_job_tests
+RECORD_REFERENCE_OUTPUT=1 build/scheduler/agv_assignment_tests --gtest_filter='AgvAssignment.Chains*'</code></pre>
+    The <code>jobs/</code> binaries hold the plan scenarios; <code>tray_assignment_tests</code> and <code>agv_assignment_tests</code> the stage scenarios. Recording rewrites the recorded part and keeps the authored part as written.</li>
+  <li>Review <code>git diff -- src/planner/scheduler/test/scenarios</code>. Every changed line should follow from the change.</li>
+  <li>Run the comparison again in a fresh process. Expected: it passes and <code>git status</code> shows nothing new.</li>
+  <li>In the pull request, say which scenarios moved and why.</li>
+</ol>
+<p>A change to configuration that every plan sees (a motion-cost parameter, a layout file, the collision table) moves most recordings at once. That is why CI checks the assertions only and the comparison is opt-in.</p>
+
+<h2 data-num id="dv-plan-viewer">Open a plan in the viewer</h2>
+<p><code>tools/view_scheduler_tests</code> (package <code>tools/plan_viewer/</code>) renders every scenario file into one standalone HTML page: the garage to scale with the initial state and the goals, the input and output as tables, a timeline, and the event DAG, with "show solution" to step through the planned moves (PRs #1007 and #1043). It reads the files; it does not run the scheduler. To see a plan the code makes now, record it first (<a class="ref" href="#vr-updating-a-golden-file">section 3.6</a>), then render.</p>
+<ol>
+  <li>Render the page, in the container, from the workspace root:
+    <pre><code class="language-bash">poe scheduler-test-viewer
+# or, with options:
+src/planner/scheduler/tools/view_scheduler_tests --output artifacts/scheduler-tests.html</code></pre>
+    Expected: a progress bar "Drawing scenarios", then <code>&lt;n&gt; scenarios -&gt; artifacts/scheduler-tests.html</code>. It needs the <code>scheduler-dev</code> Python dependency group (plotly, rich; part of <code>dev</code>) and Graphviz's <code>dot</code>, both in the devcontainer. <code>--scenarios</code> and <code>--layouts</code> point it at other folders.</li>
+  <li>Open <code>artifacts/scheduler-tests.html</code> in a browser on the host (the workspace is bind-mounted, so the file is in <code>~/volley/artifacts/</code>). The page is self-contained.</li>
+  <li>Pick a scenario in the tree on the left, which follows the folders of <a class="ref" href="#vr-where-results-are-stored">section 3.1</a>. The drawing shows the initial state and the goals; the tabs under it show the test and its files, the input, the output, a timeline (one row per agent) and the graph (the event DAG).</li>
+  <li>Press "show solution". The planned moves appear in the drawing, the output tab fills, and the graph becomes the output: the action graph for a plan scenario, the stage's output DAG for a stage scenario.</li>
+  <li>Step through: click a row in the output tab or a node in the graph, drag the scrubber next to "show solution", or use the left and right arrow keys. The selected step is highlighted in the drawing (the stretch of path it covers, where it leaves its AGV or tray, the stall a tray assignment chose), in the table and in the graph, and the card by the scrubber repeats its row. Click an agent's chip to show only that agent's path.</li>
+  <li>Share a step: the URL hash names the scenario and the step (<code>#plan/insert_job/FromBay7StallFree@7</code>), so a link opens the page there.</li>
+</ol>
+<p>A plan that failed (a response that reports failure, nothing planned, or a file without an output) gets a red banner with the message, and what the message names stays outlined in the drawing. Hovering a row that names assets outlines them. Poses read <code>W2 @ 180°</code>: node type letter (B bay, W waypoint, P parking, E EV charge, C AGV charge), node id, heading.</p>
+
+<h2 data-num id="vr-what-the-existing-tests-cover">What the tests cover</h2>
+<p>The table maps each pipeline stage to the test files that call it directly, on <code>main</code>. <a class="ref" href="#vr-fig-35_test_entry_points">Figure 1</a> places every scheduler test under the earliest stage it calls; it is computed from the test sources, so its counts are current at the commit it names. Job-level behaviour is tested end to end through <code>Plan()</code>, one test file per job type.</p>
+<figure id="vr-fig-35_test_entry_points">
+  <img src="figures/35_test_entry_points.svg" alt="Where the scheduler's tests enter the pipeline">
+  <figcaption>Where the scheduler's tests enter the pipeline. Columns follow the stages of <code>Plan()</code>; a card's stripe shows the test folder; "+n" means the test also calls n later stages directly. A test that calls none of the listed entry points (the <code>SchedulerRos</code> tests) is placed in the last column.</figcaption>
+</figure>
+<table>
+  <thead><tr><th>Stage</th><th>Test file (binary)</th><th>Calls</th><th>Scenario files</th></tr></thead>
+  <tbody>
+    <tr><td>Node start-up and parameters</td><td><code>scheduler/test/src/scheduler_ros_tests.cpp</code></td><td><code>SchedulerRos</code> construction: required motion-cost parameters, types, ranges, unknown layout</td><td>No</td></tr>
+    <tr><td>Base-state check</td><td><code>utils/base_state_validation_tests</code></td><td><code>ValidateBaseState</code></td><td>No</td></tr>
+    <tr><td>Whole pipeline, one job type per file (expansion, assignment, validation, motion, action graph)</td><td><code>jobs/move_job_tests</code>, <code>repark_tray_job_tests</code>, <code>repark_tray_job_charger_tests</code>, <code>retrieve_job_tests</code>, <code>retrieve_job_charger_tests</code>, <code>charge_payload_job_tests</code>, <code>insert_job_tests</code>, <code>bay_job_tests</code>, <code>agv_charge_job_tests</code>, <code>clear_waypoints_job_tests</code></td><td><code>Scheduler::Plan</code> through <code>scenarios::Plan</code>; <code>ExpectDeterministic</code></td><td><code>plan/&lt;suite&gt;/</code></td></tr>
+    <tr><td>Bay rebalancing (inside expansion)</td><td><code>utils/bay_rebalancing_tests</code>; <code>BayJob.Rebalance*</code> through <code>Plan()</code></td><td><code>ClassifyBay(s)</code>, <code>CalculateDesiredBaySplit</code>, <code>ComputeBayRebalancingActions</code></td><td>Plan tests only</td></tr>
+    <tr><td>Tray assignment</td><td><code>stages/tray_assignment_tests</code></td><td><code>AssignTrays</code>, <code>ResolveBlockingTrays</code>; <code>ThenAgvAssignment</code> and <code>ResolvesManyBlockersThenAssignsAgvs</code> continue into later stages</td><td><code>task_planning/tray_assignment/</code></td></tr>
+    <tr><td>AGV assignment</td><td><code>stages/agv_assignment_tests</code>, <code>stages/assignment_cost_tests</code></td><td><code>AssignAgvs</code>; <code>ComputeTravelDuration</code>, <code>ComputeAgvPickupDuration</code>, <code>ComputeAgvAssignmentCost</code></td><td><code>task_planning/agv_assignment/</code> (the cost tests have none)</td></tr>
+    <tr><td>Validation</td><td><code>stages/sanity_check_tests</code></td><td><code>ValidateEventSequence</code></td><td>No</td></tr>
+    <tr><td>Motion planning, scheduler side</td><td><code>stages/motion_planning_tests</code></td><td><code>PlanMotions</code>: the failure names the event</td><td>No</td></tr>
+    <tr><td>Action graph and scheduler state</td><td><code>stages/scheduler_state_tests</code></td><td><code>BuildActionGraph</code> on a hand-built <code>GarageTimeline</code>, <code>ChainAfterLastEntityEvent</code>, <code>SetBayReadinessRatioCallback</code></td><td>No</td></tr>
+    <tr><td>Utilities and test support</td><td><code>utils/empty_tray_count_tests</code>, <code>utils/scenario_yaml_tests</code></td><td><code>CountEmptyTrays</code>; the scenario files' YAML decoding</td><td>No</td></tr>
+    <tr><td>Events and the event DAG</td><td><code>planner_core/test/event_dag_tests.cpp</code>, <code>schedule_events_tests.cpp</code></td><td><code>Dag</code> / <code>EventDag</code> (topological order, <code>RemoveRedundantEdges</code>, cycles, <code>Remove</code>); <code>ApplyTo</code> per event type, VRC transitions</td><td>No</td></tr>
+    <tr><td>Motion planning, planner side</td><td><code>motion_planner/test/</code>: <code>event_trajectory_planner_tests</code>, <code>safe_interval_agv_planner_tests</code>, <code>safe_interval_path_planning_tests</code>, <code>safe_interval_table_tests</code>, <code>garage_timeline_tests</code>, <code>trajectory_tests</code>, <code>interval_tests</code></td><td><code>PlanEventTrajectories</code> and the failure reasons it names, <code>safe_interval_path_planning::AgvPlanner</code>, the safe-interval search and table, <code>GarageTimeline</code>, <code>Trajectory</code>, <code>SubtractInterval</code></td><td>No (fixtures on <code>triple_pick_lot</code>, <code>tiny_lot</code> and a test layout)</td></tr>
+    <tr><td>Static searches used by task planning</td><td><code>motion_planner/test/</code>: <code>best_first_search_tests</code>, <code>tray_path_search_tests</code>, <code>agv_arrangement_under_trays_tests</code>, <code>static_path_planning_tests</code>, <code>traversability_mask_tests</code></td><td><code>BestFirstSearch</code>, <code>tray_path_search::FindPath</code> / <code>FindPathToOpenSpace</code>, <code>FindAgvArrangementUnderTrays</code>, <code>FindPosePath</code>, <code>ComputeShortestDurations</code>, <code>BuildTraversabilityMask(s)</code></td><td>No</td></tr>
+    <tr><td>Cost model</td><td><code>cost_functions/test/cost_functions_tests.cpp</code>, <code>motion_run_tests.cpp</code></td><td>Trapezoid timing, cost accumulation and audit, motion runs, restricted-edge multiplier, wheel-turn cost</td><td>No</td></tr>
+    <tr><td>AGV matching</td><td><code>task_planner/test/assignment_tests.cpp</code></td><td><code>BottleneckAssignment</code> and its matching helpers</td><td>No</td></tr>
+    <tr><td>Regressions through <code>Plan()</code> on other sites</td><td><code>scheduler_advanced_tests/test/</code>: <code>cross_floor_pathing_tests</code>, <code>vrc_insertion_cycle_tests</code>, <code>chokepoint_pathing_tests</code></td><td>Cross-floor retrieves and VRC carriage order on <code>550_w21st</code>, clear waypoints in <code>175_e82nd</code>'s packed garage (the path repair of <code>OrderAgvMovesAfterBlockingAgvs</code>)</td><td>No; inline YAML, no recordings</td></tr>
+  </tbody>
+</table>
+
+<h3 id="vr-gaps">Gaps</h3>
+<p>Know these before you rely on a green run.</p>
+<ol>
+  <li><strong>CI does not compare recordings.</strong> Many tests assert little beyond success; the recorded part holds the decisions, and it is compared only with <code>SCHEDULER_CHECK_RECORDINGS</code> set. Run the comparison yourself (<a class="ref" href="#dv-compare-before-and-after">section 7</a>).</li>
+  <li><strong>No direct tests</strong> for <code>OrderAgvMovesAfterBlockingAgvs</code>, <code>OrderAllTransitionsAroundAgvLifts</code>, <code>InsertVrcActionsIntoDag</code>, <code>ValidateMoveDestinationAndPath</code> or <code>CheckRetrievedTraysCanLeaveBays</code>. They run inside plan tests, stage tests and the advanced tests, so a regression shows as a downstream failure or a recording difference.</li>
+  <li><strong>Plan scenarios do not record the event DAG</strong> (<a class="ref" href="#vr-compare-meaning-not-pointers-or-guids">section 3.3</a>), and no scenario covers motion planning alone.</li>
+  <li><strong>The advanced tests have no recordings</strong>, so their sites (<code>550_w21st</code>, <code>175_e82nd</code>) are checked by assertions only.</li>
+  <li><strong>Nothing measures run time.</strong> No benchmark target exists in the planner packages (<a class="ref" href="#vr-benchmark-method">section 7.2</a>).</li>
+</ol>
+
+<details class="deep-dive" id="dv-deep-dive-old-test-names">
+  <summary>Deep dive: test names before PR #1007 and later renames</summary>
+  <h3 id="vr-where-the-old-tests-went">Old test names</h3>
+  <p>Older notes and tickets name tests as they were before PR #1007 (SW2-1126) moved every planning test onto scenario files, or before later renames. Search for the old name on the left to find the test on the right.</p>
+  <table>
+    <thead><tr><th>Old name</th><th>On <code>main</code></th></tr></thead>
+    <tbody>
+      <tr><td><code>TrayAssignmentTest</code>, <code>TrayAssignmentTestComplexDag</code>, <code>UnblockingTrayMoveTest</code>, <code>ResolveBlockingTraysRecursivelyUnblocksChain</code>, <code>TrayAndAgvAssignments</code></td><td><code>TrayAssignment.</code> <code>FillsBlankDestination</code>, <code>ResolvesManyBlockersThenAssignsAgvs</code>, <code>MovesOneBlocker</code>, <code>ResolvesBlockerChainRecursively</code>, <code>ThenAgvAssignment</code></td></tr>
+      <tr><td><code>MiAmigaEsSuAmiga</code>, <code>AmigaSaysNo</code>, <code>AmigaStash</code>, <code>NoAmigas</code>, <code>AmigaBaySos</code>, <code>AmigaBaySo</code>, <code>TrayLiftBayTransitionDependencyTest</code></td><td><code>AgvAssignment.</code> <code>SkipsDisabledAgv</code>, <code>FailsWhenDisabledAgvBlocksPath</code>, <code>ChainsThreeMovesAcrossTwoAgvs</code>, <code>FailsWithNoAvailableAgv</code>, <code>FailsWhenBayTransitionTrapsAgv</code>, <code>UsesAgvFreedByBayTransition</code>, <code>OrdersLiftsAroundBayTransitions</code></td></tr>
+      <tr><td><code>GetJustMovingCost</code>, <code>GetAgvCurrentPoseToTrayMoveCost</code>, <code>GetAgvToTrayAssignmentCost</code></td><td><code>AssignmentCost.</code> <code>JustMoving</code>, <code>AgvCurrentPoseToTrayMove</code>, <code>AgvToTrayAssignment</code></td></tr>
+      <tr><td><code>SanityCheckEventsDisabledDest</code>, <code>…CantApply</code>, <code>…CantFindPathThruOdp</code></td><td><code>SanityCheck.</code> <code>RejectsDisabledDestination</code>, <code>RejectsMoveThatCannotApply</code>, <code>RejectsMoveWithoutPath</code></td></tr>
+      <tr><td><code>SetBayReadinessRatioService</code>, <code>UpdateLastEntityEvent</code>, <code>ContinuousStateToSchedule</code></td><td><code>SchedulerState.</code> <code>SetBayReadinessRatioService</code>, <code>ChainAfterLastEntityEvent</code>, <code>GarageTimelineToSchedule</code></td></tr>
+      <tr><td><code>CleanGarageAgvInTheWay</code>, <code>CleanGarageDontMoveAgvsUnderTrays</code>, <code>CleanGarageUnstashesTrayFromWaypoint</code>; later <code>CleanGarageJob.*</code></td><td><code>ClearWaypointsJob.</code> <code>AgvInTheWay</code>, <code>DoesNotMoveAgvsUnderTrays</code>, <code>UnstashesTrayFromWaypoint</code></td></tr>
+      <tr><td><code>InsertJob</code>, <code>RetrieveJob</code> with a clean garage; later <code>InsertJob.WithCleanGarage</code>, <code>RetrieveJob.WithCleanGarage</code></td><td><code>InsertJob.WithClearWaypoints</code>, <code>RetrieveJob.WithClearWaypoints</code></td></tr>
+      <tr><td><code>FultonInsertBay{1,2}TrayHeading{0,180}</code></td><td><code>InsertJob.</code> <code>FromBay7TrayHeading90</code>, <code>FromBay7TrayReversed</code>, <code>FromBay21TrayHeading90</code>, <code>FromBay21TrayReversed</code></td></tr>
+      <tr><td><code>MoveAgvJob</code>, <code>MoveAgvJobAlreadyAtDest</code>; <code>ReparkTrayJob*</code>, <code>RetrieveJob*</code>, <code>ChargePayloadJob*</code>, <code>AgvChargeJob*</code>, <code>ReadyForRetrieveJob</code>, <code>TransitionBay</code></td><td>One suite per job type, <code>Suite.Name</code> (<code>MoveJob.AgvToBay</code>, <code>RetrieveJob.FromStall</code>, <code>BayJob.Transitions</code>, …)</td></tr>
+      <tr><td><code>ValidDGS</code>, <code>DuplicateTrays</code>, <code>PayloadDoesntFit</code>, <code>WhatNodeIsThat</code>, <code>CountEmptyTrays</code></td><td><code>ValidateBaseState.*</code>, <code>CountEmptyTrays.CountsEmptyEnabledTrays</code></td></tr>
+      <tr><td><code>ChokepointPathing.CleanGarage</code></td><td><code>ChokepointPathing.ClearWaypoints</code></td></tr>
+    </tbody>
+  </table>
+</details>
+
+<h2 data-num id="bg-debugging-and-testing">Debug a failed or surprising plan</h2>
+<p>Start from the response: it says which stage failed and why. Then reproduce the call as a scenario, where you can log, print the event DAG, step in a debugger and look at the plan in the viewer. The last two subsections are checklists for the two common questions.</p>
+
+<h3 data-num id="dv-read-the-failure">Read the failure in the response</h3>
+<p><code>Scheduler::Plan</code> reports failure in two places: <code>PlanResponse.message</code> and, for each job, <code>scheduled_jobs[i].job.note</code> with <code>state</code> set to <code>STATE_ERROR</code> by <code>MakeFailedJob</code>, which also logs <code>Failed job: … with message: …</code> at WARN. Only an invalid base state sets <code>success</code> to false. Every other failure returns <code>success: true</code> with failed jobs, so read the job states, not the flag.</p>
+<table>
+  <thead><tr><th>Where it failed</th><th><code>message</code> starts with</th><th>Jobs</th></tr></thead>
+  <tbody>
+    <tr><td><code>ValidateBaseState</code></td><td><code>Invalid base state in plan request!</code> (<code>success</code> false)</td><td>None returned</td></tr>
+    <tr><td>One job's expansion (<code>Expand&lt;Type&gt;Job</code> returns a <code>JobFailure</code>)</td><td>Unchanged; <code>No jobs succeeded to plan</code> if every job failed</td><td>That job only, <code>note</code> = the <code>JobFailure</code> message, <code>retain_job</code> = its <code>is_retryable</code>. Its events are rolled back; the other jobs continue</td></tr>
+    <tr><td><code>AssignTrays</code></td><td><code>Failed tray assignments:</code></td><td rowspan="7">Every job that expanded, with the stage's error as <code>note</code> (<code>fail_all_jobs</code> in <code>Plan</code>)</td></tr>
+    <tr><td><code>AssignAgvs</code></td><td><code>Failed AGV assignments:</code></td></tr>
+    <tr><td><code>CheckRetrievedTraysCanLeaveBays</code></td><td><code>Failed retrieve put-away check:</code></td></tr>
+    <tr><td><code>EventDag::RemoveRedundantEdges</code></td><td><code>Failed to reduce the event graph:</code></td></tr>
+    <tr><td><code>ValidateEventSequence</code></td><td><code>Pre-motion planning sanity check failed:</code></td></tr>
+    <tr><td><code>PlanMotions</code></td><td><code>Motion planning failed: Failed to plan event &lt;event&gt;: &lt;reason&gt;</code></td></tr>
+    <tr><td><code>BuildActionGraph</code></td><td><code>Failed to build the action graph:</code></td></tr>
+  </tbody>
+</table>
+<p>A motion-planning failure names the event by <code>ScheduleEvent::ToString()</code> and gives the reason from <code>EventTrajectoryPlanner</code> (for example "No collision-free trajectory found", "VRC transitions are not supported by the motion planner"); <code>MotionPlanning.PreservesEventFailureReason</code> guards that the scheduler passes it through. The <a href="#doc-plan-call">Plan call and data</a> tab follows a failure back through the call; the <a href="#doc-motion-planning">Motion planning</a> tab lists the reasons (<a class="ref bare" href="#mp-failure-reasons">section 0</a>).</p>
+
+<h3 data-num id="dv-logs">Logs</h3>
+<p>The scheduler logs through the rclcppx <code>LOG_*</code> macros, which take a <code>std::format</code> string. It logs little: errors, each failed job at WARN, and two kinds of INFO that help when reading a plan.</p>
+<ul>
+  <li><strong>Motion planning</strong> (<code>EventTrajectoryPlanner</code>, on the scheduler's logger): "Planning event trajectories", then "Planning event &lt;n&gt;: &lt;event&gt;" for each event in order, "Successfully planned event for …", and "Planned trajectory of &lt;entity&gt;" with its motions. The last "Planning event" before an error is the event that failed.</li>
+  <li><strong>The cost audit</strong> (<code>LogMotionCostAudit</code>), on when <code>SchedulerParams::is_cost_audit_enabled</code> is true: the node parameter <code>scheduler.cost_audit</code> (code default true; <code>launcher/params/params.yaml</code> sets it to false), and true in the tests. It logs "Motion cost audit total=…" and one <code>audit_csv,index,seconds,cumulative,description</code> line per cost entry (motions, wheel turns, lifts, doors, VRC rides), which you can paste into a spreadsheet.</li>
+</ul>
+<p>In the tests these are hidden unless <code>SCHEDULER_TEST_LOG=1</code> is set (<a class="ref" href="#dv-test-environment-variables">section 2.3</a>). On a running node they go to the node's ROS log; the <a href="#doc-simulation">Simulation</a> tab says where a simulation run keeps its logs and its recorded plan calls.</p>
+
+<h3 data-num id="dv-print-the-event-dag">Print the event DAG</h3>
+<p><code>Scheduler::PrintDagIfEnabled</code> prints a DAG to the log when DAG printing is on. <code>Plan</code> calls it on the event DAG after tray assignment (<code>after_tray_assignments</code>) and after AGV assignment and the reduction (<code>after_agv_assignments</code>); <code>BuildActionGraph</code> calls it on the action DAG at five points (<code>after_occupancy_ordering</code>, <code>after_occupancy_ordering_reduced</code>, <code>after_event_dag_merge</code>, <code>after_event_dag_merge_reduced</code>, <code>after_vrc_insertion</code>). Each print is labelled <code>&lt;request id&gt;_&lt;stage&gt;</code>.</p>
+<ol>
+  <li>Check the renderer is there: <code>which graph-easy</code>. The devcontainer image installs it (<code>libgraph-easy-perl</code> in the <code>user-develop</code> stage of <code>docker/Dockerfile</code>); elsewhere, <code>sudo apt-get install libgraph-easy-perl</code>. <code>common_ros</code>'s <code>PrintGraph</code> writes the DAG as Graphviz to <code>/tmp/&lt;label&gt;.dot</code>, pipes it through <code>graph-easy --as=boxart</code> into the log at INFO, then deletes the file.</li>
+  <li>Turn printing on. At start-up: the node parameter <code>printdags</code> (default false). While the node runs: call the <code>debug/printdags</code> service (<code>std_srvs/srv/Trigger</code>), which calls <code>Scheduler::ToggleDagPrinting</code>; a second call turns it off. The launcher starts the scheduler as node <code>scheduler</code> in namespace <code>scheduler</code> (<code>launcher/launcher/central_nodes.py</code>), so the service is <code>/scheduler/debug/printdags</code>.
+    <pre><code class="language-bash">ros2 service call /scheduler/debug/printdags std_srvs/srv/Trigger</code></pre></li>
+  <li>Send or wait for a plan request. Expected: a box drawing per stage in the log, headed by its label. The launcher remaps the scheduler's <code>/rosout</code> to <code>/central/rosout</code>. <code>PrintGraph</code> removes the <code>.dot</code> file after printing, so no Graphviz file is left to render; for a large DAG, the viewer's graph tab is easier to read (<a class="ref" href="#dv-plan-viewer">section 4</a>).</li>
+</ol>
+<p>In a test, the shared scheduler is <code>const</code>, and <code>Scheduler::ToggleDagPrinting</code> (public) is not. Either construct a <code>Scheduler</code> of your own, call <code>ToggleDagPrinting()</code> and plan with it, or print the DAG yourself: <code>ctx-&gt;event_dag.PrintGraph("label", rclcpp::get_logger("scheduler"))</code> in a stage test, with <code>SCHEDULER_TEST_LOG=1</code>; or emit <code>scenarios::Dag(*ctx)</code>, the canonical form the recordings use. For a stage scenario, the viewer's graph tab already shows the input and output DAGs.</p>
+
+<h3 data-num id="dv-checklist-plan-failed">Checklist: the plan failed</h3>
+<ol>
+  <li>Read <code>message</code> and every job's <code>note</code>. The prefix names the stage (<a class="ref" href="#dv-read-the-failure">section 6.1</a>).</li>
+  <li>An expansion failure is one <code>Fail("…")</code> or <code>JobFailure</code> in <code>job_expansion.cpp</code>. Search for a fixed part of the note (<code>rg -n "Requested to transition" src/planner/scheduler/src/job_expansion.cpp</code>) to find the check that failed, then read that job method in the <a href="#doc-task-planning">Task planning</a> tab.</li>
+  <li>Check the request before the code: an AGV, bay or node used by <code>base_schedule</code> is disabled for this call (<code>ExcludeCommittedResources</code>); <code>unassignable_agvs</code> and <code>unevictable_agvs</code> remove AGVs from choice; disabled nodes and a faulted garage limit everything.</li>
+  <li>Reproduce it as a plan scenario: write the garage as an initial state, the jobs and base schedule as the request, and a test that asserts the failure you see (<a class="ref" href="#dv-add-a-scenario">section 3.5</a>). Run it with <code>SCHEDULER_TEST_LOG=1</code>.</li>
+  <li>A tray or AGV assignment failure: print the DAG after the stage before it (<a class="ref" href="#dv-print-the-event-dag">section 6.3</a>) and check that the root events are what expansion should have produced.</li>
+  <li>A validation failure: <code>ValidateEventSequence</code> applies the events in topological order and checks each move's destination and path (<code>ValidateMoveDestinationAndPath</code>); the error names the move. Look for a missing edge in the event DAG that lets two moves meet.</li>
+  <li>A motion-planning failure: the error names the event. Find it in the "Planning event" log lines, check what was planned before it, and check that its dependencies in the event DAG order it after the moves that clear its path.</li>
+  <li>Break in the stage under a debugger (<a class="ref" href="#dv-run-one-binary">section 2.2</a>) and inspect <code>ctx-&gt;event_dag</code> and <code>ctx-&gt;initial_state</code>.</li>
+</ol>
+<p>A plan that the scheduler returned but Dispatch refused looks different: no job fails, Dispatch logs a warning from <code>RejectPlanResponse</code> with the reason and asks again on its next timer tick, so a plan rejected every time looks like a hang. Dispatch's own services <code>stop_auto_planner</code> and <code>start_auto_planner</code> hold and resume its plan calls, <code>trigger_plan_call</code> makes one call while they are held, and its <code>debug/printdags</code> prints its DAGs. The checks are listed in the Dispatch tab (<a class="ref bare" href="#ds-what-dispatch-does-with-the-response">section 0</a>).</p>
+
+<h3 data-num id="dv-checklist-plan-surprising">Checklist: the plan is surprising</h3>
+<ol>
+  <li>Record it as a scenario and open it in the viewer. Step through the solution and note the first step that differs from what you expected.</li>
+  <li>Decide which stage made that choice. A tray parked somewhere odd is tray assignment; the wrong AGV is AGV assignment; the right moves in an odd order or with odd waits is the event DAG's edges or motion planning; a missing VRC or bay command is the action graph.</li>
+  <li>For tray and AGV assignment, print the event DAG after each assignment, or write a stage scenario with the same events and compare its input and output DAGs.</li>
+  <li>For routes and timing, read the cost audit: each entry's seconds show which motions, turns and rides the planner paid for. Check the motion-cost parameters the node was started with against the launcher's values.</li>
+  <li>Check the parameters that create work you did not ask for: <code>scheduler.bay_readiness_ratio</code> drives bay rebalancing, and a failed insert asks Dispatch to clear waypoints.</li>
+  <li>Run the suite's <code>Deterministic</code> test. If two plans of the same request differ, the surprise may be ordering, not logic.</li>
+  <li>Known quirk: a retrieve whose action graph has no process-retrieve bay command is logged at ERROR and still returned as executing (a <code>TODO</code> in <code>Plan</code>).</li>
+</ol>
+
+<h2 data-num id="dv-compare-before-and-after">Compare behaviour before and after a change</h2>
+<p>For a change that must not alter plans (a refactor, a rename, a performance fix), the scenario recordings are the comparison: they hold the output of the code before your change, so you compare against them without building the old code. A change that should alter plans re-records instead (<a class="ref" href="#vr-updating-a-golden-file">section 3.6</a>).</p>
+<ol>
+  <li>Start from a clean tree on the branch point: <code>git status</code> shows nothing under <code>src/planner/scheduler/test/scenarios/</code>.</li>
+  <li>Make the change, build, and run every scheduler test with the comparison on:
+    <pre><code class="language-bash">colcon build --packages-select scheduler
+SCHEDULER_CHECK_RECORDINGS=1 colcon test --packages-select scheduler
+colcon test-result --test-result-base build/scheduler --verbose</code></pre>
+    Expected: no failures, and <code>git status</code> still shows no change under <code>test/scenarios/</code>. A failure names the scenario file and the first differing line.</li>
+  <li>Run the packages without recordings that your change can reach: <code>colcon test --packages-select planner_core motion_planner scheduler_advanced_tests</code>. These check assertions only.</li>
+  <li>If a recording differs, open the scenario in the viewer on both commits (render the page before and after) and step to the first differing step.</li>
+  <li>For behaviour that only shows over many plan calls (later requests, collisions, job durations), run the simulator on both commits (<a class="ref" href="#sm-checking-the-refactor">section 9</a>); simulation runs are not repeatable request for request, so compare them statistically. The system tests, which run the whole stack with assertions on every pull request, are the cheapest closed-loop check (<a class="ref" href="#sm-run-the-system-tests">section 0</a>).</li>
+</ol>
+
+<h3 data-num id="vr-proposed-benchmark-dataset-requirements-not-completed-scenarios">Which scenarios to compare</h3>
+<p>All of them: the full comparison costs one normal test run. While working on one stage, run that stage's binary first (<code>tray_assignment_tests</code> or <code>agv_assignment_tests</code>), then the <code>jobs/</code> binaries. A behaviour that only another site shows is not covered until someone adds a scenario on that site.</p>
+
+<h3 data-num id="vr-benchmark-method">Timing a change</h3>
+<p>The repository has no benchmark target, and the test binaries' times are dominated by loading the collision table (<a class="ref" href="#dv-why-the-first-test-is-slow">section 2.4</a>). To compare the speed of a change by hand, time the planning call, not the binary: run one test several times in one process so that the table loads once, and compare the per-test times gtest prints after the first repetition.</p>
+<pre><code class="language-bash">build/scheduler/insert_job_tests --gtest_filter=InsertJob.FromBay7StallFree --gtest_repeat=10</code></pre>
+<p>Use the same build type, machine and load for both commits. This shows a large regression; it is not a benchmark. The proposed benchmark method and dataset are in the <a href="#doc-refactor">Refactor</a> tab.</p>
+
+<h2 data-num id="bg-c-concepts-and-idioms-in-context">Idioms specific to this codebase</h2>
+<p>Five idioms recur in the planner and are easy to misread. Generic C++ (<code>std::optional</code>, <code>std::variant</code>, structured bindings) is used in the ordinary way; <a href="https://en.cppreference.com/w/cpp">cppreference</a> covers it.</p>
+<table>
+  <thead><tr><th>Idiom</th><th>What it is</th><th>Where you meet it</th><th>Watch for</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><code>stdx::Expected&lt;T, E = std::string&gt;</code>, <code>stdx::Result</code></td>
+      <td>A value or an error. <code>stdx/expected.hpp</code> makes <code>Expected</code> an alias of <code>tl::expected</code> (not <code>std::expected</code>) and <code>Result</code> = <code>Expected&lt;void&gt;</code>, success or an error message; <code>return {};</code> is success</td>
+      <td>Every stage (<code>AssignTrays</code>, <code>AssignAgvs</code>, <code>ValidateEventSequence</code> return <code>stdx::Result</code>; <code>PlanMotions</code> returns <code>stdx::Expected&lt;GarageTimeline&gt;</code>; <code>BuildActionGraph</code> a <code>stdx::Expected</code> of a vector of <code>ActionNode</code>); <code>ScheduleEvent::ApplyTo</code>, <code>EventDag::ApplyEventsTo</code> and <code>RemoveRedundantEdges</code> in <code>planner_core</code></td>
+      <td>Test with <code>if(!result)</code> and read <code>result.error()</code>. <code>*result</code> on an error and <code>error()</code> on a value are undefined behaviour; <code>value()</code> throws. The class is not <code>[[nodiscard]]</code>; some planner functions are marked one by one (<code>AssignTrays</code>, <code>AssignAgvs</code>), others (<code>PlanMotions</code>) are not</td>
+    </tr>
+    <tr>
+      <td><code>stdx::Unexpected(…)</code></td>
+      <td>Builds the error. With a format string and arguments it calls <code>std::format</code>; with one string it stores the string as given</td>
+      <td><code>return stdx::Unexpected("Failed to plan event {}: {}", event-&gt;ToString(), planned.error());</code> (<code>EventTrajectoryPlanner::Plan</code>)</td>
+      <td>One argument is not formatted: <code>Unexpected("{} left")</code> keeps the braces. A <code>std::string_view</code> argument makes an <code>unexpected&lt;string_view&gt;</code>, which does not convert to <code>Expected&lt;T&gt;</code></td>
+    </tr>
+    <tr>
+      <td><code>JobFailure</code>, <code>Fail(…)</code></td>
+      <td>A job expansion's error, <code>{message, is_retryable}</code> (<code>job_failure.hpp</code>). <code>Fail("fmt", args…)</code> returns <code>stdx::Unexpected(JobFailure{std::format(…)})</code></td>
+      <td>Every <code>Expand&lt;Type&gt;Job</code> returns <code>stdx::Expected&lt;void, JobFailure&gt;</code>; <code>Plan</code> unpacks it with <code>const auto&amp; [message, is_retryable] = expansion.error()</code></td>
+      <td><code>Fail</code> always sets <code>is_retryable = false</code>; a failure that Dispatch may retry builds the <code>JobFailure</code> itself. <code>is_retryable</code> becomes the job's <code>retain_job</code></td>
+    </tr>
+    <tr>
+      <td>Shared event pointers</td>
+      <td>Events are <code>ScheduleEventSPtr</code> (<code>std::shared_ptr&lt;ScheduleEvent&gt;</code>); the event DAG stores the pointers and maps each to its vertex</td>
+      <td><code>ctx-&gt;event_dag</code>; tray and AGV assignment write into events already in the DAG (<code>TrayMove::SetDestination</code>, the assigned AGV)</td>
+      <td>Copying a DAG or a <code>PlanContext</code> shares the events. <code>Plan</code> relies on this for its per-job rollback (expansion never changes an existing event); a test or a solver that wants an independent copy must clone the events. Tests keep their own pointers to read results back</td>
+    </tr>
+    <tr>
+      <td>rclcppx components and parameters</td>
+      <td><code>rclcppx::Component&lt;App&gt;</code> creates a node named <code>App::kNodeName</code> and constructs <code>App</code> from it; <code>rclcppx::DeclareRequiredParameter</code> / <code>DeclareOptionalParameter</code> return <code>stdx::Expected</code>; <code>LOG_*</code> macros take a <code>std::format</code> string</td>
+      <td><code>using SchedulerComponent = rclcppx::Component&lt;SchedulerRos&gt;</code> (<code>scheduler_component.cpp</code>); <code>SchedulerRos::LoadParameters</code> reads the layout and every motion-cost parameter as required</td>
+      <td>The node throws at construction if a required parameter is missing, of the wrong type or out of range (<code>SchedulerRos.*</code> tests). A new parameter needs a value in the launcher</td>
+    </tr>
+    <tr>
+      <td><code>const</code> planner, shared per layout</td>
+      <td>Every planning entry point of <code>Scheduler</code> is <code>const</code>; per-call state lives in <code>PlanContext</code></td>
+      <td><code>scenarios::SharedScheduler</code> builds one <code>shared_ptr&lt;const Scheduler&gt;</code> per layout and parameter set per test binary</td>
+      <td><code>const</code> does not mean stateless: <code>GenerateNextActionGuid</code> keeps a static counter, and the DAG-printing flag and the bay-readiness ratio (an <code>std::atomic&lt;float&gt;</code>) are changed from the ROS side through non-<code>const</code> methods</td>
+    </tr>
+  </tbody>
+</table>
+<p><code>format.hpp</code> adds <code>std::formatter</code> specialisations for <code>GaragePose</code>, <code>Guid</code> and <code>GarageEntityId</code>, so they can go straight into a <code>LOG_*</code> or <code>Unexpected</code> format string. <code>BoolStringPair</code> is gone from the planner; it survives in parts of <code>common_ros</code>.</p>
+
+<h2 data-num id="bg-reading-the-c-code-a-call-trace-and-a-route-through-the-source">A reading route through the source</h2>
+<p>Read the scheduler from the outside in: the per-call state, the ROS wiring, <code>Scheduler::Plan</code>, then one stage per sitting in pipeline order, then the packages underneath. The table names files and symbols, not line numbers; search for the symbol. The pipeline tabs explain what each piece does.</p>
+
+<h3 id="bg-where-to-start-a-reading-route">Where to start</h3>
+<table>
+  <thead><tr><th>#</th><th>Read</th><th>File and symbols</th><th>What to look for</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>The per-call state and the class</td><td><code>plan_context.hpp</code>: <code>PlanContext</code>; <code>scheduler.hpp</code>: <code>SchedulerParams</code>, <code>Scheduler</code></td><td>What one call carries (<a class="ref" href="#bg-schedulecontext-the-per-call-workspace">section 7</a>); the public stage methods tests call</td></tr>
+    <tr><td>2</td><td>Start-up</td><td><code>scheduler_component.cpp</code>: <code>SchedulerComponent</code>; <code>scheduler_ros.cpp</code>: <code>SchedulerRos::SchedulerRos</code>, <code>LoadParameters</code></td><td>Parameters, the <code>plan</code> service, <code>debug/printdags</code>, the callbacks into Dispatch</td></tr>
+    <tr><td>3</td><td>The pipeline in one function</td><td><code>scheduler.cpp</code>: <code>Scheduler::Plan</code>, <code>ExpandJob</code>, <code>PlanMotions</code>, <code>MakeFailedJob</code></td><td>The stage order, every early return and its message (<a class="ref" href="#bg-one-plan-call-step-by-step">section 3</a>)</td></tr>
+    <tr><td>4</td><td>Job expansion</td><td><code>job_expansion.cpp</code>: <code>ExpandRetrieveJob</code>, then <code>ExpandReparkTrayJob</code>, then the job type you are changing; <code>move_events.cpp</code>: <code>MakeAgvPoseMove</code>, <code>MakeTrayMove</code></td><td>The events each job emits and the checks that fail it (<a href="#doc-task-planning">Task planning</a>)</td></tr>
+    <tr><td>5</td><td>Tray assignment</td><td><code>tray_assignment.cpp</code>: <code>AssignTrays</code>, <code>AssignDestinationAndUnblockingMoves</code>, <code>ResolveBlockingTrays</code>, <code>FindBlockingTrayResolution</code></td><td>The blocking-tray loop and its bound; read the comments first</td></tr>
+    <tr><td>6</td><td>AGV assignment</td><td><code>agv_assignment.cpp</code>: <code>AssignAgvs</code>, <code>MatchAgvsToTrayMoves</code>, <code>AssignAgvToTrayMove</code>, <code>ScheduleAgvMoveToPickup</code>, <code>OrderAgvMovesAfterBlockingAgvs</code></td><td>The cost matrix, the matching, path repair</td></tr>
+    <tr><td>7</td><td>Validation</td><td><code>validation.cpp</code>: <code>ValidateEventSequence</code>, <code>ValidateMoveDestinationAndPath</code>; <code>job_expansion.cpp</code>: <code>CheckRetrievedTraysCanLeaveBays</code></td><td>What is checked before motion planning</td></tr>
+    <tr><td>8</td><td>Events and the event DAG (<code>planner_core</code>)</td><td><code>schedule_events.hpp</code>: <code>ScheduleEvent</code>, <code>TrayMove</code>, <code>AgvMove</code>, <code>ApplyTo</code>; <code>event_dag.hpp</code>: <code>Dag</code>, <code>EventDag</code>, <code>RemoveRedundantEdges</code></td><td>Check-then-mutate in <code>ApplyTo</code>; what an edge means (<a href="#doc-plan-call">Plan call and data</a>)</td></tr>
+    <tr><td>9</td><td>Motion planning (<code>motion_planner</code>, <code>cost_functions</code>)</td><td><code>event_trajectory_planner.cpp</code>: <code>PlanEventTrajectories</code>, <code>EventTrajectoryPlanner::Plan</code>; <code>safe_interval_agv_planner.hpp</code>: <code>safe_interval_path_planning::AgvPlanner</code>; <code>garage_timeline.hpp</code>: <code>GarageTimeline</code>; <code>planning_inputs.hpp</code>: <code>PlanningInputs</code></td><td>One event at a time, safe intervals, failure reasons (<a href="#doc-motion-planning">Motion planning</a>)</td></tr>
+    <tr><td>10</td><td>The action graph</td><td><code>action_graph.cpp</code>: <code>Scheduler::BuildActionGraph</code>, <code>BuildActionDagFromMotions</code>, <code>TransferEventDagDepsToActionDag</code>, <code>InsertVrcActionsIntoDag</code></td><td>How motions become commands (<a class="ref" href="#ad-how-the-action-dag-is-built">section 3</a>)</td></tr>
+    <tr><td>11</td><td>Utilities</td><td><code>utils.cpp</code>: <code>ValidateBaseState</code>; <code>bay_rebalancing.cpp</code>: <code>ClassifyBays</code>, <code>ComputeBayRebalancingActions</code>; <code>format.hpp</code>, <code>job_failure.hpp</code></td><td>The base-state checks and bay rebalancing</td></tr>
+    <tr><td>12</td><td>The tests of what you read</td><td><code>test/src/</code> and <code>test/scenarios/</code></td><td>The cases each stage is expected to handle (<a class="ref" href="#vr-what-the-existing-tests-cover">section 5</a>)</td></tr>
+  </tbody>
+</table>
+
+<h3 id="bg-following-the-calls-yourself">Following the calls yourself</h3>
+<ul>
+  <li><strong>Step through a test.</strong> <code>RetrieveJob.FromStall</code> (<code>retrieve_job_tests</code>) runs one retrieve through every stage; <code>TrayAssignment.ThenAgvAssignment</code> (<code>tray_assignment_tests</code>) calls the two assignment stages and motion planning directly. Break in <code>Scheduler::Plan</code>, step into each stage, and print <code>ctx-&gt;event_dag.NumVertices()</code> and <code>NumEdges()</code> at each return.</li>
+  <li><strong>Let the editor jump.</strong> clangd with <code>build/compile_commands.json</code> follows calls into <code>planner_core</code>, <code>motion_planner</code> and <code>common_ros</code>.</li>
+  <li><strong>Search by name.</strong> <code>rg -n "Scheduler::ExpandRetrieveJob\(" src/planner</code> finds the definition; <code>rg -n "ResolveBlockingTrays\(" src/planner</code> lists every call site.</li>
+  <li><strong>Print the DAGs</strong> (<a class="ref" href="#dv-print-the-event-dag">section 6.3</a>) to see what each stage built.</li>
+</ul>

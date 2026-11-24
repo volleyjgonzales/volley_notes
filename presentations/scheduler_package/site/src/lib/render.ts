@@ -6,6 +6,8 @@
  *   - the text of every <a class="ref"> ("section 14.5", "Figure 12") from its target;
  *   - keyword links (src/data/glossary.yaml), "doc 02" links, MathML, code highlighting, figure frames.
  * The build fails on a broken reference, a missing id, or a glossary target that does not exist.
+ * Problems are collected, not thrown one by one: renderAll() reports every problem of every file, grouped by
+ * file (renderIssues() returns them; scripts/verify.mjs prints them for one tab or all).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -109,6 +111,30 @@ function inlineHtml(children: ElementContent[]): string {
 
 class BuildError extends Error {}
 
+/** One problem found while rendering. `file` is the content file (src/content/NN-*.html) or the data file
+ *  (src/data/glossary.yaml, src/data/definitions.yaml) the problem has to be fixed in. */
+export interface RenderIssue {
+  file: string;
+  message: string;
+}
+const ISSUES: RenderIssue[] = [];
+function report(file: string, message: string) {
+  ISSUES.push({ file, message });
+}
+const GLOSSARY_FILE = 'src/data/glossary.yaml';
+const DEFINITIONS_FILE = 'src/data/definitions.yaml';
+/** every problem found by the last renderAll() */
+export const renderIssues = (): RenderIssue[] => [...ISSUES];
+
+export function formatIssues(issues: RenderIssue[]): string {
+  const byFile = new Map<string, string[]>();
+  for (const i of issues) byFile.set(i.file, [...(byFile.get(i.file) ?? []), i.message]);
+  return [...byFile.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([f, ms]) => `${f} (${ms.length} problem${ms.length === 1 ? '' : 's'})\n${ms.map((m) => `  - ${m}`).join('\n')}`)
+    .join('\n');
+}
+
 // ---------------------------------------------------------------------------------------------
 // phase 1: parse, number headings and figures
 
@@ -127,8 +153,8 @@ interface Parsed {
   figures: number;
 }
 
-/** every element id in every document (headings, figures, table cells, ...) */
-const ALL_IDS = new Set<string>();
+/** every element id in every document (headings, figures, table cells, ...) -> the file it is in */
+const ALL_IDS = new Map<string, string>();
 
 function parse(config: DocConfig, targets: Map<string, Target>): Parsed {
   const source = fs.readFileSync(path.join(SITE_ROOT, config.file), 'utf8');
@@ -150,14 +176,21 @@ function parse(config: DocConfig, targets: Map<string, Target>): Parsed {
   visit(tree, 'element', (node) => {
     if (node.properties?.id) {
       const anyId = String(node.properties.id);
-      if (ALL_IDS.has(anyId)) throw new BuildError(`${config.file}: duplicate id ${anyId}`);
-      ALL_IDS.add(anyId);
+      const first = ALL_IDS.get(anyId);
+      if (first !== undefined) {
+        // reported in both files, so each tab sees it
+        report(config.file, first === config.file ? `duplicate id ${anyId}` : `duplicate id ${anyId} (also in ${first})`);
+        if (first !== config.file) report(first, `duplicate id ${anyId} (also in ${config.file})`);
+      } else ALL_IDS.set(anyId, config.file);
     }
     const m = /^h([2-4])$/.exec(node.tagName);
     if (m) {
       const id = String(node.properties.id ?? '');
-      if (!id) throw new BuildError(`${config.file}: heading without id: "${toString(node)}"`);
-      if (seen.has(id)) throw new BuildError(`${config.file}: duplicate id ${id}`);
+      if (!id) {
+        report(config.file, `heading without id: "${toString(node)}"`);
+        return SKIP;
+      }
+      if (seen.has(id)) return SKIP; // duplicate, reported above
       seen.add(id);
       const numbered = node.properties.dataNum !== undefined;
       let num: string | undefined;
@@ -180,7 +213,10 @@ function parse(config: DocConfig, targets: Map<string, Target>): Parsed {
     }
     if (node.tagName === 'figure') {
       const id = String(node.properties.id ?? '');
-      if (!id) throw new BuildError(`${config.file}: figure without id`);
+      if (!id) {
+        report(config.file, `figure without id: ${toString(node).trim().slice(0, 80)}`);
+        return;
+      }
       figs++;
       targets.set(id, { kind: 'figure', doc: config.num, num: String(figs), title: '' });
       node.properties.dataFigNum = String(figs);
@@ -200,13 +236,16 @@ function resolveRefs(p: Parsed, targets: Map<string, Target>) {
     const id = href.slice(1);
     const isRef = cls(node).includes('ref');
     if (id.startsWith('doc-')) {
-      if (!DOCS.some((d) => `doc-${d.key}` === id)) throw new BuildError(`${p.config.file}: unknown document link ${href}`);
+      if (!DOCS.some((d) => `doc-${d.key}` === id)) report(p.config.file, `unknown tab link ${href} (tab keys are in src/data/docs.ts)`);
       node.properties.className = ['xref'];
       return;
     }
     const t = targets.get(id);
     if (!t) {
-      if (!ALL_IDS.has(id) || isRef) throw new BuildError(`${p.config.file}: link to missing id ${href} ("${toString(node)}")`);
+      if (!ALL_IDS.has(id) || isRef) {
+        report(p.config.file, `link to missing id ${href} ("${toString(node)}")${isRef && ALL_IDS.has(id) ? ' (a ref must point at a heading or figure)' : ''}`);
+        return;
+      }
       node.properties.className = [...cls(node), 'xref'];
       return;
     }
@@ -214,11 +253,19 @@ function resolveRefs(p: Parsed, targets: Map<string, Target>) {
       // keep the lead word the author wrote ("section", "Sections", "Figure"), replace the number
       const old = toString(node);
       const lead = /^([A-Za-z]+\s+)?/.exec(old)?.[1] ?? '';
-      if (!t.num) throw new BuildError(`${p.config.file}: ref ${href} points at an unnumbered heading`);
+      if (lead && !/^(sections?|figures?)\s+$/i.test(lead) && !cls(node).includes('title')) {
+        report(p.config.file, `ref ${href} keeps the lead word "${lead.trim()}" ("${old}"); write "section N", "Figure N" or use class "ref title"`);
+      }
+      if (!t.num) {
+        report(p.config.file, `ref ${href} points at an unnumbered heading`);
+        return;
+      }
       // a reference into another document names that tab: "section 3.2 in Task planning"
       // class "bare" suppresses the tab name, for ranges and lists whose sentence names the tab once
       const other = t.doc !== p.config.num && !cls(node).includes('bare') ? docByNum(t.doc) : undefined;
-      node.children = other ? [text(lead + t.num), text(` in ${other.tab}`)] : [text(lead + t.num)];
+      // class "title" writes the heading's number and title instead of "section N" (tables of sections)
+      const label = cls(node).includes('title') && t.kind === 'section' ? `${t.num} ${t.title}` : lead + t.num;
+      node.children = other ? [text(label), text(` in ${other.tab}`)] : [text(label)];
       if (other) node.properties.dataXdoc = other.num;
       node.properties.className = t.kind === 'figure' ? ['xref', 'figref'] : ['xref'];
       if (t.title) node.properties.title = t.title;
@@ -270,7 +317,13 @@ function renderMath(p: Parsed) {
     const display = node.tagName === 'div';
     // KaTeX HTML (with hidden MathML for screen readers): browser MathML engines lack a math font and
     // render matrices, hats and stretchy brackets poorly; the KaTeX stylesheet and fonts are inlined
-    const html = katex.renderToString(toString(node), { output: 'htmlAndMathml', displayMode: display, throwOnError: true });
+    let html: string;
+    try {
+      html = katex.renderToString(toString(node), { output: 'htmlAndMathml', displayMode: display, throwOnError: true });
+    } catch (err) {
+      report(p.config.file, `math: ${(err as Error).message}`);
+      return SKIP;
+    }
     const frag = fromHtml(html, { fragment: true });
     (parent as Element).children.splice(index, 1, ...(frag.children as ElementContent[]));
     return [SKIP, index + frag.children.length];
@@ -284,14 +337,26 @@ function frameFigures(p: Parsed) {
     delete node.properties.dataFigNum;
     const img = node.children.find((c): c is Element => isEl(c, 'img'));
     const cap = node.children.find((c): c is Element => isEl(c, 'figcaption'));
-    if (!img) throw new BuildError(`${p.config.file}: figure ${node.properties.id} has no <img>`);
+    if (!img) {
+      report(p.config.file, `figure ${node.properties.id} has no <img>`);
+      return SKIP;
+    }
     const src = String(img.properties.src);
     const file = src.replace(/^figures\//, '');
-    if (!fs.existsSync(path.join(FIG_DIR, file))) throw new BuildError(`${p.config.file}: missing figure file ${src}`);
+    if (!fs.existsSync(path.join(FIG_DIR, file))) {
+      report(p.config.file, `missing figure file ${src}`);
+      return SKIP;
+    }
     const name = file.replace(/\.svg$/, '');
     const alt = String(img.properties.alt ?? '');
     const size = svgSize(file);
-    const anim = animFigure(file, name);
+    let anim: ReturnType<typeof animFigure> = null;
+    try {
+      anim = animFigure(file, name);
+    } catch (err) {
+      report(p.config.file, (err as Error).message);
+      return SKIP;
+    }
     if (anim) {
       node.properties.className = ['fig', 'fig-anim'];
       node.properties.dataCaptions = JSON.stringify(anim.steps);
@@ -379,8 +444,9 @@ function replaceInText(
 function linkDocMentions(p: Parsed) {
   // Documents are named by their tab ("the Task planning tab"), never by number: numbers change
   // when tabs are reordered. Fail the build on a leftover "doc 02".
-  replaceInText(p.tree, /\b[Dd]oc (0[1-9])\b/g, (m) => {
-    throw new BuildError(`${p.config.file}: "${m[0]}" in text; name the tab instead`);
+  replaceInText(p.tree, /\b[Dd]oc (0[1-9]|1[0-2])\b/g, (m) => {
+    report(p.config.file, `"${m[0]}" in text; name the tab instead`);
+    return null;
   });
 }
 
@@ -499,13 +565,21 @@ function loadDecls(): DeclIndex {
     index.set(name, list);
   };
   for (const e of cfg.cpp) {
+    try {
+      addDecl(e);
+    } catch (err) {
+      if (!(err instanceof BuildError)) throw err;
+      report(DEFINITIONS_FILE, `${e.names?.[0] ?? '?'}: ${err.message.replace(/^definitions: /, '')}`);
+    }
+  }
+  function addDecl(e: DeclEntry) {
     if (e.sketch !== undefined) {
       if (!e.note) throw new BuildError(`definitions: sketch for ${e.names[0]} needs a note`);
       const code = e.sketch.replace(/\s+$/, '');
       const title = e.title ?? e.names[0];
       const decl: Decl = { id: declId(title), title, src: e.file, lang: 'cpp', code, lines: code.split('\n').length, note: e.note };
       for (const n of e.names) add(n, { decl, only: onlyOf(e) });
-      continue;
+      return;
     }
     const src = snapshotFile(e.from, e.file);
     const blocks = e.parts.map((pt) =>
@@ -536,7 +610,7 @@ function loadDecls(): DeclIndex {
     const rule: DeclRule = { decl };
     for (const n of [`${name}Msg`, `${name}Msg[]`, ...(bare.has(name) ? [name, `${name}[]`] : [])]) add(n, rule);
   }
-  for (const b of bare) if (!index.has(b)) throw new BuildError(`definitions: bare_msgs ${b} has no interfaces/msg/${b}.msg`);
+  for (const b of bare) if (!index.has(b)) report(DEFINITIONS_FILE, `bare_msgs ${b} has no interfaces/msg/${b}.msg`);
   return index;
 }
 
@@ -690,7 +764,7 @@ function linkCodeTypes(tree: Root, decls: DeclIndex, usedDecls: Map<string, Decl
       continue;
     }
     // a highlighted top-level <pre> comes back from Shiki wrapped in a root node, so walk any node
-    visit(block as Root, 'element', (pre) => {
+    visit(block as unknown as Root, 'element', (pre) => {
       if (pre.tagName !== 'pre') return;
       if ((pre.properties?.className as string[] | undefined)?.includes('decl-msg')) return SKIP;
       const seen = new Set<string>();
@@ -750,7 +824,10 @@ function insertPartDividers(p: Parsed) {
   const kids = p.tree.children;
   parts.forEach((pt, k) => {
     const i = kids.findIndex((c) => isEl(c, 'h2') && c.properties.id === pt.first);
-    if (i < 0) throw new BuildError(`${p.config.file}: part "${pt.title}" starts at missing heading ${pt.first}`);
+    if (i < 0) {
+      report(p.config.file, `part "${pt.title}" (src/data/docs.ts) starts at missing heading ${pt.first}`);
+      return;
+    }
     const from = nums.get(pt.first);
     const nextFirst = parts[k + 1]?.first;
     const h2s = p.headings.filter((x) => x.depth === 2 && x.num);
@@ -773,21 +850,38 @@ function insertPartDividers(p: Parsed) {
 
 let cache: { docs: RenderedDoc[]; terms: ResolvedTerm[]; decls: string } | undefined;
 
-export async function renderAll(): Promise<{ docs: RenderedDoc[]; terms: ResolvedTerm[]; decls: string }> {
+/** Render every tab. Every problem is collected (renderIssues()); with `throwOnIssues` (the default, used by
+ *  the Astro build) the call then fails with all of them, grouped by file. */
+export async function renderAll(
+  opts: { throwOnIssues?: boolean } = {},
+): Promise<{ docs: RenderedDoc[]; terms: ResolvedTerm[]; decls: string }> {
+  const throwOnIssues = opts.throwOnIssues ?? true;
   if (cache) return cache;
   const targets = new Map<string, Target>();
-  const parsed = DOCS.map((d) => parse(d, targets));
+  const parsed: Parsed[] = [];
+  for (const d of DOCS) {
+    if (!fs.existsSync(path.join(SITE_ROOT, d.file))) {
+      report(d.file, 'file not found (listed in src/data/docs.ts)');
+      continue;
+    }
+    parsed.push(parse(d, targets));
+  }
 
-  const glossary = YAML.parse(fs.readFileSync(path.join(SITE_ROOT, 'src/data/glossary.yaml'), 'utf8')) as GlossaryEntry[];
-  const terms: ResolvedTerm[] = glossary.map((g) => {
+  const glossary = YAML.parse(fs.readFileSync(path.join(SITE_ROOT, GLOSSARY_FILE), 'utf8')) as GlossaryEntry[];
+  const terms: ResolvedTerm[] = [];
+  for (const g of glossary) {
     const t = targets.get(g.to);
-    if (!t || t.kind !== 'section') throw new BuildError(`glossary: "${g.term}" points at missing heading ${g.to}`);
-    return { ...g, id: g.to, doc: t.doc, targetTitle: (t.num ? `${t.num} ` : '') + t.title };
-  });
+    if (!t || t.kind !== 'section') {
+      const where = ALL_IDS.get(g.to);
+      report(GLOSSARY_FILE, `"${g.term}" points at missing heading ${g.to}${where ? ` (that id is in ${where} but is not a heading)` : ''}`);
+      continue;
+    }
+    terms.push({ ...g, id: g.to, doc: t.doc, targetTitle: (t.num ? `${t.num} ` : '') + t.title });
+  }
 
   const declIndex = loadDecls();
   for (const g of glossary) {
-    if (g.decl && !declIndex.has(g.decl)) throw new BuildError(`glossary: "${g.term}" decl ${g.decl} has no definition`);
+    if (g.decl && !declIndex.has(g.decl)) report(GLOSSARY_FILE, `"${g.term}" decl ${g.decl} has no definition in definitions.yaml`);
   }
   const usedDecls = new Map<string, Decl>();
 
@@ -815,7 +909,10 @@ export async function renderAll(): Promise<{ docs: RenderedDoc[]; terms: Resolve
     // inline the animated SVGs last, so no text pass (keywords, links) ever touches them
     const html = proc.stringify(tree).replace(/<div class="anim-stage" data-anim="([^"]+)"([^>]*)><\/div>/g, (m0, name, rest) => {
       const svg = ANIM_SVGS.get(name);
-      if (!svg) throw new BuildError(`animated figure ${name}: SVG not prepared`);
+      if (!svg) {
+        report(p.config.file, `animated figure ${name}: SVG not prepared`);
+        return m0;
+      }
       return `<div class="anim-stage" data-anim="${name}"${rest}>${svg}</div>`;
     });
     out.push({ config: p.config, title: p.title, html, headings: p.headings, figureCount: p.figures });
@@ -828,6 +925,9 @@ export async function renderAll(): Promise<{ docs: RenderedDoc[]; terms: Resolve
     })
     .use(rehypeStringify);
   const dtree = (await shiki.run(declTree([...usedDecls.values()]))) as Root;
+  if (ISSUES.length && throwOnIssues) {
+    throw new BuildError(`${ISSUES.length} problem(s) in the study sources:\n${formatIssues(ISSUES)}`);
+  }
   cache = { docs: out, terms, decls: shiki.stringify(dtree) };
   return cache;
 }

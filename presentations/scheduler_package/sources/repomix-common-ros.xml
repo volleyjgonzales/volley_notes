@@ -53,16 +53,12 @@ include/
     garage_graph.hpp
     garage_occupancy_checker.hpp
     garage_safety_checker.hpp
-    geometry_visualization.hpp
     layout.hpp
-    manual_timer.hpp
     node.hpp
-    polygon_utils.hpp
     pose_graph.hpp
     pose_utils.hpp
     print_graph.hpp
     print_utils.hpp
-    repeated_data_checker.hpp
     ros_utils.hpp
     roslog.hpp
     tape_layout.hpp
@@ -74,12 +70,8 @@ src/
   discrete_garage_state.cpp
   garage_graph.cpp
   garage_safety_checker.cpp
-  geometry_visualization_tool.cpp
-  geometry_visualization.cpp
   layout.cpp
-  manual_timer.cpp
   node.cpp
-  polygon_utils.cpp
   pose_graph.cpp
   pose_utils.cpp
   print_graph.cpp
@@ -913,9 +905,9 @@ CollisionEntityId_t CollisionEntityIdFromAgvState(
 
 <file path="include/common_ros/discrete_garage_state.hpp">
 #pragma once
-#include <common/types.hpp>
 #include <map>
 #include <set>
+#include <stdx/expected.hpp>
 #include <string>
 
 #include "common_ros/common_ros_msgs.hpp"
@@ -966,8 +958,9 @@ events, and events happen in series. If we know the starting state and the event
 reconstruct the state over time. Furthermore, all events are reversible, so if we know the event log
 and any intermediate state, we can reconstruct the state over all time as well.
 
-Calling OnEvent will attempt to apply the given state. State will not be mutated if the event
-cannot be applied, and will be mutated if the event was applied.
+Calling ApplyEvent will attempt to apply the given event. State will not be mutated if the event
+cannot be applied, and will be mutated if the event was applied. Events are checked against the state
+only: pose validity, intersections and the validity of state transitions are not checked.
 
 All events are implemented as ROS messages in the interfaces package.
 Representing them as ROS messages allows us to use ROS's built-in serialization and deserialization
@@ -975,7 +968,6 @@ routines.
 */
 class DiscreteGarageState {
 public:
-  // Construct an empty garage state
   DiscreteGarageState() = default;
 
   bool IsFaulted() const { return is_faulted_; }
@@ -985,8 +977,6 @@ public:
   void SetVecsDisabled(uint32_t vecs_id);
   void SetNodeDisabled(uint32_t node_id);
 
-  // Returns true if the given node is in the list of disabled nodes.
-  // Note that we do not check for node validity. A non-existent node will not be disabled.
   bool IsNodeDisabled(uint32_t node_id) const;
 
   bool HasAgv(uint16_t agv_id) const;
@@ -1037,50 +1027,36 @@ public:
   // garage software needs to be downgraded.
   uint64_t Hash(uint32_t version = kLatestYamlEncodingVersion) const;
 
-  // Clear the current state
   void Clear();
 
-  // Set the state from the given discrete garage state. This call can fail if the ROS message
-  // contains inconsistent state information. We return true on success.
-  BoolStringPair Set(const DiscreteGarageStateMsg& state);
-
-  // Set from yaml representation.
-  BoolStringPair Set(YAML::Node node);
-
-  // Set the state from the given discrete garage state. This call is always expected to succeed,
-  // as discrete garage states are structured maintain valid states.
+  // Fails if the message is inconsistent, leaving the state partly set.
+  [[nodiscard]] stdx::Result Set(const DiscreteGarageStateMsg& state);
+  [[nodiscard]] stdx::Result Set(YAML::Node node);
   void Set(const DiscreteGarageState& state);
 
-  // Convert the DiscreteGarageState to a ROS Message
   DiscreteGarageStateMsg GetDiscreteGarageStateMessage() const;
-
-  // Convert the DiscreteGarageState to a YAML Node
   YAML::Node GetYaml() const;
 
-  // Apply the given event.
-  // Returns true if applying the event succeeded.
-  // Returns false if applying the event failed, in which case state was not changed.
-  // The returned pair includes a string that can explain why an event failed to be applied.
-  BoolStringPair OnEvent(const DiscreteGarageEventMsg& event);
-  BoolStringPair OnEvent(const FaultStateChangedMsg& event);
-  BoolStringPair OnEvent(const AgvExistenceChangedMsg& event);
-  BoolStringPair OnEvent(const AgvDisablednessChangedMsg& event);
-  BoolStringPair OnEvent(const AgvLiftChangedMsg& event);
-  BoolStringPair OnEvent(const AgvPoseChangedMsg& event);
-  BoolStringPair OnEvent(const AgvStateChangedMsg& event);
-  BoolStringPair OnEvent(const BayDisablednessChangedMsg& event);
-  BoolStringPair OnEvent(const BayExistenceChangedMsg& event);
-  BoolStringPair OnEvent(const BayStateChangedMsg& event);
-  BoolStringPair OnEvent(const VecsDisablednessChangedMsg& event);
-  BoolStringPair OnEvent(const VecsExistenceChangedMsg& event);
-  BoolStringPair OnEvent(const VecsStateChangedMsg& event);
-  BoolStringPair OnEvent(const VrcExistenceChangedMsg& event);
-  BoolStringPair OnEvent(const VrcStateChangedMsg& event);
-  BoolStringPair OnEvent(const TrayExistenceChangedMsg& event);
-  BoolStringPair OnEvent(const TrayDisablednessChangedMsg& event);
-  BoolStringPair OnEvent(const TrayPoseSetManuallyMsg& event);
-  BoolStringPair OnEvent(const PayloadExistenceChangedMsg& event);
-  BoolStringPair OnEvent(const NodeDisablednessChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const DiscreteGarageEventMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const FaultStateChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const AgvExistenceChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const AgvDisablednessChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const AgvLiftChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const AgvPoseChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const AgvStateChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const BayDisablednessChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const BayExistenceChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const BayStateChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const VecsDisablednessChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const VecsExistenceChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const VecsStateChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const VrcExistenceChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const VrcStateChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const TrayExistenceChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const TrayDisablednessChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const TrayPoseSetManuallyMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const PayloadExistenceChangedMsg& event);
+  [[nodiscard]] stdx::Result ApplyEvent(const NodeDisablednessChangedMsg& event);
 
 private:
   // Whether the discrete garage state has some sort of issue
@@ -1115,6 +1091,7 @@ std::string to_string(const volley::DiscreteGarageState& state);
 #include <common_ros/layout.hpp>
 #include <common_ros/pose_graph.hpp>
 #include <common_ros/pose_utils.hpp>
+#include <ranges>
 #include <stdexcept>
 
 template <>
@@ -1213,32 +1190,36 @@ public:
   std::optional<Edge> GetEdgeFromVertices(const Vertex& src, const Vertex& dst) const;
   std::optional<Edge> GetEdgeFromPoses(const GaragePoseMsg& src, const GaragePoseMsg& dst) const;
 
-  // Iterators
-  // Note: These functions return a pair consisting of (iterator_start, iterator_end)
-  std::pair<BoostPoseGraph::vertex_iterator, BoostPoseGraph::vertex_iterator> GetVertices() const {
-    return boost::vertices(base_graph_);
+  using VertexRange = std::ranges::subrange<BoostPoseGraph::vertex_iterator>;
+  using EdgeRange = std::ranges::subrange<BoostPoseGraph::edge_iterator>;
+  using InEdgeRange = std::ranges::subrange<BoostPoseGraph::in_edge_iterator>;
+  using OutEdgeRange = std::ranges::subrange<BoostPoseGraph::out_edge_iterator>;
+
+  VertexRange GetVertices() const {
+    const auto [begin, end] = boost::vertices(base_graph_);
+    return {begin, end};
   }
-  std::pair<BoostPoseGraph::edge_iterator, BoostPoseGraph::edge_iterator> GetEdges() const {
-    return boost::edges(base_graph_);
+  EdgeRange GetEdges() const {
+    const auto [begin, end] = boost::edges(base_graph_);
+    return {begin, end};
   }
-  // Get in/out edges
-  // boost::in/out_edges() seems to have undefined behavior when the vertex doesn't exist.
-  // Here we deviate a bit from our normal behavior of returning an optional and throw an
-  // exception
-  std::pair<BoostPoseGraph::in_edge_iterator, BoostPoseGraph::in_edge_iterator> GetInEdges(
-      const Vertex& vertex) const {
+  // Throw for a vertex not in the graph, where boost's in_edges and out_edges are undefined.
+  InEdgeRange GetInEdges(const Vertex& vertex) const {
     if(!HasVertex(vertex)) {
       throw std::invalid_argument("Vertex does not exist: " + std::to_string(vertex));
     }
-    return boost::in_edges(vertex, base_graph_);
+    const auto [begin, end] = boost::in_edges(vertex, base_graph_);
+    return {begin, end};
   }
-  std::pair<BoostPoseGraph::out_edge_iterator, BoostPoseGraph::out_edge_iterator> GetOutEdges(
-      const Vertex& vertex) const {
+  OutEdgeRange GetOutEdges(const Vertex& vertex) const {
     if(!HasVertex(vertex)) {
       throw std::invalid_argument("Vertex does not exist: " + std::to_string(vertex));
     }
-    return boost::out_edges(vertex, base_graph_);
+    const auto [begin, end] = boost::out_edges(vertex, base_graph_);
+    return {begin, end};
   }
+  Vertex GetSource(const Edge& edge) const { return boost::source(edge, base_graph_); }
+  Vertex GetTarget(const Edge& edge) const { return boost::target(edge, base_graph_); }
 
   // Get all vertices in the graph of a specific node type
   std::vector<Vertex> GetVerticesOfType(unsigned int type) const;
@@ -1587,6 +1568,7 @@ private:
 #pragma once
 #include <common/types.hpp>
 #include <optional>
+#include <stdx/expected.hpp>
 
 #include "common_ros/collision_geometry.hpp"
 #include "common_ros/common_ros_msgs.hpp"
@@ -1609,6 +1591,11 @@ public:
   BoolStringPair IsSafe(const ActionNodeMsg& node, const DiscreteGarageState& state) const;
   BoolStringPair Apply(const ActionNodeMsg& node, const DiscreteGarageState& state);
   BoolStringPair CompleteAction(const ActionNodeMsg& node, const DiscreteGarageState& state);
+
+  /// @return Success if the action @p node (representing an AGV command accessing a VRC) is safe (ie the VRC
+  /// is idle at the same floor as the AGV and the gate is open), or an error explaining why it is blocked.
+  [[nodiscard]] stdx::Result IsVrcAccessSafe(
+      const ActionNodeMsg& node, const DiscreteGarageState& state) const;
 
   // Subset of DiscreteGarageEvents that are relevant for safety checking
   BoolStringPair OnEvent(const AgvExistenceChangedMsg& event, const DiscreteGarageState& state);
@@ -1711,63 +1698,6 @@ std::ostream& operator<<(std::ostream& os, const GarageSafetyChecker::BlockingEn
 }  // namespace volley
 </file>
 
-<file path="include/common_ros/geometry_visualization.hpp">
-#pragma once
-#include <common_ros/collision_geometry.hpp>
-
-namespace volley {
-
-extern const std::string kEdgeStyle;
-extern const std::string kPoseStyle;
-
-// Generates the base layout stuff. This should live in anon namespace in cpp file
-// but the templated DrawQuery depends on it. Gross.
-std::string GenerateLayoutPlot(const volley::GarageGraph& gg, std::ostream& gnuplot_stream);
-
-// Draws the Layout returning the gnuplot script generated.
-std::string DrawLayout(const GarageGraph& gg);
-
-void DrawRootLocation(std::ostream& gnuplot_script, const std::unique_ptr<CollisionEntity>& entity,
-    const CollisionTable::Pose& location);
-void DrawRootLocation(std::ostream& gnuplot_script, const std::unique_ptr<CollisionEntity>& entity,
-    const CollisionTable::Edge& location);
-
-// Draws the output of a singular collision table query.
-template <typename T>
-// NOLINTNEXTLINE(google-runtime-references)
-std::string DrawQuery(
-    const GarageGraph& gg, CollisionTable& table, size_t fixed, size_t queried, const T& location) {
-  auto entity_table = table.BuildEntityTable(gg);
-  auto [poses, edges] = table.Query(fixed, queried, location);
-  LayoutSPtr layout = gg.GetLayout();
-  std::string query_as_string = ResourceName(*layout, fixed) + "_at_" + std::to_string(location) +
-                                "_collides_with_" + ResourceName(*layout, queried);
-
-  std::string gnuplot_script_fname =
-      "/tmp/" + gg.GetLayout()->GetName() + "_" + query_as_string + "_gnuplot.in";
-  std::ofstream gnuplot_script(gnuplot_script_fname);
-
-  gnuplot_script << "set title '" << gg.GetLayout()->GetName() << "' noenhanced" << std::endl;
-  gnuplot_script << "set output '" << layout->GetName() + "_" + query_as_string << ".pdf'" << std::endl;
-
-  auto layout_data = GenerateLayoutPlot(gg, gnuplot_script);
-
-  // TODO(Gunther): Generic PolyAtLocation option in CollisionEntity
-  DrawRootLocation(gnuplot_script, entity_table[fixed], location);
-
-  for(auto edge : edges) {
-    entity_table[queried]->PolyAtEdge(edge[0], edge[1]).AddToGnuPlot(gnuplot_script, kEdgeStyle);
-  }
-  for(auto pose : poses) {
-    entity_table[queried]->PolyAtPose(pose).AddToGnuPlot(gnuplot_script, kPoseStyle);
-  }
-  gnuplot_script << "plot " << layout_data << std::endl;
-  gnuplot_script.close();
-  return gnuplot_script_fname;
-}
-}  // namespace volley
-</file>
-
 <file path="include/common_ros/layout.hpp">
 #pragma once
 
@@ -1815,6 +1745,10 @@ int GetInboundHeading(const GarageNodeMsg& node);
 // Given two nodes, return the edge between them as a line segment
 volley::Segment GetEdge(const GarageNodeMsg& n1, const GarageNodeMsg& n2);
 
+/// @return True if @p node is a type the AGV drives at a restricted speed on and off (VRC stop, bay,
+/// charger or blift).
+bool IsRestrictedNode(const GarageNodeMsg& node);
+
 // A structure representing a vertical reciprocating conveyor (i.e. VRC) in the site layout
 struct Vrc {
   uint32_t id;
@@ -1845,6 +1779,8 @@ public:
 
   std::optional<uint8_t> GetBayInsertFloor(uint16_t bay_id) const;
   std::optional<std::vector<uint8_t>> GetBaySystemFloors(uint16_t bay_id) const;
+  // Floor a bay opens on for a retrieve: its first system floor
+  std::optional<uint8_t> GetBayRetrieveFloor(uint16_t bay_id) const;
 
   // If the edge from src to dst (considering headings) could end up in a bay without changing
   // directions (i.e. this edge is collinear with a bay edge), return the current L2 distance to
@@ -2026,39 +1962,6 @@ stdx::Expected<LayoutSPtrConst> GetLayoutByName(const ::std::string& layout_name
 using LayoutSPtr = std::shared_ptr<volley::Layout>;
 </file>
 
-<file path="include/common_ros/manual_timer.hpp">
-#pragma once
-
-#include <functional>
-#include <rclcpp/time.hpp>
-
-namespace volley {
-
-// Simple class for calling a function at a specific rate when time is directly controlled. This is
-// useful for simulating ROS timers. Just like with ROS timers, we first call the callback after one
-// period has passed. Also, if Tick is not called with a small enough dt, it is possible that the
-// callback will be called multiple times.
-class ManualTimer {
-public:
-  ManualTimer(const std::chrono::nanoseconds& period, const rclcpp::Time& now,
-      const std::function<void(const rclcpp::Time& now)>& callback);
-
-  void Tick(const rclcpp::Time& now);
-
-private:
-  // The period between calls
-  std::chrono::nanoseconds period_;
-
-  // The time at which the next callback should be executed
-  rclcpp::Time time_of_next_call_;
-
-  // The function to call
-  std::function<void(const rclcpp::Time& now)> callback_;
-};
-
-}  // namespace volley
-</file>
-
 <file path="include/common_ros/node.hpp">
 #pragma once
 
@@ -2171,57 +2074,6 @@ using NodeSPtr = std::shared_ptr<volley::Node>;
 // NodeSPtr node = std::make_shared<Node>("node_name", node_options);
 </file>
 
-<file path="include/common_ros/polygon_utils.hpp">
-#pragma once
-
-#include <boost/geometry.hpp>
-#include <common_ros/common_ros_msgs.hpp>
-#include <map>
-
-namespace volley {
-class PoseGraph;
-}  // namespace volley
-
-namespace volley {
-class Layout;
-
-using Point2d = boost::geometry::model::point<double, 2, boost::geometry::cs::cartesian>;
-using Polygon = boost::geometry::model::polygon<Point2d>;
-
-// Create a rectangular polygon with the given origin, heading, and dimensions.
-Polygon CreateRectangularPolygon(
-    double x, double y, double heading_deg, double length_along_heading, double width);
-
-// Create a polygon to approximate a circle.
-// Circles are sized conservatively such that an ideal circle would be entirely within this polygon.
-Polygon CreateCircularPolygon(double x, double y, double radius);
-
-/*
-The planner has to reason about the volumes that garage entities occupy, but does so in a discrete
-manner. This method computes the information necessary for reasoning about which poses, of which
-sizes, overlap with which other poses, of various sizes.
-
-For each pose and resource size, we compute the set of poses that we can possibly intersect,
-including the size buffer, and store the smallest resource size for each pose that we can
-possibly intersect with.
-
-We produce a return value that is a nested set of vectors such that retval[i][j] is the list of
-overlapping sized poses for the ith pose and resource size index j. Each entry in that list is the
-smallest sized pose that still overlaps with our source sized pose. The poses are in the same
-ascending order as is stored in the pose graph.
-
-Note that this procedure does not compute edge transition overlaps. Today we assume that
-only knowing these pose overlaps is sufficient.
-
-Note that, for rotation nodes, we use circular bounding polygons instead of rectangular
-polygons.
-*/
-std::vector<std::vector<std::vector<SizedPoseMsg>>> CalcOverlappingSizedPoses(
-    const volley::Layout& layout, const std::vector<GaragePoseMsg>& poses);
-
-}  // namespace volley
-</file>
-
 <file path="include/common_ros/pose_graph.hpp">
 #pragma once
 #include <common_ros/common_ros_msgs.hpp>
@@ -2305,12 +2157,6 @@ public:
   // Get the specified neighbor for the given pose, if it exists
   std::optional<GaragePoseMsg> GetNeighborPose(GaragePoseMsg pose, PoseNeighbor neighbor) const;
 
-  // Get the set of overlapping sized poses for the given pose index (which is assumed to be
-  // valid or equal to kInvalidIndex), and the given resource size index. If the resource size
-  // index is bad, we return an empty list.
-  const std::vector<SizedPoseMsg>& GetOverlappingSizedPoses(
-      int pose_index, uint8_t resource_size_index) const;
-
   // Each bay has one edge connecting its pose to the greater pose graph.
   // This edge will always be a LEFT action from the bay's primary pose,
   // as the system interior door is in the +y direction in the bay's primary pose.
@@ -2334,10 +2180,6 @@ private:
   // The right neighbor pose index of pose i is pose_neighbors_[6i + (int)(PoseNeighbor.RIGHT)]
   // If the index is kInvalidIndex, then that edge does not exist
   std::vector<int> pose_neighbors_;
-
-  // For each pose and each resource size allowed on that pose, the list of smallest conflicting
-  // sized poses.
-  std::vector<std::vector<std::vector<SizedPoseMsg>>> overlapping_sized_poses_;
 };
 
 }  // namespace volley
@@ -2517,43 +2359,6 @@ std::string to_string(const AgvLiftChangedMsg& lift_changed);
 std::string to_string(const AgvPoseChangedMsg& pose_changed);
 
 }  // namespace std
-</file>
-
-<file path="include/common_ros/repeated_data_checker.hpp">
-#pragma once
-
-#include <chrono>
-#include <rclcpp/time.hpp>
-
-namespace volley {
-
-// Class for checking if a data source is being received but the contents are not changing when we
-// think they should be.
-template <typename T>
-class RepeatedDataChecker {
-public:
-  RepeatedDataChecker(const std::chrono::nanoseconds& expiration_duration, const rclcpp::Time& now) :
-      expiration_duration_(expiration_duration), last_change_time_(now) { }
-
-  // True if the value hasn't changed for more than expiration_duration_
-  bool IsStale(const T& value, const rclcpp::Time& now) {
-    if(value != prior_value_) {
-      last_change_time_ = now;
-    }
-    prior_value_ = value;
-
-    return std::chrono::nanoseconds {(now - last_change_time_).nanoseconds()} > expiration_duration_;
-  }
-
-private:
-  T prior_value_ {};
-
-  std::chrono::nanoseconds expiration_duration_;
-
-  rclcpp::Time last_change_time_;
-};
-
-}  // namespace volley
 </file>
 
 <file path="include/common_ros/ros_utils.hpp">
@@ -3621,7 +3426,7 @@ BoolStringPair CollisionTable::BuildTable(const GarageGraph& gg) {
       // so just skip that check by starting at 1
       for(size_t conflicting_resource = 1u; conflicting_resource < entity_table.size();
           conflicting_resource++) {
-        for(auto conflicting_it = gg.GetVertices().first; conflicting_it != end; conflicting_it++) {
+        for(auto conflicting_it = gg.GetVertices().begin(); conflicting_it != end; conflicting_it++) {
           auto conflicting_opt = gg.GetPoseFromVertex(*conflicting_it);
           if(!conflicting_opt.has_value()) {
             return std::make_pair(
@@ -3770,7 +3575,7 @@ BoolStringPair CollisionTable::BuildTable(const GarageGraph& gg) {
           // Bays don't move on edges
           continue;
         }
-        for(auto e_it = gg.GetEdges().first; e_it != fixed_end; ++e_it) {
+        for(auto e_it = gg.GetEdges().begin(); e_it != fixed_end; ++e_it) {
           auto src_opt = gg.GetPoseFromVertex(e_it->m_source);
           auto dst_opt = gg.GetPoseFromVertex(e_it->m_target);
           if(!src_opt.has_value() || !dst_opt.has_value()) {
@@ -4234,7 +4039,10 @@ CollisionEntityId_t CollisionEntityIdFromAgvState(
 
 #include <common/math_utils.hpp>
 #include <common/utils.hpp>
-#include <cstring>
+#include <stdx/expected.hpp>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 
 #include "common_ros/common_ros_msgs.hpp"
 #include "common_ros/discrete_garage_event_io.hpp"
@@ -4242,13 +4050,22 @@ CollisionEntityId_t CollisionEntityIdFromAgvState(
 
 namespace volley {
 
-BoolStringPair FailedEvent(const std::string& msg) {
-  return std::make_pair(false, msg);
+namespace {
+
+stdx::Result UnknownEvent(const DiscreteGarageEventMsg& event) {
+  return stdx::Unexpected("Unknown or undeserializable event type {}", event.type);
 }
 
-BoolStringPair SucceededEvent(const std::string& msg = "") {
-  return std::make_pair(true, msg);
+template <typename Event>
+stdx::Result ApplySerialized(DiscreteGarageState& state, const DiscreteGarageEventMsg& event) {
+  const auto deserialized = Deserialize<Event>(event);
+  if(!deserialized.has_value()) {
+    return UnknownEvent(event);
+  }
+  return state.ApplyEvent(*deserialized);
 }
+
+}  // namespace
 
 FaultStateChangedMsg Reverse(const FaultStateChangedMsg& event) {
   FaultStateChangedMsg rev = event;
@@ -4804,74 +4621,56 @@ void DiscreteGarageState::Clear() {
   disabled_nodes_.clear();
 }
 
-BoolStringPair DiscreteGarageState::Set(const DiscreteGarageStateMsg& garage_state) {
-  // We guard ourselves against potential inconsistencies in a garage state message
-  // by checking each event for success and returning whether we were able to apply all of them.
-
+stdx::Result DiscreteGarageState::Set(const DiscreteGarageStateMsg& garage_state) {
   Clear();
 
-  bool success = true;
-  std::string message = "";
-
   if(garage_state.is_faulted) {
-    std::tie(success, message) = OnEvent(GetFaultedEvent(true));
-    if(!success) {
-      return std::make_pair(success, message);
+    if(const auto applied = ApplyEvent(GetFaultedEvent(true)); !applied) {
+      return applied;
     }
   }
   for(const auto& agv : garage_state.agvs) {
     auto add_event = GetAddEvent(agv);
-    // Remove any tray this AGV is carrying so that we do not try to add an
-    // AGV with an unknown tray. We'll add the tray to it later correctly.
+    // Trays are added after AGVs, so the AGV starts with no tray (0); adding its tray links the two.
     add_event.tray_id = 0;
-    std::tie(success, message) = OnEvent(add_event);
-    if(!success) {
-      return std::make_pair(false, message);
+    if(const auto applied = ApplyEvent(add_event); !applied) {
+      return applied;
     }
   }
   for(const auto& bay : garage_state.bays) {
-    std::tie(success, message) = OnEvent(GetAddEvent(bay));
-    if(!success) {
-      return std::make_pair(false, message);
+    if(const auto applied = ApplyEvent(GetAddEvent(bay)); !applied) {
+      return applied;
     }
   }
   for(const auto& vecs : garage_state.vexen) {
-    std::tie(success, message) = OnEvent(GetAddEvent(vecs));
-    if(!success) {
-      return std::make_pair(false, message);
+    if(const auto applied = ApplyEvent(GetAddEvent(vecs)); !applied) {
+      return applied;
     }
   }
   for(const auto& vrc : garage_state.vrcs) {
-    std::tie(success, message) = OnEvent(GetAddEvent(vrc));
-    if(!success) {
-      return std::make_pair(false, message);
+    if(const auto applied = ApplyEvent(GetAddEvent(vrc)); !applied) {
+      return applied;
     }
   }
   for(const auto& tray : garage_state.trays) {
-    std::tie(success, message) = OnEvent(GetAddEvent(tray));
-    if(!success) {
-      return std::make_pair(false, message);
+    if(const auto applied = ApplyEvent(GetAddEvent(tray)); !applied) {
+      return applied;
     }
   }
   for(const auto& payload : garage_state.payloads) {
-    std::tie(success, message) = OnEvent(GetAddEvent(payload));
-    if(!success) {
-      return std::make_pair(false, message);
+    if(const auto applied = ApplyEvent(GetAddEvent(payload)); !applied) {
+      return applied;
     }
   }
   for(const uint32_t node_id : garage_state.disabled_nodes) {
     NodeDisablednessChangedMsg node_disabledness_changed;
     node_disabledness_changed.node_id = node_id;
     node_disabledness_changed.disable = true;
-
-    std::tie(success, message) = OnEvent(node_disabledness_changed);
-    if(!success) {
-      return std::make_pair(false, message);
+    if(const auto applied = ApplyEvent(node_disabledness_changed); !applied) {
+      return applied;
     }
   }
-
-  // Success
-  return std::make_pair(true, message);
+  return {};
 }
 
 // Sets the DiscreteGarageState from a YAML::Node representation. If a field is
@@ -4879,7 +4678,7 @@ BoolStringPair DiscreteGarageState::Set(const DiscreteGarageStateMsg& garage_sta
 // error. Creating the YAML via rosidl_generator_traits::to_yaml will ensure
 // that all fields are present. A unit test will fail if this function is broken
 // by an update to the DiscreteGarageState.msg and will need to be updated here.
-BoolStringPair DiscreteGarageState::Set(YAML::Node node) {
+stdx::Result DiscreteGarageState::Set(YAML::Node node) {
   DiscreteGarageStateMsg state_msg;
   try {
     state_msg.is_faulted = node["is_faulted"].as<bool>(false);
@@ -5012,203 +4811,104 @@ BoolStringPair DiscreteGarageState::Set(YAML::Node node) {
     state_msg.hash = node["hash"].as<uint64_t>(0u);
   }
   catch(const YAML::Exception& e) {
-    return std::make_pair(false, std::string("YAML Parsing failed: ") + e.what());
+    return stdx::Unexpected("YAML Parsing failed: {}", e.what());
   }
 
   return Set(state_msg);
 }
 
 void DiscreteGarageState::Set(const DiscreteGarageState& garage_state) {
-  // Garage states are structured to only ever contain valid state.
-  // As such, setting from another garage state should always succeed.
-
   Clear();
 
+  // Every event is replayed, even after one fails.
+  const auto replay = [this](const auto& event) { static_cast<void>(ApplyEvent(event)); };
   if(garage_state.IsFaulted()) {
-    OnEvent(GetFaultedEvent(true));
+    replay(GetFaultedEvent(true));
   }
   for(const auto& [agv_id, agv] : garage_state.GetAgvs()) {
     auto add_event = GetAddEvent(agv);
-    // Remove any tray this AGV is carrying so that we do not try to add an
-    // AGV with an unknown tray. We'll add the tray to it later correctly.
+    // Trays are added after AGVs, so the AGV starts with no tray (0); adding its tray links the two.
     add_event.tray_id = 0;
-    OnEvent(add_event);
+    replay(add_event);
   }
   for(const auto& [bay_id, bay] : garage_state.GetBays()) {
-    OnEvent(GetAddEvent(bay));
+    replay(GetAddEvent(bay));
   }
   for(const auto& [vecs_id, vecs] : garage_state.GetVexen()) {
-    OnEvent(GetAddEvent(vecs));
+    replay(GetAddEvent(vecs));
   }
   for(const auto& [vrc_id, vrc] : garage_state.GetVrcs()) {
-    OnEvent(GetAddEvent(vrc));
+    replay(GetAddEvent(vrc));
   }
   for(const auto& [tray_id, tray] : garage_state.GetTrays()) {
-    OnEvent(GetAddEvent(tray));
+    replay(GetAddEvent(tray));
   }
   for(const auto& [payload_id, payload] : garage_state.GetPayloads()) {
-    OnEvent(GetAddEvent(payload));
+    replay(GetAddEvent(payload));
   }
   for(const uint32_t node_id : garage_state.GetDisabledNodes()) {
     NodeDisablednessChangedMsg node_disabledness_changed;
     node_disabledness_changed.node_id = node_id;
     node_disabledness_changed.disable = true;
-    OnEvent(node_disabledness_changed);
+    replay(node_disabledness_changed);
   }
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const DiscreteGarageEventMsg& event) {
-  if(event.type == "FaultStateChanged") {
-    auto discrete_garage_event_opt = Deserialize<FaultStateChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
+stdx::Result DiscreteGarageState::ApplyEvent(const DiscreteGarageEventMsg& event) {
+  using ApplyFunction = stdx::Result (*)(DiscreteGarageState&, const DiscreteGarageEventMsg&);
+  static const std::unordered_map<std::string_view, ApplyFunction> kApplyByType {
+      {"FaultStateChanged", &ApplySerialized<FaultStateChangedMsg>},
+      {"AgvExistenceChanged", &ApplySerialized<AgvExistenceChangedMsg>},
+      {"AgvDisablednessChanged", &ApplySerialized<AgvDisablednessChangedMsg>},
+      {"AgvLiftChanged", &ApplySerialized<AgvLiftChangedMsg>},
+      {"AgvPoseChanged", &ApplySerialized<AgvPoseChangedMsg>},
+      {"AgvStateChanged", &ApplySerialized<AgvStateChangedMsg>},
+      {"BayDisablednessChanged", &ApplySerialized<BayDisablednessChangedMsg>},
+      {"BayExistenceChanged", &ApplySerialized<BayExistenceChangedMsg>},
+      {"BayStateChanged", &ApplySerialized<BayStateChangedMsg>},
+      {"VecsDisablednessChanged", &ApplySerialized<VecsDisablednessChangedMsg>},
+      {"VecsExistenceChanged", &ApplySerialized<VecsExistenceChangedMsg>},
+      {"VecsStateChanged", &ApplySerialized<VecsStateChangedMsg>},
+      {"TrayExistenceChanged", &ApplySerialized<TrayExistenceChangedMsg>},
+      {"TrayDisablednessChanged", &ApplySerialized<TrayDisablednessChangedMsg>},
+      {"TrayPoseSetManually", &ApplySerialized<TrayPoseSetManuallyMsg>},
+      {"PayloadExistenceChanged", &ApplySerialized<PayloadExistenceChangedMsg>},
+      {"NodeDisablednessChanged", &ApplySerialized<NodeDisablednessChangedMsg>},
+      {"VrcExistenceChanged", &ApplySerialized<VrcExistenceChangedMsg>},
+      {"VrcStateChanged", &ApplySerialized<VrcStateChangedMsg>},
+  };
+  const auto apply_it = kApplyByType.find(event.type);
+  if(apply_it == kApplyByType.end()) {
+    return UnknownEvent(event);
   }
-  else if(event.type == "AgvExistenceChanged") {
-    auto discrete_garage_event_opt = Deserialize<AgvExistenceChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "AgvDisablednessChanged") {
-    auto discrete_garage_event_opt = Deserialize<AgvDisablednessChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "AgvLiftChanged") {
-    auto discrete_garage_event_opt = Deserialize<AgvLiftChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "AgvPoseChanged") {
-    auto discrete_garage_event_opt = Deserialize<AgvPoseChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "AgvStateChanged") {
-    auto discrete_garage_event_opt = Deserialize<AgvStateChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "BayDisablednessChanged") {
-    auto discrete_garage_event_opt = Deserialize<BayDisablednessChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "BayExistenceChanged") {
-    auto discrete_garage_event_opt = Deserialize<BayExistenceChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "BayStateChanged") {
-    auto discrete_garage_event_opt = Deserialize<BayStateChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "VecsDisablednessChanged") {
-    auto discrete_garage_event_opt = Deserialize<VecsDisablednessChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "VecsExistenceChanged") {
-    auto discrete_garage_event_opt = Deserialize<VecsExistenceChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "VecsStateChanged") {
-    auto discrete_garage_event_opt = Deserialize<VecsStateChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "TrayExistenceChanged") {
-    auto discrete_garage_event_opt = Deserialize<TrayExistenceChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "TrayDisablednessChanged") {
-    auto discrete_garage_event_opt = Deserialize<TrayDisablednessChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "TrayPoseSetManually") {
-    auto discrete_garage_event_opt = Deserialize<TrayPoseSetManuallyMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "PayloadExistenceChanged") {
-    auto discrete_garage_event_opt = Deserialize<PayloadExistenceChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "NodeDisablednessChanged") {
-    auto discrete_garage_event_opt = Deserialize<NodeDisablednessChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "VrcExistenceChanged") {
-    auto discrete_garage_event_opt = Deserialize<VrcExistenceChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-  else if(event.type == "VrcStateChanged") {
-    auto discrete_garage_event_opt = Deserialize<VrcStateChangedMsg>(event);
-    if(discrete_garage_event_opt.has_value()) {
-      return OnEvent(discrete_garage_event_opt.value());
-    }
-  }
-
-  return FailedEvent("OnEvent failed with event type " + event.type);
+  return apply_it->second(*this, event);
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const FaultStateChangedMsg& event) {
+stdx::Result DiscreteGarageState::ApplyEvent(const FaultStateChangedMsg& event) {
   if(is_faulted_ == event.faulted) {
-    return FailedEvent("Garage is already faulted");
+    return stdx::Unexpected("Garage is already faulted");
   }
 
   is_faulted_ = event.faulted;
-  return SucceededEvent();
+  return {};
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const AgvExistenceChangedMsg& event) {
+stdx::Result DiscreteGarageState::ApplyEvent(const AgvExistenceChangedMsg& event) {
   if(event.added) {
-    // AGV Added
-
-    // The AGV id must be positive
     if(event.agv_id == 0) {
-      return FailedEvent("AGV id must be positive");
+      return stdx::Unexpected("AGV id must be positive");
     }
 
-    // Ensure that the AGV does not already exist
     if(HasAgv(event.agv_id)) {
-      return FailedEvent("AGV " + std::to_string(event.agv_id) + " already exists");
+      return stdx::Unexpected("AGV {} already exists", event.agv_id);
     }
 
-    // If the AGV has a tray id, it must be lifted and the tray must exist.
-    // Also verify that the AGV and tray are parallel, on the same node.
     if(event.tray_id != 0) {
       if(!event.lift) {
-        return FailedEvent("a" + std::to_string(event.agv_id) + " has t" + std::to_string(event.tray_id) +
-                           " but is lowered");
+        return stdx::Unexpected("a{} has t{} but is lowered", event.agv_id, event.tray_id);
       }
       else if(!HasTray(event.tray_id)) {
-        return FailedEvent("a" + std::to_string(event.agv_id) + " has t" + std::to_string(event.tray_id) +
-                           " but it does not exist");
+        return stdx::Unexpected("a{} has t{} but it does not exist", event.agv_id, event.tray_id);
       }
 
       auto& tray = trays_[event.tray_id];
@@ -5216,28 +4916,18 @@ BoolStringPair DiscreteGarageState::OnEvent(const AgvExistenceChangedMsg& event)
       agv_pose.node_id = event.node_id;
       agv_pose.heading = event.heading;
       if(!IsAngleOrReciprocal(agv_pose, tray.pose)) {
-        return FailedEvent("a" + std::to_string(event.agv_id) + " has an incompatible pose wrt tray " +
-                           std::to_string(event.tray_id));
+        return stdx::Unexpected("a{} has an incompatible pose wrt tray {}", event.agv_id, event.tray_id);
       }
 
-      // Place the tray on the AGV
+      if(tray.agv_id != 0) {
+        return stdx::Unexpected(
+            "a{} has t{} but a{} already carries it", event.agv_id, event.tray_id, tray.agv_id);
+      }
+
       tray.agv_id = event.agv_id;
     }
 
-    // Add the AGV
-    // Note that we do not check for pose validity, intersection with other agents, etc.
-    // We ensure that we modify the local version so that when we zero the memory, we are
-    // zeroing out what actually is stored.
-    DiscreteAgvStateMsg empty_agv;
-    agvs_.emplace(event.agv_id, empty_agv);
-    DiscreteAgvStateMsg& agv = agvs_[event.agv_id];
-
-    // Clear all bytes to zero, including padding bytes.
-    // This is to ensure correct hashing in Hash.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-    auto memory = reinterpret_cast<uint8_t*>(&agv);
-    std::memset(memory, 0x00, sizeof(agv));
-
+    auto& agv = agvs_[event.agv_id];
     agv.id = event.agv_id;
     agv.state = event.state;
     agv.pose.node_id = event.node_id;
@@ -5246,93 +4936,101 @@ BoolStringPair DiscreteGarageState::OnEvent(const AgvExistenceChangedMsg& event)
     agv.tray_id = event.tray_id;
     agv.disabled = event.disabled;
 
-    return SucceededEvent();
+    return {};
   }
   else {
-    // AGV Removed
-
-    // Ensure that the AGV exists
     if(!HasAgv(event.agv_id)) {
-      return FailedEvent("a" + std::to_string(event.agv_id) + " not found");
+      return stdx::Unexpected("a{} not found", event.agv_id);
     }
 
-    // Ensure that the event information matches the AGV state information.
-    auto& agv = agvs_[event.agv_id];
-    if(agv.state != event.state || agv.pose.node_id != event.node_id || agv.pose.heading != event.heading ||
-        agv.lift != event.lift || agv.tray_id != event.tray_id || agv.disabled != event.disabled) {
-      return FailedEvent(
-          "a" + std::to_string(event.agv_id) +
-          " removal event did not match its state: " + (agv.state != event.state ? " state " : "") +
-          (agv.pose.node_id != event.node_id ? " node_id " : "") +
-          (agv.pose.heading != event.heading ? " heading " : "") + (agv.lift != event.lift ? " lift " : "") +
-          (agv.tray_id != event.tray_id ? " tray_id " : "") +
-          (agv.disabled != event.disabled ? " disabled" : ""));
+    const auto& agv = agvs_.at(event.agv_id);
+    if(agv.state != event.state) {
+      return stdx::Unexpected(
+          "a{} removal event expects state {}, AGV has state {}", event.agv_id, event.state, agv.state);
     }
 
-    // Remove the AGV
-    if(agvs_.erase(event.agv_id) != 1) {
-      return FailedEvent("Failed to erase a" + std::to_string(event.agv_id));
+    const GaragePoseMsg event_pose = ConstructGaragePose(event.node_id, event.heading);
+    if(agv.pose != event_pose) {
+      return stdx::Unexpected("a{} removal event expects pose {}, AGV is at {}", event.agv_id,
+          std::to_string(event_pose), std::to_string(agv.pose));
     }
 
-    // If the AGV had a tray id, lower it.
+    if(agv.lift != event.lift) {
+      return stdx::Unexpected(
+          "a{} removal event expects lift {}, AGV has lift {}", event.agv_id, event.lift, agv.lift);
+    }
+
+    if(agv.tray_id != event.tray_id) {
+      return stdx::Unexpected(
+          "a{} removal event expects tray {}, AGV has tray {}", event.agv_id, event.tray_id, agv.tray_id);
+    }
+
+    if(agv.disabled != event.disabled) {
+      return stdx::Unexpected("a{} removal event expects disabled {}, AGV has disabled {}", event.agv_id,
+          event.disabled, agv.disabled);
+    }
+
+    const bool is_carried_tray_missing = event.tray_id != 0 && !HasTray(event.tray_id);
+    if(is_carried_tray_missing) {
+      return stdx::Unexpected("a{} carries t{}, which does not exist", event.agv_id, event.tray_id);
+    }
+
+    agvs_.erase(event.agv_id);
     if(event.tray_id != 0) {
-      trays_[event.tray_id].agv_id = 0;
+      trays_.at(event.tray_id).agv_id = 0;
     }
 
-    return SucceededEvent();
+    return {};
   }
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const AgvDisablednessChangedMsg& event) {
-  // Ensure that the AGV exists
+stdx::Result DiscreteGarageState::ApplyEvent(const AgvDisablednessChangedMsg& event) {
   if(!HasAgv(event.agv_id)) {
-    return FailedEvent("a" + std::to_string(event.agv_id) + " not found");
+    return stdx::Unexpected("a{} not found", event.agv_id);
   }
 
-  // Ensure that the AGV was in the opposite state prior to this event
   auto& agv = agvs_[event.agv_id];
   if(agv.disabled == event.disable) {
-    return FailedEvent("a" + std::to_string(event.agv_id) + " already has desired disabledness");
+    return stdx::Unexpected("a{} already has desired disabledness", event.agv_id);
   }
 
   agv.disabled = event.disable;
-  return SucceededEvent();
+  return {};
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const AgvLiftChangedMsg& event) {
-  // Ensure that the AGV exists
+stdx::Result DiscreteGarageState::ApplyEvent(const AgvLiftChangedMsg& event) {
   if(!HasAgv(event.agv_id)) {
-    return FailedEvent("a" + std::to_string(event.agv_id) + " not found");
+    return stdx::Unexpected("a{} not found", event.agv_id);
   }
 
-  // Ensure that the AGV had the correct lift state prior to this event
   auto& agv = agvs_[event.agv_id];
   if(agv.lift == event.raised) {
-    return FailedEvent("a" + std::to_string(event.agv_id) + " already has target lift state");
+    return stdx::Unexpected("a{} already has target lift state", event.agv_id);
   }
 
-  // Handle the tray based on whether we are raising or lowering
   if(event.raised) {
-    // If there is a tray over the AGV, attach it.
+    for(const auto& [tray_id, tray] : trays_) {
+      if(tray.pose.node_id != agv.pose.node_id) {
+        continue;
+      }
+      const bool is_tray_parallel_to_agv = volley::IsAngleOrReciprocal(tray.pose.heading, agv.pose.heading);
+      if(!is_tray_parallel_to_agv) {
+        return stdx::Unexpected("a{} raised under a tray that is not parallel with it! {} vs. {}",
+            event.agv_id, agv.pose.heading, tray.pose.heading);
+      }
+    }
+
     for(auto& [tray_id, tray] : trays_) {
       if(tray.pose.node_id == agv.pose.node_id) {
-        if(!volley::IsAngleOrReciprocal(tray.pose.heading, agv.pose.heading)) {
-          return FailedEvent("a" + std::to_string(event.agv_id) +
-                             " raised under a tray that is not parallel with it! " +
-                             std::to_string(agv.pose.heading) + " vs. " + std::to_string(tray.pose.heading));
-        }
-
-        // attach it
         tray.agv_id = agv.id;
         agv.tray_id = tray_id;
       }
     }
   }
-  else {  // lowering
-    // If there is a tray on the AGV, drop it.
+  else {
     if(agv.tray_id != 0) {
       if(!HasTray(agv.tray_id)) {
-        return FailedEvent("t" + std::to_string(agv.tray_id) + " not found");
+        return stdx::Unexpected("t{} not found", agv.tray_id);
       }
 
       auto& tray = trays_[agv.tray_id];
@@ -5342,39 +5040,43 @@ BoolStringPair DiscreteGarageState::OnEvent(const AgvLiftChangedMsg& event) {
   }
 
   agv.lift = event.raised;
-  return SucceededEvent();
+  return {};
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const AgvPoseChangedMsg& event) {
-  // NOTE: We do not check for intersections, pose validity, etc.
-
-  // Ensure that the AGV exists
+stdx::Result DiscreteGarageState::ApplyEvent(const AgvPoseChangedMsg& event) {
   if(!HasAgv(event.agv_id)) {
-    return FailedEvent("a" + std::to_string(event.agv_id) + " not found");
+    return stdx::Unexpected("a{} not found", event.agv_id);
   }
 
-  // Ensure that the AGV is at the correct current pose
   auto& agv = agvs_[event.agv_id];
   if(agv.pose.node_id != event.node_id_curr || agv.pose.heading != event.heading_curr) {
-    return FailedEvent("a" + std::to_string(event.agv_id) + " should be at " +
-                       std::to_string(event.node_id_curr) + "@" + std::to_string(event.heading_curr) +
-                       " but is at " + std::to_string(agv.pose.node_id) + "@" +
-                       std::to_string(agv.pose.heading));
+    return stdx::Unexpected("a{} should be at {}@{} but is at {}@{}", event.agv_id, event.node_id_curr,
+        event.heading_curr, agv.pose.node_id, agv.pose.heading);
   }
 
-  // Ensure that the next pose is different
   if(event.heading_next == event.heading_curr && event.node_id_next == event.node_id_curr) {
-    return FailedEvent("a" + std::to_string(event.agv_id) + " moving in-place at " +
-                       std::to_string(event.node_id_curr) + "@" + std::to_string(event.heading_curr));
+    return stdx::Unexpected(
+        "a{} moving in-place at {}@{}", event.agv_id, event.node_id_curr, event.heading_curr);
   }
 
-  // If the AGV is carrying a tray, update the tray too.
+  // Two AGVs never share a node.
+  for(const auto& [agv_id, other_agv] : GetAgvs()) {
+    if(agv_id == event.agv_id) {
+      continue;
+    }
+    if(other_agv.pose.node_id == event.node_id_next) {
+      return stdx::Unexpected("a{}'s destination pose {} is on the same node as a{}: {}", event.agv_id,
+          std::to_string(ConstructGaragePose(event.node_id_next, event.heading_next)), agv_id,
+          std::to_string(other_agv.pose));
+    }
+  }
+
   if(agv.tray_id != 0) {
     if(!HasTray(agv.tray_id)) {
-      return FailedEvent("tray " + std::to_string(agv.tray_id) + " not found");
+      return stdx::Unexpected("tray {} not found", agv.tray_id);
     }
 
-    // Note that if the tray is opposite the AGV, it will continue to be after the move too.
+    // A tray opposite the AGV stays opposite after the move.
     auto& tray = trays_[agv.tray_id];
     bool is_reciprocal_to_agv = tray.pose.heading != agv.pose.heading;
     tray.pose.node_id = event.node_id_next;
@@ -5384,555 +5086,417 @@ BoolStringPair DiscreteGarageState::OnEvent(const AgvPoseChangedMsg& event) {
     }
   }
 
-  // See if we are moving an AGV onto the same node as another AGV. There is never a scenario
-  // where this would make sense.
-  for(auto [agv_id, other_agv] : GetAgvs()) {
-    if(agv_id == event.agv_id) {
-      // ignore self
-      continue;
-    }
-    if(other_agv.pose.node_id == event.node_id_next) {
-      return FailedEvent("a" + std::to_string(event.agv_id) + "'s destination pose " +
-                         std::to_string(ConstructGaragePose(event.node_id_next, event.heading_next)) +
-                         " is on the same node as a" + std::to_string(agv_id) + ": " +
-                         std::to_string(other_agv.pose));
-    }
-  }
-
-  // Update the AGV
   agv.pose.node_id = event.node_id_next;
   agv.pose.heading = event.heading_next;
 
-  return SucceededEvent();
+  return {};
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const AgvStateChangedMsg& event) {
-  // Ensure that the AGV exists
+stdx::Result DiscreteGarageState::ApplyEvent(const AgvStateChangedMsg& event) {
   if(!HasAgv(event.agv_id)) {
-    return FailedEvent("a" + std::to_string(event.agv_id) + " not found");
+    return stdx::Unexpected("a{} not found", event.agv_id);
   }
 
-  // Ensure that the AGV is in the specified current state, and its next state is something
-  // different. NOTE: We do not check for invalid transitions, only no-ops.
   auto& agv = agvs_[event.agv_id];
   if(agv.state != event.state_curr) {
-    return FailedEvent("a" + std::to_string(event.agv_id) + " not currently in state " +
-                       std::to_string(event.state_curr) + " but in " + std::to_string(agv.state));
+    return stdx::Unexpected(
+        "a{} not currently in state {} but in {}", event.agv_id, event.state_curr, agv.state);
   }
   else if(agv.state == event.state_next) {
-    return FailedEvent(
-        "a" + std::to_string(event.agv_id) + " is already in state " + std::to_string(event.state_next));
+    return stdx::Unexpected("a{} is already in state {}", event.agv_id, event.state_next);
   }
 
   agv.state = event.state_next;
-  return SucceededEvent();
+  return {};
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const BayDisablednessChangedMsg& event) {
-  // Ensure that the bay exists
+stdx::Result DiscreteGarageState::ApplyEvent(const BayDisablednessChangedMsg& event) {
   if(!HasBay(event.bay_id)) {
-    return FailedEvent("b" + std::to_string(event.bay_id) + " not found");
+    return stdx::Unexpected("b{} not found", event.bay_id);
   }
 
-  // Ensure that the bay was in the opposite state prior to this event
   auto& bay = bays_[event.bay_id];
   if(bay.disabled == event.disable) {
-    return FailedEvent("b" + std::to_string(event.bay_id) + " already has desired disabledness");
+    return stdx::Unexpected("b{} already has desired disabledness", event.bay_id);
   }
 
-  // Ensure that the bay's node is in the correct disabled state prior to this event
-  bool node_disabled = disabled_nodes_.find(event.bay_id) != disabled_nodes_.end();
+  const bool node_disabled = disabled_nodes_.contains(event.bay_id);
   if(node_disabled != event.disable) {
-    return FailedEvent("Node " + std::to_string(event.bay_id) + " does not match b" +
-                       std::to_string(event.bay_id) + "'s desired disabledness");
+    return stdx::Unexpected("Node {} does not match b{}'s desired disabledness", event.bay_id, event.bay_id);
   }
 
   bay.disabled = event.disable;
-  return SucceededEvent();
+  return {};
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const BayExistenceChangedMsg& event) {
+stdx::Result DiscreteGarageState::ApplyEvent(const BayExistenceChangedMsg& event) {
   if(event.added) {
-    // Bay Added
-
-    // The bay id must be positive
     if(event.bay_id == 0) {
-      return FailedEvent("Bay id must be positive");
+      return stdx::Unexpected("Bay id must be positive");
     }
 
-    // Ensure that the bay does not already exist
     if(HasBay(event.bay_id)) {
-      return FailedEvent("b" + std::to_string(event.bay_id) + " already exists");
+      return stdx::Unexpected("b{} already exists", event.bay_id);
     }
 
-    // Add the bay
-    // We ensure that we modify the local version so that when we zero the memory, we are
-    // zeroing out what actually is stored.
-    DiscreteBayStateMsg empty_bay;
-    bays_.emplace(event.bay_id, empty_bay);
-    DiscreteBayStateMsg& bay = bays_[event.bay_id];
-
-    // Clear all bytes to zero, including padding bytes.
-    // This is to ensure correct hashing in Hash.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-    auto memory = reinterpret_cast<uint8_t*>(&bay);
-    std::memset(memory, 0x00, sizeof(bay));
-
+    auto& bay = bays_[event.bay_id];
     bay.id = event.bay_id;
     bay.state = event.state;
     bay.disabled = event.disabled;
 
-    return SucceededEvent();
+    return {};
   }
   else {
-    // Bay Removed
-
-    // Ensure that the bay exists
     if(!HasBay(event.bay_id)) {
-      return FailedEvent("b" + std::to_string(event.bay_id) + " not found");
+      return stdx::Unexpected("b{} not found", event.bay_id);
     }
 
-    // Ensure that the event information matches the bay state information.
     const auto& bay = bays_[event.bay_id];
     if(bay.state != event.state) {
-      return FailedEvent("b" + std::to_string(event.bay_id) + " removal event did not match its state: " +
-                         (bay.state != event.state ? " state " : ""));
+      return stdx::Unexpected("b{} removal event did not match its state: {}", event.bay_id,
+          (bay.state != event.state ? " state " : ""));
     }
 
-    // Remove the bay
     if(bays_.erase(event.bay_id) != 1) {
-      return FailedEvent("Failed to erase b" + std::to_string(event.bay_id));
+      return stdx::Unexpected("Failed to erase b{}", event.bay_id);
     }
 
-    return SucceededEvent();
+    return {};
   }
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const BayStateChangedMsg& event) {
-  // Ensure that the bay exists
+stdx::Result DiscreteGarageState::ApplyEvent(const BayStateChangedMsg& event) {
   if(!HasBay(event.bay_id)) {
-    return FailedEvent("b" + std::to_string(event.bay_id) + " not found");
+    return stdx::Unexpected("b{} not found", event.bay_id);
   }
 
-  // Ensure that the bay is in the specified current state, and its next state is something
-  // different. NOTE: We do not check for invalid transitions, only no-ops.
   auto& bay = bays_[event.bay_id];
   if(bay.state != event.state_curr) {
-    return FailedEvent("b" + std::to_string(event.bay_id) + " not currently in state " +
-                       std::to_string(event.state_curr) + " but in " + std::to_string(bay.state));
+    return stdx::Unexpected(
+        "b{} not currently in state {} but in {}", event.bay_id, event.state_curr, bay.state);
   }
   else if(bay.state == event.state_next) {
-    return FailedEvent(
-        "b" + std::to_string(event.bay_id) + " is already in state " + std::to_string(event.state_next));
+    return stdx::Unexpected("b{} is already in state {}", event.bay_id, event.state_next);
   }
 
   bay.state = event.state_next;
-  return SucceededEvent();
+  return {};
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const VecsDisablednessChangedMsg& event) {
-  // Ensure that the VECS exists
+stdx::Result DiscreteGarageState::ApplyEvent(const VecsDisablednessChangedMsg& event) {
   if(!HasVecs(event.vecs_id)) {
-    return FailedEvent("v" + std::to_string(event.vecs_id) + " not found");
+    return stdx::Unexpected("v{} not found", event.vecs_id);
   }
 
-  // Ensure that the VECS was in the opposite state prior to this event
   auto& vecs = vexen_[event.vecs_id];
   if(vecs.disabled == event.disable) {
-    return FailedEvent("v" + std::to_string(event.vecs_id) + " already has desired disabledness");
+    return stdx::Unexpected("v{} already has desired disabledness", event.vecs_id);
   }
 
   vecs.disabled = event.disable;
-  return SucceededEvent();
+  return {};
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const VecsExistenceChangedMsg& event) {
+stdx::Result DiscreteGarageState::ApplyEvent(const VecsExistenceChangedMsg& event) {
   if(event.added) {
-    // VECS Added
-
-    // The VECS id must be positive
     if(event.vecs_id == 0) {
-      return FailedEvent("VECS id must be positive");
+      return stdx::Unexpected("VECS id must be positive");
     }
 
-    // Ensure that the VECS does not already exist
     if(HasVecs(event.vecs_id)) {
-      return FailedEvent("v" + std::to_string(event.vecs_id) + " already exists");
+      return stdx::Unexpected("v{} already exists", event.vecs_id);
     }
 
-    // Add the VECS
-    // We ensure that we modify the local version so that when we zero the memory, we are
-    // zeroing out what actually is stored.
-    DiscreteVecsStateMsg empty_vecs;
-    vexen_.emplace(event.vecs_id, empty_vecs);
-    DiscreteVecsStateMsg& vecs = vexen_[event.vecs_id];
-
-    // Clear all bytes to zero, including padding bytes.
-    // This is to ensure correct hashing in Hash.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-    auto memory = reinterpret_cast<uint8_t*>(&vecs);
-    std::memset(memory, 0x00, sizeof(vecs));
-
+    auto& vecs = vexen_[event.vecs_id];
     vecs.id = event.vecs_id;
     vecs.state = event.state;
     vecs.disabled = event.disabled;
 
-    return SucceededEvent();
+    return {};
   }
   else {
-    // VECS Removed
-
-    // Ensure that the VECS exists
     if(!HasVecs(event.vecs_id)) {
-      return FailedEvent("v" + std::to_string(event.vecs_id) + " not found");
+      return stdx::Unexpected("v{} not found", event.vecs_id);
     }
 
-    // Ensure that the event information matches the VECS state information.
     const auto& vecs = vexen_[event.vecs_id];
     if(vecs.state != event.state) {
-      return FailedEvent("v" + std::to_string(event.vecs_id) + " removal event did not match its state: " +
-                         (vecs.state != event.state ? " state " : ""));
+      return stdx::Unexpected("v{} removal event did not match its state: {}", event.vecs_id,
+          (vecs.state != event.state ? " state " : ""));
     }
 
-    // Remove the VECS
     if(vexen_.erase(event.vecs_id) != 1) {
-      return FailedEvent("Failed to erase v" + std::to_string(event.vecs_id));
+      return stdx::Unexpected("Failed to erase v{}", event.vecs_id);
     }
 
-    return SucceededEvent();
+    return {};
   }
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const VecsStateChangedMsg& event) {
-  // Ensure that the VECS exists
+stdx::Result DiscreteGarageState::ApplyEvent(const VecsStateChangedMsg& event) {
   if(!HasVecs(event.vecs_id)) {
-    return FailedEvent("v" + std::to_string(event.vecs_id) + " not found");
+    return stdx::Unexpected("v{} not found", event.vecs_id);
   }
 
-  // Ensure that the VECS is in the specified current state, and its next state is something
-  // different. NOTE: We do not check for invalid transitions, only no-ops.
   auto& vecs = vexen_[event.vecs_id];
   if(vecs.state != event.state_curr) {
-    return FailedEvent("v" + std::to_string(event.vecs_id) + " not currently in state " +
-                       std::to_string(event.state_curr) + " but in " + std::to_string(vecs.state));
+    return stdx::Unexpected(
+        "v{} not currently in state {} but in {}", event.vecs_id, event.state_curr, vecs.state);
   }
   else if(vecs.state == event.state_next) {
-    return FailedEvent(
-        "v" + std::to_string(event.vecs_id) + " is already in state " + std::to_string(event.state_next));
+    return stdx::Unexpected("v{} is already in state {}", event.vecs_id, event.state_next);
   }
 
   vecs.state = event.state_next;
-  return SucceededEvent();
+  return {};
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const VrcExistenceChangedMsg& event) {
+stdx::Result DiscreteGarageState::ApplyEvent(const VrcExistenceChangedMsg& event) {
   const uint32_t vrc_id = event.discrete_state.id;
   if(event.added) {
-    // VRC Added
-
-    // The VRC id must be positive
     if(vrc_id == 0) {
-      return FailedEvent("VRC id must be positive");
+      return stdx::Unexpected("VRC id must be positive");
     }
 
-    // Ensure that the VRC does not already exist
     if(HasVrc(vrc_id)) {
-      return FailedEvent("vrc" + std::to_string(vrc_id) + " already exists");
+      return stdx::Unexpected("vrc{} already exists", vrc_id);
     }
 
-    // Add the VRC
     vrcs_[vrc_id] = event.discrete_state;
-    return SucceededEvent();
+    return {};
   }
   else {
-    // VRC Removed
-
-    // Ensure that the VRC exists
     if(!HasVrc(vrc_id)) {
-      return FailedEvent("vrc" + std::to_string(vrc_id) + " not found");
+      return stdx::Unexpected("vrc{} not found", vrc_id);
     }
 
-    // Ensure that the event information matches the VRC state information.
     const auto& vrc = vrcs_[vrc_id];
     if(vrc.state.value != event.discrete_state.state.value ||
         vrc.current_floor != event.discrete_state.current_floor ||
         vrc.requested_floor != event.discrete_state.requested_floor) {
-      return FailedEvent(
-          "vrc" + std::to_string(vrc_id) + " removal event did not match its state: " +
-          (vrc.state.value != event.discrete_state.state.value ? " state " : "") +
-          (vrc.current_floor != event.discrete_state.current_floor ? " current_floor " : "") +
+      return stdx::Unexpected("vrc{} removal event did not match its state: {}{}{}", vrc_id,
+          (vrc.state.value != event.discrete_state.state.value ? " state " : ""),
+          (vrc.current_floor != event.discrete_state.current_floor ? " current_floor " : ""),
           (vrc.requested_floor != event.discrete_state.requested_floor ? " requested_floor" : ""));
     }
 
-    // Remove the VRC
     if(vrcs_.erase(vrc_id) != 1) {
-      return FailedEvent("Failed to erase vrc" + std::to_string(vrc_id));
+      return stdx::Unexpected("Failed to erase vrc{}", vrc_id);
     }
 
-    return SucceededEvent();
+    return {};
   }
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const VrcStateChangedMsg& event) {
+stdx::Result DiscreteGarageState::ApplyEvent(const VrcStateChangedMsg& event) {
   const uint16_t vrc_id = event.current_discrete_state.id;
 
   if(vrc_id != event.next_discrete_state.id) {
-    return FailedEvent("vrc" + std::to_string(vrc_id) + " does not match ID in provided next state: vrc" +
-                       std::to_string(event.next_discrete_state.id));
+    return stdx::Unexpected(
+        "vrc{} does not match ID in provided next state: vrc{}", vrc_id, event.next_discrete_state.id);
   }
 
-  // Ensure that the VRC exists
   if(!HasVrc(vrc_id)) {
-    return FailedEvent("vrc" + std::to_string(vrc_id) + " not found");
+    return stdx::Unexpected("vrc{} not found", vrc_id);
   }
 
-  // Ensure that the VRC is in the specified current state, and its next state is something
-  // different. NOTE: We do not check for invalid transitions, only no-ops.
   // TODO(justin): should we consider other checks (e.g. checks on current and goal floors, etc)
   DiscreteVrcStateMsg& vrc = vrcs_[vrc_id];
   const DiscreteVrcStateMsg next_vrc = event.next_discrete_state;
   if(vrc.state.value != event.current_discrete_state.state.value) {
-    return FailedEvent("vrc" + std::to_string(vrc_id) + " not currently in state " +
-                       std::to_string(event.current_discrete_state.state.value) + " but in " +
-                       std::to_string(vrc.state.value));
+    return stdx::Unexpected("vrc{} not currently in state {} but in {}", vrc_id,
+        event.current_discrete_state.state.value, vrc.state.value);
   }
-  else if(vrc.state.value == next_vrc.state.value) {
-    return FailedEvent("vrc" + std::to_string(vrc_id) + " is already in target state");
+  else if(vrc == next_vrc) {
+    return stdx::Unexpected("vrc{} is already in target state", vrc_id);
   }
 
   vrc = next_vrc;
-  return SucceededEvent();
+  return {};
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const TrayExistenceChangedMsg& event) {
+stdx::Result DiscreteGarageState::ApplyEvent(const TrayExistenceChangedMsg& event) {
   if(event.added) {
-    // Tray added
-
-    // The id must be positive
     if(event.tray_id == 0) {
-      return FailedEvent("Tray id must be positive");
+      return stdx::Unexpected("Tray id must be positive");
     }
 
-    // Ensure that the tray does not already exist
     if(HasTray(event.tray_id)) {
-      return FailedEvent("tray " + std::to_string(event.tray_id) + " already exists");
+      return stdx::Unexpected("tray {} already exists", event.tray_id);
     }
 
-    // If we are placing on an AGV, ensure that said AGV already exists,
-    // and if it does, that it is lifted and does not have a tray.
-    // Also verify that the tray is parallel to the AGV.
     if(event.agv_id != 0) {
       if(!HasAgv(event.agv_id)) {
-        return FailedEvent("a" + std::to_string(event.agv_id) + " not found");
+        return stdx::Unexpected("a{} not found", event.agv_id);
       }
 
       auto& agv = agvs_[event.agv_id];
       if(!agv.lift) {
-        return FailedEvent("a" + std::to_string(event.agv_id) + " must be lifted to receive placed tray");
+        return stdx::Unexpected("a{} must be lifted to receive placed tray", event.agv_id);
       }
       else if(agv.tray_id != 0) {
-        return FailedEvent(
-            "a" + std::to_string(event.agv_id) + " is already carrying tray " + std::to_string(agv.tray_id));
+        return stdx::Unexpected("a{} is already carrying tray {}", event.agv_id, agv.tray_id);
       }
       else if(!volley::IsAngleOrReciprocal(agv.pose.heading, event.heading)) {
-        return FailedEvent(
-            "a" + std::to_string(event.agv_id) + " is not parallel to tray " + std::to_string(event.tray_id));
+        return stdx::Unexpected("a{} is not parallel to tray {}", event.agv_id, event.tray_id);
       }
       else if(agv.pose.node_id != event.node_id) {
-        return FailedEvent(
-            "a" + std::to_string(event.agv_id) + " is not on same node as " + std::to_string(event.tray_id));
+        return stdx::Unexpected("a{} is not on same node as {}", event.agv_id, event.tray_id);
       }
 
-      // Update the AGV to point to the tray.
       agv.tray_id = event.tray_id;
     }
 
-    // Add the tray
-    // Note that we do not check for pose validity, intersection with other agents, etc.
-    // We ensure that we modify the local version so that when we zero the memory, we are
-    // zeroing out what actually is stored.
-    DiscreteTrayStateMsg empty_tray;
-    trays_.emplace(event.tray_id, empty_tray);
-    DiscreteTrayStateMsg& tray = trays_[event.tray_id];
-
-    // Clear all bytes to zero, including padding bytes.
-    // This is to ensure correct hashing in Hash.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-    auto memory = reinterpret_cast<uint8_t*>(&tray);
-    std::memset(memory, 0x00, sizeof(tray));
-
+    auto& tray = trays_[event.tray_id];
     tray.id = event.tray_id;
     tray.pose.node_id = event.node_id;
     tray.pose.heading = static_cast<int16_t>(volley::Wrap(event.heading));
     tray.agv_id = event.agv_id;
     tray.disabled = event.disabled;
 
-    return SucceededEvent();
+    return {};
   }
-  else {  // Tray removed
-    // Ensure that the tray exists
+  else {
     if(!HasTray(event.tray_id)) {
-      return FailedEvent("tray " + std::to_string(event.tray_id) + " not found");
+      return stdx::Unexpected("tray {} not found", event.tray_id);
     }
 
-    // If we are removing from atop an AGV, ensure that said AGV already exists,
-    // and if it does, that it has this tray.
     if(event.agv_id != 0) {
       if(!HasAgv(event.agv_id)) {
-        return FailedEvent("a" + std::to_string(event.agv_id) + " not found");
+        return stdx::Unexpected("a{} not found", event.agv_id);
       }
 
-      auto& agv = agvs_[event.agv_id];
+      const auto& agv = agvs_.at(event.agv_id);
       if(agv.tray_id != event.tray_id) {
-        return FailedEvent(
-            "a" + std::to_string(event.agv_id) + " is not carrying tray " + std::to_string(agv.tray_id));
+        return stdx::Unexpected("a{} is not carrying tray {}", event.agv_id, agv.tray_id);
       }
-
-      // Remove the tray from the AGV
-      agv.tray_id = 0;
     }
 
-    // Ensure that the removed tray does not have a payload
-    auto& tray = trays_[event.tray_id];
+    const auto& tray = trays_.at(event.tray_id);
     if(tray.payload_id != kEmptyGuid) {
-      return FailedEvent("tray " + std::to_string(event.tray_id) + " has a payload");
+      return stdx::Unexpected("tray {} has a payload", event.tray_id);
     }
 
-    // Ensure that the event information matches the tray state information.
-    if(tray.pose.node_id != event.node_id || tray.pose.heading != event.heading ||
-        tray.agv_id != event.agv_id || tray.disabled != event.disabled) {
-      return FailedEvent("a" + std::to_string(event.agv_id) + " removal event did not match its state: " +
-                         (tray.pose.node_id != event.node_id ? " node_id " : "") +
-                         (tray.pose.heading != event.heading ? " heading " : "") +
-                         (tray.agv_id != event.agv_id ? " agv_id " : "") +
-                         (tray.disabled != event.disabled ? " disabled" : ""));
+    const GaragePoseMsg event_pose = ConstructGaragePose(event.node_id, event.heading);
+    if(tray.pose != event_pose) {
+      return stdx::Unexpected("t{} removal event expects pose {}, tray is at {}", event.tray_id,
+          std::to_string(event_pose), std::to_string(tray.pose));
     }
 
-    // Remove the tray
-    if(trays_.erase(event.tray_id) != 1) {
-      return FailedEvent("Failed to erase tray " + std::to_string(event.tray_id));
+    if(tray.agv_id != event.agv_id) {
+      return stdx::Unexpected(
+          "t{} removal event expects AGV {}, tray has AGV {}", event.tray_id, event.agv_id, tray.agv_id);
     }
 
-    return SucceededEvent();
+    if(tray.disabled != event.disabled) {
+      return stdx::Unexpected("t{} removal event expects disabled {}, tray has disabled {}", event.tray_id,
+          event.disabled, tray.disabled);
+    }
+
+    if(event.agv_id != 0) {
+      agvs_.at(event.agv_id).tray_id = 0;
+    }
+
+    trays_.erase(event.tray_id);
+    return {};
   }
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const TrayDisablednessChangedMsg& event) {
-  // Ensure that the tray exists
+stdx::Result DiscreteGarageState::ApplyEvent(const TrayDisablednessChangedMsg& event) {
   if(!HasTray(event.tray_id)) {
-    return FailedEvent("tray " + std::to_string(event.tray_id) + " not found");
+    return stdx::Unexpected("tray {} not found", event.tray_id);
   }
 
-  // Ensure that the tray is not in the target state
   auto& tray = trays_[event.tray_id];
   if(tray.disabled == event.disable) {
-    return FailedEvent("tray " + std::to_string(event.tray_id) + " already has desired disabledness");
+    return stdx::Unexpected("tray {} already has desired disabledness", event.tray_id);
   }
 
   tray.disabled = event.disable;
-  return SucceededEvent();
+  return {};
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const TrayPoseSetManuallyMsg& event) {
-  // NOTE: We do not check for intersections, pose validity, etc.
-
-  // Ensure that the tray exists
+stdx::Result DiscreteGarageState::ApplyEvent(const TrayPoseSetManuallyMsg& event) {
   if(!HasTray(event.tray_id)) {
-    return FailedEvent("t" + std::to_string(event.tray_id) + " not found");
+    return stdx::Unexpected("t{} not found", event.tray_id);
   }
 
-  // Ensure that the tray is at the correct current pose
   auto& tray = trays_[event.tray_id];
   if(tray.pose.node_id != event.node_id_curr || tray.pose.heading != event.heading_curr) {
-    return FailedEvent("t" + std::to_string(event.tray_id) + " should be at " +
-                       std::to_string(event.node_id_curr) + "@" + std::to_string(event.heading_curr) +
-                       " but is at " + std::to_string(tray.pose.node_id) + "@" +
-                       std::to_string(tray.pose.heading));
+    return stdx::Unexpected("t{} should be at {}@{} but is at {}@{}", event.tray_id, event.node_id_curr,
+        event.heading_curr, tray.pose.node_id, tray.pose.heading);
   }
 
-  // Ensure that the next pose is different
   if(event.heading_next == event.heading_curr && event.node_id_next == event.node_id_curr) {
-    return FailedEvent("t" + std::to_string(event.tray_id) + " moving in-place at " +
-                       std::to_string(event.node_id_curr) + "@" + std::to_string(event.heading_curr));
+    return stdx::Unexpected(
+        "t{} moving in-place at {}@{}", event.tray_id, event.node_id_curr, event.heading_curr);
   }
 
-  // Save this for later
-  uint16_t orig_agv_id = tray.agv_id;
-
-  // If the destination has a raised AGV, update that AGV too.
-  for(auto& [agv_id, agv] : agvs_) {
-    if(agv.pose.node_id == event.node_id_next && agv.pose.heading == event.heading_next) {
-      if(agv.lift) {
-        // Fail if the destination has a raised AGV with a tray
-        if(agv.tray_id != 0) {
-          return FailedEvent("t" + std::to_string(event.tray_id) + " moving to " +
-                             std::to_string(event.node_id_curr) + "@" + std::to_string(event.heading_curr) +
-                             " would be placed on a" + std::to_string(agv_id) + ", which already has tray t" +
-                             std::to_string(agv.tray_id));
-        }
-
-        // Update
-        agv.tray_id = event.tray_id;
-        tray.agv_id = agv_id;
-      }
-      break;  // exit out of loop
+  uint16_t next_agv_id = 0;
+  for(const auto& [agv_id, agv] : agvs_) {
+    const bool is_agv_aligned_at_tray_destination =
+        agv.pose.node_id == event.node_id_next &&
+        volley::IsAngleOrReciprocal(agv.pose.heading, event.heading_next);
+    if(!is_agv_aligned_at_tray_destination) {
+      continue;
     }
+
+    if(agv.lift) {
+      const bool is_agv_carrying_another_tray = agv.tray_id != 0 && agv.tray_id != event.tray_id;
+      if(is_agv_carrying_another_tray) {
+        return stdx::Unexpected("t{} moving to {}@{} would be placed on a{}, which already has tray t{}",
+            event.tray_id, event.node_id_next, event.heading_next, agv_id, agv.tray_id);
+      }
+
+      next_agv_id = agv_id;
+    }
+    break;
   }
 
-  // If the tray is on an AGV, remove it from that AGV.
-  if(orig_agv_id != 0) {
-    agvs_[orig_agv_id].tray_id = 0;
+  const bool is_tray_carrier_missing = tray.agv_id != 0 && !HasAgv(tray.agv_id);
+  if(is_tray_carrier_missing) {
+    return stdx::Unexpected("t{} is carried by a{}, which does not exist", event.tray_id, tray.agv_id);
   }
 
-  // Update the tray
+  if(tray.agv_id != 0) {
+    agvs_.at(tray.agv_id).tray_id = 0;
+  }
+  if(next_agv_id != 0) {
+    agvs_.at(next_agv_id).tray_id = event.tray_id;
+  }
+  tray.agv_id = next_agv_id;
+
   tray.pose.node_id = event.node_id_next;
   tray.pose.heading = event.heading_next;
 
-  return SucceededEvent();
+  return {};
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const PayloadExistenceChangedMsg& event) {
+stdx::Result DiscreteGarageState::ApplyEvent(const PayloadExistenceChangedMsg& event) {
   if(event.added) {
-    // Payload added
-
     GuidMsg payload_id;
     payload_id.bytes = event.payload_id;
 
-    // Payload id cannot be the empty GUID
     if(payload_id == kEmptyGuid) {
-      return FailedEvent("Payload cannot have an empty GUID");
+      return stdx::Unexpected("Payload cannot have an empty GUID");
     }
 
     if(HasPayload(payload_id)) {
-      return FailedEvent("Payload " + std::to_string(payload_id) + " already exists");
+      return stdx::Unexpected("Payload {} already exists", std::to_string(payload_id));
     }
 
-    // Grab the payload's tray.
     if(!HasTray(event.tray_id)) {
-      return FailedEvent("Could not find t" + std::to_string(event.tray_id) + " for payload " +
-                         std::to_string(payload_id) + "!");
+      return stdx::Unexpected(
+          "Could not find t{} for payload {}!", event.tray_id, std::to_string(payload_id));
     }
     auto& tray = trays_[event.tray_id];
 
-    // That tray must be empty.
     if(tray.payload_id != kEmptyGuid) {
-      return FailedEvent("Tray t" + std::to_string(event.tray_id) +
-                         " already has a payload: " + std::to_string(payload_id) + "!");
+      return stdx::Unexpected(
+          "Tray t{} already has a payload: {}!", event.tray_id, std::to_string(payload_id));
     }
 
-    // Add the payload
-    // We ensure that we modify the local version so that when we zero the memory, we are
-    // zeroing out what actually is stored.
-    DiscretePayloadStateMsg empty_payload;
-    payloads_.emplace(payload_id, empty_payload);
-    DiscretePayloadStateMsg& payload_state = payloads_[payload_id];
-
-    // Clear all bytes to zero, including padding bytes.
-    // This is to ensure correct hashing in Hash.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-    auto memory = reinterpret_cast<uint8_t*>(&payload_state);
-    std::memset(memory, 0x00, sizeof(payload_state));
-
+    auto& payload_state = payloads_[payload_id];
     auto& payload = payload_state.payload;
     payload.id.bytes = event.payload_id;
     payload.mass = event.mass;
@@ -5942,72 +5506,61 @@ BoolStringPair DiscreteGarageState::OnEvent(const PayloadExistenceChangedMsg& ev
     payload.ev_charge_requested = event.ev_charge_requested;
     payload_state.charging = event.charging;
 
-    // Add the payload to the tray and vice-versa
     tray.payload_id = payload.id;
     payload_state.tray_id = tray.id;
     payload_state.reciprocal_to_tray = event.reciprocal_to_tray;
 
-    // Add the payload to our state
-    return SucceededEvent();
+    return {};
   }
   else {
-    // Payload removed
-
     GuidMsg payload_id;
     payload_id.bytes = event.payload_id;
 
     if(!HasPayload(payload_id)) {
-      return FailedEvent("Payload " + std::to_string(payload_id) + " not found");
+      return stdx::Unexpected("Payload {} not found", std::to_string(payload_id));
     }
 
     const auto& payload_state = payloads_.at(payload_id);
     const auto& payload = payload_state.payload;
 
-    // Ensure that the event information matches the payload state information.
     if(payload.mass != event.mass || payload.length_m != event.length_m || payload.width_m != event.width_m ||
         payload.height_m != event.height_m || payload.ev_charge_requested != event.ev_charge_requested ||
         payload_state.tray_id != event.tray_id ||
         payload_state.reciprocal_to_tray != event.reciprocal_to_tray) {
-      return FailedEvent(
-          "Payload " + std::to_string(payload_id) +
-          " removal event did not match its state: " + (payload.mass != event.mass ? " mass " : "") +
-          (payload.length_m != event.length_m ? " length_m " : "") +
-          (payload.width_m != event.width_m ? " width_m " : "") +
-          (payload.height_m != event.height_m ? " height_m " : "") +
-          (payload.ev_charge_requested != event.ev_charge_requested ? " ev_charge_requested " : "") +
-          (payload_state.tray_id != event.tray_id ? " tray_id " : "") +
+      return stdx::Unexpected("Payload {} removal event did not match its state: {}{}{}{}{}{}{}",
+          std::to_string(payload_id), (payload.mass != event.mass ? " mass " : ""),
+          (payload.length_m != event.length_m ? " length_m " : ""),
+          (payload.width_m != event.width_m ? " width_m " : ""),
+          (payload.height_m != event.height_m ? " height_m " : ""),
+          (payload.ev_charge_requested != event.ev_charge_requested ? " ev_charge_requested " : ""),
+          (payload_state.tray_id != event.tray_id ? " tray_id " : ""),
           (payload_state.reciprocal_to_tray != event.reciprocal_to_tray ? " reciprocal_to_tray" : ""));
     }
 
-    // Ensure that our tray exists, then remove the payload from the tray.
     if(!HasTray(payload_state.tray_id)) {
-      return FailedEvent("Payload " + std::to_string(payload_id) + " is not on a tray!");
+      return stdx::Unexpected("Payload {} is not on a tray!", std::to_string(payload_id));
     }
     auto& tray = trays_[payload_state.tray_id];
 
     if(tray.payload_id != payload_id) {
-      return FailedEvent("t" + std::to_string(tray.id) + " is not carrying " + std::to_string(payload_id));
+      return stdx::Unexpected("t{} is not carrying {}", tray.id, std::to_string(payload_id));
     }
 
-    // Remove the payload from the tray
     tray.payload_id = kEmptyGuid;
 
-    // Remove the payload
     if(payloads_.erase(payload_id) != 1) {
-      return FailedEvent("Failed to erase payload " + std::to_string(payload_id));
+      return stdx::Unexpected("Failed to erase payload {}", std::to_string(payload_id));
     }
 
-    return SucceededEvent();
+    return {};
   }
 }
 
-BoolStringPair DiscreteGarageState::OnEvent(const NodeDisablednessChangedMsg& event) {
-  // Ensure that the node is not in the target state
+stdx::Result DiscreteGarageState::ApplyEvent(const NodeDisablednessChangedMsg& event) {
   if(IsNodeDisabled(event.node_id) == event.disable) {
-    return FailedEvent("node " + std::to_string(event.node_id) + " already has desired disabledness");
+    return stdx::Unexpected("node {} already has desired disabledness", event.node_id);
   }
 
-  // Take action
   if(event.disable) {
     disabled_nodes_.emplace(event.node_id);
   }
@@ -6015,7 +5568,7 @@ BoolStringPair DiscreteGarageState::OnEvent(const NodeDisablednessChangedMsg& ev
     disabled_nodes_.erase(event.node_id);
   }
 
-  return SucceededEvent();
+  return {};
 }
 
 DiscreteGarageStateMsg DiscreteGarageState::GetDiscreteGarageStateMessage() const {
@@ -6411,10 +5964,12 @@ TransitionType GarageGraph::LocomoteOrStrafe(const GeometricPoseMsg& src, const 
 <file path="src/garage_safety_checker.cpp">
 #include "common_ros/garage_safety_checker.hpp"
 
+#include <algorithm>
 #include <format>
 
 #include "common_ros/discrete_garage_event_io.hpp"
 #include "common_ros/discrete_garage_state_utils.hpp"
+#include "common_ros/pose_utils.hpp"
 
 namespace volley {
 
@@ -6777,38 +6332,34 @@ BoolStringPair GarageSafetyChecker::OnEvent(
   auto tray = tray_opt.value();
   auto tray_collision_id = CollisionEntityIdFromTrayState(tray, state, *(gg_.GetLayout()));
 
-  // Need to find an AGV, if any, that we were being lifted by on the start pose.
-  std::optional<DiscreteAgvStateMsg> agv_opt;
+  safety_checker_.ClearOccupant({volley::TrayId(event.tray_id), ActionNodeMsg {}});
   for(const auto& [agv_id, agv] : state.GetAgvs()) {
-    if(agv.pose == start_pose) {
-      agv_opt = agv;
-      break;
+    if(!IsAngleOrReciprocal(agv.pose, start_pose)) {
+      continue;
     }
-  }
-
-  if(agv_opt) {
-    // Replace tray collision id w/ lifted AGV
-    safety_checker_.ClearOccupant({volley::AgvId(agv_opt->id), ActionNodeMsg {}});
-    // If this fails run for the hills.
-    return ApplyIfSafeOrSelf(start_pose, static_cast<CollisionEntityId_t>(CollisionEntityId::AGV),
-        {volley::AgvId(agv_opt->id), ActionNodeMsg {}}, true);
-  }
-  else {
-    safety_checker_.ClearOccupant({volley::TrayId(event.tray_id), ActionNodeMsg {}});
+    safety_checker_.ClearOccupant({volley::AgvId(agv_id), ActionNodeMsg {}});
+    const auto [is_start_agv_applied, start_agv_message] =
+        ApplyIfSafeOrSelf(agv.pose, static_cast<CollisionEntityId_t>(CollisionEntityId::AGV),
+            {volley::AgvId(agv_id), ActionNodeMsg {}}, agv.lift);
+    if(!is_start_agv_applied) {
+      return {false, start_agv_message};
+    }
+    break;
   }
 
   // This is needs improvement, if we teleported to a lifted AGV, update that AGV
   if(tray.agv_id != 0) {
     // Remove tray collision body from agv and instead apply agv collision body
-    agv_opt = state.GetAgv(tray.agv_id);
+    const auto agv_opt = state.GetAgv(tray.agv_id);
     if(!agv_opt) {
       return {
           false, "ERROR: GarageSafetyChecker::OnEvent agv_opt = state.GetAgv(tray.agv_id) did not get agv"};
     }
 
     auto agv = agv_opt.value();
-    if(end_pose != agv.pose) {
-      return {false, "ERROR: GarageSafetyChecker::OnEvent end_pose != agv.pose"};
+    if(!IsAngleOrReciprocal(end_pose, agv.pose)) {
+      return {false, std::format("t{} set to {} is not aligned with a{} at {}", tray.id,
+                         std::to_string(end_pose), agv.id, std::to_string(agv.pose))};
     }
 
     safety_checker_.ClearOccupant({volley::AgvId(tray.agv_id), ActionNodeMsg {}});
@@ -6901,8 +6452,67 @@ void GarageSafetyChecker::Reset() {
   safety_checker_.ClearAll();
 }
 
+stdx::Result GarageSafetyChecker::IsVrcAccessSafe(
+    const ActionNodeMsg& node, const DiscreteGarageState& state) const {
+  const auto& layout = *gg_.GetLayout();
+  const uint32_t src_node_id = node.agv_command.src.pose.node_id;
+  const uint32_t dst_node_id = node.agv_command.dst.pose.node_id;
+  const auto src_vrc = layout.GetVrcForNodeId(src_node_id);
+  const auto dst_vrc = layout.GetVrcForNodeId(dst_node_id);
+
+  const auto check_end = [&](const std::optional<Vrc>& vrc, uint32_t node_id) -> stdx::Result {
+    if(!vrc.has_value()) {
+      return {};
+    }
+
+    const auto blocked = [&](const std::string& reason) -> stdx::Result {
+      return stdx::Unexpected("AGV a{} command {} -> {} blocked: VRC r{} {}", node.agv_id, src_node_id,
+          dst_node_id, vrc->id, reason);
+    };
+
+    const auto vrc_node = layout.GetNodeById(node_id);
+    if(!vrc_node.has_value()) {
+      return blocked(std::format("node {} is not in the layout", node_id));
+    }
+    const uint16_t floor = vrc_node->floor;
+
+    const auto vrc_state = state.GetVrc(static_cast<uint16_t>(vrc->id));
+    if(!vrc_state.has_value()) {
+      return blocked("is not in the garage state");
+    }
+    if(vrc_state->state.value != vrc_interfaces::msg::VrcState::STATE_IDLE) {
+      return blocked(std::format("is not idle (state {})", vrc_state->state.value));
+    }
+    if(vrc_state->current_floor != floor) {
+      return blocked(std::format("is at floor {}, not floor {}", vrc_state->current_floor, floor));
+    }
+
+    const auto gate = std::ranges::find_if(vrc_state->gates,
+        [floor](const vrc_interfaces::msg::GateReport& report) { return report.floor == floor; });
+    if(gate == vrc_state->gates.end()) {
+      return blocked(std::format("has no gate report for floor {}", floor));
+    }
+    if(gate->state.value != vrc_interfaces::msg::GateState::STATE_OPEN) {
+      return blocked(std::format("gate at floor {} is not open (state {})", floor, gate->state.value));
+    }
+
+    return {};
+  };
+
+  if(auto result = check_end(src_vrc, src_node_id); !result.has_value()) {
+    return result;
+  }
+  return check_end(dst_vrc, dst_node_id);
+}
+
 BoolStringPair GarageSafetyChecker::IsSafe(
     const ActionNodeMsg& node, const DiscreteGarageState& state) const {
+  if(node.type == ActionNodeMsg::TYPE_AGV_COMMAND) {
+    if(auto vrc_access = IsVrcAccessSafe(node, state); !vrc_access.has_value()) {
+      return std::make_pair(false, vrc_access.error());
+    }
+  }
+
   if(node.type == ActionNodeMsg::TYPE_VRC_COMMAND) {
     // A BLift's VRC carriage IS the bay -- the bay's own state machine actively manages doors
     // and patron interaction whenever it isn't sitting idle, so only allow the VRC to move
@@ -7002,197 +6612,6 @@ std::ostream& operator<<(std::ostream& os, const GarageSafetyChecker::BlockingEn
 }  // namespace volley
 </file>
 
-<file path="src/geometry_visualization_tool.cpp">
-#include <common_ros/collision_geometry.hpp>
-#include <common_ros/geometry_visualization.hpp>
-#include <common_ros/layout.hpp>
-#include <cstdlib>
-#include <iostream>
-
-// Saving my poor fingers from typing volley:: over and over again
-// NOLINTNEXTLINE
-using namespace volley;
-
-// Clang tidy complains something here can throw an exception, but it's not
-// clear what it is.
-// NOLINTNEXTLINE(bugprone-exception-escape)
-int main(int argc, char** argv) {
-  rclcpp::init(argc, argv);
-  std::string layout_name;
-  std::cout << "Enter layout name: ";
-  std::cin >> layout_name;
-
-  const auto layout_filepath_or = GetLayoutPathByName(layout_name);
-  if(!layout_filepath_or.has_value()) {
-    std::cerr << layout_filepath_or.error() << std::endl;
-    return EXIT_FAILURE;
-  }
-  const auto& layout_filepath = layout_filepath_or.value();
-
-  LayoutSPtr layout = std::make_shared<volley::Layout>(layout_filepath);
-  PoseGraph pg(layout);
-  GarageGraph gg(pg);
-  CollisionTable table(gg, rclcpp::get_logger("collision_vis_tool"));
-
-  auto entity_table = table.BuildEntityTable(gg);
-
-  std::cout << "Collision Entities: " << std::endl;
-  for(size_t id = 0; id < entity_table.size(); ++id) {
-    std::cout << id << ": " << ResourceName(*layout, id) << std::endl;
-  }
-
-  // TODO(Gunther): Use GetOpt for one off queries
-  while(true) {
-    unsigned collision_id = 0;
-    unsigned query_id = 0;
-    std::cout << "Enter Fixed Collision ID: ";
-    std::cin >> collision_id;
-    std::cout << "Enter Queried Collision ID: ";
-    std::cin >> query_id;
-    std::cout << "Pose or Edge?" << std::endl;
-    std::string type;
-    std::cin >> type;
-    while(type != "Pose" && type != "Edge") {
-      std::cout << "Invalid type. Enter Pose or Edge." << std::endl;
-      type.clear();
-      std::cin >> type;
-    }
-    CollisionTable::PoseOrEdge location;
-
-    if(type == "Pose") {
-      CollisionTable::Pose pose;
-      std::cout << "Enter node_id: ";
-      std::cin >> pose.node_id;
-      std::cout << "Enter heading: ";
-      std::cin >> pose.heading;
-      location = pose;
-    }
-    else {
-      CollisionTable::Edge edge;
-      std::cout << "Enter src node_id: ";
-      std::cin >> edge[0].node_id;
-      std::cout << "Enter src heading: ";
-      std::cin >> edge[0].heading;
-      std::cout << "Enter dst node_id: ";
-      std::cin >> edge[1].node_id;
-      std::cout << "Enter dst heading: ";
-      std::cin >> edge[1].heading;
-      location = edge;
-    }
-
-    std::string query_filename;
-
-    std::visit(
-        [&](auto&& arg) { query_filename = DrawQuery(gg, table, collision_id, query_id, arg); }, location);
-
-    std::cout << "Query saved to " << query_filename << std::endl;
-    std::cout << "Enter 'q' to quit or any other key to continue: ";
-    std::string quit;
-    std::cin >> quit;
-    if(quit == "q") {
-      break;
-    }
-  }
-}
-</file>
-
-<file path="src/geometry_visualization.cpp">
-#include <common/constants.hpp>
-#include <common_ros/geometry_visualization.hpp>
-
-namespace volley {
-
-const std::string kEdgeStyle = "fc rgb 'green' fillstyle transparent solid 0.1 border lt -1";
-const std::string kPoseStyle = "fc rgb 'blue' fillstyle transparent solid 0.1 border lt -1";
-
-std::string GenerateLayoutPlot(const volley::GarageGraph& gg, std::ostream& gnuplot_stream) {
-  LayoutSPtr layout = gg.GetLayout();
-  std::string nodes_fname = "/tmp/" + layout->GetName() + "_nodes.dat";
-  std::string edges_fname = "/tmp/" + layout->GetName() + "_edges.dat";
-  std::ofstream nodes(nodes_fname);
-  std::ofstream edges(edges_fname);
-
-  gnuplot_stream << "unset border" << std::endl;
-  gnuplot_stream << "unset key" << std::endl;
-  gnuplot_stream << "unset xtics" << std::endl;
-  gnuplot_stream << "unset ytics" << std::endl;
-
-  float max_x = 0.0f, max_y = 0.0f, min_x = 0.0f, min_y = 0.0f;
-  for(const auto& node : layout->GetNodes()) {
-    max_x = std::max(node.x, max_x);
-    min_x = std::min(node.x, min_x);
-    max_y = std::max(node.y, max_y);
-    min_y = std::min(node.y, min_y);
-    nodes << node.x << " " << node.y << " \"" << node.id << "\"" << std::endl;
-  }
-
-  for(auto [e_it, e_end] = gg.GetEdges(); e_it != e_end; e_it++) {
-    auto src = gg.GetPoseFromVertex(e_it->m_source).value();
-    auto dst = gg.GetPoseFromVertex(e_it->m_target).value();
-    auto src_node = layout->GetNodeById(src.node_id).value();
-    auto dst_node = layout->GetNodeById(dst.node_id).value();
-
-    if(src_node == dst_node) {
-      // Draw rotation circle edge
-      auto poly = volley::RotationCirclePoly(src_node.x, src_node.y, kAgvDefaultDistToRotLineSensor);
-      for(const auto& point : poly.outer()) {
-        edges << point.get<0>() << " " << point.get<1>() << std::endl;
-      }
-    }
-    else {
-      edges << src_node.x << " " << src_node.y << std::endl
-            << dst_node.x << " " << dst_node.y << std::endl
-            << std::endl;
-    }
-  }
-
-  nodes.close();
-  edges.close();
-
-  // Set fixed width and range to fit entire layout
-  gnuplot_stream << "set yrange [" << min_y - 6.0 << " : " << max_y + 6.0 << "]" << std::endl;
-  gnuplot_stream << "set xrange [" << min_x - 6.0 << " : " << max_x + 6.0 << "]" << std::endl;
-  gnuplot_stream << "set view equal xy" << std::endl;
-  gnuplot_stream << "set size ratio -1" << std::endl;
-  gnuplot_stream << "set terminal pdf size " << std::abs(max_y) + std::abs(min_y) + 6.0 << ","
-                 << std::abs(max_x) + std::abs(min_x) + 6.0 << std::endl;
-
-  // Set layout styles
-  gnuplot_stream << "set style line 1 pt 7 ps 1 lc rgb \"red\"" << std::endl;
-  gnuplot_stream << "set style line 2 lt .5 lc rgb \"black\"" << std::endl;
-  std::stringstream ss;
-
-  ss << "\"" << edges_fname << "\" with lines linestyle 2";
-  ss << ", ";
-  ss << "\"" << nodes_fname << R"(" with labels point linestyle 1 offset char 1,.5 font ",20",)";
-  // Terminal string to be added to plot/splot
-  return ss.str();
-}
-
-std::string DrawLayout(const GarageGraph& gg) {
-  LayoutSPtr layout = gg.GetLayout();
-  std::string gnuplot_script_fname = "/tmp/" + gg.GetLayout()->GetName() + "_gnuplot.in";
-  std::ofstream gnuplot_script(gnuplot_script_fname);
-  gnuplot_script << "set title '" << gg.GetLayout()->GetName() << "' noenhanced" << std::endl;
-  gnuplot_script << "set output '" << layout->GetName() << ".pdf'" << std::endl;
-  auto layout_data = GenerateLayoutPlot(gg, gnuplot_script);
-  gnuplot_script << "plot " << layout_data << std::endl;
-  gnuplot_script.close();
-  return gnuplot_script_fname;
-}
-
-void DrawRootLocation(std::ostream& gnuplot_script, const std::unique_ptr<CollisionEntity>& entity,
-    const CollisionTable::Pose& location) {
-  entity->PolyAtPose(location).AddToGnuPlot(gnuplot_script, kPoseStyle);
-}
-void DrawRootLocation(std::ostream& gnuplot_script, const std::unique_ptr<CollisionEntity>& entity,
-    const CollisionTable::Edge& location) {
-  entity->PolyAtEdge(location[0], location[1]).AddToGnuPlot(gnuplot_script, kEdgeStyle);
-}
-
-}  // namespace volley
-</file>
-
 <file path="src/layout.cpp">
 #include "common_ros/layout.hpp"
 
@@ -7241,6 +6660,18 @@ volley::Segment GetEdge(const GarageNodeMsg& n1, const GarageNodeMsg& n2) {
 
   const uint32_t floor = IsLiftNode(n1) ? n2.floor : n1.floor;
   return volley::Segment {Eigen::Vector2d {n1.x, n1.y}, Eigen::Vector2d {n2.x, n2.y}, floor};
+}
+
+bool IsRestrictedNode(const GarageNodeMsg& node) {
+  switch(node.type) {
+  case GarageNodeMsg::TYPE_LIFT:
+  case GarageNodeMsg::TYPE_BAY:
+  case GarageNodeMsg::TYPE_AGV_CHARGE:
+  case GarageNodeMsg::TYPE_BLIFT:
+    return true;
+  default:
+    return false;
+  }
 }
 
 // Given a yaw in radians and a list of possible node headings in degrees, find the heading
@@ -7922,6 +7353,13 @@ std::optional<std::vector<uint8_t>> Layout::GetBaySystemFloors(uint16_t bay_id) 
   return std::nullopt;
 }
 
+std::optional<uint8_t> Layout::GetBayRetrieveFloor(uint16_t bay_id) const {
+  if(auto it = bay_system_floors_.find(bay_id); it != bay_system_floors_.end() && !it->second.empty()) {
+    return it->second.front();
+  }
+  return std::nullopt;
+}
+
 std::optional<Vrc> Layout::GetVrc(const uint32_t vrc_id) const {
   if(vrcs_.find(vrc_id) == vrcs_.end()) {
     return std::nullopt;
@@ -7993,26 +7431,6 @@ stdx::Expected<LayoutSPtrConst> GetLayoutByName(const ::std::string& layout_name
 }  // namespace volley
 </file>
 
-<file path="src/manual_timer.cpp">
-#include <common_ros/manual_timer.hpp>
-
-namespace volley {
-
-ManualTimer::ManualTimer(const std::chrono::nanoseconds& period, const rclcpp::Time& now,
-    const std::function<void(const rclcpp::Time& now)>& callback) :
-    period_(period), time_of_next_call_(now + period), callback_(callback) {
-}
-
-void ManualTimer::Tick(const rclcpp::Time& now) {
-  while(now >= time_of_next_call_) {
-    callback_(now);
-    time_of_next_call_ += period_;
-  }
-}
-
-}  // namespace volley
-</file>
-
 <file path="src/node.cpp">
 #include <common_ros/node.hpp>
 
@@ -8041,152 +7459,11 @@ Node::Node(std::string node_name, std::string node_namespace, const rclcpp::Node
 }  // namespace volley
 </file>
 
-<file path="src/polygon_utils.cpp">
-#include <common/constants.hpp>
-#include <common_ros/layout.hpp>
-#include <common_ros/polygon_utils.hpp>
-#include <stdexcept>
-
-namespace volley {
-
-namespace bg = boost::geometry;
-namespace trans = boost::geometry::strategy::transform;
-
-// The number of segments used when constructing polygons that approximate circles.
-constexpr int kNumSegmentsForCirclePolygons = 32;
-
-Polygon CreateRectangularPolygon(
-    double x, double y, double heading_deg, double length_along_heading, double width) {
-  double half_length = length_along_heading / 2;
-  double half_width = width / 2;
-
-  Polygon poly;
-  bg::append(poly.outer(), Point2d(-half_length, -half_width));
-  bg::append(poly.outer(), Point2d(-half_length, half_width));
-  bg::append(poly.outer(), Point2d(half_length, half_width));
-  bg::append(poly.outer(), Point2d(half_length, -half_width));
-  bg::append(poly.outer(), Point2d(-half_length, -half_width));
-
-  // Rotate wrt the origin by heading
-  // Note that boost rotates clockwise, and our headings are counter-clockwise.
-  Polygon poly2;
-  trans::rotate_transformer<boost::geometry::degree, double, 2, 2> rotate(-heading_deg);
-  bg::transform(poly, poly2, rotate);
-
-  // Translate to its origin
-  trans::translate_transformer<double, 2, 2> translate(x, y);
-  bg::transform(poly2, poly, translate);
-
-  return poly;
-}
-
-Polygon CreateCircularPolygon(double x, double y, double radius) {
-  if(radius <= 0.0) {
-    throw std::invalid_argument("Radius " + std::to_string(radius) + " must be positive!");
-  }
-
-  // We use an increased radius such that a circle of radius `radius` is inscribed in our polygon.
-  double dtheta_rad = 2 * M_PI / kNumSegmentsForCirclePolygons;
-  double buffered_radius = radius / std::cos(dtheta_rad / 2.0);
-
-  Polygon poly;
-  for(int i = 0; i <= kNumSegmentsForCirclePolygons; i++) {
-    double theta_rad = i * dtheta_rad;
-    // NOTE: Clockwise winding
-    double x2 = buffered_radius * std::cos(-theta_rad);
-    double y2 = buffered_radius * std::sin(-theta_rad);
-    bg::append(poly.outer(), Point2d(x2, y2));
-  }
-
-  // Translate to its origin
-  Polygon poly2;
-  trans::translate_transformer<double, 2, 2> translate(x, y);
-  bg::transform(poly, poly2, translate);
-
-  return poly2;
-}
-
-std::vector<std::vector<std::vector<SizedPoseMsg>>> CalcOverlappingSizedPoses(
-    const Layout& layout, const std::vector<GaragePoseMsg>& poses) {
-  // Create polygons of each size (plus buffer) for each pose in the graph
-  // pose_polygons[i][j] contains the polygon for the ith pose and jth resource size
-  std::vector<std::vector<Polygon>> pose_polygons;
-  for(const auto& pose : poses) {
-    std::vector<Polygon> polygons_by_size;
-
-    // We assume the poses are all valid.
-    const auto node = layout.GetNodeById(pose.node_id).value();
-    for(int i = 0; i <= node.max_resource_size_index; i++) {
-      auto window_opt = layout.GetBufferedResourceWindow(i);
-      if(!window_opt.has_value()) {
-        // We failed to get a window. Fall back to the largest window size.
-        window_opt = layout.GetResourceWindows().back();
-      }
-
-      const auto& window = window_opt.value();
-
-      if(node.rotation_allowed) {
-        // If rotation is allowed, get a circular polygon.
-        double radius = std::hypot(window.width_m / 2.0, window.length_m / 2.0);
-        polygons_by_size.emplace_back(CreateCircularPolygon(node.x, node.y, radius));
-      }
-      else {
-        // Otherwise use a standard rectangle.
-        // NOTE: Everything is a crab, so our parking window lengths are our pose widths.
-        polygons_by_size.emplace_back(
-            CreateRectangularPolygon(node.x, node.y, pose.heading, window.width_m, window.length_m));
-      }
-    }
-    pose_polygons.emplace_back(polygons_by_size);
-  }
-
-  // Compute the overlapping polygons for each pose and sized pose thereof
-  int n_poses = static_cast<int>(poses.size());
-  std::vector<std::vector<std::vector<SizedPoseMsg>>> overlapping_sized_poses;
-  for(int pose_index_src = 0; pose_index_src < n_poses; pose_index_src++) {
-    std::vector<std::vector<SizedPoseMsg>> overlapping_sized_poses_for_pose;
-    const auto& polygons_by_size_src = pose_polygons.at(pose_index_src);
-    // NOLINTNEXTLINE(modernize-loop-convert)
-    for(int resource_size_index_src = 0;
-        resource_size_index_src < static_cast<int>(polygons_by_size_src.size()); resource_size_index_src++) {
-      const auto& poly_src = polygons_by_size_src.at(resource_size_index_src);
-      std::vector<SizedPoseMsg> overlapping_sized_poses_for_sized_pose;
-      for(int pose_index_dst = 0; pose_index_dst < n_poses; pose_index_dst++) {
-        const auto& polygons_by_size_dst = pose_polygons.at(pose_index_dst);
-
-        // Find the smallest size that overlaps, if any
-        // NOLINTNEXTLINE(modernize-loop-convert)
-        for(int resource_size_index_dst = 0;
-            resource_size_index_dst < static_cast<int>(polygons_by_size_dst.size());
-            resource_size_index_dst++) {
-          const auto& poly_dst = polygons_by_size_dst.at(resource_size_index_dst);
-          if(bg::intersects(poly_src, poly_dst)) {
-            // We found it
-            const auto& pose_dst = poses.at(pose_index_dst);
-            overlapping_sized_poses_for_sized_pose.emplace_back(
-                ConstructSizedPose(pose_dst, resource_size_index_dst));
-            break;  // done with this pose_dst
-          }
-        }
-      }
-
-      overlapping_sized_poses_for_pose.emplace_back(overlapping_sized_poses_for_sized_pose);
-    }
-    overlapping_sized_poses.emplace_back(overlapping_sized_poses_for_pose);
-  }
-
-  return overlapping_sized_poses;
-}
-
-}  // namespace volley
-</file>
-
 <file path="src/pose_graph.cpp">
 #include <common/constants.hpp>
 #include <common/enum.hpp>
 #include <common/math_utils.hpp>
 #include <common_ros/layout.hpp>
-#include <common_ros/polygon_utils.hpp>
 #include <common_ros/pose_graph.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <unordered_map>
@@ -8349,9 +7626,6 @@ PoseGraph::PoseGraph(LayoutSPtr layout) : layout_(layout) {
       }
     }
   }
-
-  // Compute the overlapping sizes poses
-  overlapping_sized_poses_ = CalcOverlappingSizedPoses(*layout_, poses_);
 }
 
 bool PoseGraph::HasPose(const Pose& pose) const {
@@ -8384,16 +7658,6 @@ std::optional<Pose> PoseGraph::GetNeighborPose(int pose_index, PoseNeighbor neig
 
 std::optional<Pose> PoseGraph::GetNeighborPose(Pose pose, PoseNeighbor neighbor) const {
   return GetNeighborPose(GetPoseIndex(pose), neighbor);
-}
-
-const std::vector<SizedPoseMsg>& PoseGraph::GetOverlappingSizedPoses(
-    int pose_index, uint8_t resource_size_index) const {
-  if(pose_index == kInvalidIndex || resource_size_index >= overlapping_sized_poses_.at(pose_index).size()) {
-    static const auto kEmptyVec = std::vector<SizedPoseMsg>();
-    return kEmptyVec;  // we return a reference (&), so point to a static empty list
-  }
-
-  return overlapping_sized_poses_.at(pose_index).at(resource_size_index);
 }
 
 std::optional<Pose> PoseGraph::GetBayOutboundPose(uint16_t bay_id) const {
@@ -10000,8 +9264,7 @@ volley_package()
 find_package(Boost REQUIRED CONFIG)
 find_package(nlohmann_json REQUIRED)
 
-# The tool has an executable of its own below
-volley_glob_sources(common_ros_sources DIRECTORY src EXCLUDE "^src/geometry_visualization_tool\\.cpp$")
+volley_glob_sources(common_ros_sources DIRECTORY src)
 volley_add_library(
   common_ros_lib
   SHARED
@@ -10013,14 +9276,6 @@ volley_add_library(
 )
 
 install(FILES test/test_layout.yaml DESTINATION share/${PROJECT_NAME}/test)
-
-volley_add_executable(
-  geometry_visualization_tool
-  src/geometry_visualization_tool.cpp
-  LINK_LIBRARIES
-    common_ros_lib
-    yaml-cpp
-)
 
 if(BUILD_TESTING)
   volley_add_gtest(
@@ -10041,15 +9296,6 @@ if(BUILD_TESTING)
     APPEND_ENV
       ASAN_OPTIONS=new_delete_type_mismatch=0
     LINK_LIBRARIES
-      common_ros_lib
-  )
-
-  volley_add_gtest(
-    polygon_utils_tests
-    test/polygon_utils_tests.cpp
-    ASAN
-    LINK_LIBRARIES
-      yaml-cpp
       common_ros_lib
   )
 
@@ -10110,8 +9356,6 @@ if(BUILD_TESTING)
       common_ros_lib
   )
 
-  volley_add_gtest(manual_timer_tests test/manual_timer_tests.cpp ASAN LINK_LIBRARIES common_ros_lib)
-
   volley_add_gtest(
     versioned_buffer_tests
     src/versioned_state_buffer.cpp
@@ -10121,8 +9365,6 @@ if(BUILD_TESTING)
       yaml-cpp
       common_ros_lib
   )
-
-  volley_add_gtest(repeated_data_checker_tests test/repeated_data_checker_tests.cpp ASAN)
 
   #-------
   # collision_geometry_tests was split into multiple targets because
@@ -10143,16 +9385,6 @@ if(BUILD_TESTING)
   volley_add_gtest(
     collision_geometry_tests_eccles
     test/collision_geometry_tests_eccles.cpp
-    TIMEOUT 3000
-    ASAN
-    LINK_LIBRARIES
-      yaml-cpp
-      common_ros_lib
-  )
-
-  volley_add_gtest(
-    collision_geometry_tests_draw
-    test/collision_geometry_tests_draw.cpp
     TIMEOUT 3000
     ASAN
     LINK_LIBRARIES
@@ -10207,7 +9439,6 @@ volley_ament_auto_package()
   <depend>rosidl_typesupport_introspection_cpp</depend>
   <depend>site_config</depend>
   <depend>std_msgs</depend>
-  <depend>std_srvs</depend>
   <depend>stdx</depend>
   <depend>yaml-cpp</depend>
 

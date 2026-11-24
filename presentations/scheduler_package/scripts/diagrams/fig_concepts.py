@@ -311,12 +311,13 @@ def collision_table():
     # ---- bottom: who asks ----
     y = max(q2.y1, ids.y1) + 34
     d.text(0, y, "Who uses it", size=14, weight=600, fill=T.fg)
-    uses = [("BuildStaticObstacleFilter(id, motion_graph_, state, ...)",
-             "For one footprint, switch off the graph vertices and edges where it would conflict with what is in working_state "
-             "(the id sets passed in are left out). Returns GraphFilterProperties; callers test filters.IsEnabled(v or e).", T.green),
-            ("BuildKeepOutFilters(motion_graph_, initial_state, ...)",
-             "Once per Plan(), from motion_planner: ctx->keep_out_filter_by_footprint, one GraphFilterProperties per "
-             "collision id, reflecting what initial_state marks as disabled; read through ctx->FindKeepOutFilter(id).",
+    uses = [("BuildTraversabilityMask(id, state, collision_table_, ignored)",
+             "For one footprint, switch off the graph vertices and edges where it would conflict with what is in the state "
+             "(the ignored trays, AGVs and bays are left out). Returns a TraversabilityMask; callers test mask.IsEnabled(v or e).",
+             T.green),
+            ("BuildKeepOutMasks(initial_state, collision_table_)",
+             "Once per Plan(), from motion_planner: ctx->keep_out_masks, one TraversabilityMask per collision id, "
+             "counting only disabled entities and entities on disabled nodes; read through ctx->FindKeepOutMask(id).",
              T.violet),
             ("collision_table_.Query(...) in AssignTrays",
              "Does another tray block the root tray's next pose on its critical path?", TRAY),
@@ -447,8 +448,8 @@ def topological_ordering():
         yy += 26
     nt = note(d, 680, y0 + 14, W - 680,
               "When several events are ready (steps 1 to 4: a and e), any choice gives a valid order. "
-              "ScheduleEventDag::GetTopologicalOrdering() takes the lowest job index, exactly as here; among "
-              "events of the same job its heap decides ('The operations').",
+              "EventDag::GetTopologicalOrdering() takes the lowest job index, exactly as here, and among "
+              "events of the same job the lowest vertex.",
               title="Ties", accent=T.sky)
     # ---- valid / invalid orders ----
     y1 = max(yy, nt.y1) + 34
@@ -495,7 +496,9 @@ def topological_ordering():
 # 54 — a DAG is a partial order: robots still move in parallel
 # ======================================================================================
 
-@figure("54_partial_order_parallel", "From DAG to sorted list to parallel execution", DOC1)
+# Not used by any tab since the 2026-11-24 rework; unregistered so the gallery shows only used
+# figures. To restore, uncomment the decorator and rebuild:
+# @figure("54_partial_order_parallel", "From DAG to sorted list to parallel execution", DOC1)
 def partial_order_parallel():
     d = Doc("54_partial_order_parallel", "From one DAG to a sorted list to parallel execution",
             "The input is one action DAG. Topological sorting turns it into one list. The response keeps the list "

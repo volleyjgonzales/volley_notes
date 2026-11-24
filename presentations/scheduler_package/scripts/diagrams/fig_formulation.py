@@ -21,7 +21,7 @@ def edge_kinds():
     d = Doc("125_event_dag_edge_kinds", "Four kinds of edge in the event DAG",
             "Animated: one small event DAG with every edge classified by why it exists: required by the domain, "
             "required only by a path chosen early, a resource order whose direction was chosen greedily, or "
-            "conservative. Today every kind reaches CHUGG as a hard precedence constraint.")
+            "conservative. Today every kind reaches the motion planner as a hard precedence constraint.")
     S0 = d.step("Two jobs. Job A retrieves the car on T17 into bay B21, which still holds empty tray T21; tray "
                 "assignment also moves T15, which stands on T17's chosen route. Job B, a clean, moves two trays off "
                 "waypoints. Seven events after AGV assignment (AGV-1 serves job A's moves, AGV-2 the blocker and "
@@ -108,7 +108,7 @@ def edge_kinds():
             d.rect(tx - 4, y - 4, 388, 82, rx=12, fill="none", stroke=col, sw=2.2, layer="under")
         y += 86
     with d.only(S5):
-        d.text(tx, y + 14, "today: all four -> hard precedence in CHUGG", size=12, family="mono", weight=700,
+        d.text(tx, y + 14, "today: all four -> hard precedence in motion planning", size=12, family="mono", weight=700,
                fill=T.red)
     frame(d, title="Four kinds of edge in the event DAG",
           subtitle="The event DAG is a partial-order plan. Its edges record different things, but the pipeline "

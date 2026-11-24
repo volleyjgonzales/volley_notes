@@ -1,0 +1,591 @@
+<!--
+  03 — source of truth for the "Layout file" tab. Edit this file; the site build (site/) renders it.
+  Plan and rules for the rework: docs_plan/PLAN.md. Build check: see PLAN.md section 10.
+
+  Conventions (shared by all twelve tabs)
+  - <h2 data-num> / <h3 data-num> / <h4 data-num>: numbered at build time ("<h2>.<k>", "<h2>.<k>.<j>").
+    No number in the text.
+  - Every heading and figure has a stable id. Ids keep the prefix of the tab they were first written in
+    ("bg-", "ad-", "ly-", "nm-", ...), so links survive moves between tabs. New ids in this tab use "ly-".
+  - <a class="ref" href="#id">section 7</a> / <a class="ref" href="#…-fig-…">Figure 3</a>: the build
+    replaces the number with the current one; a reference into another tab also names that tab.
+  - <figure id="…-fig-NAME"><img src="figures/NAME.svg" alt="…"><figcaption>…</figcaption></figure>:
+    numbered at build time; NAME is the SVG from scripts/diagrams.
+  - <span class="math">TeX</span>, <div class="math">TeX</div>: rendered to MathML at build time.
+  - Links to another tab: <a href="#doc-KEY">Tab name</a> (keys in site/src/data/docs.ts). Keyword links
+    (glossary.yaml) and code highlighting are added at build time.
+  - The tab opens with <blockquote class="scope"> (PLAN.md section 6). Detail that is correct but not needed
+    by every reader goes in <details class="deep-dive"><summary>Deep dive: …</summary> … </details>.
+-->
+<h1>03 — Layout file</h1>
+<p><em>Reference for the site layout YAML: every key the parser reads, its type and default, who reads it downstream, what the parser checks, and the known problems. For anyone who edits a layout or code that reads one.</em></p>
+<blockquote class="scope">
+  <p><strong>You will learn:</strong> where a layout file is found and which programs read it; every key in each block (top level, nodes, edges, parking windows, floors, VRCs) with its type, default and readers; what the parser rejects and what it accepts silently; which problems are still open on <code>main</code>.</p>
+  <p><strong>Read first:</strong> <a href="#doc-garage-model">Garage model</a> (frames, headings, how nodes become poses and graph edges, VRCs end to end). <strong>Not covered here:</strong> the pose graph, garage graph and collision table themselves (<a href="#doc-garage-model">Garage model</a>); edge timing and the cost parameters (<a href="#doc-motion-planning">Motion planning</a>); bay order in task planning (<a href="#doc-task-planning">Task planning</a>).</p>
+  <p><strong>Checked against:</strong> <code>main</code> at <code>0c91dfda0</code> (2026-11-24).</p>
+</blockquote>
+<p>All examples use the Pecos layout, <code>src/config/site_config/layouts/5675_pecos_combined.yaml</code> (copy in <code>sources/5675_pecos_combined.yaml</code>). The parser is <code>Layout::Layout(YAML::Node)</code> in <code>common_ros/src/layout.cpp</code>. Statements about behaviour are read from the code; none was observed in a run unless the text says so.</p>
+
+<h2 data-num id="ly-what-the-layout-file-is">Where the file lives and who reads it</h2>
+<p>A layout is a static description of one site: nodes, edges, payload size classes and, for multi-floor sites, floors and VRCs. It holds no AGVs, trays or bay states; those arrive in every plan request as a <code>DiscreteGarageState</code>. Each program finds the file by name, parses it once at start-up and keeps the result for its lifetime.</p>
+<p><strong>Lookup.</strong> The ROS parameter <code>layout</code> holds a name such as <code>5675_pecos_combined</code>. <code>GetLayoutPathByName</code> (common_ros, forwarding to <code>site_config::GetLayoutPathByName</code>) returns <code>&lt;site_config share&gt;/layouts/&lt;name&gt;.yaml</code>, or an error if the file does not exist. The scheduler declares <code>layout</code> as a required parameter in <code>SchedulerRos::LoadParameters</code>; <code>Dispatch</code>, <code>GarageTracker</code> and the visualizer read the same parameter.</p>
+<p><strong>Two parsers read the same file.</strong></p>
+<table>
+  <thead>
+    <tr><th>Parser</th><th>Entry point</th><th>Used by</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>C++ <code>volley::Layout</code> (common_ros)</td>
+      <td><code>Layout(const std::filesystem::path&amp;)</code>, <code>GetLayoutByName</code></td>
+      <td>The scheduler (<code>Scheduler::Scheduler</code>), <code>Dispatch</code> and <code>GarageTracker</code> in central, the motion planner (through the scheduler's graph), the visualizer (vis)</td>
+    </tr>
+    <tr>
+      <td>Python <code>common_py.layout</code></td>
+      <td><code>load_layout(name)</code>, <code>load_garage_layout_from_yaml_dict</code></td>
+      <td>The launcher (bay, VRC, VECS and sim nodes), the REST API in <code>central_api</code>, the plan viewer, sim metrics, system tests</td>
+    </tr>
+  </tbody>
+</table>
+<p>This tab documents the C++ parser. The Python one reads the same keys into a <code>GarageLayout</code> message, with the differences listed in <a class="ref" href="#ly-python-loader-differences">section 9.6</a>.</p>
+<p><strong>What the scheduler builds from it.</strong> The constructor parses the file and expands it into the planning graph and the collision table, once:</p>
+<pre><code class="language-cpp">// planner/scheduler/src/scheduler.cpp, Scheduler::Scheduler(layout_filepath, logger, params)
+layout_(std::make_shared&lt;Layout&gt;(layout_filepath)),   // parse the YAML
+motion_graph_(PoseGraph(layout_)),                     // poses and neighbour slots -> GarageGraph
+collision_table_(motion_graph_, logger),               // which poses and edges conflict
+</code></pre>
+<figure id="ly-fig-105_layout_consumers">
+  <img src="figures/105_layout_consumers.svg" alt="Diagram: the Pecos YAML file and its lookup feed a Layout class box; arrows labelled with fields lead to PoseGraph, GarageGraph and CollisionTable; three coloured buses connect Layout, GarageGraph and CollisionTable to reader cards (task planning, motion planning, action graph, central, tape layout and visualizer, GetGarageLayout).">
+  <figcaption><strong>Who reads the layout file.</strong> The YAML is looked up by name, parsed once into a <code>Layout</code>, and expanded into a <code>PoseGraph</code>, a <code>GarageGraph</code> and a <code>CollisionTable</code>. Arrow labels name the fields that flow. In each reader card, L, GG and CT mark what it reads from the <code>Layout</code>, the <code>GarageGraph</code> and the <code>CollisionTable</code>.</figcaption>
+</figure>
+<p>Three consequences follow:</p>
+<ul>
+  <li><strong>A layout change needs a restart.</strong> The objects are members built in constructors; nothing reloads them.</li>
+  <li><strong>The file's md5 matters.</strong> <code>Layout(path)</code> stores the md5 of the file. The collision table is cached at <code>~/.cache/volley/&lt;name&gt;_collision_table_&lt;md5&gt;.json</code> (<code>CollisionTable::GetCacheFilePath</code>), so any byte change, a comment included, forces a rebuild. The scheduler and <code>Dispatch</code> both report the md5 in their version info, and central's <code>ConsistencyMonitor</code> warns when the two differ. <code>Layout(YAML::Node)</code>, used by tests, leaves the md5 empty.</li>
+  <li><strong>Downstream code sees the file only through these objects.</strong> Task planning asks <code>layout_</code> for the bay order, inbound headings, windows and floors; the motion planner uses the garage graph and collision table; the action graph uses <code>layout_</code> again for floors and VRCs. The "Read by" columns below say which reader uses which key.</li>
+</ul>
+
+<h2 data-num id="ly-the-file-at-a-glance">Top-level keys</h2>
+<p><code>Layout::Layout(YAML::Node)</code> reads the eight top-level keys below and never looks at any other key. A missing required key throws a yaml-cpp exception at load, whose message names the type but not the key. A list key that is absent is read as an empty list.</p>
+<table>
+  <thead>
+    <tr><th>Key</th><th>Type</th><th>Required / default</th><th>Meaning</th><th>Read by</th><th>Pecos</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>name</code></td>
+      <td>string</td>
+      <td>required</td>
+      <td>The layout's name</td>
+      <td><code>CollisionTable</code> (cache file name, <code>layout_id_</code> hash); <code>GetGarageLayout</code></td>
+      <td><code>5675_pecos_combined</code></td>
+    </tr>
+    <tr>
+      <td><code>parking_window_buffer</code></td>
+      <td>map: <code>length_m</code>, <code>width_m</code> (float)</td>
+      <td>required, both fields</td>
+      <td>A margin added to a window by <code>GetBufferedResourceWindow</code></td>
+      <td>vis only (<a class="ref" href="#ly-parking-windows-and-the-buffer">section 6</a>)</td>
+      <td>0.1524 × 0.0762 m (6 × 3 in)</td>
+    </tr>
+    <tr>
+      <td><code>parking_windows</code></td>
+      <td>list of windows</td>
+      <td>empty if absent (then only <code>TRAY</code> exists)</td>
+      <td>The payload size classes</td>
+      <td>see <a class="ref" href="#ly-parking-windows-and-the-buffer">section 6</a></td>
+      <td>COMPACT, STANDARD, LARGE, XL</td>
+    </tr>
+    <tr>
+      <td><code>rotation_circle_tape_radius</code></td>
+      <td>float, metres</td>
+      <td><code>kDefaultTapeCircleRadius</code> (20.5 in, 0.5207 m)</td>
+      <td>Radius of the floor-tape circle at rotation nodes</td>
+      <td><code>ComputeTapeSegments</code> (tape layout, drawn by vis)</td>
+      <td>absent</td>
+    </tr>
+    <tr>
+      <td><code>floors</code></td>
+      <td>list of floors</td>
+      <td>one floor, id 0 at z 0</td>
+      <td>Floor ids and heights</td>
+      <td>see <a class="ref" href="#ly-floors-and-vrcs">section 7</a></td>
+      <td>absent</td>
+    </tr>
+    <tr>
+      <td><code>nodes</code></td>
+      <td>list of nodes</td>
+      <td>empty if absent</td>
+      <td>Every place an AGV may stand</td>
+      <td>see <a class="ref" href="#ly-nodes">section 4</a></td>
+      <td>28 nodes</td>
+    </tr>
+    <tr>
+      <td><code>edges</code></td>
+      <td>list of edges</td>
+      <td>empty if absent</td>
+      <td>Which nodes connect (undirected)</td>
+      <td>see <a class="ref" href="#ly-edges">section 5</a></td>
+      <td>37 edges</td>
+    </tr>
+    <tr>
+      <td><code>vrcs</code></td>
+      <td>list of VRCs</td>
+      <td>none</td>
+      <td>Vertical conveyors: one node per floor</td>
+      <td>see <a class="ref" href="#ly-floors-and-vrcs">section 7</a></td>
+      <td>absent</td>
+    </tr>
+  </tbody>
+</table>
+<p>The parser reads the blocks in this order: windows, tape radius, floors, nodes (then sorts them by id), edges, bay order, VRCs. Order inside the file does not matter, except that a VRC may only name nodes, and nodes may only name windows, that the file defines somewhere.</p>
+<p>Step through the figure to see each block of the Pecos file next to what it creates on the floor plan.</p>
+<figure id="ly-fig-106_layout_yaml_to_map">
+  <img src="figures/106_layout_yaml_to_map.svg" alt="Animated figure: an abridged listing of 5675_pecos_combined.yaml with line numbers beside the Pecos floor plan; each step highlights YAML lines and the matching stall, node, bay, charger, edges or section comments on the map.">
+  <figcaption><strong>The Pecos YAML and the map it describes.</strong> Each step highlights some lines of the file on the left and draws what they create on the right: the windows and buffer, a parking node, the rotation waypoint W8, bay B21, charger C14, the edges, and the section comments that mark the two halves of the garage and the measurement datum. The card under the map shows the values <code>Layout(YAML::Node)</code> stores.</figcaption>
+</figure>
+
+<h2 data-num id="ly-layouts-on-main">Layouts on main</h2>
+<p><code>src/config/site_config/layouts/</code> holds the files below. Every file is a layout except <code>initial_conditions.yaml</code>, which holds AGV and tray starting states for the Python scenario tools. The 2026-11-09 and 2026-11-13 clean-ups removed the others, including <code>5675_pecos_sandbox_combined</code> (replaced by <code>5675_pecos_combined</code>), the Fulton, Nashville, Peachy and most Eccles variants.</p>
+<table>
+  <thead>
+    <tr><th>File</th><th>Multi-floor</th><th>Used by (on <code>main</code>)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>5675_pecos_combined</code></td><td>no</td><td>The default simulation site; scenario families, launcher, plan viewer, agvctl. The layout this site uses throughout</td></tr>
+    <tr><td><code>5675_pecos_sandbox_eng</code>, <code>5675_pecos_sandbox_qa</code></td><td>no</td><td>One half of Pecos each; central dispatch tests, Python tests, QA scenarios and batch configs</td></tr>
+    <tr><td><code>5675_pecos_all</code>, <code>5675_pecos_showcase</code></td><td>2 floors, 2 VRCs</td><td>Scheduler scenario tests (bay rebalancing, retrieve), sim metrics tests</td></tr>
+    <tr><td><code>5675_pecos_bench</code></td><td>no</td><td>No reference outside the layouts folder</td></tr>
+    <tr><td><code>275_sunrise_b</code></td><td>no</td><td>Most scheduler scenario tests (<code>test/scenarios/plan/</code>)</td></tr>
+    <tr><td><code>175_e82nd</code></td><td>no</td><td>Retrieve-job scenario tests</td></tr>
+    <tr><td><code>38_gramercy</code></td><td>2 floors, 1 VRC, BLift</td><td>Central tests (garage tracker, execution state), agvctl tests; has a floor spec</td></tr>
+    <tr><td><code>360_w_broadway</code></td><td>3 floors, 1 VRC, BLift</td><td>Two simulation scenarios; has a floor spec</td></tr>
+    <tr><td><code>550_w21st</code></td><td>5 floors, 1 VRC</td><td>Cross-floor and VRC insertion advanced tests, batch configs</td></tr>
+    <tr><td><code>vrc_sandbox</code></td><td>3 floors, 1 VRC</td><td>Central execution tests, safety-checker tests, one scenario</td></tr>
+    <tr><td><code>576_eccles</code>, <code>576_eccles_mini</code></td><td>no</td><td>Collision-geometry and safety-checker tests; two scenarios</td></tr>
+    <tr><td><code>tiny_lot</code>, <code>triple_pick_lot</code></td><td>no</td><td>Unit tests (collision geometry, site_config paths, motion planner)</td></tr>
+    <tr><td><code>CambridgesideV8</code>, <code>415_east_grand_ave</code>, <code>HQ_ev_test</code>, <code>corridors_3_10</code>, <code>minimum_spaced_node_maze</code>, <code>multisize_height</code>, <code>varheight_parking</code></td><td>no</td><td>Python and central tests, single scenarios</td></tr>
+  </tbody>
+</table>
+<p>A multi-floor bay (a <code>BLift</code>, or a bay with more than one system floor) also needs a <em>floor spec</em> in <code>site_config/floor_specs/</code>, which the launcher passes to the bay node (<code>launcher/bay_nodes.py</code>). The scheduler does not read floor specs.</p>
+<p>Two facts about the set, from a script over the folder, not from the parser: no layout on <code>main</code> uses a key the parser does not read, and <code>prioritization_value</code> appears once, on bay 7 of <code>5675_pecos_combined</code>.</p>
+
+<h2 data-num id="ly-nodes">Node keys</h2>
+<p>Each entry of <code>nodes</code> becomes one <code>GarageNode</code> message in <code>Layout::nodes_</code>, which is sorted by id after parsing. The concepts behind these keys (heading convention, poses, inbound pose) are in <a href="#doc-garage-model">Garage model</a>.</p>
+<table>
+  <thead>
+    <tr><th>Key</th><th>Type (read as → stored as)</th><th>Required / default</th><th>Meaning</th><th>Read by</th><th>Parser check</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>id</code></td>
+      <td><code>uint32</code></td>
+      <td>required</td>
+      <td>The node's name in edges, poses, events and messages. For a bay, also its bay id (read again as <code>uint16</code>)</td>
+      <td>everything</td>
+      <td>none: duplicates and gaps are accepted</td>
+    </tr>
+    <tr>
+      <td><code>x</code>, <code>y</code></td>
+      <td><code>float</code>, metres, site frame</td>
+      <td>required</td>
+      <td>Position. Decides edge bearing (locomote or strafe), edge length and every footprint</td>
+      <td><code>PoseGraph</code>, <code>GarageGraph</code>, <code>CollisionTable</code>, tape layout, sim and vis</td>
+      <td>none</td>
+    </tr>
+    <tr>
+      <td><code>floor</code></td>
+      <td><code>uint32</code> → <code>uint8</code></td>
+      <td>0</td>
+      <td>Floor id; must match an entry of <code>floors</code> to have a height</td>
+      <td><code>GetEdge</code>, <code>CollisionTable</code> (cross-floor rule), <code>PoseGraph</code> (VRC up or down), cost model and action graph (via floor z)</td>
+      <td>none (values above 255 wrap)</td>
+    </tr>
+    <tr>
+      <td><code>type</code></td>
+      <td>string</td>
+      <td>required</td>
+      <td>One of seven node types (<a class="ref" href="#ly-node-types">section 4.2</a>)</td>
+      <td>see <a class="ref" href="#ly-node-types">section 4.2</a></td>
+      <td>unknown string throws</td>
+    </tr>
+    <tr>
+      <td><code>max_resource_size</code></td>
+      <td>string → name and <code>max_resource_size_index</code> (<code>uint8</code>)</td>
+      <td>required</td>
+      <td>Largest window allowed at the node</td>
+      <td><code>TraversabilityMask</code>, <code>SafeIntervalEnvironment</code>, <code>tray_path_search</code>, <code>IsPayloadWithinBaySizeLimits</code>, vis</td>
+      <td>unknown name throws, naming the node</td>
+    </tr>
+    <tr>
+      <td><code>rotation_allowed</code></td>
+      <td><code>bool</code></td>
+      <td>required</td>
+      <td>An AGV may turn in place here</td>
+      <td><code>PoseGraph</code> (rotation slots), <code>Layout::HasEdge</code> (self-edge), <code>GetMotionType</code>, tape layout</td>
+      <td>none</td>
+    </tr>
+    <tr>
+      <td><code>headings</code></td>
+      <td>list of <code>uint16</code>, degrees → sorted <code>int16[]</code></td>
+      <td>required in practice: an empty list throws in <code>PoseGraph</code></td>
+      <td>Allowed headings; each also allows its reciprocal</td>
+      <td><code>PoseGraph</code>, <code>HasGaragePose</code> (state checks in the scheduler and central), <code>GetInboundHeading</code> (<code>headings[0]</code>)</td>
+      <td>none at load; <code>PoseGraph</code> throws if empty</td>
+    </tr>
+    <tr>
+      <td><code>faces_reciprocal</code></td>
+      <td><code>bool</code></td>
+      <td>false</td>
+      <td>Bays and chargers: the inbound heading is <code>headings[0] + 180</code></td>
+      <td><code>GetInboundHeading</code>, <code>GetBayOutboundPose</code>, central <code>OnChargeNode</code>, sim and vis</td>
+      <td>none</td>
+    </tr>
+    <tr>
+      <td><code>prioritization_value</code></td>
+      <td><code>int</code></td>
+      <td>0; read only for <code>Bay</code> and <code>BLift</code></td>
+      <td>Bay order: higher is preferred ready for insert</td>
+      <td><code>GetBayPrioritization</code> (<a class="ref" href="#ly-bay-only-fields">section 4.8</a>)</td>
+      <td>none</td>
+    </tr>
+    <tr>
+      <td><code>insert_floor</code></td>
+      <td><code>uint8</code></td>
+      <td>the node's <code>floor</code>; <code>Bay</code> and <code>BLift</code> only</td>
+      <td>Floor where the patron inserts</td>
+      <td>not the scheduler; the launcher and bay sim (<a class="ref" href="#ly-bay-only-fields">section 4.8</a>)</td>
+      <td>none</td>
+    </tr>
+    <tr>
+      <td><code>system_floors</code></td>
+      <td>list of <code>uint8</code></td>
+      <td><code>[floor]</code>; <code>Bay</code> and <code>BLift</code> only</td>
+      <td>Floors the bay opens to the system; the first is the retrieve floor</td>
+      <td><code>Scheduler::GetFirstSystemFloor</code>, <code>Layout::GetBayRetrieveFloor</code>, <code>Dispatch</code>, launcher</td>
+      <td>none</td>
+    </tr>
+  </tbody>
+</table>
+<p>One Pecos node as written in the file, a waypoint where AGVs may turn:</p>
+<pre><code class="language-yaml"># sources/5675_pecos_combined.yaml
+  - id: 8
+    x: 30.8823
+    y: 12.7753
+    type: Waypoint
+    max_resource_size: XL
+    rotation_allowed: true
+    headings:
+      - 0
+      - 90
+    faces_reciprocal: false
+</code></pre>
+
+<h3 data-num id="ly-node-identity-and-position"><code>id</code>, <code>x</code>, <code>y</code></h3>
+<p>Ids need not be contiguous: Pecos has 1–11, 13–27, 31 and 41. Bay ids and node ids share one number space because a bay's id is its node id. Code that needs a dense index uses the position in the id-sorted <code>nodes_</code> vector; the Boost graph inside <code>Layout</code> is indexed that way, and <a class="ref" href="#ly-edgemsg-carries-indices">section 9.4</a> shows where the two leak into each other. Pecos records its measurement datum only in a comment on node 22 (<code># Offset "origin"</code>); the parser drops comments.</p>
+
+<h3 data-num id="ly-node-types">Node types</h3>
+<p><code>type</code> maps to a <code>GarageNode.TYPE_*</code> constant. The type decides which planners use the node and for what, and whether edges touching it are <em>restricted</em> (<code>IsRestrictedNode</code>): the cost model drives an AGV at <code>restricted_speed_multiplier</code> × its unloaded speed on any edge with a restricted end (<a class="ref" href="#ly-edge-speed">section 5.3</a>).</p>
+<table>
+  <thead>
+    <tr><th>YAML</th><th>Constant</th><th>Restricted</th><th>Pecos</th><th>What the type drives</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>Waypoint</code></td><td><code>TYPE_WAYPOINT</code></td><td>no</td><td>13</td>
+      <td>Aisles. A tray is parked on one only when the open-space search allows a waypoint stash</td>
+    </tr>
+    <tr>
+      <td><code>Parking</code></td><td><code>TYPE_PARKING</code></td><td>no</td><td>10</td>
+      <td>Park destinations and open-space search targets; the retrieval-heading cache (<code>StorePreferredPayloadHeadingsForRetrieval</code>) covers only these nodes</td>
+    </tr>
+    <tr>
+      <td><code>Bay</code></td><td><code>TYPE_BAY</code></td><td>yes</td><td>2</td>
+      <td>Customer bays: bay order, floors, inbound heading, the overdrive-plate footprint <code>BAY_ODP</code> in the collision table, bay state machines</td>
+    </tr>
+    <tr>
+      <td><code>BLift</code></td><td><code>TYPE_BLIFT</code></td><td>yes</td><td>0</td>
+      <td>A bay that is also a VRC stop. Same bay keys as <code>Bay</code> and counted by <code>GetBayLikeNodeIds</code>, but the collision table builds <code>BAY_ODP</code> only for <code>TYPE_BAY</code></td>
+    </tr>
+    <tr>
+      <td><code>AgvCharge</code></td><td><code>TYPE_AGV_CHARGE</code></td><td>yes</td><td>3</td>
+      <td>AGV chargers: the charge job and tray assignment use the inbound pose (<code>MakeInboundPose</code>); <code>SafeIntervalEnvironment</code> lets only a bare AGV onto one</td>
+    </tr>
+    <tr>
+      <td><code>EvCharge</code></td><td><code>TYPE_EV_CHARGE</code></td><td>no</td><td>0</td>
+      <td>Car chargers (VECS): open-space targets like parking nodes; a payload that requests charging must end on one, at a heading hard-coded in <code>tray_path_search</code> (0 to 90), not read from <code>faces_reciprocal</code></td>
+    </tr>
+    <tr>
+      <td><code>Lift</code></td><td><code>TYPE_LIFT</code></td><td>yes</td><td>0</td>
+      <td>VRC stops. <code>GetEdge</code> allows a segment between floors only between lift nodes, but only the tape layout calls it at start-up</td>
+    </tr>
+  </tbody>
+</table>
+<p>The message also defines <code>TYPE_UNKNOWN</code>; the C++ parser rejects <code>Unknown</code> while the Python loader accepts it.</p>
+
+<h3 data-num id="ly-headings-and-poses"><code>headings</code></h3>
+<p>The parser sorts the list. <code>GetAllowedHeadings</code> adds every reciprocal and wraps to (−180, 180], and each result is one pose: node 8 with <code>[0, 90]</code> has poses −90, 0, 90 and 180. The <code>GarageNode</code> message documents headings as 0 to 179; nothing enforces it, and <code>415_east_grand_ave</code> and <code>576_eccles_mini</code> have chargers at 180, which works because every reader wraps. A heading listed together with its reciprocal (<code>[0, 180]</code>) produces duplicate poses (<a class="ref" href="#ly-validation">section 8</a>). How poses become graph edges is in <a href="#doc-garage-model">Garage model</a>.</p>
+
+<h3 data-num id="ly-rotation-allowed"><code>rotation_allowed</code></h3>
+<p>When true, <code>PoseGraph</code> links each pose of the node to its nearest clockwise and counter-clockwise allowed headings (<code>ROT_RIGHT</code>, <code>ROT_LEFT</code>), which the garage graph types <code>ROTATION</code>; the collision table uses a circle instead of a rectangle for a rotation edge; <code>GetMotionType</code> throws for a rotation command on any other node; and the tape layout draws a circle of <code>rotation_circle_tape_radius</code>. With a single heading, both rotation slots point to the reciprocal: a 180° turn. In Pecos only waypoints 8 and 22 allow rotation, so every reversal of an AGV's heading passes through one of them.</p>
+
+<h3 data-num id="ly-faces-reciprocal-and-the-inbound-heading"><code>faces_reciprocal</code> and the inbound heading</h3>
+<p>For bays and chargers the inbound heading is <code>headings[0] + 180 · faces_reciprocal</code> (<code>GetInboundHeading</code>): for a bay, the heading a payload facing into the garage has on insert; for a charger, the heading an AGV must have to charge. The key is read on every node but has no effect on waypoints and parking nodes, where Pecos still writes <code>false</code>.</p>
+<table>
+  <thead>
+    <tr><th>Pecos node</th><th><code>headings</code></th><th><code>faces_reciprocal</code></th><th><code>GetInboundHeading</code></th><th>Inbound pose (wrapped)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Bay 7, bay 21</td><td><code>[90]</code></td><td>true</td><td>270</td><td>(7, −90), (21, −90)</td></tr>
+    <tr><td>Charger 10</td><td><code>[90]</code></td><td>false</td><td>90</td><td>(10, 90)</td></tr>
+    <tr><td>Chargers 14, 16</td><td><code>[90]</code></td><td>true</td><td>270</td><td>(14, −90), (16, −90)</td></tr>
+  </tbody>
+</table>
+<p><code>GetInboundHeading</code> returns the unwrapped sum. Every scheduler and central caller that compares it with a pose wraps it first: <code>Layout::GetBayInboundHeading</code>, the scheduler's <code>MakeInboundPose</code> (charge job, charger search, tray assignment), <code>PoseGraph::GetBayOutboundPose</code> and central's <code>OnChargeNode</code>. Two <code>GarageGraph</code> helpers do not (<a class="ref" href="#ly-unwrapped-inbound-poses">section 9.7</a>). A new caller must wrap.</p>
+
+<h3 data-num id="ly-max-resource-size"><code>max_resource_size</code></h3>
+<p>The name of the largest window allowed at the node: one of the <code>parking_windows</code> names or the built-in <code>TRAY</code>. The parser stores the name and its position in the area-sorted window list, <code>max_resource_size_index</code> (<a class="ref" href="#ly-parking-windows-and-the-buffer">section 6</a>). Sizes 0 up to that index are allowed. Readers: <code>BuildTraversabilityMask</code> blocks the node's poses and edges for a larger payload; <code>SafeIntervalEnvironment</code> refuses a move whose collision id is above <code>PAYLOAD + index</code>; <code>tray_path_search</code> compares a payload's height with the node window's <code>height_m</code>; <code>IsPayloadWithinBaySizeLimits</code> checks that a retrieve's car fits the bay. In Pecos every node is <code>XL</code> except the three chargers, which are <code>TRAY</code>: an AGV or an empty tray may stand there, a tray with a car may not.</p>
+
+<h3 data-num id="ly-bay-only-fields">Bay keys: <code>prioritization_value</code>, <code>insert_floor</code>, <code>system_floors</code></h3>
+<p>The parser reads these three keys only on <code>Bay</code> and <code>BLift</code> nodes.</p>
+<ul>
+  <li><strong><code>prioritization_value</code></strong> sorts the bays, highest first, into <code>bay_prioritization_</code> (<code>GetBayPrioritization</code>). The first bay is the one most preferred to be ready for insert, the last the one most preferred to be ready for retrieve. Ties go to the <em>higher bay id first</em>, because the parser uses a <code>std::priority_queue&lt;std::pair&lt;int, uint16_t&gt;&gt;</code>; <code>LayoutTests.MissingBayPrioritization</code> pins this. Pecos gives bay 7 the value 1 and bay 21 none (0), so the order is <code>[7, 21]</code>: B7 is preferred insert-ready, and B21 is tried first for a retrieve and sets the retrieval-heading cache. Readers: <code>ComputeBayRebalancingActions</code> (through <code>ExpandRebalanceGarageJob</code>), <code>FindBayForRetrieve</code> (walks the order in reverse) and <code>StorePreferredPayloadHeadingsForRetrieval</code> (uses the last bay). How these use the order is in <a href="#doc-task-planning">Task planning</a>. The C++ parser does not copy the value into <code>GarageNode.bay_prioritization</code>, which stays 0.</li>
+  <li><strong><code>insert_floor</code></strong> is stored in the node message and <code>bay_insert_floors_</code>. No code in the scheduler or central reads it. The launcher (<code>bay_nodes.py</code>) uses it, through the Python loader, to decide whether a bay is multi-floor, and the bay sim compares door reports with it.</li>
+  <li><strong><code>system_floors</code></strong>: the first entry is the floor a bay opens on for a retrieve. <code>Scheduler::GetFirstSystemFloor</code> fails the job when the list is missing or empty; <code>Layout::GetBayRetrieveFloor</code> (used by job expansion and <code>Dispatch</code>) returns <code>std::nullopt</code> instead, and its callers fall back to floor 0.</li>
+</ul>
+
+<h2 data-num id="ly-edges">Edge keys</h2>
+<p>Each entry of <code>edges</code> connects two nodes. The parser stores the pair as <code>(min, max)</code> in an undirected Boost graph indexed by position in <code>nodes_</code>, so <code>src</code> and <code>dst</code> carry no direction.</p>
+<table>
+  <thead>
+    <tr><th>Key</th><th>Type</th><th>Required / default</th><th>Meaning</th><th>Read by</th><th>Parser check</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>src</code>, <code>dst</code></td>
+      <td><code>int</code> (node ids)</td>
+      <td>required</td>
+      <td>The two ends; order is discarded</td>
+      <td><code>Layout::graph_</code> → <code>PoseGraph</code>, <code>HasEdge</code>, <code>GetNeighboringNodes</code>, tape layout, <code>GetGarageLayout</code></td>
+      <td>none: an unknown id is silently mapped to the first node (<a class="ref" href="#ly-phantom-edges">section 9.2</a>)</td>
+    </tr>
+    <tr>
+      <td><code>disallowed_edge_orientation</code></td>
+      <td><code>uint32</code>, degrees → stored as <code>int16</code></td>
+      <td>none</td>
+      <td>A heading that may not use this edge; its reciprocal is excluded too</td>
+      <td><code>PoseGraph</code> (skips the neighbour slot for that heading)</td>
+      <td>none</td>
+    </tr>
+  </tbody>
+</table>
+<p>No Pecos edge sets <code>disallowed_edge_orientation</code>; <code>CambridgesideV8</code>, <code>415_east_grand_ave</code> and <code>HQ_ev_test</code> do. The key is looked up by the two node ids, ordered, so it applies whichever way the edge is written. It is ignored on the edge between two stops of the same VRC, because <code>PoseGraph</code> files those by floor before it checks orientations.</p>
+
+<h3 data-num id="ly-edge-geometry">What the geometry must satisfy</h3>
+<p>The edge list says which nodes connect; the coordinates and headings decide how. For each pose, <code>PoseGraph</code> takes the bearing of every edge relative to the pose's heading and files the neighbour into one of four slots within 0.1 rad (<code>kAngleToleranceRad</code>, about 5.7°). An edge exists for a heading only if both nodes allow it. So:</p>
+<ul>
+  <li><strong>An edge must be axis-aligned with the headings it serves.</strong> A diagonal edge between nodes that share a heading throws <code>"Edge a &lt;-&gt; b with invalid translation connection!"</code> when the scheduler starts. A diagonal edge between nodes with no shared heading is silently useless.</li>
+  <li><strong>Two tolerances disagree.</strong> <code>PoseGraph</code> accepts 0.1 rad, but <code>GetMotionType</code>, which classifies a command as locomote or strafe when agvhito converts it for the robot (and in vis), requires 1e-3 rad and throws otherwise. A short edge (the 0.6096 m charger spurs in Pecos) with a few millimetres of coordinate error passes the first check and fails the second. The garage graph's own <code>GarageGraph::LocomoteOrStrafe</code> has no tolerance at all: it picks whichever component is longer.</li>
+  <li><strong>Two neighbours in one slot</strong> (two edges from a node in the same direction) keep only the last; <code>PoseGraph</code> logs a warning that ends "silent loss of an edge".</li>
+</ul>
+<figure id="ly-fig-110_edge_classification">
+  <img src="figures/110_edge_classification.svg" alt="Map of node 8 and its neighbours 31, 9, 4 and 13 at real coordinates, with four narrow tolerance wedges around node 8. A table of bearings and slots, the classification code with highlighted lines, the eight slots of pose (8, 90), and hypothetical edits shown in red.">
+  <figcaption><strong>From layout edges to neighbour slots.</strong> <code>PoseGraph</code> takes the bearing of each edge, subtracts the pose's yaw and snaps the result to <code>FORWARD</code>, <code>LEFT</code>, <code>BACK</code> or <code>RIGHT</code> within 0.1 rad. For pose (W8, 90°) this gives W13 <code>FORWARD</code>, W31 <code>LEFT</code>, W4 <code>BACK</code> and W9 <code>RIGHT</code>. The last steps show three hypothetical edits: a diagonal edge that makes the constructor throw, a <code>disallowed_edge_orientation</code> that removes a heading and its reciprocal from one edge, and a 0.1 m misalignment that <code>PoseGraph</code> accepts at 0.1 rad but <code>GetMotionType</code> rejects at 1e-3 rad. The slot names are explained in <a href="#doc-garage-model">Garage model</a>.</figcaption>
+</figure>
+<p>Pecos's two halves (the YAML section comments <code># 5675_pecos_sandbox_eng</code> and <code># 5675_pecos_sandbox_qa</code>) are joined only by edge 8–13. A <code>disallowed_edge_orientation</code> of 90 on it would split the garage for every AGV.</p>
+
+<h3 data-num id="ly-edge-speed">Edge speed is not a layout key</h3>
+<p>No layout key sets a speed or a cost on an edge. The cost model times each edge from its transition type, its length and whether it is restricted: an edge is restricted when either end is a <code>Bay</code>, <code>BLift</code>, <code>AgvCharge</code> or <code>Lift</code> node (<code>IsRestrictedNode</code>, used by <code>IsRestrictedEdge</code> in <code>static_path_planning.cpp</code>). On a restricted edge the AGV's speed is the smaller of its loaded speed (if loaded) and <code>restricted_speed_multiplier</code> × its unloaded speed. A VRC ride is never restricted. So in a layout, the node type is the only lever on edge speed; the parameters and their defaults are in <a href="#doc-motion-planning">Motion planning</a>.</p>
+
+<h2 data-num id="ly-parking-windows-and-the-buffer">Parking windows and the buffer</h2>
+<p><code>parking_windows</code> defines the payload size classes. The parser appends a <code>TRAY</code> window, sorts all windows by area, requires <code>TRAY</code> to come out smallest and each window to fit inside the next. A window's position in the sorted list is its <em>resource size index</em>; a payload's collision entity id is <code>PAYLOAD</code> (4) + index.</p>
+<table>
+  <thead>
+    <tr><th>Key (per window)</th><th>Type</th><th>Required / default</th><th>Meaning</th><th>Parser check</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>name</code></td><td>string</td><td>required</td><td>The name nodes use in <code>max_resource_size</code></td><td>none; a duplicate name keeps the first index</td></tr>
+    <tr><td><code>length_m</code></td><td><code>float</code></td><td>required</td><td>Along the payload's heading (the AGV's long, driving axis)</td><td rowspan="2">sorted list must nest (length and width ≤ the next); equal sizes throw; a window smaller than <code>TRAY</code> throws</td></tr>
+    <tr><td><code>width_m</code></td><td><code>float</code></td><td>required</td><td>Across the heading</td></tr>
+    <tr><td><code>height_m</code></td><td><code>float</code></td><td>0, meaning unconstrained</td><td>Vertical envelope</td><td>above <code>kBayHeight</code> (3 m) throws, naming the window</td></tr>
+  </tbody>
+</table>
+<p>The built-in <code>TRAY</code> window is <code>kTrayLength</code> × <code>kTrayWidth</code> × <code>kTrayHeight</code> = 4.2672 × 2.1336 × 0.5017 m (14 ft × 7 ft × 19.75 in, <code>common/constants.hpp</code>). Pecos's windows are all 2.21 m wide; sorted, they are TRAY 0, COMPACT 1 (4.2672 m), STANDARD 2 (5.182 m), LARGE 3 (5.486 m), XL 4 (5.791 m).</p>
+<table>
+  <thead>
+    <tr><th>Reader</th><th>Uses</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>CollisionTable::BuildEntityTable</code></td><td>One payload footprint per window, from the unbuffered size (<code>GetResourceWindow</code>)</td></tr>
+    <tr><td><code>GetSmallestEnclosingResourceSizeIndex</code></td><td>A payload's size class: the first window it fits in length, width and, where both are set, height</td></tr>
+    <tr><td>Motion planner (<code>TraversabilityMask</code>, <code>SafeIntervalEnvironment</code>, <code>tray_path_search</code>)</td><td>Node size limits by index; window height against payload height</td></tr>
+    <tr><td><code>Scheduler::IsPayloadWithinBaySizeLimits</code></td><td>Bay fit for a retrieve: length, width, height</td></tr>
+    <tr><td>vis (<code>GetBufferedResourceWindow</code>)</td><td>Draws stall and VRC outlines with the buffer added</td></tr>
+  </tbody>
+</table>
+<figure id="ly-fig-109_resource_windows">
+  <img src="figures/109_resource_windows.svg" alt="Nested rectangles of the five resource windows to scale, a table of their indices and entity ids, two flow lanes showing where the buffered and unbuffered windows go, a scaled view of four Pecos stalls with XL and buffered outlines and their clearances, and a Pecos map marking the three TRAY-only chargers.">
+  <figcaption><strong>Resource windows.</strong> The parser adds <code>TRAY</code> to the four Pecos windows, sorts all five by area into indices 0 to 4, throws unless each fits inside the next, and gives each a collision entity id <code>PAYLOAD</code> (4) + index. A node's <code>max_resource_size</code> admits sizes 0 up to its own index: XL everywhere except chargers 10, 14 and 16, which are TRAY. The buffer (+0.1524 m length, +0.0762 m width) reaches only the visualizer; planning uses the unbuffered windows. In Pecos the unbuffered XL windows of neighbouring stalls clear by 0.2 mm in x and 76 mm in y; buffered, they would overlap by 152.2 mm in x and 0.2 mm in y.</figcaption>
+</figure>
+<ul>
+  <li><strong>Indices are positional.</strong> Adding a window between two existing ones renumbers every larger one, and with it the collision entity ids and the collision-table cache (the md5 changes too). Names are the stable identifiers.</li>
+  <li><strong>The buffer affects no plan.</strong> Only the visualizer calls <code>GetBufferedResourceWindow</code>, and <code>GetGarageLayout</code> copies the buffer into the message. The sized-pose overlap table that once used it was removed from <code>PoseGraph</code> on 2026-11-13 (<code>e78266f01</code>).</li>
+  <li><strong><code>height_m</code></strong> is set in <code>multisize_height</code> and <code>varheight_parking</code> only. <code>TRAY</code> always carries <code>kTrayHeight</code>; the buffer drops the height (the buffered window has <code>height_m</code> 0).</li>
+</ul>
+
+<h2 data-num id="ly-floors-and-vrcs">Floors and VRCs</h2>
+<p>Three keys describe a multi-floor site: <code>floors</code>, the <code>floor</code> key on each node, and <code>vrcs</code>, with <code>Lift</code> and <code>BLift</code> node types for the stops. Pecos uses none of them; <code>vrc_sandbox</code> is the smallest layout that does. What each pipeline stage does with VRCs is in <a href="#doc-garage-model">Garage model</a>.</p>
+<table>
+  <thead>
+    <tr><th>Key</th><th>Type (read as → stored as)</th><th>Required / default</th><th>Meaning</th><th>Read by</th><th>Parser check</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>floors[].id</code></td>
+      <td><code>uint32</code> → <code>uint8</code></td>
+      <td>required per entry</td>
+      <td>Floor id that nodes name in <code>floor</code></td>
+      <td><code>GetFloorById</code> and the z lookups below</td>
+      <td>none (duplicates: last wins)</td>
+    </tr>
+    <tr>
+      <td><code>floors[].z</code></td>
+      <td><code>float</code>, metres</td>
+      <td>required per entry</td>
+      <td>Floor height. A VRC ride's length is <code>|Δz|</code></td>
+      <td><code>GarageGraph</code> (<code>VRC_TRANSITION</code> length), cost model (<code>motion_run.cpp</code>), action graph (<code>ComputeVrcFloorTransitSeconds</code>), vis</td>
+      <td>none</td>
+    </tr>
+    <tr>
+      <td><code>vrcs[].id</code></td>
+      <td><code>uint32</code></td>
+      <td>required</td>
+      <td>VRC id used in VRC commands and state</td>
+      <td><code>GetVrc</code>, action graph, central</td>
+      <td>none (duplicates: last wins)</td>
+    </tr>
+    <tr>
+      <td><code>vrcs[].root_node</code></td>
+      <td><code>uint32</code></td>
+      <td>required</td>
+      <td>A node id that central's <code>GarageTracker</code> treats as part of the VRC when it moves trays with the carriage</td>
+      <td><code>GarageTracker::CorrectVrcTrayPoses</code>; <code>GetRootNodeForVrcNode</code> has no caller</td>
+      <td>none: not checked against the nodes</td>
+    </tr>
+    <tr>
+      <td><code>vrcs[].nodes</code></td>
+      <td>list of <code>uint32</code> node ids</td>
+      <td>required</td>
+      <td>One stop per floor</td>
+      <td><code>PoseGraph</code>, <code>CollisionTable</code>, <code>GarageGraph</code>, action graph, central, safety checker</td>
+      <td>an unknown id throws; nothing else (<a class="ref" href="#ly-empty-vrc-underflow">section 9.3</a>)</td>
+    </tr>
+  </tbody>
+</table>
+<p>What the parser does with a VRC: it sorts the stops by floor and adds a layout edge between each pair of adjacent floors. <code>PoseGraph</code> files those edges as <code>VRC_UP</code> or <code>VRC_DOWN</code> by floor, not by bearing, because the stops share x and y; the garage graph types them <code>VRC_TRANSITION</code> with length <code>|Δz|</code> and throws if a stop's floor has no entry in <code>floors</code>; the collision table lets nodes on different floors collide only when both belong to a VRC. <code>GetEdge</code> throws for a segment between floors unless both ends are lift nodes, but the planners never call it; only the tape layout does.</p>
+
+<h2 data-num id="ly-validation">What the parser checks, and what it accepts silently</h2>
+<p>The parser checks types, window sizes and the names that nodes and VRCs refer to. It does not check references from edges, duplicates, or ranges. <code>PoseGraph</code> and <code>GarageGraph</code>, built right after it in the scheduler, catch a few geometric errors.</p>
+<figure id="ly-fig-111_layout_validation">
+  <img src="figures/111_layout_validation.svg" alt="A four-node example layout shown three ways (YAML, the parser's view, and its internal maps), stepping through five silent faults and the existing checks, with the relevant layout.cpp code and a two-column summary of checked versus not-checked inputs.">
+  <figcaption><strong>What the layout parser checks.</strong> <code>Layout::Layout</code> throws for an unknown node type, an unknown <code>max_resource_size</code>, windows that do not nest, <code>height_m</code> above <code>kBayHeight</code> and an unknown VRC node id; <code>PoseGraph</code> throws for a node without headings and an off-axis edge between nodes that share a heading. Five faults load without an error: an edge to an unknown id lands on index 0 (the lowest id), a duplicate id is last-wins and duplicates poses, a misspelt optional key is silently defaulted, a heading listed with its reciprocal duplicates poses, and an empty VRC node list underflows <code>size() - 1</code>.</figcaption>
+</figure>
+<table>
+  <thead>
+    <tr><th>Input</th><th>Checked?</th><th>What happens</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Unknown node <code>type</code>; unknown <code>max_resource_size</code>; VRC naming an unknown node</td><td>yes, parser</td><td>Throws at load</td></tr>
+    <tr><td>Windows that do not nest, equal windows, a window smaller than <code>TRAY</code>, <code>height_m</code> above <code>kBayHeight</code></td><td>yes, parser</td><td>Throws at load</td></tr>
+    <tr><td>A node without headings; an off-axis edge between nodes that share a heading; a VRC stop on a floor not in <code>floors</code></td><td>yes, <code>PoseGraph</code>, <code>GarageGraph</code></td><td>Throws when the scheduler is constructed</td></tr>
+    <tr><td>An edge between floors that is not between lift nodes</td><td>only in <code>GetEdge</code></td><td>Throws in the tape layout (vis); the scheduler accepts it</td></tr>
+    <tr><td>A missing required scalar (<code>id</code>, <code>x</code>, <code>rotation_allowed</code>, ...)</td><td>yes, yaml-cpp</td><td>Throws, but the message names neither the key nor the node</td></tr>
+    <tr><td>An edge naming an unknown node id</td><td>no</td><td>Attaches to the lowest-id node (<a class="ref" href="#ly-phantom-edges">section 9.2</a>)</td></tr>
+    <tr><td>Duplicate node ids</td><td>no</td><td>The id maps to the last copy in sorted order; both copies get poses</td></tr>
+    <tr><td>Duplicate edges, two edges in one slot</td><td>no</td><td>Parallel Boost edges; <code>PoseGraph</code> keeps one and logs a warning</td></tr>
+    <tr><td>A heading listed with its reciprocal (<code>[0, 180]</code>)</td><td>no</td><td>Duplicate entries in <code>PoseGraph::poses_</code></td></tr>
+    <tr><td>Bay or charger with several headings</td><td>no</td><td><code>headings[0]</code> silently defines the inbound heading</td></tr>
+    <tr><td>A misspelt optional key (<code>faces_reciprocol</code>, <code>prioritisation_value</code>, ...) or any unknown key</td><td>no</td><td>Silently defaulted or ignored</td></tr>
+    <tr><td>A VRC with an empty <code>nodes</code> list</td><td>no</td><td>Undefined behaviour (<a class="ref" href="#ly-empty-vrc-underflow">section 9.3</a>)</td></tr>
+    <tr><td>VRC stops that are not lift nodes; two stops on one floor; an unknown <code>root_node</code></td><td>no</td><td>Fail later, or never</td></tr>
+    <tr><td>Floor ids above 255</td><td>no</td><td>Read as <code>uint32</code>, stored as <code>uint8</code>: 256 becomes 0</td></tr>
+    <tr><td>A node on a floor that <code>floors</code> does not list</td><td>partly</td><td><code>GetFloorZForNodeId</code> returns no value (the garage graph throws for a VRC stop), but <code>GetFloorZForFloorId</code> returns 0.0, so the action graph's VRC transit time (<code>ComputeVrcFloorTransitSeconds</code>) is silently wrong</td></tr>
+  </tbody>
+</table>
+<p>No test loads every layout through the C++ parser. <code>common_py/test/test_load_all_layout_yamls.py</code> loads every file in the folder through the Python loader and checks that every <code>name</code> is present and unique. The Python loader raises on an unknown edge end, a duplicate node id, an unknown <code>max_resource_size</code>, an unknown type and windows that do not nest, so for files in <code>layouts/</code> those faults are caught by that test, not by the C++ parser. It does not build poses, so off-axis edges, missing headings and VRC faults are caught only when a C++ program loads the file.</p>
+
+<h2 data-num id="ly-issues-found">Known issues</h2>
+<p>Each open item below can be reproduced by reading the cited code on <code>main</code>; none was observed in a run.</p>
+
+<h3 data-num id="ly-charger-heading-comparison">AGV already on C14 or C16 not seen as charging (fixed)</h3>
+<p>Fixed in PR #1018 (<code>fbb65ceb</code>): <code>ExpandAgvChargeJob</code> compares the AGV's pose with the wrapped <code>MakeInboundPose</code>; <code>AgvChargeJob.AlreadyOnCharger</code> tests it.</p>
+
+<h3 data-num id="ly-phantom-edges">An edge to an unknown node attaches to the first node</h3>
+<p>For files in <code>layouts/</code> the Python load test catches this (<a class="ref" href="#ly-validation">section 8</a>); for any other file, such as the temporary layouts tests write, nothing does. Edge parsing in <code>Layout::Layout(YAML::Node)</code> calls <code>boost::add_edge(node_id_to_index_[a], node_id_to_index_[b], graph_)</code>. <code>node_id_to_index_</code> is a <code>std::map</code>, so <code>operator[]</code> inserts a missing id with index 0. A typo in an edge id silently connects the other end to the lowest-id node, and afterwards <code>HasNode</code> returns true for the typo and <code>GetNodeById</code> returns the lowest-id node under it. The VRC edge loop uses <code>operator[]</code> too, but VRC ids are checked first. Fix: <code>.at()</code> with an error that names the edge.</p>
+
+<h3 data-num id="ly-empty-vrc-underflow">An empty VRC node list is undefined behaviour</h3>
+<p>The VRC loop is <code>for(std::size_t i = 0; i &lt; vrc.nodes.size() - 1; i++)</code>. With <code>nodes: []</code> the bound underflows to <code>SIZE_MAX</code> and <code>vrc.nodes[i]</code> reads out of range. Fix: <code>i + 1 &lt; vrc.nodes.size()</code> and a check for at least two stops.</p>
+
+<h3 data-num id="ly-edgemsg-carries-indices"><code>GarageLayout</code> edges mean different things from the two parsers</h3>
+<p><code>Layout::GetGarageLayout</code> fills <code>Edge.src</code> and <code>dst</code> with Boost vertex indices, which are positions in the id-sorted node vector; in Pecos edge 8–31 becomes <code>{7, 26}</code>. Its one reader on <code>main</code>, vis's <code>LayoutVisualizer</code>, indexes <code>nodes</code> with them, so the two agree. The Python loader fills the same message with node ids. <code>Edge.msg</code> says "node index"; <code>DisallowedEdgeOrientation.msg</code> says the same, yet the Python loader writes ids there too. <code>GetGarageLayout</code> also leaves <code>floors</code> and <code>disallowed_edge_orientations</code> empty. Code that receives a <code>GarageLayout</code> cannot tell which convention it has.</p>
+
+<h3 data-num id="ly-name-based-behaviour">Behaviour that depended on the layout's name (removed)</h3>
+<p>Removed in PR #1018 (<code>725b7d0e</code>) with the Eccles advanced tests. No scheduler code reads the layout's name; only the collision-table cache does.</p>
+
+<h3 data-num id="ly-unused-and-dead-fields">Keys with little or no effect</h3>
+<ul>
+  <li><code>parking_window_buffer</code>: drawing only (<a class="ref" href="#ly-parking-windows-and-the-buffer">section 6</a>), yet required.</li>
+  <li><code>insert_floor</code>: not read by the scheduler or central; the launcher and bay sim use it.</li>
+  <li><code>vrcs[].root_node</code>: required, never validated; read only by <code>GarageTracker::CorrectVrcTrayPoses</code>.</li>
+  <li><code>faces_reciprocal</code> on waypoints and parking nodes: no effect.</li>
+  <li><code>prioritization_value</code>: orders bays, but the C++ parser leaves <code>GarageNode.bay_prioritization</code> at 0 while the Python loader copies the value, so the message field depends on which parser built it.</li>
+</ul>
+
+<h3 data-num id="ly-python-loader-differences">The Python loader differs from the C++ parser</h3>
+<table>
+  <thead>
+    <tr><th>Point</th><th>C++ <code>Layout</code></th><th>Python <code>load_layout</code></th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Layout name</td><td>the <code>name</code> key</td><td>the name it was asked to load (file stem); <code>175_e82nd.yaml</code> says <code>175_e82nd_layout</code></td></tr>
+    <tr><td><code>Edge</code> ends</td><td>vertex indices</td><td>node ids</td></tr>
+    <tr><td><code>bay_prioritization</code></td><td>0</td><td><code>prioritization_value</code></td></tr>
+    <tr><td><code>headings</code></td><td>as written, sorted</td><td>wrapped, order kept</td></tr>
+    <tr><td>Type <code>Unknown</code></td><td>throws</td><td>accepted</td></tr>
+    <tr><td>Window checks</td><td>nesting, equal sizes, <code>TRAY</code> smallest, <code>kBayHeight</code></td><td>nesting and equal sizes (<code>resource_windows_are_valid</code>)</td></tr>
+    <tr><td>Unknown edge end, duplicate node id</td><td>accepted silently</td><td>raises</td></tr>
+    <tr><td>Tray size</td><td><code>kTrayLength</code>, <code>kTrayWidth</code>, <code>kTrayHeight</code></td><td>4.2672 × 2.1336 m hard-coded, no height</td></tr>
+  </tbody>
+</table>
+
+<h3 data-num id="ly-unwrapped-inbound-poses">Two helpers build unwrapped inbound poses</h3>
+<p><code>GarageGraph::GetAgvChargePoses</code> and <code>GarageGraph::GetBayDoorPoses</code> build poses from the unwrapped <code>GetInboundHeading</code>, so Pecos charger 14 comes out as (14, 270), a pose the graph does not contain. On <code>main</code> only their tests call them. Fix: wrap, as <code>MakeInboundPose</code> does, or return wrapped values from <code>GetInboundHeading</code> itself.</p>
+
+<h2 data-num id="ly-improvements">Proposals</h2>
+<p>None of these is scheduled. The format and parser belong to <code>common_ros</code>, <code>interfaces</code> and <code>site_config</code>; the refactor (<a href="#doc-refactor">Refactor</a>) does not cover them.</p>
+<h3 data-num id="ly-improvements-in-the-scheduler">In scheduler code</h3>
+<ul>
+  <li>Give the bay order a name that says which way it points (for example <code>BaysByInsertPreference()</code>) and state the tie rule where task planning reads it.</li>
+  <li>Use window names, never indices, in logs and messages.</li>
+</ul>
+<h3 data-num id="ly-improvements-in-the-format">In the format and parser</h3>
+<ul>
+  <li><strong>Parser:</strong> <code>.at()</code> instead of <code>operator[]</code> for edge ends; the VRC loop bound; reject a heading listed with its reciprocal, duplicate ids and edges, unknown keys; error messages that name the node; wrap in <code>GetInboundHeading</code>.</li>
+  <li><strong>One loader:</strong> make the Python loader and <code>GetGarageLayout</code> agree on edge ends and <code>bay_prioritization</code>, or generate one from the other.</li>
+  <li><strong>A lint test</strong> that loads every file in <code>layouts/</code> through the C++ parser and builds its <code>PoseGraph</code> and <code>GarageGraph</code>, and checks what the parser cannot: every node is on an edge; every shared-heading edge is within 1e-3 rad, not 0.1; bays and chargers have exactly one heading; VRCs have at least two stops, all lift nodes, on distinct listed floors, with <code>root_node</code> among them; <code>insert_floor</code> and <code>system_floors</code> name listed floors.</li>
+  <li><strong>Clearer keys:</strong> <code>inbound_heading</code> instead of <code>headings</code> + <code>faces_reciprocal</code> on bays and chargers; <code>insert_preference</code> instead of <code>prioritization_value</code>; <code>nodes: [a, b]</code> instead of <code>src</code> / <code>dst</code> on an undirected edge; <code>zone:</code> and <code>datum:</code> keys instead of comments that carry meaning; <code>parking_window_buffer</code> optional.</li>
+</ul>
+
+<h2 data-num id="ly-where-the-tests-are">Where the tests are</h2>
+<table>
+  <thead>
+    <tr><th>What</th><th>Test</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Parser, accessors, bay order and ties, floors, window heights, <code>IsRestrictedNode</code></td><td><code>common_ros/test/layout_tests.cpp</code> (layout <code>common_ros/test/test_layout.yaml</code>)</td></tr>
+    <tr><td>Poses, neighbour slots, VRC slots</td><td><code>common_ros/test/pose_graph_tests.cpp</code></td></tr>
+    <tr><td>Garage graph, charger and bay poses</td><td><code>common_ros/test/garage_graph_tests.cpp</code></td></tr>
+    <tr><td>Lookup by name</td><td><code>config/site_config/test/test_paths.cpp</code></td></tr>
+    <tr><td>Every layout loads (Python), names unique</td><td><code>common_py/test/test_load_all_layout_yamls.py</code></td></tr>
+  </tbody>
+</table>

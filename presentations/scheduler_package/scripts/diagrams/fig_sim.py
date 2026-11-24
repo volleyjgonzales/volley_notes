@@ -1,6 +1,6 @@
-"""fig_sim: the simulation stack and how it can check the refactor (127-130).
+"""fig_sim: one scenario run and the collision volumes (128, 129).
 
-Doc 09-simulation.html. Facts from sources/repomix-sim.xml and sources/repomix-vis.xml:
+Doc 10-simulation.html. Facts from sources/repomix-sim.xml and sources/repomix-vis.xml:
 * sim_world_node (SimulatorComponent -> Simulator): parses the scenario YAML (ParseScenarioFile), seeds the
   garage tracker through /central/add_agv, add_tray, add_payload (ProcessInitialConditions, retried each tick),
   starts the scenario clock when /central/report says STATUS_STOPPED and consistent, turns due events into
@@ -21,7 +21,7 @@ from registry import figure
 from svgkit import BBox, Doc, text_width
 from theme import S, T
 
-DOC = "09-simulation.html"
+DOC = "10-simulation.html"
 SIM, STACK, SCH, MACH, VIS = T.sky, T.violet, T.green, T.amber, T.teal
 
 
@@ -235,54 +235,4 @@ def sim_collision_volumes():
           badge_key="schematic",
           legend=[("box", T.green, "AGV"), ("box", T.amber, "tray"), ("box", T.pink, "payload"),
                   ("box", T.blue, "bay overdrive plate"), ("box", T.yellow, "charger")])
-    return d
-
-
-# --------------------------------------------------------------------------------------------------------------
-@figure("130_sim_verification_loop", "Using the simulator to verify the refactor", DOC)
-def sim_verification_loop():
-    d = Doc("130_sim_verification_loop", "Using the simulator to verify the refactor",
-            "Three checks: record realistic plan calls on the baseline, replay them offline through both "
-            "schedulers, and rerun the scenarios closed loop on the candidate.")
-    BASE, CAND, CHK = T.muted, T.green, T.fg2
-    # row 1: record
-    s1 = _box(d, 0, 0, 230, "scenario set", "YAML, real-site layouts", T.fg2,
-              ["retrieve with blockers,", "insert queue, clean, ..."])
-    b1 = _box(d, 300, 0, 290, "sim run · baseline", "pinned commit, RTF fixed", BASE,
-              ["real central + scheduler", "ros2 bag record:", "  plan_request, plan_response,", "  job lists, reports"])
-    bag = _box(d, 660, 0, 250, "baseline bag", "per scenario", BASE,
-               ["N plan calls (request, response)", "KPIs: jobs done / failed,", "durations, collisions = 0"])
-    connect(d, [(s1.x1, s1.cy), (b1.x0, s1.cy)], kind="assoc", color=T.fg2, sw=1.6)
-    connect(d, [(b1.x1, s1.cy), (bag.x0, s1.cy)], kind="assoc", color=BASE, sw=1.6)
-    # row 2: replay
-    y2 = 210
-    rep = _box(d, 300, y2, 290, "offline replay test", "gtest, no ROS graph needed", CAND,
-               ["for each recorded PlanRequest:", "  old Scheduler::Plan(request)", "  new Scheduler::Plan(request)",
-                "  Canonicalize both, compare"])
-    res = _box(d, 660, y2, 250, "parity result", "canonical comparison, Verification tab", CHK,
-               ["p = passed / recorded calls", "gate: p = 1", "sanity: old replay == recorded"])
-    connect(d, [(bag.cx, bag.y1), (bag.cx, y2 - 30), (rep.cx, y2 - 30), (rep.cx, rep.y0)], kind="assoc",
-            color=BASE, sw=1.6, label="requests + responses")
-    connect(d, [(rep.x1, rep.cy), (res.x0, rep.cy)], kind="assoc", color=CHK, sw=1.6)
-    # row 3: closed loop
-    y3 = 430
-    c3 = _box(d, 300, y3, 290, "sim run · candidate", "same scenarios, same settings", CAND,
-              ["refactored scheduler", "ros2 bag record (same topics)"])
-    kpi = _box(d, 660, y3, 250, "KPI comparison", "against the baseline runs", CHK,
-               ["no collision, no stuck run", "same jobs complete / fail", "durations within tolerance"])
-    connect(d, [(s1.cx, s1.y1), (s1.cx, c3.cy), (c3.x0, c3.cy)], kind="assoc", color=T.fg2, sw=1.6)
-    connect(d, [(c3.x1, c3.cy), (kpi.x0, c3.cy)], kind="assoc", color=CHK, sw=1.6)
-    connect(d, [(bag.x1, bag.cy), (bag.x1 + 40, bag.cy), (bag.x1 + 40, kpi.cy), (kpi.x1, kpi.cy)], kind="assoc",
-            color=BASE, sw=1.4, dash="5 4", label="baseline KPIs")
-    for yy, t, s in ((s1.y0 + 4, "1 · record", "once per baseline"), (y2 + 4, "2 · replay", "every PR"),
-                     (y3 + 4, "3 · closed loop", "before merging a stage")):
-        d.text(-24, yy + 10, t, size=12.5, weight=600, fill=T.fg, anchor="end")
-        d.text(-24, yy + 28, s, size=11, fill=T.muted, anchor="end")
-    frame(d, title="Using the simulator to verify the refactor",
-          subtitle="Replay checks the scheduler alone on realistic requests and is deterministic; the closed loop "
-                   "checks that the whole stack still behaves, and is not. Dispatch already publishes every plan "
-                   "request and response for bagging.",
-          badge_key="proposed",
-          legend=[("box", BASE, "baseline scheduler (pinned commit)"),
-                  ("box", CAND, "candidate scheduler (refactor branch)"), ("box", CHK, "comparison")])
     return d

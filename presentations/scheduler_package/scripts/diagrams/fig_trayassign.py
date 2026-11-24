@@ -46,8 +46,9 @@ def assign_tray_id():
         "to search from.",
         "The search starts at the destination and grows outward, because the question is 'which empty tray is "
         "closest to where it is needed?'.",
-        "Build the graph filter for a tray footprint with every tray and AGV left out, so occupied nodes do not "
-        "stop the search; only disabled or static obstacles do.",
+        "Build the traversability mask for a tray footprint that lets the search pass every AGV and every mobile "
+        "tray. Trays held in bays that are not ready to retrieve, and trays standing in any other bay, are immobile: "
+        "the search neither passes nor takes them.",
         "Run the search. The environment's goal is a node that holds a tray with no payload. Each edge costs its "
         "trapezoid time plus 30 s for every tray it crosses, so a near tray behind blockers can lose to a farther one.",
         "If no empty tray is reachable, the whole tray assignment fails with this message.",
@@ -129,37 +130,37 @@ def assign_tray_id():
                  "searches outward from the bay for the nearest tray without a payload and writes its id into the "
                  "event.",
         req=[("call", "AssignEmptyTrayToMove(*move, state.working_state)"),
-             ("move", "volley::TrayMove&: tray_id ?, dest {node_id: 21, heading: -90}"),
+             ("move", "TrayMove&: tray_id ?, dest {node_id: 21, heading: -90}"),
              ("", "  created by ExpandReadyForInsertJob (job 0)"),
              ("working_state", "const DiscreteGarageState&: the garage after all earlier events"),
-             ("called from", "AssignTrays (tray_assignment.cpp:63), AssignTraysToBayFillMoves"),
+             ("called from", "AssignTrays, AssignTraysToBayFillMoves"),
              ("returns", "stdx::Result")],
         request_title="Input", region="qa", draw_map=draw,
         map_caption="search from B21 outward; numbers = order the nodes are reached (illustrative)",
         events=[("TrayMove", "tray_id ? -> {node_id: 21, heading: -90}", 0, "optional", "before: tray id blank"),
-                ("TrayMove", "tray_id 23: P23 -> {node_id: 21, heading: -90}", 0, "solid", "after: the same event object, tray id set")],
+                ("TrayMove", "tray_id 23: P23 -> {node_id: 21, heading: 90}", 0, "solid", "after: the same event object, tray id and heading set")],
         edges=[],
         events_title="The event, before and after", events_sub="no events or edges are added by this helper",
         steps=[
-            ("if(!move.GetDest())\n  return stdx::Unexpected(\"Can't resolve a tray move with no tray id or dest\")",
+            ("if(!move.GetDestination())\n  return stdx::Unexpected(\"Can't resolve a tray move with no tray id or dest\")",
              "dest = {node_id: 21, heading: -90}, the bay's inbound pose (heading 90, faces_reciprocal: true).", "passes", "ok"),
-            ("start_state.vert = motion_graph_.GetVertexFromPose(\n  move.GetDest().value())", "Start vertex = the one for {node_id: 21, heading: -90}.",
+            ("motion_graph_.GetVertexFromPose(dest) must exist", "The vertex for {node_id: 21, heading: -90} exists.",
              "start = B21", "ok"),
-            ("path_filter = BuildImmobileTrayFilter(TRAY, working_state, {})\n"
-             "  // BuildStaticObstacleFilter with every tray and AGV left out",
-             "All six trays and every AGV are left out of the filter.", "filter",
+            ("immobile = CollectTraysHeldInBays(working_state)\n  + trays in bays other than dest;\n"
+             "mask = BuildImmobileTrayMask(TRAY,\n  working_state, immobile)",
+             "No tray stands in a bay here, so every tray and every AGV is passable.", "mask",
              "ok"),
-            ("EmptyTraySearchEnvironment env(motion_graph_, collision_table_,\n  working_state, cost_model_, path_filter);\n"
-             "solution = SingleSourceSearch(start_state, Duration(0), env)",
+            ("tray_to_use_opt = tray_path_search::\n  FindNearestEmptyTray(inputs, dest)\n"
+             "  // BestFirstSearch from dest outward",
              "Reached in order: W41, W22, then W25, W18 and P23. P23 holds T23, which carries no car.",
              "found P23", "ok"),
-            ("if(!solution.GetTarget())\n  return stdx::Unexpected(\"Failed to find empty tray ...\")", "A tray was found.",
+            ("if(!tray_to_use_opt)\n  return stdx::Unexpected(\"Failed to find empty tray ...\")", "A tray was found.",
              "skipped", "skip"),
-            ("tray_to_use = working_state.GetTrayOnNode(\n  GetPoseFromVertex(target.vert)\n    ->node_id).value();\n"
-             "move.SetTrayId(tray_to_use.id)", "The event now reads T23: P23 -> B21.", "tray = 23", "event"),
+            ("move.SetTrayId(tray_to_use.id)", "The event now reads T23: P23 -> B21.", "tray = 23", "event"),
             ("if IsSameOrOppositeHeading(tray.heading, dest.heading)\n  && tray.heading != dest.heading:\n"
-             "  dest.heading = tray.heading;\n  move.SetDest(dest)",
-             "T23 faces 90, the destination asks for 90: nothing to change.", "no change", "skip"),
+             "  dest.heading = tray.heading;\n  move.SetDestination(dest)",
+             "T23 faces 90, the reverse of the destination's -90: the destination takes 90, saving a rotation.",
+             "heading = 90", "event"),
             ("return {};", "Next: the blocking-tray loop for T23's path to B21 (P23 -> W22 -> W41 -> B21).",
              "success", "ok"),
         ],

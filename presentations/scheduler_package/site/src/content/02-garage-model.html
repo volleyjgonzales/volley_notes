@@ -1,0 +1,957 @@
+<!--
+  02 — source of truth for the "Garage model" tab. Edit this file; the site build (site/) renders it.
+  Plan and rules for the rework: docs_plan/PLAN.md. Build check: see PLAN.md section 10.
+
+  Conventions (shared by all twelve tabs)
+  - <h2 data-num> / <h3 data-num> / <h4 data-num>: numbered at build time ("<h2>.<k>", "<h2>.<k>.<j>").
+    No number in the text.
+  - Every heading and figure has a stable id. Ids keep the prefix of the tab they were first written in
+    ("bg-", "ad-", "ly-", "nm-", ...), so links survive moves between tabs. New ids in this tab use "gm-".
+  - <a class="ref" href="#id">section 7</a> / <a class="ref" href="#…-fig-…">Figure 3</a>: the build
+    replaces the number with the current one; a reference into another tab also names that tab.
+  - <figure id="…-fig-NAME"><img src="figures/NAME.svg" alt="…"><figcaption>…</figcaption></figure>:
+    numbered at build time; NAME is the SVG from scripts/diagrams.
+  - <span class="math">TeX</span>, <div class="math">TeX</div>: rendered to MathML at build time.
+  - Links to another tab: <a href="#doc-KEY">Tab name</a> (keys in site/src/data/docs.ts). Keyword links
+    (glossary.yaml) and code highlighting are added at build time.
+  - The tab opens with <blockquote class="scope"> (PLAN.md section 6). Detail that is correct but not needed
+    by every reader goes in <details class="deep-dive"><summary>Deep dive: …</summary> … </details>.
+-->
+<h1>02 — Garage model</h1>
+<p><em>How the scheduler represents the garage: the places and frames of the physical site, the four static classes built from the layout file, the <code>DiscreteGarageState</code> that records who is where, and how a VRC ride runs through every stage. For an engineer who will change code that reads any of them.</em></p>
+<blockquote class="scope">
+  <p><strong>You will learn:</strong> what a node, a heading, a pose and a vertex are, and in which frame each angle is measured; which question <code>Layout</code>, <code>PoseGraph</code>, <code>GarageGraph</code> and <code>CollisionTable</code> each answer, and how the layout becomes the search graph; how <code>DiscreteGarageState</code> holds the garage and applies events (check, then mutate) and who keeps a copy of it; what each pipeline stage does when a plan uses a VRC.</p>
+  <p><strong>Read first:</strong> <a href="#doc-overview">Overview</a>. <strong>Not covered here:</strong> the keys of the layout YAML (<a href="#doc-layout-file">Layout file</a>); schedule events and the event DAG (<a href="#doc-plan-call">Plan call and data</a>); path searches and the cost model (<a href="#doc-motion-planning">Motion planning</a>).</p>
+  <p><strong>Checked against:</strong> <code>main</code> at <code>0c91dfda0</code> (2026-11-24).</p>
+</blockquote>
+
+<h2 data-num id="bg-the-physical-garage-and-its-coordinate-system">The physical garage</h2>
+<p>To the scheduler the garage is a set of named places joined by edges, read from a layout file: nodes where an AGV can stop, the headings it may face there, and which nodes are adjacent. Everything else (what stands where, which bay is open) is state that arrives with each plan request. The examples in this guide use <strong>Pecos</strong> (<code>5675_pecos_combined</code>): <strong>28 nodes and 37 undirected edges</strong>, built from the eng and qa sandboxes (marked by comments in the YAML), with <strong>two bays</strong> (<code>B7</code>, <code>B21</code>), <strong>three AGV chargers</strong> (<code>C10</code>, <code>C14</code>, <code>C16</code>), ten parking nodes and thirteen waypoints, all on one floor and with no VRC. Bay 7 sets <code>prioritization_value: 1</code> and bay 21 none, so the bay order is <code>[7, 21]</code>: bay 7 is the one that should most be ready for insert.</p>
+<figure id="bg-fig-15_facility_topology">
+  <img src="figures/15_facility_topology.svg" alt="Pecos facility graph">
+  <figcaption>Pecos facility graph drawn from the YAML coordinates in metres. Blue rectangles are <strong>parking nodes</strong>, drawn with the layout's XL parking window (5.79 m along x by 2.21 m along y) centred on the node; teal rectangles are <strong>bays</strong> with the customer door on the garage side; violet circles are <strong>AGV chargers</strong>; grey dots are <strong>waypoints</strong>; thin lines are <strong>layout edges</strong>; shaded bands mark waypoint corridors; dashed outlines are the eng and qa parts of the YAML. No AGVs or trays are drawn: the layout holds no occupancy.</figcaption>
+</figure>
+<p>Connectivity comes from the <code>edges</code> list, not from distance on the drawing. The parking block is dense: <code>P17</code>'s only neighbours are <code>P15</code>, <code>P20</code> and the charger <code>C16</code>, so a tray parked at <code>P15</code> or <code>P20</code> can be in the way of a tray leaving <code>P17</code>. That is why blocking trays are a core problem of tray assignment (<a href="#doc-task-planning">Task planning</a>) rather than an edge case.</p>
+
+<h3 id="bg-node-heading-pose-vertex-the-words-for-places">Node, heading, pose, vertex: the words for places</h3>
+<p>Four words name a place in this code. They nest, which makes them easy to mix up; each has one type and one owner:</p>
+<table>
+  <thead>
+    <tr>
+      <th>Word</th>
+      <th>What it is</th>
+      <th>C++ type (owner)</th>
+      <th>W22 on Pecos</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td id="bg-term-node"><strong>node</strong></td>
+      <td>A place in the layout: a point on the floor with an id, a type and the headings it allows. Edges between nodes say which places are adjacent</td>
+      <td><code>GarageNodeMsg</code>, stored in <code>Layout::nodes_</code> (<a class="ref" href="#bg-layout-places-in-sorted-vectors-and-ordered-maps">section 3.2</a>)</td>
+      <td>node 22: x 30.88 m, y 21.74 m, Waypoint, <code>headings: [0, 90]</code></td>
+    </tr>
+    <tr>
+      <td id="bg-term-heading"><strong>heading</strong></td>
+      <td>The direction something at a node faces, in whole degrees: 0 along +y (garage north), counter-clockwise positive (<a class="ref" href="#bg-fig-78_heading_convention">Figure 2</a>, <a class="ref" href="#ly-the-heading">section 2.3</a>). For an AGV it is the direction of its body x axis, along its long side</td>
+      <td><code>int16</code> field of <code>GaragePoseMsg</code>, in <span class="math">[-179, 180]</span>; the YAML lists 0–179 and each listed heading also allows its reciprocal, so 90 also allows −90</td>
+      <td>−90, 0, 90, 180</td>
+    </tr>
+    <tr>
+      <td id="bg-term-pose"><strong>pose</strong></td>
+      <td>A node plus a heading: where something is <em>and</em> which way it faces. Almost every planner API takes poses, not nodes</td>
+      <td><code>GaragePoseMsg {node_id, heading}</code>; listed by <code>PoseGraph::poses_</code> (<a class="ref" href="#bg-posegraph-from-nodes-to-poses">section 3.3</a>)</td>
+      <td><code>{node_id: 22, heading: -90}</code>, <code>{node_id: 22, heading: 0}</code>, <code>{node_id: 22, heading: 90}</code>, <code>{node_id: 22, heading: 180}</code></td>
+    </tr>
+    <tr>
+      <td id="bg-term-vertex"><strong>vertex</strong></td>
+      <td>The number the search graph <code>motion_graph_</code> gives one pose. It stores that pose and its edges, nothing else</td>
+      <td><code>GarageGraph::Vertex</code> = <code>std::size_t</code>, in the scheduler's <code>motion_graph_</code> (<a class="ref" href="#bg-garagegraph-and-its-vertex">section 3.4</a>)</td>
+      <td>42, 43, 44, 45</td>
+    </tr>
+  </tbody>
+</table>
+<figure id="bg-fig-78_heading_convention">
+  <img src="figures/78_heading_convention.svg" alt="Headings: what the number means">
+  <figcaption>The heading convention. Left: 0 points along +y and angles grow counter-clockwise, so 90 faces −x and −90 faces +x. Headings are stored in <span class="math">[-179, 180]</span>: 270 is never a valid value. <code>GeometricPoseMsg.yaw</code> is the same angle in radians. Middle: a tray (or AGV) footprint is a centred rectangle with its long side along the heading, so <span class="math">h</span> and <span class="math">h+180</span> cover the same floor; only the facing differs. Right: how YAML headings become poses.</figcaption>
+</figure>
+<figure id="bg-fig-79_node_pose_vertex">
+  <img src="figures/79_node_pose_vertex.svg" alt="Node, pose, vertex">
+  <figcaption>One place, several names. W22 is one node, four poses (one per allowed heading) and four vertices (42–45). The two arrows are the only conversions the code makes: <code>GetAllowedHeadings</code> (node → poses) and <code>motion_graph_.GetVertexFromPose</code> (pose → vertex). The table lists the other structures that name the same place.</figcaption>
+</figure>
+<p>The rule of thumb: <strong>the layout talks in nodes, the planner in poses, the search graph in vertices.</strong> From a vertex you can always get its pose (<code>GetPoseFromVertex</code>) and its node (<code>GarageNodeFromVertex</code>); from a node you get several poses; from a pose you get a vertex only if the node allows that heading. <code>GetVertexFromPose(pose)</code> returns <code>std::optional&lt;Vertex></code>, and an empty optional is the usual cause of “does not exist in garage graph” errors (see <a href="#bg-when-getvertexfrompose-returns-nothing">when <code>GetVertexFromPose</code> returns nothing</a>).</p>
+<p>The same words also mean other things in this code base. When you read one, check which structure it belongs to:</p>
+<table>
+  <thead>
+    <tr>
+      <th>Word</th>
+      <th>Meaning in this tab</th>
+      <th>Other meanings you will meet</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>node</td>
+      <td>A layout place (<code>GarageNodeMsg</code>)</td>
+      <td>a ROS node (the scheduler's process, <a href="#doc-overview">Overview</a>); an <code>ActionNode</code>, one command in the output schedule (<a href="#doc-plan-call">Plan call and data</a>)</td>
+    </tr>
+    <tr>
+      <td>vertex</td>
+      <td>A pose's index in <code>motion_graph_</code> (<code>GarageGraph::Vertex</code>)</td>
+      <td>an event's index in the event DAG (<code>EventDag::Vertex</code>); a node's index in <code>Layout::graph_</code> (its position in <code>nodes_</code>, not its id)</td>
+    </tr>
+    <tr>
+      <td>edge</td>
+      <td>A move between two poses in <code>motion_graph_</code>, with a <code>Transition</code></td>
+      <td>an undirected link between two node ids in the YAML; <code>CollisionTable::Edge</code>, a pair of poses used as a table key; a dependency “u before v” in a DAG</td>
+    </tr>
+    <tr>
+      <td>heading</td>
+      <td>An integer angle in a <code>GaragePoseMsg</code></td>
+      <td><code>yaw</code>, the same angle in radians in <code>GeometricPoseMsg</code>; a bay's <em>inbound heading</em>, the heading a car faces when it enters (<code>GetInboundHeading</code>)</td>
+    </tr>
+    <tr>
+      <td>pose</td>
+      <td>A <code>GaragePoseMsg</code> (node + heading)</td>
+      <td>a <code>GeometricPoseMsg</code> (metres + radians); a <code>SizedPoseMsg</code> (a pose plus a footprint size)</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="bg-asset-types-and-the-other-kinds-of-type">Asset types, and the other kinds of “type”</h3>
+<p>The scheduler plans for six kinds of physical thing. This guide calls them <strong>asset types</strong>: the AGV, the tray, the payload (the customer's car), the bay, the VECS (EV charger) and the VRC (vehicle lift). The AGV, the tray and the payload move and have a pose; the bay, the VECS and the VRC are fixed and are layout nodes themselves (a VRC is a set of nodes, one per floor).</p>
+<figure id="bg-fig-80_asset_types">
+  <img src="figures/80_asset_types.svg" alt="Asset types">
+  <figcaption>The six asset types. For each: its id (a <code>uint16</code> plus a one-letter <code>GarageEntityId.entity_type</code>, except the payload, which has a <code>Guid</code>), the message that holds its state in <code>DiscreteGarageState</code>, where it sits in the layout, the <code>ScheduleEvent</code> that changes it in a plan, the <code>ActionNode</code> command that executes it, and its footprint type in the collision table.</figcaption>
+</figure>
+<p>“Type” appears in many other places, each with its own enum. When this guide uses one of these words, it means exactly this field:</p>
+<table>
+  <thead>
+    <tr>
+      <th>This guide says</th>
+      <th>Meaning</th>
+      <th>Field or enum</th>
+      <th>Values</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td id="bg-term-asset-type"><strong>asset type</strong></td>
+      <td>Which kind of physical thing</td>
+      <td><code>GarageEntityId.entity_type</code> (<code>string&lt;=1</code>)</td>
+      <td><code>'a'</code> AGV, <code>'t'</code> tray, <code>'b'</code> bay, <code>'v'</code> VECS, <code>'r'</code> VRC, <code>'s'</code> system (set in <code>ros_utils.cpp</code>; the <code>.msg</code> comment lists only the first four); a payload has a <code>Guid</code> instead</td>
+    </tr>
+    <tr>
+      <td><strong>node type</strong></td>
+      <td>What a layout place is for</td>
+      <td><code>GarageNodeMsg.type</code> (<code>uint8</code>)</td>
+      <td><code>TYPE_PARKING</code> 1, <code>WAYPOINT</code> 2, <code>LIFT</code> 3, <code>BAY</code> 4, <code>AGV_CHARGE</code> 5, <code>EV_CHARGE</code> 6, <code>BLIFT</code> 7 (a bay that is also a VRC stop)</td>
+    </tr>
+    <tr>
+      <td id="bg-term-footprint-type"><strong>footprint type</strong></td>
+      <td>Which shape the collision table checks</td>
+      <td><code>CollisionEntityId</code> (<code>CollisionEntityId_t</code>)</td>
+      <td><code>BAY_ODP</code> 0, <code>TRAY_LEGS</code> 1, <code>TRAY</code> 2, <code>AGV</code> 3, <code>PAYLOAD</code> 4 + parking-window index</td>
+    </tr>
+    <tr>
+      <td><strong>job type</strong></td>
+      <td>What a request asks for</td>
+      <td><code>SchedulerJob.type</code> (<code>uint8</code>)</td>
+      <td><code>TYPE_MOVE_AGV</code> 1 … <code>TYPE_REBALANCE_GARAGE</code> 13 (<a href="#doc-task-planning">Task planning</a>)</td>
+    </tr>
+    <tr>
+      <td><strong>event type</strong></td>
+      <td>Which <code>ScheduleEvent</code> subclass</td>
+      <td><code>ScheduleEventType</code></td>
+      <td><code>AGV_MOVE</code> 1, <code>BAY_TRANSITION</code> 2, <code>TRAY_MOVE</code> 3, <code>VECS_TRANSITION</code> 4, <code>VRC_TRANSITION</code> 5</td>
+    </tr>
+    <tr>
+      <td><strong>action type</strong></td>
+      <td>Which machine executes an output action</td>
+      <td><code>ActionNode.type</code> (<code>uint8</code>)</td>
+      <td><code>TYPE_AGV_COMMAND</code> 1, <code>BAY_COMMAND</code> 2, <code>VECS_COMMAND</code> 3, <code>VRC_COMMAND</code> 4</td>
+    </tr>
+    <tr>
+      <td><strong>transition type</strong></td>
+      <td>What kind of move a <code>motion_graph_</code> edge is</td>
+      <td><code>TransitionType</code></td>
+      <td><code>LOCOMOTE</code>, <code>STRAFE</code>, <code>ROTATION</code>, <code>VRC_TRANSITION</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="bg-how-values-are-written-in-this-guide">How values are written in this guide</h3>
+<ul>
+  <li><strong>A pose</strong> is written <code>{node_id: 22, heading: 90}</code>, a <code>GaragePoseMsg</code>; the heading is in degrees, in <span class="math">[-179, 180]</span>.</li>
+  <li><strong>A geometric pose</strong> is written <code>{x: 30.88, y: 21.74, yaw: 1.571}</code> (metres, metres, radians).</li>
+  <li><strong>A vertex</strong> is written “Vertex 44” in text and <code>v44</code> on maps.</li>
+  <li><strong>Map labels</strong> are a node-type letter plus the <code>node_id</code>: <code>P17</code> is the parking node with id 17, <code>W22</code> a waypoint, <code>B21</code> a bay, <code>C14</code> an AGV charger. <code>T17</code> is the tray with id 17; <code>A</code>, <code>B</code> are AGVs.</li>
+  <li><strong>Compact labels</strong>: where space is tight, figures write <code>W18@90</code> for <code>{node_id: 18, heading: 90}</code>; every map figure repeats this key in its footnote.</li>
+</ul>
+
+<h2 data-num id="ly-agv-coordinate-system">Coordinate frames and the heading</h2>
+<p>Three frames appear in the code, tied together by the heading. Node positions are in the <strong>garage frame</strong> (x east, y north); a heading is measured <strong>from garage north, counter-clockwise</strong>; the AGV's <strong>body frame</strong> has x along its long side, pointing the way it faces; and the geometry code in <code>common_ros</code> builds footprints in a <strong>helper frame</strong> turned a quarter turn from the body frame. Comments in the code say “+y” for different axes depending on which frame they mean, so this section fixes each one and where it is defined.</p>
+<figure id="ly-fig-115_agv_coordinate_frames">
+  <img src="figures/115_agv_coordinate_frames.svg" alt="Animated diagram of the Pecos map around W8 with a side panel and a table: the garage frame, headings measured counter-clockwise from north, AGV-1 at W8 heading 90 with body axes x forward (west) and y left (south), a locomote arrow west to W31 and a strafe arrow north to W13, the planner frame P with x out of the right side and the PoseGraph slot names, footprints built in P and rotated, a 45-degree rotation-sign example, and a table mapping source files to frames.">
+  <figcaption><strong>AGV and garage coordinate systems.</strong> Step through the garage frame G (x east, y north, z up; node positions in metres), the heading <span class="math">\theta</span> (from garage local north, counter-clockwise, 90 = west), the AGV body frame B (x forward along the long side, y left), locomote versus strafe on two real Pecos edges at W8, the planner's helper frame P (B turned by −90°: x out of the right side, y forward) and the PoseGraph slot names that live in it, footprints built in P and rotated by the heading, and a rotation-sign inconsistency that only matters at headings that are not multiples of 90°. The table lists which source file fixes which frame. The AGV is drawn as a 2.2 m × 1.1 m schematic, because <code>common/constants.hpp</code> (with <code>kAgvLength</code> and <code>kAgvWidth</code>) is not in the snapshots.</figcaption>
+</figure>
+
+<h3 id="bg-geometric-versus-logical-position">Geometric versus logical position</h3>
+<p>Two messages describe where something is. <code>GeometricPose.msg</code> is continuous: a position <span class="math">\mathbf p=[x,y]^\mathsf T</span> in metres and a yaw in radians. <code>GaragePose.msg</code> is discrete: a node id and an integer heading in degrees. The planner works almost entirely in <code>GaragePose</code>; <code>Layout::GetGeometricPoseAtPose</code> converts one way, and <code>Layout::GetPoseAtGeometricPose</code> (a scan of every node, used when reports arrive) converts back.</p>
+<pre><code class="language-text"># interfaces/msg/GeometricPose.msg   # interfaces/msg/GaragePose.msg
+float32 x       # metres             uint32 node_id
+float32 y       # metres             int16 heading   # degrees, [-179:180], CCW from local north
+float32 yaw     # radians
+</code></pre>
+
+<h3 data-num id="ly-the-garage-frame">The garage frame</h3>
+<p>Node coordinates <code>x</code>, <code>y</code> (and floor heights <code>z</code>) are metres in a right-handed garage frame with <strong>x east, y north, z up</strong>. The axes are stated in <code>agv_interfaces/msg/NodeAccuracy.msg</code> (“the garage frame, +x (east), +y (north), +z (up)”). The origin is a site choice, recorded for Pecos only as a comment on node 22 (<code># Offset "origin" (take any future measurements from here)</code>). “North” is the garage's local north from the CAD drawing, not geographic north.</p>
+
+<h3 data-num id="ly-the-heading">The heading</h3>
+<p>A heading <span class="math">\theta</span> is measured <strong>from garage local north, counter-clockwise</strong>: 0 points north (+y), 90 west (−x), −90 east (+x), 180 south. <code>GaragePose.heading</code> stores whole degrees in <span class="math">[-179, 180]</span>; <code>GeometricPose.yaw</code> stores the same angle in radians:</p>
+<pre><code class="language-text"># interfaces/msg/GaragePose.msg
+# Headings are defined relative to garage local north, a direction that is defined in the CAD file.
+# Headings are right-hand, and increase in the counter clockwise direction. Thus, heading 90 points west.
+int16 heading # in degrees, [-179:180]
+</code></pre>
+<p>This is <em>not</em> the mathematical angle, which is measured from +x. The code says so where it converts: <code>GarageGraph::LocomoteOrStrafe</code> notes that the yaw is in the “Volley heading convention (heading 0 = +y, CCW positive) — NOT the math / atan2 convention (0 = +x)” and adds <span class="math">\pi/2</span> before comparing it with an <code>atan2</code> bearing. The direction a heading points to is</p>
+<div class="math">\mathbf{f}(\theta) = \begin{pmatrix} -\sin\theta \\ \cos\theta \end{pmatrix} = \begin{pmatrix} \cos(\theta + \pi/2) \\ \sin(\theta + \pi/2) \end{pmatrix}, \qquad \mathbf{f}(90^\circ) = \begin{pmatrix} -1 \\ 0 \end{pmatrix}\ \text{(west)}.</div>
+
+<h3 data-num id="ly-the-agv-body-frame">The AGV body frame</h3>
+<p>The AGV's body frame B has <strong>x along the AGV's long side, pointing in the heading direction</strong> (forward, the driving direction), <strong>y to the AGV's left</strong>, and z up. It is the frame of the AGV's own messages (“in the AGV frame” in <code>NodeAccuracy.msg</code>). No file writes its axes down; the definition is the team's, and every use in the planner below agrees with it. In the garage frame its axes are</p>
+<div class="math">\hat{\mathbf{x}}_B = \mathbf{f}(\theta) = \begin{pmatrix} -\sin\theta \\ \cos\theta \end{pmatrix}, \qquad \hat{\mathbf{y}}_B = \begin{pmatrix} -\cos\theta \\ -\sin\theta \end{pmatrix}, \qquad \mathbf{p}_G = \mathbf{p}_{\text{node}} + R(\theta + \pi/2)\, \mathbf{p}_B,</div>
+<p>where <span class="math">R(\alpha)</span> is the counter-clockwise rotation by <span class="math">\alpha</span>. What the planner does with it:</p>
+<ul>
+  <li><strong>Locomote is along body x, strafe along body y.</strong> <code>IsLocomoteOrStrafe</code> (<code>agv_motion_type.cpp</code>) calls an edge a locomote when its bearing <span class="math">\operatorname{atan2}(\Delta y, \Delta x)</span> is within <span class="math">10^{-3}</span> rad of <span class="math">\theta + \pi/2</span> or its reciprocal, which is <span class="math">\pm\hat{\mathbf{x}}_B</span>, and a strafe when it is near <span class="math">\theta</span>, which is <span class="math">\pm\hat{\mathbf{y}}_B</span>. At W8 with heading 90, the edge to W31 (west) is a locomote and the edge to W13 (north) is a strafe.</li>
+  <li><strong>The long dimensions lie along body x.</strong> The AGV's footprint has <code>kAgvLength</code> along body x, and a payload window's <code>length_m</code> (the car's length) also lies along body x, so a car rides lengthwise along the AGV. Pecos agrees: its parking nodes use heading 90, so an AGV in a stall points west or east, and the XL stalls are 5.791 m long in x and 2.21 m wide in y.</li>
+  <li><strong>Inbound headings use it too.</strong> A bay's inbound heading is the heading at which the AGV's body x points out of the bay into the garage. Bay 7 lists 90 with <code>faces_reciprocal: true</code>, so its inbound heading is −90 (east, towards W31). The rule is in <a href="#doc-layout-file">Layout file</a>.</li>
+</ul>
+
+<h3 data-num id="ly-the-planners-helper-frame">The planner's helper frame</h3>
+<p>The geometry code in <code>common_ros</code> does not build footprints in B. It builds them in a frame P that is B turned by −90°: <strong><span class="math">x_P</span> points out of the AGV's right side</strong> (body −y) and <strong><span class="math">y_P</span> points forward</strong> (body +x). In P the heading is an ordinary counter-clockwise rotation from the garage axes:</p>
+<div class="math">\mathbf{p}_G = \mathbf{p}_{\text{node}} + R(\theta)\, \mathbf{p}_P, \qquad \hat{\mathbf{x}}_P = \begin{pmatrix} \cos\theta \\ \sin\theta \end{pmatrix} = -\hat{\mathbf{y}}_B, \qquad \hat{\mathbf{y}}_P = \hat{\mathbf{x}}_B.</div>
+<p>That is why code comments read as if the AGV drove along “+y”, and why the <code>PoseGraph</code> slot names are a quarter turn off (<a class="ref" href="#ly-graph-slot-frame">section 4.3</a>).</p>
+<details class="deep-dive" id="gm-deep-dive-frame-evidence">
+  <summary>Deep dive: which source file fixes which frame</summary>
+  <table>
+    <thead>
+      <tr>
+        <th>Source</th>
+        <th>What it says</th>
+        <th>Frame</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>common_ros/src/tape_layout.cpp</code>, <code>AddExtensionNode</code></td>
+        <td>“AGV heading is zero out the right side of the vehicle”; uses <code>BodyToInertial(1, 0, heading)</code></td>
+        <td>P: the unit x vector at angle <span class="math">\theta</span> points out of the right side</td>
+      </tr>
+      <tr>
+        <td><code>common_ros/src/collision_geometry.cpp</code>, <code>RectangleFromSize</code>; <code>collision_geometry.hpp</code>, <code>AgvEntity::BasePoly</code>, <code>PayloadEntity::BasePoly</code></td>
+        <td><code>RectangleFromSize(double width, double length)</code> puts its <em>length</em> argument along x; <code>AgvEntity</code> calls it as <code>RectangleFromSize(kAgvLength, kAgvWidth)</code> and the payload as <code>RectangleFromSize(window_.length_m, window_.width_m)</code>, so the AGV's and the car's length end up along <span class="math">y_P</span></td>
+        <td>P, then rotated by the heading in <code>PolyAtPose</code></td>
+      </tr>
+      <tr>
+        <td><code>common_ros/include/common_ros/layout.hpp</code>, <code>GetInboundHeading</code>; <code>pose_graph.hpp</code>, <code>GetBayOutboundPose</code></td>
+        <td>“an AGV with that heading has a +y axis facing the system interior door”; “the system interior door is in the +y direction in the bay's primary pose”; the outbound move is “always a LEFT action”</td>
+        <td>P: “+y” is <span class="math">y_P</span>, the AGV's forward axis</td>
+      </tr>
+      <tr>
+        <td><code>common_ros/src/pose_graph.cpp</code>, neighbour classification</td>
+        <td>Bearings are measured relative to <span class="math">\theta</span> used as a math angle: FORWARD = <span class="math">+x_P</span>, LEFT = <span class="math">+y_P</span>, BACK = <span class="math">-x_P</span>, RIGHT = <span class="math">-y_P</span></td>
+        <td>P: FORWARD and BACK are strafes, LEFT and RIGHT locomotes</td>
+      </tr>
+      <tr>
+        <td><code>common_ros/src/agv_motion_type.cpp</code>, <code>IsLocomoteOrStrafe</code>; <code>garage_graph.cpp</code>, <code>LocomoteOrStrafe</code></td>
+        <td>Locomote along <span class="math">\theta + \pi/2</span>, strafe along <span class="math">\theta</span>; “heading 0 = +y”</td>
+        <td>G and B: locomote along <span class="math">\hat{\mathbf{x}}_B</span></td>
+      </tr>
+      <tr>
+        <td><code>interfaces/msg/GaragePose.msg</code>, <code>GeometricPose.msg</code>; <code>agv_interfaces/msg/NodeAccuracy.msg</code></td>
+        <td>Heading from local north, counter-clockwise, 90 = west; garage +x east, +y north, +z up; offsets “in the AGV frame”</td>
+        <td>G and the heading; B named but not defined</td>
+      </tr>
+      <tr>
+        <td><code>5675_pecos_combined.yaml</code></td>
+        <td>Parking headings 90, stalls 5.791 m along x</td>
+        <td>Consistent with B: long axis along the heading</td>
+      </tr>
+    </tbody>
+  </table>
+  <p><strong>Not in the snapshots:</strong> the values of <code>kAgvLength</code> and <code>kAgvWidth</code> (<code>common/constants.hpp</code>), and the definitions of <code>Wrap</code>, <code>SignedAngleDist</code> and <code>BodyToInertial</code>. The slot names assume <code>SignedAngleDist(a, b)</code> = <span class="math">b - a</span>, which is what makes <code>GetBayOutboundPose</code>'s “always LEFT” true.</p>
+</details>
+
+<h3 data-num id="ly-rotation-sign">One inconsistency: the rotation sign</h3>
+<p>Footprints are turned by <code>ComparableGeometry::Rotate</code>, which uses Boost.Geometry's <code>rotate_transformer</code>; Boost turns clockwise for a positive angle. <code>BayOdpEntity::PolyAtPose</code> passes <code>-1 * heading</code> (a net counter-clockwise turn, as the heading convention requires), but <code>CollisionEntity::PolyAtPose</code>, which places every AGV, tray and payload footprint in the collision table, passes <code>pose.heading</code> (a net clockwise turn). A centred rectangle turned by <span class="math">\theta</span> or <span class="math">-\theta</span> is the same shape when <span class="math">\theta</span> is a multiple of 90°, so Pecos and every axis-aligned layout are unaffected. At any other heading (45°, say) the collision table's footprints would be mirrored about the node's north–south axis. This is read from the code, not observed; the fix is a one-character change in <code>common_ros</code>, worth making before any layout uses diagonal headings.</p>
+
+<h3 data-num id="ly-frames-in-this-pack">How this guide draws the frames</h3>
+<p>Map figures draw an AGV as a rounded rectangle with its long side along body x, a chevron at the front and the label next to it, so heading 90 appears as an AGV pointing left (west). Where a figure needs the helper frame (the <code>PoseGraph</code> slots, footprint construction), it labels the axes <span class="math">x_P</span> and <span class="math">y_P</span>.</p>
+
+<h2 data-num id="bg-the-garage-model-in-code">The garage model in code: <code>Layout</code>, <code>PoseGraph</code>, <code>GarageGraph</code> and <code>CollisionTable</code></h2>
+<p>The scheduler builds the static garage model once, in its constructor, from the layout file, and every plan reads it without changing it. <code>Layout</code> holds the places, <code>PoseGraph</code> expands them into poses and works out each pose's neighbours, <code>GarageGraph</code> turns that into the Boost graph that every search runs on, and <code>CollisionTable</code> holds precomputed answers to “would these two footprints overlap?”. All four are in <code>common_ros</code>. A plan never pays to build them; it pays for lookups, so this section gives each class's containers and the cost of its common calls.</p>
+<figure id="bg-fig-75_garage_model_classes">
+  <img src="figures/75_garage_model_classes.svg" alt="The static garage model: four classes">
+  <figcaption>The four classes with their real members (abridged). <code>Layout</code> stores places; <code>PoseGraph</code> expands every node into poses and works out each pose's neighbours; <code>GarageGraph</code> copies that into a Boost graph that every search runs on; <code>CollisionTable</code> holds precomputed conflict sets and a reference to the graph. Solid arrows are members that point at another object; the dashed arrow is “built from” (the <code>GarageGraph</code> constructor reads the <code>PoseGraph</code> and keeps no pointer to it). Below them are the value types the classes are made of, and which member holds each.</figcaption>
+</figure>
+
+<h3 id="bg-layout-garagegraph-and-collisiontable-three-views-of-the-same-garage">Three views of the same garage, built once</h3>
+<pre><code class="language-cpp">// planner/scheduler/src/scheduler.cpp, Scheduler::Scheduler (abridged)
+Scheduler::Scheduler(std::string layout_filepath, rclcpp::Logger logger, const SchedulerParams&amp; params) :
+    layout_(std::make_shared&lt;Layout>(layout_filepath)),   // LayoutSPtr: the parsed YAML
+    motion_graph_(PoseGraph(layout_)),                    // GarageGraph, built from a temporary PoseGraph
+    collision_table_(motion_graph_, logger),              // CollisionTable, keeps a reference to motion_graph_
+    ... {
+  StorePreferredPayloadHeadingsForRetrieval();            // one retrieval heading per parking node
+}
+</code></pre>
+<p>After the constructor, only <code>StorePreferredPayloadHeadingsForRetrieval()</code> writes to them: it stores, per parking node, the heading a payload should face to be retrieved through the bay at the back of the bay order. The three objects all “describe the garage”; the difference is the question each answers.</p>
+<ul>
+  <li><strong><code>Layout</code> (<code>layout_</code>) is about places.</strong> It is the YAML file in memory: nodes with an id, a type, a position in metres, the headings they allow and whether an AGV may rotate there; undirected edges between node ids; parking-window sizes; bay facts; floors and VRCs. You ask it “what is node 22?” with <code>layout_->GetNodeById(22)</code>.</li>
+  <li><strong><code>GarageGraph</code> (<code>motion_graph_</code>) is about motion.</strong> Its vertices are poses and its edges are the moves between poses. Every path search runs on it. You translate with <code>GetVertexFromPose</code> and back with <code>GetPoseFromVertex</code> or <code>GarageNodeFromVertex</code>.</li>
+  <li><strong><code>CollisionTable</code> (<code>collision_table_</code>) is about space.</strong> It answers whether footprint <em>A</em> at pose or edge <em>a</em> would overlap footprint <em>B</em> at <em>b</em>. The footprint is picked by a collision id computed from the entity's state (<code>CollisionEntityIdFromAgvState</code>, <code>...FromTrayState</code>, <code>...FromPayloadState</code> in <code>discrete_garage_state_utils.hpp</code>), so an empty AGV, an AGV carrying a tray and a tray with a large car get the right shapes. The answer depends on poses, not only nodes: the same two nodes can conflict at one heading and be clear at another.</li>
+</ul>
+<figure id="bg-fig-51_layout_vs_garage_graph">
+  <img src="figures/51_layout_vs_garage_graph.svg" alt="Layout vs GarageGraph">
+  <figcaption>The same corner of the Pecos garage seen as a Layout (left: nodes, positions, YAML fields) and as a GarageGraph (right: one vertex per pose, numbered with its <code>Vertex</code> value, edges are moves). Each YAML heading gives two poses, so W22's headings 0 and 90 become vertices 42–45, and rotations exist only at W22, the one node here with <code>rotation_allowed</code>. <a class="ref" href="#ly-vertices-and-edges">Section 4</a> gives the rules.</figcaption>
+</figure>
+<figure id="bg-fig-52_collision_table">
+  <img src="figures/52_collision_table.svg" alt="CollisionTable">
+  <figcaption>Two <code>Query</code> calls for a tray at W22 against a tray parked at W18: heading 90 is clear, heading 0 overlaps. The grid shows the idea of a table built once and then looked up (overlaps computed here from schematic rectangles; the real footprint sizes are constants in the <code>common</code> package). Below: who asks the table. The real storage is in <a class="ref" href="#bg-collisiontable-precomputed-conflict-sets">section 3.5</a>.</figcaption>
+</figure>
+<p>Most planner code does not query the table directly. It asks <code>motion_planner::BuildTraversabilityMask(collision_id, state, collision_table_, ignored)</code>, which uses the table to switch off the vertices and edges a footprint cannot use given everything in the state, and then tests <code>mask.IsEnabled(vertex)</code> or <code>IsEnabled(edge)</code> (<a href="#doc-motion-planning">Motion planning</a>). <code>ctx->keep_out_masks</code>, built once per <code>Plan()</code> by <code>BuildKeepOutMasks</code>, does the same for disabled entities and disabled nodes. Direct <code>Query</code> calls are in tray assignment (does another tray block the root tray's next pose?), AGV assignment (<code>FindAssignedAgvsBlockingPickup</code>: would two AGVs conflict at a pickup?), <code>GarageTimeline</code> and the tray path search.</p>
+<p>The fourth structure is the one that changes: <code>DiscreteGarageState</code> (<a class="ref" href="#bg-discretegaragestate-the-bridge-between-the-garage-and-the-planner">section 5</a>) records <strong>who is where</strong>. Layout, graph and table never change after start-up; the state is different in every plan request.</p>
+
+<h3 data-num id="bg-layout-places-in-sorted-vectors-and-ordered-maps"><code>Layout</code>: places in sorted vectors and ordered maps</h3>
+<p><code>Layout(file)</code> reads the YAML with yaml-cpp and keeps everything in plain containers: nodes live in one vector sorted by id, and every other structure either indexes into that vector or is keyed by id. It throws on an unknown node type, on parking windows that do not nest, and on a VRC that names an unknown node; the full list of checks is in <a href="#doc-layout-file">Layout file</a>.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Member</th>
+      <th>Container</th>
+      <th>What it holds</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>nodes_</code></td>
+      <td><code>std::vector&lt;GarageNodeMsg></code></td>
+      <td>Every node, sorted by id: <code>id</code>, <code>x</code>, <code>y</code> (metres), <code>floor</code>, <code>type</code>, <code>headings</code> (0–179, ascending), <code>rotation_allowed</code>, <code>faces_reciprocal</code>, <code>max_resource_size</code> and its index, and for bays <code>bay_prioritization</code>, <code>insert_floor</code>, <code>system_floors</code></td>
+    </tr>
+    <tr>
+      <td><code>node_id_to_index_</code></td>
+      <td><code>std::map&lt;uint32_t, uint32_t></code></td>
+      <td>Node id → position in <code>nodes_</code>. Ids need not be contiguous: Pecos skips 12 and ends with 31 and 41</td>
+    </tr>
+    <tr>
+      <td><code>node_ids_by_type_</code></td>
+      <td><code>std::map&lt;type, std::vector&lt;uint32_t>></code></td>
+      <td>Ids of each node type</td>
+    </tr>
+    <tr>
+      <td><code>graph_</code></td>
+      <td><code>boost::adjacency_list&lt;listS, vecS, undirectedS></code></td>
+      <td>Node connectivity from <code>edges:</code>, plus an edge between the nodes of each VRC on adjacent floors. Its vertices are <strong>positions in <code>nodes_</code></strong>, not node ids</td>
+    </tr>
+    <tr>
+      <td><code>disallowed_edge_orientations_</code></td>
+      <td><code>std::map&lt;std::pair&lt;uint32_t, uint32_t>, int16_t></code></td>
+      <td>Per edge (smaller id first), a heading that may not travel along it (it and its reciprocal)</td>
+    </tr>
+    <tr>
+      <td><code>resource_windows_</code>, <code>resource_name_to_index_</code></td>
+      <td><code>std::vector&lt;ParkingWindowMsg></code>, <code>std::map&lt;std::string, uint32_t></code></td>
+      <td>Parking windows in increasing size. A <code>"TRAY"</code> window is always added; it must be the smallest</td>
+    </tr>
+    <tr>
+      <td><code>bay_prioritization_</code></td>
+      <td><code>std::vector&lt;uint16_t></code></td>
+      <td>Bay ids by <code>prioritization_value</code>, highest first: the bay that should most be ready for insert first. Pecos: <code>[7, 21]</code></td>
+    </tr>
+    <tr>
+      <td><code>floors_</code>, <code>bay_insert_floors_</code>, <code>bay_system_floors_</code>, <code>vrcs_</code></td>
+      <td>vectors and maps</td>
+      <td>Floors (a single floor 0 if the file has none), each bay's insert and system floors, and each <code>Vrc</code> (id, root node, its nodes sorted by floor)</td>
+    </tr>
+  </tbody>
+</table>
+<details class="deep-dive" id="gm-deep-dive-layout-calls">
+  <summary>Deep dive: <code>Layout</code> calls, how each is answered and what it costs</summary>
+<table>
+  <thead>
+    <tr>
+      <th>Call</th>
+      <th>How it is answered</th>
+      <th>Cost</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>GetNodeById(id) -> std::optional&lt;GarageNodeMsg></code></td>
+      <td><code>nodes_[node_id_to_index_.at(id)]</code>, returned <strong>by value</strong></td>
+      <td><span class="math">O(\log n)</span> plus a copy of the node message with its vectors</td>
+    </tr>
+    <tr>
+      <td><code>GetNodes()</code>, <code>GetNodeIdsOfType(type)</code>, <code>GetBayPrioritization()</code></td>
+      <td><code>const&amp;</code> to the stored vector</td>
+      <td><span class="math">O(1)</span>, <span class="math">O(\log k)</span></td>
+    </tr>
+    <tr>
+      <td><code>GetNeighboringNodes(id)</code>, <code>HasEdge(a, b)</code></td>
+      <td><code>boost::adjacent_vertices</code> or <code>boost::edge</code> on <code>graph_</code>; <code>HasEdge(a, a)</code> is true only where rotation is allowed</td>
+      <td><span class="math">O(\deg)</span>, plus copies of the neighbours</td>
+    </tr>
+    <tr>
+      <td><code>HasGaragePose(pose)</code></td>
+      <td>Scans the node's YAML headings with <code>IsAngleOrReciprocal</code></td>
+      <td><span class="math">O(\text{headings})</span>; accepts any form of the reciprocal, unlike <code>GarageGraph</code></td>
+    </tr>
+    <tr>
+      <td><code>GetGeometricPoseAtPose(pose)</code>, <code>GetPoseAtGeometricPose(geo)</code></td>
+      <td>Node x, y and the heading in radians; the reverse scans every node</td>
+      <td><span class="math">O(\log n)</span>; <span class="math">O(n)</span></td>
+    </tr>
+    <tr>
+      <td><code>GetBayLikeNodeIds()</code>, <code>GetVrcForNodeId(id)</code>, <code>IsVrcNode(id)</code>, <code>GetFloorZForNodeId(id)</code></td>
+      <td>Bays plus BLifts; a scan of every VRC's nodes; the node's floor's z</td>
+      <td><span class="math">O(\text{bays})</span>; <span class="math">O(\text{VRC nodes})</span>; <span class="math">O(\log n)</span></td>
+    </tr>
+  </tbody>
+</table>
+</details>
+<p><code>layout.hpp</code> also has free functions on a single node. <code>GetInboundHeading(node)</code> resolves a bay's or charger's one listed heading through <code>faces_reciprocal</code>. <code>IsRestrictedNode(node)</code> is true for a VRC stop (<code>TYPE_LIFT</code>), a bay, an AGV charger or a BLift: the node types an AGV drives on and off at restricted speed. Motion planning calls an edge restricted when either end is such a node (<code>IsRestrictedEdge</code> in <code>static_path_planning.cpp</code>) and slows it by the restricted-speed multiplier.</p>
+
+<h3 data-num id="bg-posegraph-from-nodes-to-poses"><code>PoseGraph</code>: from nodes to poses</h3>
+<p>A YAML node lists headings in 0–179. <code>PoseGraph</code> turns each into two poses, the heading and its reciprocal, because a centred rectangular footprint covers the same floor either way:</p>
+<pre><code class="language-cpp">// common_ros/src/pose_utils.cpp (abridged)
+std::vector&lt;int16_t> GetAllowedHeadings(const GarageNodeMsg&amp; node) {
+  std::vector&lt;int16_t> headings;
+  for(uint16_t heading : node.headings) {           // YAML headings, 0..179
+    headings.emplace_back(volley::Wrap(heading));
+    headings.emplace_back(volley::Wrap(heading + 180));
+  }
+  std::sort(headings.begin(), headings.end());
+  return headings;
+}
+</code></pre>
+<p>A node with one YAML heading (most Pecos nodes list <code>[90]</code>) has two poses, −90 and 90, and <code>W22</code>, which lists <code>[0, 90]</code>, has four: −90, 0, 90 and 180. Pecos's 28 nodes give 60 poses. <code>Wrap(90 + 180)</code> is −90, not 270, because a heading is an <code>int16</code> in <span class="math">[-179, 180]</span>. A node with no heading makes the constructor throw.</p>
+<p><code>PoseGraph</code> stores the poses in three containers:</p>
+<ul>
+  <li><strong><code>poses_</code></strong>, a <code>std::vector&lt;GaragePoseMsg></code> ordered by node id, then heading. A pose's <strong>pose index</strong> is its position here.</li>
+  <li><strong><code>pose_indices_</code></strong>, a <code>std::map&lt;GaragePoseMsg, int, GaragePoseComparator></code> from pose to index (<code>GetPoseIndex</code> returns <code>kInvalidIndex</code>, −1, when the pose is missing).</li>
+  <li><strong><code>pose_neighbors_</code></strong>, a flat <code>std::vector&lt;int></code> with <strong>eight slots per pose</strong>, one per <code>PoseNeighbor</code>: <code>FORWARD</code>, <code>RIGHT</code>, <code>BACK</code>, <code>LEFT</code>, <code>ROT_RIGHT</code>, <code>ROT_LEFT</code>, <code>VRC_UP</code>, <code>VRC_DOWN</code>. Slot <em>k</em> of pose <em>i</em> is at <code>8 * i + k</code> and holds the neighbour's pose index or −1. (The member's comment still says “six”; the VRC slots were added later.)</li>
+</ul>
+<p>The constructor fills the slots by three rules (translations, rotations, VRC moves), given with a worked example in <a class="ref" href="#ly-vertices-and-edges">section 4</a>. The scheduler builds a <code>PoseGraph</code> only to construct <code>motion_graph_</code> and does not keep it; <code>central</code> keeps one (<code>PoseGraphCSPtr</code>) for its execution state.</p>
+
+<h3 data-num id="bg-garagegraph-and-its-vertex"><code>GarageGraph</code> and its <code>Vertex</code></h3>
+<p>The <code>GarageGraph</code> constructor walks <code>pose_graph.GetPoses()</code> in order and adds one Boost vertex per pose, recording <code>pose_to_vertex_[pose]</code>. A second loop adds one directed edge for every neighbour slot that is not −1, and <code>AddEdge</code> gives each a <code>Transition</code> (a type and a length) and an edge index, the number of edges added before it. A last pass marks every edge between the nodes of a VRC on adjacent floors as <code>VRC_TRANSITION</code> and logs an audit of the VRC edges it expected and found.</p>
+<pre><code class="language-cpp">// common_ros/include/common_ros/garage_graph.hpp (abridged)
+enum class TransitionType : uint8_t { LOCOMOTE = 0, STRAFE = 1, ROTATION = 2, VRC_TRANSITION = 3 };
+struct Transition {
+  double length = 0.0;  // [m] for strafes and locomotes, [rad] for rotations
+  TransitionType type = TransitionType::LOCOMOTE;
+};
+using BoostPoseGraph = boost::adjacency_list&lt;boost::vecS, boost::vecS, boost::bidirectionalS, GaragePoseMsg,
+    boost::property&lt;boost::edge_index_t, std::size_t, Transition>>;
+
+class GarageGraph {
+public:
+  using Vertex = BoostPoseGraph::vertex_descriptor;   // std::size_t
+  using Edge = BoostPoseGraph::edge_descriptor;
+  std::optional&lt;Vertex> GetVertexFromPose(const GaragePoseMsg&amp; pose) const;
+  OutEdgeRange GetOutEdges(const Vertex&amp; vertex) const;   // std::ranges::subrange; throws for an unknown vertex
+  Vertex GetSource(const Edge&amp; edge) const;
+  Vertex GetTarget(const Edge&amp; edge) const;
+  // ...
+private:
+  LayoutSPtr layout_;
+  BoostPoseGraph base_graph_;
+  std::unordered_map&lt;GaragePoseMsg, Vertex> pose_to_vertex_;       // hash: node_id, heading
+  std::vector&lt;std::pair&lt;Vertex, Vertex>> edge_index_to_vertices_;
+  std::unordered_map&lt;uint32_t, int16_t> node_retrieval_heading_;  // StorePreferredPayloadHeadingsForRetrieval()
+};
+</code></pre>
+
+<h4 id="bg-reading-the-boost-adjacency-list-type">Reading the <code>boost::adjacency_list</code> type</h4>
+<p><code>BoostPoseGraph</code> is a Boost Graph Library <code>adjacency_list</code> whose vertices and out-edge lists are <code>std::vector</code>s (<code>vecS</code>, <code>vecS</code>) and whose edges are directed with in-edge lists kept as well (<code>bidirectionalS</code>). Each vertex stores one <code>GaragePoseMsg</code>, read with <code>base_graph_[v]</code>; each edge stores an edge index (a tagged <code>edge_index_t</code> property, read through <code>edge_index_</code>) and a <code>Transition</code> (the bundled payload, read with <code>base_graph_[e]</code>). Because the vertex list is a vector, a <code>Vertex</code> is a plain <code>std::size_t</code> and the valid vertices are exactly <span class="math">[0, \text{NumVertices}())</span>; Boost keeps no index from a pose to its vertex, which is why <code>pose_to_vertex_</code> exists. Boost does not number edges, so <code>AddEdge</code> does, and <code>MakeEdgeVectorPropertyMap&lt;T>()</code> uses that number to keep per-edge data in a vector. The template parameters and property styles are explained in the <a href="https://www.boost.org/doc/libs/1_84_0/libs/graph/doc/adjacency_list.html">Boost <code>adjacency_list</code> documentation</a>.</p>
+
+<p><strong>What a vertex is.</strong></p>
+<ul>
+  <li><strong>A number.</strong> A <code>Vertex</code> is valid when it is less than <code>NumVertices()</code>; that is all <code>HasVertex</code> checks.</li>
+  <li><strong>Its numbering is the <code>PoseGraph</code> order:</strong> vertex <em>i</em> is pose index <em>i</em>, node id ascending, then heading ascending. On Pecos, W22's four poses are vertices 42, 43, 44 and 45.</li>
+  <li><strong>It holds only a pose and two edge lists.</strong> There is no node type, position or occupancy at a vertex. Node facts come from the <code>Layout</code> (<code>GarageNodeFromVertex</code> looks the node up and copies it); occupancy comes from <code>DiscreteGarageState</code>.</li>
+  <li><strong>It is stable</strong> for the scheduler's lifetime, because nothing adds or removes vertices after construction. A <code>Vertex</code> means nothing outside one layout: never store one across builds or compare one across layouts.</li>
+  <li><strong>Per-vertex and per-edge data live outside the graph.</strong> <code>MakeVertexVectorPropertyMap&lt;T>()</code> returns a vector indexed by <code>Vertex</code> and <code>MakeEdgeVectorPropertyMap&lt;T>()</code> a vector indexed by edge index. <code>TraversabilityMask</code> (in <code>motion_planner</code>) is two such maps of <code>bool</code>, and its <code>IsEnabled</code> calls are unchecked lookups.</li>
+</ul>
+<figure id="bg-fig-76_garage_graph_vertex">
+  <img src="figures/76_garage_graph_vertex.svg" alt="What a GarageGraph Vertex is">
+  <figcaption>What a <code>Vertex</code> is, on Pecos around W22. Top: the type definitions and the poses around W22, each ring one vertex, labelled with its <code>Vertex</code> value (<code>v44</code> = Vertex 44). Bottom, left to right: <code>pose_to_vertex_</code> turns <code>{node_id: 22, heading: 90}</code> into 44; entry 44 of the Boost vertex vector holds the pose and the out- and in-edge lists; each out-edge carries a <code>Transition</code>. Moves along a row (W22 to W41, W22 to P23) are <code>LOCOMOTE</code>, because heading 90 faces −x; moves between rows are <code>STRAFE</code>; turns in place are <code>ROTATION</code>. <a class="ref" href="#ly-vertices-and-edges">Section 4</a> builds the edges step by step.</figcaption>
+</figure>
+<details class="deep-dive" id="gm-deep-dive-garage-graph-calls">
+  <summary>Deep dive: <code>GarageGraph</code> calls, their cost and their failure value</summary>
+<table>
+  <thead>
+    <tr>
+      <th>Call</th>
+      <th>Data structure</th>
+      <th>Cost</th>
+      <th>When the answer does not exist</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>GetVertexFromPose(pose)</code>, <code>HasPose(pose)</code></td>
+      <td><code>pose_to_vertex_</code> (<code>std::unordered_map</code>, hash of <code>node_id</code> and <code>heading</code>)</td>
+      <td><span class="math">O(1)</span> average</td>
+      <td><code>std::nullopt</code>, <code>false</code></td>
+    </tr>
+    <tr>
+      <td><code>GetPoseFromVertex(v)</code></td>
+      <td><code>base_graph_[v]</code></td>
+      <td><span class="math">O(1)</span></td>
+      <td><code>std::nullopt</code> if <code>v >= NumVertices()</code></td>
+    </tr>
+    <tr>
+      <td><code>GarageNodeFromVertex(v)</code></td>
+      <td><code>base_graph_[v].node_id</code>, then <code>layout_->GetNodeById</code></td>
+      <td><span class="math">O(\log n)</span> plus a copy</td>
+      <td><code>std::nullopt</code></td>
+    </tr>
+    <tr>
+      <td><code>GetVerticesAtGarageNode(node)</code></td>
+      <td><code>GetAllowedHeadings</code> plus <code>pose_to_vertex_</code></td>
+      <td><span class="math">O(\text{headings})</span></td>
+      <td>empty vector</td>
+    </tr>
+    <tr>
+      <td><code>GetVertices()</code>, <code>GetEdges()</code>, <code>GetOutEdges(v)</code>, <code>GetInEdges(v)</code></td>
+      <td>a <code>std::ranges::subrange</code> over Boost's iterators</td>
+      <td><span class="math">O(1)</span>; at most 8 out-edges per vertex</td>
+      <td>the edge calls <strong>throw</strong> <code>std::invalid_argument</code> for an unknown vertex</td>
+    </tr>
+    <tr>
+      <td><code>GetSource(e)</code>, <code>GetTarget(e)</code></td>
+      <td><code>boost::source</code>, <code>boost::target</code></td>
+      <td><span class="math">O(1)</span></td>
+      <td>undefined for an edge not in the graph</td>
+    </tr>
+    <tr>
+      <td><code>EdgeFromPoses(a, b)</code> (also <code>GetEdgeFromPoses</code>), <code>GetTransition(e)</code></td>
+      <td>two hash lookups and <code>boost::edge</code> (a scan of <em>a</em>'s out-edges); <code>base_graph_[e]</code></td>
+      <td><span class="math">O(1)</span></td>
+      <td><code>std::nullopt</code></td>
+    </tr>
+    <tr>
+      <td><code>GetEdgeIndex(e)</code>, <code>VerticesFromEdgeIndex(i)</code></td>
+      <td><code>edge_index_</code>; <code>edge_index_to_vertices_</code></td>
+      <td><span class="math">O(1)</span></td>
+      <td><code>std::nullopt</code></td>
+    </tr>
+    <tr>
+      <td><code>SetRetrievalHeading</code>, <code>GetRetrievalHeading(node)</code></td>
+      <td><code>node_retrieval_heading_</code></td>
+      <td><span class="math">O(1)</span></td>
+      <td><code>std::nullopt</code> if not stored</td>
+    </tr>
+  </tbody>
+</table>
+</details>
+
+<h4 id="bg-when-getvertexfrompose-returns-nothing">When <code>GetVertexFromPose</code> returns nothing</h4>
+<p>The lookup is an <strong>exact</strong> hash match on <code>(node_id, heading)</code>; nothing normalises the heading first. An empty optional therefore means one of three things: the node id is not in the layout; the heading is not one of the node's YAML headings or their reciprocals; or the heading is outside <span class="math">[-179, 180]</span> (270 instead of the stored −90). Any of these gives the “does not exist in garage graph” errors. <code>Layout::HasGaragePose</code> is more tolerant (it accepts any form of the reciprocal), so a pose can pass <code>ValidateBaseState</code> and still have no vertex if it was written as 270.</p>
+<p>Reciprocals matter for <strong>footprints and turns</strong>, not for whether a vertex exists: <code>PoseGraph</code> always adds <span class="math">h</span> and <span class="math">h+180</span> together. Where the scheduler compares headings up to reversal it says so: <code>IsSameOrOppositeHeading</code> (<code>utils.cpp</code>) lets AGV assignment keep an AGV's heading at a pickup when it already lines up with the tray (<code>ChoosePickupHeading</code>), and <code>ResolveCarriedTrayDestination</code> converts a destination into tray coordinates when the tray sits reversed on its AGV. <code>CollisionTable</code> still stores <span class="math">h</span> and <span class="math">h+180</span> as separate keys (a TODO in <code>BuildTable</code>).</p>
+
+<h3 data-num id="bg-collisiontable-precomputed-conflict-sets"><code>CollisionTable</code>: precomputed conflict sets</h3>
+<p>The table answers one question: if something of <a href="#bg-term-footprint-type">footprint type</a> <em>F</em> stands at location <em>a</em>, may something of footprint type <em>Q</em> be at location <em>b</em>? A location is a pose or an edge (a move), and a footprint type is a <code>CollisionEntityId</code>: <code>BAY_ODP</code>, <code>TRAY_LEGS</code>, <code>TRAY</code>, <code>AGV</code>, and one <code>PAYLOAD</code> id per parking window. Nothing is computed geometrically during planning: every answer was precomputed into four nested hash maps, <code>ppmap_</code> (pose against pose), <code>pemap_</code>, <code>epmap_</code> and <code>eemap_</code>.</p>
+<figure id="bg-fig-77_collision_table_storage">
+  <img src="figures/77_collision_table_storage.svg" alt="CollisionTable storage">
+  <figcaption>The <code>ResMap</code> type, one lookup through <code>ppmap_</code>, and how the table is filled.
+    <ul>
+      <li>Building it compares every vertex with every vertex and edge, for every pair of footprint types. Each test checks bounding circles first, then polygons; an edge's polygon is the convex hull of the footprints at both ends, and a rotation's is a circle.</li>
+      <li>Every conflict is stored in both directions.</li>
+      <li>The result is cached as JSON under <code>~/.cache/volley/</code>, keyed by the layout's name and md5.</li>
+    </ul>
+  </figcaption>
+</figure>
+<table>
+  <thead>
+    <tr>
+      <th>Overload</th>
+      <th>Reads</th>
+      <th>Returns</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>Query(fixed_id, queried_id, pose)</code></td>
+      <td><code>ppmap_</code>, <code>pemap_</code></td>
+      <td><code>std::tuple&lt;const PoseSet, const EdgeSet></code>: every pose and edge the queried footprint may not use</td>
+    </tr>
+    <tr>
+      <td><code>Query(fixed_id, queried_id, edge)</code></td>
+      <td><code>epmap_</code>, <code>eemap_</code></td>
+      <td>the same, for a footprint moving along an edge</td>
+    </tr>
+    <tr>
+      <td><code>Query(fixed_id, queried_id, location, queried_location) -> bool</code></td>
+      <td>one of the four maps, then <code>find</code></td>
+      <td><code>true</code> if they conflict (four overloads: pose or edge on each side)</td>
+    </tr>
+  </tbody>
+</table>
+<p>Things to know when you use it:</p>
+<ul>
+  <li><strong>A missing key means “no conflict”.</strong> The table cannot tell an impossible query (an id or pose that does not exist) from a pair that does not overlap; two TODOs say so.</li>
+  <li><strong>Every query copies a set.</strong> Even the <code>bool</code> overloads copy the whole <code>unordered_set</code> out of the map before calling <code>find</code>, so a check inside a hot loop is not free.</li>
+  <li><strong>Floors and the shaft rule.</strong> Footprints on different floors never conflict, except when both are on a VRC: the VRC's stops are stacked in one shaft, so an AGV on the carriage at one floor blocks the VRC's stops on the others.</li>
+  <li><strong><code>BAY_ODP</code> exists only at <code>TYPE_BAY</code> nodes.</strong> A BLift has no overdrive-plate footprint.</li>
+  <li><strong>The cache can go stale.</strong> The file name holds only the layout's name and md5, so editing the YAML forces a rebuild but changing footprint code does not; delete <code>~/.cache/volley/&lt;layout>_collision_table_&lt;md5>.json</code> after changing collision geometry. The table keeps at most five cache files per layout and deletes the oldest.</li>
+  <li><strong>It holds a reference to the graph</strong> (<code>gg_</code>), so the <code>GarageGraph</code> must outlive it; in the scheduler both are members, declared in that order.</li>
+</ul>
+
+<h3 data-num id="bg-which-structure-answers-which-question">Which structure answers which question</h3>
+<p>The table lists common questions, the call that answers each, the member that holds the answer and the cost of asking, so you can tell which structure a piece of code depends on.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Question</th>
+      <th>Ask</th>
+      <th>Answered by</th>
+      <th>Cost</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>What is node 22: type, position, headings?</td>
+      <td><code>layout_->GetNodeById(22)</code></td>
+      <td><code>Layout::nodes_</code> via <code>node_id_to_index_</code></td>
+      <td><span class="math">O(\log n)</span> plus a copy</td>
+    </tr>
+    <tr>
+      <td>Is <code>{node_id: 22, heading: -90}</code> a pose, and which vertex is it?</td>
+      <td><code>motion_graph_.GetVertexFromPose(...)</code> → 42 (<code>{node_id: 22, heading: 270}</code> → empty)</td>
+      <td><code>GarageGraph::pose_to_vertex_</code></td>
+      <td><span class="math">O(1)</span></td>
+    </tr>
+    <tr>
+      <td>Where can I go from vertex 44, and how long is each move?</td>
+      <td><code>motion_graph_.GetOutEdges(44)</code>, <code>GetTarget(e)</code>, <code>GetTransition(e)</code></td>
+      <td>Boost out-edge vector, edge property</td>
+      <td><span class="math">O(1)</span> per edge</td>
+    </tr>
+    <tr>
+      <td>Which path from A to B is quickest?</td>
+      <td><code>FindPosePath(...)</code></td>
+      <td><code>motion_planner</code>: a best-first search over <code>motion_graph_</code> with trapezoid edge times (<a href="#doc-motion-planning">Motion planning</a>)</td>
+      <td>a graph search</td>
+    </tr>
+    <tr>
+      <td>Would a tray at <em>a</em> block an empty AGV at <em>b</em>?</td>
+      <td><code>collision_table_.Query(TRAY_LEGS, AGV, a, b)</code>: an empty AGV drives under a parked tray, so only the tray's legs can block it</td>
+      <td><code>CollisionTable::ppmap_</code></td>
+      <td><span class="math">O(1)</span> plus a set copy</td>
+    </tr>
+    <tr>
+      <td>Which vertices and edges may tray 17 not use right now?</td>
+      <td><code>BuildTraversabilityMask(...)</code>, then <code>mask.IsEnabled(v)</code> or <code>IsEnabled(e)</code></td>
+      <td><code>TraversabilityMask</code> in <code>motion_planner</code>: two bool vectors, built from <code>collision_table_</code> and the state</td>
+      <td>built per call</td>
+    </tr>
+    <tr>
+      <td>Where is tray 17 now?</td>
+      <td><code>working_state.GetTray(17)</code></td>
+      <td><code>DiscreteGarageState::trays_</code> (<code>std::map</code>)</td>
+      <td><span class="math">O(\log n)</span></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 data-num id="ly-vertices-and-edges">From the layout to the graph: vertices and edges</h2>
+<p>The layout lists nodes and undirected edges; the planner searches a directed graph whose vertices are poses. <code>PoseGraph</code> decides which poses exist and which pose can be reached from which; <code>GarageGraph</code> adds one Boost vertex per pose and one typed, directed edge per connection. Three rules decide the connections: <strong>a translation keeps the heading</strong> and exists only where both nodes allow it; <strong>a rotation stays on one node</strong> and exists only where the node allows rotation; <strong>a VRC move joins the stops of one VRC on adjacent floors</strong>. This section follows the rules on W8 and its four neighbours, the part of Pecos where an AGV can turn.</p>
+<figure id="ly-fig-148_pose_graph_construction">
+  <img src="figures/148_pose_graph_construction.svg" alt="Animated schematic of W8 with W31 to the west, W9 east, W13 north and W4 south. Each node holds small circles, one per allowed heading, labelled with the heading and the vertex number. Translation edges join circles of the same heading on neighbouring nodes in two layers (90° and −90°); W8's 0° and 180° circles have no translation edges; a ring of rotation edges at W8 joins all four of its circles. Edges are then coloured LOCOMOTE (east–west), STRAFE (north–south) and ROTATION, and a highlighted route goes from (W31, 90°) to W8, turns twice and returns to (W31, −90°). Beside it, the abridged PoseGraph and GarageGraph constructors and a table of the six out-edges of (W8, 90°).">
+  <figcaption><strong>How vertices and edges are built from the layout.</strong> Step through W8 (headings [0°, 90°], rotation allowed) and its neighbours W31, W9, W4 and W13 (heading [90°], no rotation), drawn as a schematic. Every allowed heading of a node is one vertex. A translation edge joins two vertices of the <em>same</em> heading on neighbouring nodes, so the 90° and −90° vertices form two separate layers, and W8's 0° and 180° vertices get no translation edge at all. Rotation edges stay on W8 and join each heading to the nearest one clockwise and counter-clockwise; they are the only link between the layers. GarageGraph types each edge from the geometry, and the last step shows the route that turns an AGV at W31 round: drive to W8, rotate twice, drive back.</figcaption>
+</figure>
+
+<h3 data-num id="ly-graph-vertices">Vertices: one per node and heading</h3>
+<p><code>PoseGraph</code> walks the nodes in id order and, for each, the headings from <code>GetAllowedHeadings</code>. Each becomes a pose, appended to <code>poses_</code>. <code>GarageGraph</code> then adds one Boost vertex per pose in the same order, so the vertex number equals the pose index: (W8, 90°) is pose 16 and <code>v16</code>, and (W22, 90°) is <code>v44</code>. All poses of a node share its position; they differ only in the AGV's orientation, which decides the directions it can drive and the floor it covers. That is why the planner cannot work on nodes alone: at W8 facing west and at W8 facing north are different states with different next moves.</p>
+
+<h3 data-num id="ly-graph-translations">Translation edges: same heading, and both nodes must allow it</h3>
+<p>For each pose (node <span class="math">n</span>, heading <span class="math">h</span>) and each layout neighbour <span class="math">m</span> of <span class="math">n</span>, the constructor looks up the pose <span class="math">(m, h)</span> with the <strong>same heading</strong>. If <span class="math">m</span> does not allow <span class="math">h</span>, that pose does not exist and no edge is made; this is how headings decide connectivity. Then, in order:</p>
+<ol>
+  <li>If <span class="math">n</span> and <span class="math">m</span> are stops of the same VRC, the destination goes into <code>VRC_UP</code> or <code>VRC_DOWN</code> by floor, not by bearing (two stops of one VRC share x and y, so a bearing would put both in one slot and lose one).</li>
+  <li>A <code>disallowed_edge_orientation</code> on the layout edge equal to <span class="math">h</span> or its reciprocal removes the edge.</li>
+  <li>Otherwise the destination goes into one of the four translation slots, chosen by the bearing of the edge relative to the heading, within 0.1 rad (about 5.7°) of 0°, ±90° or 180°. Any other angle throws “invalid translation connection” when the scheduler starts. A slot that is already filled is overwritten with a warning in the log.</li>
+</ol>
+<p>Three consequences, all visible in <a class="ref" href="#ly-fig-148_pose_graph_construction">Figure 8</a>:</p>
+<ul>
+  <li><strong>A translation never turns the AGV.</strong> The vertices of one heading form a layer of their own; around W8 there is a 90° layer and a −90° layer.</li>
+  <li><strong>Each layout edge becomes up to four graph edges</strong>, one per direction and shared heading: W8–W31 gives (W8, 90°) → (W31, 90°), (W31, 90°) → (W8, 90°) and the same pair at −90°. The four layout edges around W8 give 16 translation edges.</li>
+  <li><strong>A pose whose heading no neighbour shares has no translation edge.</strong> (W8, 0°) and (W8, 180°) find no (W31, 0°), (W9, 0°) and so on; they can only be reached by turning.</li>
+</ul>
+
+<h3 data-num id="ly-graph-slot-frame">Slot names and the AGV's own directions</h3>
+<p>The four translation slots are called <code>FORWARD</code>, <code>LEFT</code>, <code>BACK</code> and <code>RIGHT</code>, but they are not the AGV's forward, left, back and right. <code>pose_graph.cpp</code> computes the bearing of the edge with <code>atan2</code>, which measures from east, and subtracts the heading as if the heading were also measured from east. The heading is measured from north (<a class="ref" href="#ly-the-heading">section 2.3</a>), so the result is a quarter turn off, and the names belong to the helper frame P (<a class="ref" href="#ly-the-planners-helper-frame">section 2.5</a>). <code>GarageGraph::LocomoteOrStrafe</code> compares the same two angles but adds <span class="math">\pi/2</span> first; the slot names were never changed. In the AGV's own frame, forward from (W8, 90°) is (W31, 90°), which the code stores as <code>LEFT</code>.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Slot in the code</th>
+      <th>Relative bearing in the code</th>
+      <th>Direction for the AGV</th>
+      <th>Neighbour of (W8, 90°)</th>
+      <th>Edge type</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr><td><code>LEFT</code></td><td><span class="math">+90^\circ</span></td><td>forward</td><td>(W31, 90°), west</td><td><code>LOCOMOTE</code></td></tr>
+    <tr><td><code>RIGHT</code></td><td><span class="math">-90^\circ</span></td><td>back</td><td>(W9, 90°), east</td><td><code>LOCOMOTE</code></td></tr>
+    <tr><td><code>FORWARD</code></td><td><span class="math">0^\circ</span></td><td>right</td><td>(W13, 90°), north</td><td><code>STRAFE</code></td></tr>
+    <tr><td><code>BACK</code></td><td><span class="math">180^\circ</span></td><td>left</td><td>(W4, 90°), south</td><td><code>STRAFE</code></td></tr>
+  </tbody>
+</table>
+<p>The mapping is the same at every heading, because it comes from a fixed quarter-turn offset. The names do not affect planning, since edge types come from geometry; the one place that reads a slot by name is <code>GetBayOutboundPose</code>, which takes the <code>LEFT</code> neighbour of a bay's primary pose, that is, the AGV's forward move out of the bay.</p>
+
+<h3 data-num id="ly-graph-rotations">Rotation edges: on one node, to the nearest heading each way</h3>
+<p>If the node has <code>rotation_allowed</code>, each of its poses gets two more neighbours on the <em>same node</em>: <code>ROT_RIGHT</code>, the allowed heading reached by the smallest clockwise turn, and <code>ROT_LEFT</code>, the one reached by the smallest counter-clockwise turn. With W8's headings −90°, 0°, 90° and 180°, (W8, 90°) has <code>ROT_RIGHT</code> = (W8, 0°) and <code>ROT_LEFT</code> = (W8, 180°), and the four poses form a ring of 8 directed rotation edges. These are the only edges that change the heading, and so the only link between the 90° and −90° layers. A node without <code>rotation_allowed</code> has none, and an AGV there keeps the heading it arrived with. If a rotating node lists a single heading, both rotation slots hold the same 180° turn.</p>
+
+<h3 data-num id="ly-graph-edge-types">Edge types and lengths</h3>
+<p><code>GarageGraph::AddEdge</code> adds one directed edge per filled slot and gives it a <code>Transition</code>:</p>
+<ul>
+  <li><strong><code>ROTATION</code></strong> for the two rotation slots; the length is the angle turned, in radians (<span class="math">\pi/2</span> for each step at W8).</li>
+  <li><strong><code>VRC_TRANSITION</code></strong> for the two VRC slots; the length is the difference in floor height, <span class="math">|z_\text{dst} - z_\text{src}|</span>. An endpoint whose floor has no z throws.</li>
+  <li><strong><code>LOCOMOTE</code> or <code>STRAFE</code></strong> for a translation, decided by <code>LocomoteOrStrafe</code> from the geometry: motion mostly along the AGV's body x is a locomote, mostly across it a strafe. The length is the distance between the nodes. Around W8 at ±90°, east–west edges are locomotes and north–south edges strafes; the slot name plays no part.</li>
+</ul>
+<p>The cost model turns these lengths into durations (<a href="#doc-motion-planning">Motion planning</a>).</p>
+
+<h3 data-num id="ly-graph-a-route">Reading a route on the graph</h3>
+<p>Translations keep the heading and rotations stay on one node, so every change of orientation happens at a node that allows rotation. To turn an AGV at W31 from 90° to −90°, the shortest route is (W31, 90°) → (W8, 90°), a locomote driven backwards; (W8, 90°) → (W8, 0°) → (W8, −90°), two 90° turns; and (W8, −90°) → (W31, −90°), a locomote driven forwards. Turning through 180° instead costs the same; W8 lists 0° so that the turn is two quarter turns. For whoever edits a layout, three rules follow:</p>
+<ul>
+  <li>a node connects to a neighbour only in the headings both of them allow;</li>
+  <li>an AGV cannot change heading at a node without <code>rotation_allowed</code>;</li>
+  <li>every area where AGVs must turn round needs a reachable rotation node; in Pecos these are W8 and W22.</li>
+</ul>
+
+<h2 data-num id="bg-discretegaragestate-the-bridge-between-the-garage-and-the-planner"><code>DiscreteGarageState</code>: who is where</h2>
+<p><code>DiscreteGarageState</code> (<code>common_ros/discrete_garage_state.hpp</code>) records where every AGV, tray and payload is and what state every bay, VECS and VRC is in, with every entity on a node and every value at a discrete state. The planner never plans over geometry; it plans over this snapshot. It is a value type, changed only by applying events, and an event either applies completely or leaves the state as it was. The scheduler builds one per plan request from the request's <code>base_state</code> message and copies it freely; <code>central</code> keeps the authoritative one.</p>
+<figure id="bg-fig-16_discrete_garage_state_bridge">
+  <img src="figures/16_discrete_garage_state_bridge.svg" alt="DiscreteGarageState bridge">
+  <figcaption><code>DiscreteGarageState</code> ties the floor layout to the planner's data structures. The left side reuses the Pecos drawing: ① AGV-4 parked at charger <code>C10</code>, ② tray 15 at parking node <code>P3</code>, ③ the payload riding on tray 15, and ④ bay 7 in <code>READY_TO_RETRIEVE</code>. Each number points to the matching record on the right; the filled diamond marks containment inside the single snapshot. Values are illustrative.</figcaption>
+</figure>
+
+<h3 data-num id="gm-what-the-state-holds">What it holds</h3>
+<p>The <code>DiscreteGarageState</code> message carries arrays; the class keeps ordered maps keyed by id. Ordered maps are deliberate: <code>Hash()</code> walks them in key order, and Dispatch compares its copy's hash with the one the garage tracker sends with each event and state, to detect a copy that has diverged.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Member</th>
+      <th>Holds</th>
+      <th>Read with</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>agvs_</code></td>
+      <td><code>std::map&lt;uint16_t, DiscreteAgvStateMsg></code>: state, pose, <code>lift</code>, <code>tray_id</code> (0 = none), <code>disabled</code></td>
+      <td><code>GetAgv(id)</code>, <code>GetAgvOnNode(node)</code>, <code>GetAgvs()</code></td>
+    </tr>
+    <tr>
+      <td><code>trays_</code></td>
+      <td><code>std::map&lt;uint16_t, DiscreteTrayStateMsg></code>: pose, <code>agv_id</code> (carrier, 0 = on the ground), <code>payload_id</code>, <code>disabled</code></td>
+      <td><code>GetTray(id)</code>, <code>GetTrayOnNode(node)</code>, <code>GetTrays()</code></td>
+    </tr>
+    <tr>
+      <td><code>payloads_</code></td>
+      <td><code>std::map</code> keyed by <code>Guid</code>: the car's size, <code>tray_id</code>, <code>reciprocal_to_tray</code>, <code>charging</code>. A payload has no pose: it is wherever its tray is</td>
+      <td><code>GetPayload(guid)</code>, <code>GetPayloads()</code></td>
+    </tr>
+    <tr>
+      <td><code>bays_</code>, <code>vexen_</code></td>
+      <td><code>std::map&lt;uint16_t, ...></code>: state and <code>disabled</code>; a bay's or VECS's id is its node id</td>
+      <td><code>GetBay(id)</code>, <code>GetVecs(id)</code>, <code>GetEnabledBays()</code>, <code>GetEnabledVexen()</code></td>
+    </tr>
+    <tr>
+      <td><code>vrcs_</code></td>
+      <td><code>std::map&lt;uint16_t, DiscreteVrcStateMsg></code>: state (<code>VrcState</code>), one <code>GateReport</code> per floor, <code>current_floor</code>, <code>requested_floor</code></td>
+      <td><code>GetVrc(id)</code>, <code>GetVrcs()</code></td>
+    </tr>
+    <tr>
+      <td><code>disabled_nodes_</code>, <code>is_faulted_</code></td>
+      <td><code>std::set&lt;uint32_t></code> of node ids; whether the garage is faulted</td>
+      <td><code>IsNodeDisabled(node)</code>, <code>GetDisabledNodes()</code>, <code>IsFaulted()</code></td>
+    </tr>
+  </tbody>
+</table>
+<p>The single getters return <code>std::optional</code> copies and cost <span class="math">O(\log n)</span>; <code>GetTrayOnNode</code> and <code>GetAgvOnNode</code> scan. The links are stored on both sides (an AGV's <code>tray_id</code> and the tray's <code>agv_id</code>, a tray's <code>payload_id</code> and the payload's <code>tray_id</code>), and the event handlers keep them consistent.</p>
+
+<h3 data-num id="gm-how-events-change-the-state">How events change it: check, then mutate</h3>
+<p>The class uses event sourcing: every change is an event message from <code>interfaces</code>, and the state is its starting value plus the events applied in order. Each event type has its own <code>[[nodiscard]] stdx::Result ApplyEvent(const XMsg&amp;)</code>; <code>ApplyEvent(const DiscreteGarageEventMsg&amp;)</code> deserialises a wrapped event and dispatches through a table from type name to handler. Every event has a <code>Reverse(...)</code> that undoes it.</p>
+<p>Every handler <strong>runs all its checks before its first write</strong>: on failure it returns <code>stdx::Unexpected</code> with a message such as <code>"a3 should be at 22@90 but is at 18@90"</code> and the state is unchanged; on success it returns an empty <code>stdx::Result</code>. This is a promise callers rely on: the scheduler applies events to a working copy and, on failure, reports the message without having to discard the copy.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Event</th>
+      <th>Checks (before any write)</th>
+      <th>Effect</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>AgvPoseChanged</code></td>
+      <td>The AGV exists and is at <code>node_id_curr</code>/<code>heading_curr</code>; the move is not in place; no other AGV is on the destination node; a carried tray exists</td>
+      <td>Moves the AGV and its carried tray (a tray carried reversed stays reversed); the payload follows its tray</td>
+    </tr>
+    <tr>
+      <td><code>AgvLiftChanged</code></td>
+      <td>The lift state changes; raising: every tray on the node is parallel to the AGV (heading or reciprocal)</td>
+      <td>Raising links the tray on the node to the AGV; lowering unlinks it</td>
+    </tr>
+    <tr>
+      <td><code>TrayPoseSetManually</code></td>
+      <td>The tray is at the stated pose; the move is not in place; a lifted AGV at the destination carries no other tray; the tray's current carrier exists</td>
+      <td>Moves the tray alone, unlinking it from its old carrier and linking a lifted, aligned AGV at the destination</td>
+    </tr>
+    <tr>
+      <td><code>...ExistenceChanged</code> (AGV, tray, payload, bay, VECS, VRC)</td>
+      <td>Adding: the id is new and positive, linked entities exist and line up; removing: the entity exists and every field matches the event</td>
+      <td>Inserts or erases the entity and its links</td>
+    </tr>
+    <tr>
+      <td><code>BayStateChanged</code>, <code>VecsStateChanged</code>, <code>AgvStateChanged</code>, <code>VrcStateChanged</code></td>
+      <td>The entity exists, is in the event's current state, and is not already in the next state; a VRC event's two ids match</td>
+      <td>Sets the new state (a VRC's whole record: state, gates, floors)</td>
+    </tr>
+    <tr>
+      <td><code>...DisablednessChanged</code> (AGV, tray, bay, VECS, node), <code>FaultStateChanged</code></td>
+      <td>The entity exists and the flag changes</td>
+      <td>Sets the flag; a node goes into or out of <code>disabled_nodes_</code></td>
+    </tr>
+  </tbody>
+</table>
+<p>What the handlers do <em>not</em> check, as the class comment says: pose validity against the layout, footprint intersections, and whether a state transition is one the machine can make (a bay may jump between any two states). The one geometric rule is that two AGVs never share a node. Collisions are the collision table's job and transitions the job expansion's.</p>
+<p>The scheduler does not call <code>ApplyEvent</code> directly. Each <code>ScheduleEvent</code> in <code>planner_core</code> carries the event messages it stands for, and <code>event->ApplyTo(working_state)</code> applies them and returns their <code>stdx::Result</code> (<a href="#doc-plan-call">Plan call and data</a>).</p>
+
+<h3 data-num id="gm-loading-a-state">Loading a state: <code>Set</code></h3>
+<p><code>Set(const DiscreteGarageStateMsg&amp;)</code> clears the state and replays one add event per record, in a fixed order: the fault flag, AGVs (each added with no tray), bays, VECS, VRCs, trays (adding a tray on a lifted AGV links the two), payloads, disabled nodes. It returns the first failure as a <code>stdx::Result</code> and stops there, <strong>leaving the state partly set</strong>; a caller that gets an error must not use the state. <code>Set(YAML::Node)</code> parses a YAML dump into a message first. <code>Set(const DiscreteGarageState&amp;)</code> replays another state the same way but carries on past a failure and returns nothing.</p>
+<p>In the scheduler, <code>ValidateBaseState(base_state, layout)</code> (<code>utils.cpp</code>) is the only way in: it calls <code>Set</code>, then checks that every payload fits a parking window and that every AGV and tray stands on a pose the layout allows. It does not check footprint overlaps.</p>
+
+<h3 data-num id="gm-who-holds-a-copy">Who holds a copy</h3>
+<p>Copies are cheap enough to make freely, and the code relies on that: a function that needs to look ahead copies the state and applies events to its copy.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Holder</th>
+      <th>What its copy is for</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>PlanContext::initial_state</code></td>
+      <td>The garage at the start of one <code>Plan()</code> call, from <code>ValidateBaseState</code>. Never changed afterwards</td>
+    </tr>
+    <tr>
+      <td><code>working_state</code> in tray assignment, AGV assignment and validation</td>
+      <td>A copy of <code>initial_state</code> that the stage advances event by event as it walks the event DAG</td>
+    </tr>
+    <tr>
+      <td><code>GarageTimeline</code> (<code>initial_state_</code>), <code>EventTrajectoryPlanner</code> (<code>garage_state_</code>)</td>
+      <td>Motion planning's start state, and the state it advances as each event is planned; <code>GarageTimeline::GetEndState()</code> replays the planned motions</td>
+    </tr>
+    <tr>
+      <td><code>GarageTracker::state_</code> (<code>central</code>)</td>
+      <td>The authoritative garage: built from device reports as events, logged and published</td>
+    </tr>
+    <tr>
+      <td><code>Dispatch::discrete_garage_state_</code>, <code>ExecutionGarageState::garage_state_</code> (<code>central</code>)</td>
+      <td>Dispatch's copy of the tracked state, and the future state Dispatch advances by replaying the schedule it is executing</td>
+    </tr>
+  </tbody>
+</table>
+<p><code>GarageSafetyChecker</code> and <code>ExecutionGarageState</code> have their own <code>OnEvent</code> methods; <code>DiscreteGarageState::OnEvent</code> no longer exists. Tests: <code>common_ros/test/discrete_garage_state_tests.cpp</code>.</p>
+
+<h2 data-num id="ly-vrc-support-status">VRCs end to end</h2>
+<p>A VRC (vertical reciprocating conveyor) is a lift that carries an AGV, with its tray and car, between floors. The scheduler plans a ride as an ordinary graph edge: motion planning drives the AGV across a <code>VRC_TRANSITION</code> edge and charges the gate and carriage time, and the action graph turns that drive into VRC move commands, ordered so that each VRC serves one access at a time. Task planning has no VRC logic, and the carriage is not planned as an agent of its own. Central tracks every VRC state change, stops on stale VRC reports, and sends an AGV onto or off a VRC only when the carriage is idle at that floor with the gate open. Pecos has no VRC; the scheduler's VRC tests use <code>38_gramercy</code> and <code>550_w21st</code>.</p>
+
+<h3 data-num id="gm-vrc-floors-gates-and-the-ride">Floors, gates and the ride</h3>
+<p>In the layout (<a href="#doc-layout-file">Layout file</a>), <code>floors</code> gives each floor an id and a height <code>z</code>, and <code>vrcs</code> gives each VRC an id, a root node and its stop nodes, one per floor. A stop is a <code>Lift</code> node or a <code>BLift</code> (a bay whose platform is the carriage). <code>Layout</code> sorts each VRC's stops by floor and joins adjacent floors with an edge, and <code>PoseGraph</code> and <code>GarageGraph</code> turn that edge into <code>VRC_UP</code>/<code>VRC_DOWN</code> edges of type <code>VRC_TRANSITION</code> (<a class="ref" href="#ly-graph-translations">section 4.2</a>).</p>
+<p>The <code>vrc</code> package runs one VRC as a ROS node with a state machine: a move <strong>closes the gate</strong> at the current floor, <strong>moves the carriage</strong>, then <strong>opens the gate</strong> at the destination. It publishes a <code>VrcReport</code> (state, current and requested floor, one <code>GateReport</code> per floor) and serves a <code>VrcMove</code> action. Its states map onto <code>VrcState</code>: <code>IDLE</code>, <code>CLOSING</code>, <code>MOVING</code>, <code>OPENING</code>, <code>ERROR</code>. The only driver today is a simulated one. In <code>DiscreteGarageState</code> a VRC is a <code>DiscreteVrcStateMsg</code> with the report's state, gate and floor fields.</p>
+<p>A ride therefore costs <span class="math">t_\text{close} + T_\text{carriage}(|\Delta z|) + t_\text{open}</span>, where the carriage time is a trapezoid at <code>vrc.performance_limits.transit.speed</code> and <code>.accel</code> (0.254 m/s and 0.2 m/s² in <code>launcher/params/params.yaml</code>, and <code>vrc.door.close_time</code> and <code>open_time</code> 5 s each there; the <code>MotionCostParams</code> initialisers say 3 s, but the parameters are required, so the file wins). The scheduler reads these as required parameters, named like the <code>vrc</code> node's own.</p>
+
+<h3 data-num id="gm-vrc-stage-by-stage">What each stage does with a VRC</h3>
+<table>
+  <thead>
+    <tr>
+      <th>Stage</th>
+      <th>What it does on <code>main</code></th>
+      <th>Where</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Garage model</td>
+      <td>VRC stops are nodes; rides are <code>VRC_TRANSITION</code> edges of length <span class="math">|\Delta z|</span>; in the collision table a footprint on one stop conflicts with the stops on other floors (the shaft rule). <code>IsRestrictedNode</code> marks VRC stops for restricted speed</td>
+      <td><code>layout.cpp</code>, <code>pose_graph.cpp</code>, <code>garage_graph.cpp</code>, <code>collision_geometry.cpp</code>; this tab</td>
+    </tr>
+    <tr>
+      <td>Task planning (stages 1–3)</td>
+      <td>No VRC logic. Searches run on the graph, which holds the VRC edges, so a tray on another floor is reachable and costed like any other. A <code>BLift</code> is a bay: tray assignment holds a tray in it until the bay is ready to retrieve, and a bay transition to ready-to-retrieve names the bay's first system floor. No job creates a <code>VrcTransition</code> event</td>
+      <td><a href="#doc-task-planning">Task planning</a></td>
+    </tr>
+    <tr>
+      <td>Motion planning (stage 4)</td>
+      <td>The safe-interval AGV planner (<code>safe_interval_path_planning::AgvPlanner</code>) drives the AGV across <code>VRC_TRANSITION</code> edges and adds the gate close and open time to each ride (<code>MotionCostModel::VrcDoorsDuration</code>); consecutive VRC edges in one direction count as one ride; a ride keeps the AGV's wheel mode. Other AGVs are kept off the shaft only through the collision table; the carriage's own position and other users are not modelled. <code>EventTrajectoryPlanner</code> rejects a <code>VrcTransition</code> event (“not supported”)</td>
+      <td><a href="#doc-motion-planning">Motion planning</a></td>
+    </tr>
+    <tr>
+      <td>Action graph (stage 5)</td>
+      <td><code>CollectAndCollapseTrajectoryMotions</code> merges each run of floor-changing motions into one. <code>InsertVrcActionsIntoDag</code> walks the AGV commands in planned motion order, tracking each carriage's floor: it adds an approach move when the carriage is on another floor, orders every access after the previous access on that VRC (and fails the plan with “Cannot order VRC … access” if that would make a cycle), replaces each ride with a VRC move command whose duration includes both gates, and makes later accesses wait for the riding AGV's exit</td>
+      <td><code>action_graph.cpp</code>; <a href="#doc-action-graph">Action graph</a></td>
+    </tr>
+    <tr>
+      <td>Dispatch (<code>central</code>)</td>
+      <td>The garage tracker sends a <code>VrcStateChanged</code> for every VRC state change, gate states included. Dispatch stops when a VRC's report is older than 10 s and starts only when every VRC has a recent report and is idle. Its future state carries the AGVs and trays on the carriage to the new floor when it replays a VRC move</td>
+      <td><a href="#doc-dispatch">Dispatch</a></td>
+    </tr>
+    <tr>
+      <td>Safety (<code>GarageSafetyChecker</code>)</td>
+      <td><code>IsVrcAccessSafe</code> blocks an AGV command with either end on a VRC unless that VRC is idle at the end's floor with that floor's gate open; Dispatch checks every command of a batch before sending it. A VRC command is blocked while a BLift bay on that VRC is not idle</td>
+      <td><code>garage_safety_checker.cpp</code>; <a href="#doc-dispatch">Dispatch</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 data-num id="gm-vrc-gaps">Known gaps</h3>
+<ul>
+  <li><strong>The carriage is not reserved in motion planning.</strong> Two AGVs' rides are kept apart only by the collision table and, afterwards, by the access order the action graph adds; the planned times do not include waiting for the carriage.</li>
+  <li><strong>A ride at the very end of a trajectory is dropped.</strong> <code>CollectAndCollapseTrajectoryMotions</code> emits a merged ride only when the next non-ride motion arrives; nothing flushes a ride that ends the trajectory.</li>
+  <li><strong>The charge job's “trapped in a bay” check tests only <code>TYPE_BAY</code></strong>, so an AGV in a <code>BLift</code> is not freed that way.</li>
+  <li><strong><code>BayCommand.COMMAND_TYPE_MOVE_LIFT_TO_FLOOR</code> is not used</strong>: nothing sends it and the bay state machine rejects it. A BLift's floor changes through VRC commands.</li>
+  <li><strong>Few tests cover the whole path</strong> (<a class="ref" href="#gm-where-the-tests-are">section 8</a>): two <code>VrcInsertionCycle</code> tests on <code>550_w21st</code>, and the recorded retrieves on <code>38_gramercy</code>, whose bay is the BLift BL26 on floor 1.</li>
+</ul>
+<p>Work on planning with VRCs held by BLift bays, on VRC reachability and on reserving the carriage is not on <code>main</code>; see <a href="#doc-refactor">Refactor</a>.</p>
+
+<h2 data-num id="gm-what-to-remember">What to remember</h2>
+<ul>
+  <li>The layout talks in nodes, the planner in poses, the search graph in vertices. A heading is degrees from garage north, counter-clockwise, in <span class="math">[-179, 180]</span>; every YAML heading also allows its reciprocal.</li>
+  <li><code>Layout</code>, <code>GarageGraph</code> and <code>CollisionTable</code> are built once and never change; <code>GetVertexFromPose</code> is an exact match, and a missing collision-table key means “no conflict”.</li>
+  <li>A translation keeps the heading and needs both nodes to allow it; only rotation edges change the heading; VRC edges join stops of one VRC on adjacent floors.</li>
+  <li><code>DiscreteGarageState</code> is a value type changed only by events; each handler checks, then mutates, and returns a <code>stdx::Result</code>. <code>Set</code> can fail half-way.</li>
+  <li>VRCs are graph edges to the planner; VRC commands and their order are added in the action graph, and gate safety is enforced in <code>central</code>.</li>
+</ul>
+
+<h2 data-num id="gm-where-the-tests-are">Where the tests are</h2>
+<table>
+  <thead>
+    <tr>
+      <th>What</th>
+      <th>Tests</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr><td><code>Layout</code>, <code>PoseGraph</code>, <code>GarageGraph</code></td><td><code>common_ros/test/layout_tests.cpp</code>, <code>pose_graph_tests.cpp</code>, <code>garage_graph_tests.cpp</code></td></tr>
+    <tr><td><code>CollisionTable</code> and footprints</td><td><code>common_ros/test/collision_geometry_tests*.cpp</code></td></tr>
+    <tr><td><code>DiscreteGarageState</code></td><td><code>common_ros/test/discrete_garage_state_tests.cpp</code>, <code>discrete_garage_state_utils_tests.cpp</code></td></tr>
+    <tr><td>Gate and VRC safety</td><td><code>common_ros/test/garage_safety_checker_tests.cpp</code></td></tr>
+    <tr><td>VRC commands in a plan</td><td><code>planner/scheduler_advanced_tests/test/vrc_insertion_cycle_tests.cpp</code> (<code>CrossFloorRetrieve</code>, <code>ParallelRoutesUseCarriageInMotionOrder</code>), <code>cross_floor_pathing_tests.cpp</code>; the <code>38_gramercy</code> scenarios <code>FromReadyCharger</code> and <code>WhileCharging</code> in <code>planner/scheduler/test/scenarios/plan/retrieve_job/</code></td></tr>
+    <tr><td>VRC tracking and stale reports in <code>central</code></td><td><code>central/test/dispatch_tests.cpp</code>, <code>execution_state_tests.cpp</code></td></tr>
+  </tbody>
+</table>

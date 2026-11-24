@@ -278,10 +278,10 @@ GENERAL = {
     "Unknown or disabled trays are rejected.",
     "A tray on a VECS that is charging must stop charging first; the stop is chained after the VECS's previous "
     "event. Any other non-ready VECS state fails the job.",
-    "Choose the parking heading on a plain parking node: a loaded tray faces the node's retrieval heading so a "
-    "later retrieve is fast; an empty tray keeps its heading if that fits.",
+    "Only when the job allows the reciprocal heading and the destination is a plain parking node: a loaded tray "
+    "faces the node's retrieval heading so a later retrieve is fast; an empty tray keeps its heading if that fits. "
+    "Otherwise the commanded heading is kept.",
     "If the tray is already at the destination pose, succeed without a move.",
-    "A loaded tray takes the destination node's retrieval heading, if the node has one, whatever the node type.",
     "Reject destinations that are a VECS not ready to charge, not in the graph, kept out for this tray, or a "
     "disabled bay.",
     "Create the TrayMove, add it to the DAG and chain it after this tray's previous event (AddChainedEvent).",
@@ -341,10 +341,10 @@ GENERAL = {
 ],
 "46_job_clean_garage": [
     REPLAY,
-    "Only the first successful job of a request hides AGVs: ask FindAgvUnderTrayAssignment (motion_planner) "
-    "for one pose under a tray per AGV.",
-    "If no hiding assignment exists, the job fails.",
-    "Add one AgvMove per AGV that is not already hidden, chained per AGV (and per bay when hiding in a bay), and "
+    "Only the first successful job of a request moves AGVs under trays (MoveAgvsUnderTrays): ask "
+    "FindAgvArrangementUnderTrays (motion_planner) for one pose under a tray per AGV, unassignable AGVs excluded.",
+    "If no arrangement exists, the job fails.",
+    "Add one AgvMove per AGV that is not already under its tray, chained per AGV (and per bay when the pose is in a bay), and "
     "apply it to the scratch garage; a move that cannot be applied fails the job.",
     "Find trays left standing on waypoints by an earlier tier-2 stash.",
     "Plan each of them back into parking; destination left for tray assignment. Failures are only logged.",
@@ -787,7 +787,7 @@ def expansion_loop():
                   "state). Plan() restores *ctx from the copy, so scheduled_jobs and the DAG are as they were, even "
                   "for a job that fails after adding events.")
     S_F1 = d.step("The failure goes straight into response.scheduled_jobs as MakeFailedJob(job, message, "
-                  "is_retryable) with STATE_ERROR, and only for INSERT Plan() also fires clean_garage_request_fn_().")
+                  "is_retryable) with STATE_ERROR, and only for INSERT Plan() also fires clear_waypoints_request_fn_().")
     S_R2 = d.step("i = 2, REPARK_TRAY: job_index = size() is 1 again, because the INSERT never got a slot. "
                   "ExpandReparkTrayJob adds one event with job_index 1.")
     S_P2 = d.step("The REPARK_TRAY is appended at [1], matching its event's job_index. With i (= 2) the event "
@@ -816,7 +816,7 @@ def expansion_loop():
             ("-> fails: \"... the bay has no tray in", T.red, S_R1),
             ("   discrete state.\"  *ctx = context_before_job", T.red, S_R1),
             ("response.scheduled_jobs.push_back(MakeFailedJob(...))", T.sky, S_F1),
-            ("clean_garage_request_fn_()   // INSERT only", T.sky, S_F1)],
+            ("clear_waypoints_request_fn_()   // INSERT only", T.sky, S_F1)],
          [("RETRIEVE", False)], [(G_RET, RET, False)], [("INSERT  STATE_ERROR", T.red)], T.red,
          (S_R1, S_R1, S_R1, S_F1)),
         ("i = 2  ·  TYPE_REPARK_TRAY (T19 -> P24)", [
@@ -917,27 +917,28 @@ def expansion_loop():
 # ======================================================================================
 
 ENTRY_METHODS = ["ExpandAgvMoveJob", "ExpandRetrieveJob", "ExpandReparkTrayJob", "ExpandInsertJob",
-                 "ExpandReadyForInsertJob", "ExpandReadyForRetrieveJob", "ExpandCleanGarageJob",
+                 "ExpandReadyForInsertJob", "ExpandReadyForRetrieveJob", "ExpandClearWaypointsJob",
                  "ExpandRebalanceGarageJob", "ExpandAgvChargeJob", "ExpandBayTransitionJob", "ExpandChargePayloadJob",
-                 "AddBayTransitionToRetrieve", "ReparkWaypointStashedTrays", "AssignTraysToBayFillMoves"]
+                 "AddBayTransitionToRetrieve", "MoveAgvsUnderTrays", "ReparkWaypointStashedTrays", "AssignTraysToBayFillMoves"]
 JOB_TYPES = {"ExpandAgvMoveJob": "MOVE_AGV", "ExpandRetrieveJob": "RETRIEVE",
              "ExpandReparkTrayJob": "REPARK_TRAY, MOVE_TRAY", "ExpandInsertJob": "INSERT",
              "ExpandReadyForInsertJob": "READY_FOR_INSERT", "ExpandReadyForRetrieveJob": "READY_FOR_RETRIEVE",
-             "ExpandCleanGarageJob": "CLEAN_GARAGE", "ExpandRebalanceGarageJob": "REBALANCE_GARAGE",
+             "ExpandClearWaypointsJob": "CLEAN_GARAGE", "ExpandRebalanceGarageJob": "REBALANCE_GARAGE",
              "ExpandAgvChargeJob": "CHARGE_AGV", "ExpandBayTransitionJob": "TRANSITION_BAY_TO_*",
              "ExpandChargePayloadJob": "CHARGE_PAYLOAD", "AddBayTransitionToRetrieve": "(helper)",
-             "ReparkWaypointStashedTrays": "(helper)", "AssignTraysToBayFillMoves": "(helper)"}
+             "MoveAgvsUnderTrays": "(helper)", "ReparkWaypointStashedTrays": "(helper)",
+             "AssignTraysToBayFillMoves": "(helper)"}
 CALL_COLS = ["ExpandReparkTrayJob", "ExpandAgvMoveJob", "ExpandBayTransitionJob", "AddBayTransitionToRetrieve",
              "ExpandChargePayloadJob", "ExpandReadyForInsertJob", "ExpandReadyForRetrieveJob",
-             "ReparkWaypointStashedTrays", "AssignTraysToBayFillMoves", "ResolveBlockingTrays",
-             "FindPreferredTrayHeadingForRetrieval", "AddChargingStopBeforeTrayMove", "FindAgvUnderTrayAssignment",
+             "MoveAgvsUnderTrays", "ReparkWaypointStashedTrays", "AssignTraysToBayFillMoves", "ResolveBlockingTrays",
+             "FindPreferredTrayHeadingForRetrieval", "AddChargingStopBeforeTrayMove", "FindAgvArrangementUnderTrays",
              "ComputeBayRebalancingActions"]
 SHORT = {"ExpandReparkTrayJob": "Repark", "ExpandAgvMoveJob": "AgvMove", "ExpandBayTransitionJob": "BayTrans",
          "AddBayTransitionToRetrieve": "ToRet", "ExpandChargePayloadJob": "ChgPay", "ExpandReadyForInsertJob": "RdyIns",
          "ExpandReadyForRetrieveJob": "RdyRet", "ReparkWaypointStashedTrays": "Stash",
          "AssignTraysToBayFillMoves": "Fill", "ResolveBlockingTrays": "Resolve",
          "FindPreferredTrayHeadingForRetrieval": "RetHdg", "AddChargingStopBeforeTrayMove": "StopChg",
-         "FindAgvUnderTrayAssignment": "Hide", "ComputeBayRebalancingActions": "Rebal",
+         "FindAgvArrangementUnderTrays": "Arrange", "MoveAgvsUnderTrays": "Under", "ComputeBayRebalancingActions": "Rebal",
          "ChainAfterLastEntityEvent": "Chain", "OrderAfterJobLeafEvents": "Leaf",
          "OrderAfterBayAndChargerEvents": "BayChg"}
 # event type -> how a method creates one itself (constructor or the move_events.hpp builder)
@@ -1040,7 +1041,7 @@ def building_blocks():
     d.text(0, y + 30, "Stash = ReparkWaypointStashedTrays, Fill = AssignTraysToBayFillMoves, Resolve = "
                       "ResolveBlockingTrays, RetHdg = FindPreferredTrayHeadingForRetrieval, StopChg = "
                       "AddChargingStopBeforeTrayMove,", size=10.5, fill=T.muted)
-    d.text(0, y + 46, "Hide = FindAgvUnderTrayAssignment (motion_planner), Rebal = ComputeBayRebalancingActions. "
+    d.text(0, y + 46, "Under = MoveAgvsUnderTrays, Arrange = FindAgvArrangementUnderTrays (motion_planner), Rebal = ComputeBayRebalancingActions. "
                       "Chain = AddChainedEvent / ChainAfterLastEntityEvent, Leaf = OrderAfterJobLeafEvents, "
                       "BayChg = OrderAfterBayAndChargerEvents.", size=10.5, fill=T.muted)
     frame(d, title="Job methods are built from a few shared pieces",
@@ -1106,7 +1107,7 @@ def job_retrieve():
             (RE_CODE, "First job, so the DAG is empty and working_state equals the request.", "replay", "ok"),
             ("payload_opt = working_state.GetPayload(payload_id)\nmissing -> Fail(...)",
              "The car is on tray T17 at P17.", "found", "ok"),
-            ("ctx->FindKeepOutFilter(payload footprint)\n  .IsEnabled(tray vertex), else Fail(...)",
+            ("ctx->FindKeepOutMask(payload footprint)\n  .IsEnabled(tray vertex), else Fail(...)",
              "P17 is not kept out.", "passes", "ok"),
             ("VECS at the tray's node ->\n  AddChargingStopBeforeTrayMove(...):\n  CHARGING -> stop, AddChainedEvent;\n"
              "  other non-ready state -> JobFailure,\n  is_retryable",
@@ -1194,7 +1195,7 @@ def job_move_agv():
              "  agv_dest = tray_dest, reversed if the tray\n  sits reversed on the AGV",
              "Job 0: AGV-1 is empty, so agv_dest = dest. Job 1: AGV-2 carries T9, which has no car, so no retrieval "
              "heading applies and both keep heading 90.", "dest set", "ok"),
-            ("motion_graph_.GetVertexFromPose(agv_dest) must\nexist; ctx->FindKeepOutFilter(\n"
+            ("motion_graph_.GetVertexFromPose(agv_dest) must\nexist; ctx->FindKeepOutMask(\n"
              "  CollisionEntityIdFromAgvState(agv))\n  must enable it",
              "The footprint depends on whether the AGV carries a tray. W13 and P24 are enabled.", "passes", "ok"),
             ("empty -> MakeAgvPoseMove(job_index, agv_id,\n  agv.pose, agv_dest);\nctx->AddChainedEvent(new_event)",
@@ -1242,7 +1243,7 @@ def job_repark():
         region="qa", draw_map=draw, map_caption="request state; dashed = where job 0 leaves T19",
         events=[("TrayMove", "T19: P19 -> P24@retrieval", 0, "solid",
                  "heading = motion_graph_.GetRetrievalHeading(P24)"),
-                ("TrayMove", "T19: P24 -> P23", 1, "solid")],
+                ("TrayMove", "T19: P24 -> P23 (as commanded)", 1, "solid")],
         edges=[(1, 2, "chain", "tray", "T19")],
         steps=[
             ("if(!tray_id && !dest) return Fail(...)", "Both are given.", "passes", "ok"),
@@ -1259,12 +1260,9 @@ def job_repark():
              "allowed && IsParkingWithoutBayOrCharger(dest):\n  loaded -> retrieval heading;\n"
              "  empty -> KeepTrayHeadingIfEquivalent",
              "Job 0: P24 is parking and T19 carries a car, so the heading becomes P24's retrieval heading. "
-             "Job 1 has allow_reciprocal = false.", "heading set", "ok"),
+             "Job 1 has allow_reciprocal = false, so its commanded heading is kept.", "heading set", "ok"),
             ("tray_opt->pose == *dest -> return {}",
              "Job 0: P19 against P24; job 1: P24 against P23. Neither job is a no-op.", "no early exit", "skip"),
-            ("dest->heading = retrieval.value_or(dest->heading)",
-             "T19 is loaded, so the retrieval heading of P24 (job 0) or P23 (job 1) is used if that node has one.",
-             "dest set", "ok"),
             ("CheckReparkDestination(*ctx, working_state,\n  tray_opt, *dest): VECS not READY_TO_CHARGE,\n"
              "  no vertex, kept out for the tray's\n  footprint, or a disabled bay -> Fail",
              "P24 and P23 are plain, enabled parking.", "passes", "ok"),
@@ -1280,11 +1278,10 @@ def job_repark():
         notes=[("When is the destination '?'", "Never from Plan(): job.destination is always passed. Internal callers "
                 "(RETRIEVE, INSERT, READY_FOR_RETRIEVE, ReparkWaypointStashedTrays) call it without a destination, "
                 "and AssignTrays() chooses one later.", T.amber),
-               ("The planned pose, not the request", "Fixed in PR #1018: the tray is read from working_state, so "
-                "job 1 starts at P24 and its 'already there' check compares with where job 0 leaves T19. It used to "
-                "read the request snapshot.", T.sky),
-               ("allow_reciprocal", "For a loaded tray, step 7 sets the retrieval heading anyway, so the flag "
-                "mostly matters for empty trays.", T.border)],
+               ("The planned pose, not the request", "The tray is read from working_state, so job 1 starts at "
+                "P24 and its 'already there' check compares with where job 0 leaves T19.", T.sky),
+               ("allow_reciprocal", "False for a manual MOVE_TRAY or REPARK_TRAY from the NOC: the tray is "
+                "parked exactly at the commanded pose, even when the node has a retrieval heading.", T.border)],
         bw=300, play=dict(notes={2: "No approach drive: AGV-1 is still under T19 after event 1."}))
 
 
@@ -1329,7 +1326,7 @@ def job_insert():
             ("if(reset_bay_state_request_fn_)\n  reset_bay_state_request_fn_(bay_id, READY_TO_INSERT)",
              "Ask for a follow-up job instead of planning the refill here.", "callback", "call"),
             ("return {}", "", "success", "ok"),
-            ("// in Plan(), only for INSERT:\nfailure -> clean_garage_request_fn_()",
+            ("// in Plan(), only for INSERT:\nfailure -> clear_waypoints_request_fn_()",
              "If the insert had failed, Plan() would restore the context (no events left) and also ask Dispatch "
              "for a CLEAN_GARAGE job.", "not reached", "skip"),
         ],
@@ -1446,7 +1443,7 @@ def job_ready_for_retrieve():
 
 
 # --------------------------------------------------------------------------------------
-@figure("46_job_clean_garage", "TYPE_CLEAN_GARAGE: ExpandCleanGarageJob", DOC1)
+@figure("46_job_clean_garage", "TYPE_CLEAN_GARAGE: ExpandClearWaypointsJob", DOC1)
 def job_clean_garage():
     def draw(d, m, sc):
         sc.tray("T24", 24, chip_pos="bl")
@@ -1465,11 +1462,11 @@ def job_clean_garage():
         bay_pill(d, m, 21, "B21 READY_TO_INSERT")
 
     return job_figure(
-        "46_job_clean_garage", heading="TYPE_CLEAN_GARAGE  ->  ExpandCleanGarageJob()",
+        "46_job_clean_garage", heading="TYPE_CLEAN_GARAGE  ->  ExpandClearWaypointsJob()",
         subtitle="Tidy up when there is no other work: park idle AGVs out of the way under trays, and put trays "
                  "that an earlier plan left on waypoints back into parking.",
-        req=[("job.type", "TYPE_CLEAN_GARAGE"), ("job_index", "0 (needed for hiding)"),
-             ("call", "ExpandCleanGarageJob(ctx, 0)"), ("returns", "stdx::Expected<void, JobFailure>")],
+        req=[("job.type", "TYPE_CLEAN_GARAGE"), ("job_index", "0 (needed to move AGVs)"),
+             ("call", "ExpandClearWaypointsJob(ctx, 0)"), ("returns", "stdx::Expected<void, JobFailure>")],
         region="qa", draw_map=draw, map_caption="working_state at the start of the job",
         events=[("AgvMove", "AGV-1: W27 -> P24 (under T24)", 0, "solid"),
                 ("AgvMove", "AGV-2: W13 -> P15 (under T15)", 0, "solid"),
@@ -1477,31 +1474,31 @@ def job_clean_garage():
         edges=[(2, 3, "leaf", "bay"), (1, 3, "leaf", "bay")],
         steps=[
             (RE_CODE, "Empty DAG.", "replay", "ok"),
-            ("if(job_index == 0):\n  pose_under_tray_by_agv_opt =\n  FindAgvUnderTrayAssignment(working_state,\n"
-             "  collision_table_)",
-             "First job, so AGVs are hidden. FindAgvUnderTrayAssignment (motion_planner) returns the first "
-             "assignment it finds, one pose under a tray per AGV (AGV-1 -> P24, AGV-2 -> P15 here, illustrative).",
-             "hiding spots", "ok"),
-            ("nullopt -> Fail(\"Failed to assign AGVs to\n  tray hiding spots\")", "It succeeded.", "skipped", "skip"),
+            ("if(job_index == 0): MoveAgvsUnderTrays(...):\n  arrangement = FindAgvArrangementUnderTrays(\n"
+             "  working_state, collision_table_,\n  ctx->unassignable_agvs)",
+             "First job, so AGVs move under trays. FindAgvArrangementUnderTrays (motion_planner) returns the first "
+             "arrangement it finds, one pose under a tray per AGV (AGV-1 -> P24, AGV-2 -> P15 here, illustrative).",
+             "poses found", "ok"),
+            ("nullopt -> Fail(\"Failed to find a pose under\n  a tray for every AGV\")", "It succeeded.", "skipped", "skip"),
             ("for each (agv, dest) with agv.pose != dest:\n  MakeAgvPoseMove; AddChainedEvent (AGV);\n"
              "  dest is a bay -> ChainAfterLastEntityEvent(\n    BayId(dest.node_id), agv_move);\n  agv_move->ApplyTo(working_state), else Fail",
-             "No OrderAfterJobLeafEvents: the hide moves do not wait for each other.", "adds 1, 2", "event"),
+             "No OrderAfterJobLeafEvents: the AGV moves do not wait for each other.", "adds 1, 2", "event"),
             ("ReparkWaypointStashedTrays(ctx, job_index):\n  replay; enabled trays on TYPE_WAYPOINT nodes",
              "T9 was left on waypoint W25 by an earlier tier-2 stash.", "T9 found", "ok"),
             ("  for each: ExpandReparkTrayJob(ctx, tray_id,\n  job_index, true)   // no dest; failures logged",
-             "OrderAfterJobLeafEvents: both hide moves are leaves of this job, so 3 waits for 1 and 2.",
+             "OrderAfterJobLeafEvents: both AGV moves are leaves of this job, so 3 waits for 1 and 2.",
              "adds 3 · 2 edges", "event"),
             ("return {}   // stash failures are only logged", "", "success", "ok"),
         ],
         notes=[("job_index == 0", "Means the first job that succeeded in this request, not the first in the list. "
                 "If an earlier job failed, CLEAN_GARAGE can still get index 0.", T.amber),
                ("Why under trays?", "An AGV parked under a tray takes no extra space and is out of the aisles. "
-                "If the hiding spot is a bay, the bay's next transition waits for the AGV (ChainAfterLastEntityEvent on the bay).",
+                "If the pose is in a bay, the bay's next transition waits for the AGV (ChainAfterLastEntityEvent on the bay).",
                 T.green),
                ("Waypoint stash", "When ResolveBlockingTrays() finds no parking it may leave a blocker on a "
                 "waypoint (tier 2, 'Tray assignment'). CLEAN_GARAGE is what puts it back.", T.border)],
         bw=300, play=dict(carrier="AGV-2", dest={3: 23},
-                          notes={3: "AGV-2 ends hidden again, now under T9."}))
+                          notes={3: "AGV-2 ends under a tray again, now under T9."}))
 
 
 # --------------------------------------------------------------------------------------
@@ -1558,7 +1555,7 @@ def job_rebalance():
                ("Almost never fails", "Per-bay failures are logged and skipped, and their partial events stay: "
                 "Plan() only rolls back a job that fails as a whole. The job fails only if the replay fails; it may "
                 "succeed with no events at all.", T.amber),
-               ("No AGV hiding", "Unlike CLEAN_GARAGE, rebalancing assumes more work is coming, so AGVs stay "
+               ("AGVs stay where they are", "Unlike CLEAN_GARAGE, rebalancing assumes more work is coming, so AGVs stay "
                 "where they are.", T.border)],
         bw=300, play=dict(dest={4: 23}))
 
@@ -1656,7 +1653,7 @@ def job_bay_transition():
         steps=[
             (RE_CODE, "Job 1 replays event 1 first.", "replay", "ok"),
             ("bay must exist and not be disabled, else Fail", "B21 and B7 are enabled.", "passes", "ok"),
-            ("!IsBayOdpAreaClear(bay_id, working_state) -> Fail\n  // BuildStaticObstacleFilter(BAY_ODP, ...)\n"
+            ("!IsBayOdpAreaClear(bay_id, working_state) -> Fail\n  // BuildTraversabilityMask(BAY_ODP, ...)\n"
              "  //   .IsEnabled(bay inbound pose)",
              "Job 0: nothing near B21. Job 1: AGV-3 stands in B7's ODP area, so job 1 fails here.",
              "job 1 fails", "fail"),
@@ -1673,7 +1670,7 @@ def job_bay_transition():
                ("Floor", "Retrieve transitions made here or in AddBayTransitionToRetrieve() carry the bay's first "
                 "system floor; those RETRIEVE and CHARGE_AGV build inline carry the layout's retrieve floor (0 if "
                 "none). Insert transitions send floor 0.", T.border),
-               ("Static filter", "BuildStaticObstacleFilter() marks graph vertices blocked by entities in "
+               ("Traversability mask", "BuildTraversabilityMask() marks graph vertices blocked by entities in "
                 "working_state for the given collision entity, here BAY_ODP.", T.border)],
         bw=300, play=dict(notes={1: "Job 1 has no event, so nothing else happens: AGV-3 stays in B7's ODP area."}))
 
@@ -1716,7 +1713,7 @@ def job_charge_payload():
             ("auto [dest, _] = ResolveBlockingTrays(\n  working_state, {.tray_id = tray.id}, job_index)\n"
              "// TrayDestinationPlan: required_moves discarded",
              "The open-space search only accepts a spot with a VECS for an EV-charge payload "
-             "(OpenSpaceSearchEnvironment): V23 here.", "dest = V23", "ok"),
+             "(tray_path_search::FindPathToOpenSpace): V23 here.", "dest = V23", "ok"),
             ("no dest -> Fail; dest has no VECS -> Fail", "V23 is a VECS.", "passes", "ok"),
             ("ExpandReparkTrayJob(ctx, tray.id, job_index,\n  false, dest)",
              "Adds the TrayMove with AddChainedEvent (T20); OrderAfterBayAndChargerEvents would wait for V23's last "
@@ -1777,7 +1774,7 @@ def job_method_dataflow():
     S_SIG = d.step("The declaration: a context pointer, the job's payload id and its job_index go in; a "
                    "stdx::Expected<void, JobFailure> comes out. That is all the signature tells you.")
     S_RO = d.step("Read-only inputs flow in: Scheduler members (layout_, motion_graph_), the job's fields, "
-                  "ctx->initial_state and the keep-out filters, read through the const ctx->FindKeepOutFilter().")
+                  "ctx->initial_state and the keep-out masks, read through the const ctx->FindKeepOutMask().")
     S_LOC = d.step("Inside, the method builds a local working_state: a copy of initial_state with the existing events "
                    "applied (ComputeStateAfterPlannedEvents). Its edits (e.g. setting the bay to READY_TO_RETRIEVE) "
                    "touch only this copy.")
@@ -1789,7 +1786,7 @@ def job_method_dataflow():
                    "is_retryable} so Dispatch can keep a job that cannot run yet. On failure Plan() restores the "
                    "context it copied before the job, so the job's events go too.")
     S_EXT = d.step("Some job methods also reach outside the plan: ExpandInsertJob sends a bay-reset request to "
-                   "Dispatch during expansion, and Plan() fires clean_garage_request_fn_ on an INSERT failure.")
+                   "Dispatch during expansion, and Plan() fires clear_waypoints_request_fn_ on an INSERT failure.")
     S_PURE = d.step("A sketch of a pure alternative (not in the code): return the events, edges and follow-up requests "
                     "as a value and let Plan() commit them, so the signature shows everything.")
     _sig = [("[[nodiscard]] stdx::Expected<void, JobFailure>", "// RETURNED: {} or {message, is_retryable}"),
@@ -1807,7 +1804,7 @@ def job_method_dataflow():
             ("this->motion_graph_", "pose -> graph vertex, retrieval headings"),
             ("payload_id, job_index", "the job's fields, by const& / by value"),
             ("ctx->initial_state", "copied, never changed"),
-            ("ctx->FindKeepOutFilter(id)", "const lookup in keep_out_filter_by_footprint; a missing footprint is a "
+            ("ctx->FindKeepOutMask(id)", "const lookup in keep_out_masks; a missing footprint is a "
                                            "failure (it used to insert an empty filter)"),
         ], RO)
     # ---- centre: the function and its local scratch ----
@@ -1857,8 +1854,8 @@ def job_method_dataflow():
               "+5 edges: e1->e2, e2->e3, e1->e3, e3->e4, e1->e4"]),
             ("ctx->last_event_by_entity", "{ }",
              ["{ B21 -> e4,  T21 -> e2,  T17 -> e3 }", "(read by ChainAfterLastEntityEvent in later jobs)"]),
-            ("ctx->keep_out_filter_by_footprint", "one entry per footprint",
-             ["unchanged: FindKeepOutFilter() is const"])]
+            ("ctx->keep_out_masks", "one entry per footprint",
+             ["unchanged: FindKeepOutMask() is const"])]
     yy = my + 68
     for name, before, after in rows:
         with d.at(S_CTX):
@@ -1878,7 +1875,7 @@ def job_method_dataflow():
             ("ExpandInsertJob -> reset_bay_state_request_fn_(bay, READY_TO_INSERT)",
              "an async ROS request to Dispatch (TransitionBayToInsert), sent during expansion, even if a later "
              "stage fails the plan"),
-            ("Plan() on INSERT failure -> clean_garage_request_fn_()", "an async Trigger request to Dispatch"),
+            ("Plan() on INSERT failure -> clear_waypoints_request_fn_()", "an async Trigger request to Dispatch"),
         ], EXT)
     with d.at(S_PURE):
         code_panel(d, 450, ey, W - 450, [

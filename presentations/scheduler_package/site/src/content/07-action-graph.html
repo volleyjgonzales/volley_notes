@@ -1,0 +1,336 @@
+<!--
+  07 — source of truth for the "Action graph" tab. Edit this file; the site build (site/) renders it.
+  Plan and rules for the rework: docs_plan/PLAN.md. Build check: see PLAN.md section 10.
+
+  Conventions (shared by all twelve tabs)
+  - <h2 data-num> / <h3 data-num> / <h4 data-num>: numbered at build time ("<h2>.<k>", "<h2>.<k>.<j>").
+    No number in the text.
+  - Every heading and figure has a stable id. Ids keep the prefix of the tab they were first written in
+    ("bg-", "ad-", "ly-", "nm-", ...), so links survive moves between tabs. New ids in this tab use "ag-".
+  - <a class="ref" href="#id">section 7</a> / <a class="ref" href="#…-fig-…">Figure 3</a>: the build
+    replaces the number with the current one; a reference into another tab also names that tab.
+  - <figure id="…-fig-NAME"><img src="figures/NAME.svg" alt="…"><figcaption>…</figcaption></figure>:
+    numbered at build time; NAME is the SVG from scripts/diagrams.
+  - <span class="math">TeX</span>, <div class="math">TeX</div>: rendered to MathML at build time.
+  - Links to another tab: <a href="#doc-KEY">Tab name</a> (keys in site/src/data/docs.ts). Keyword links
+    (glossary.yaml) and code highlighting are added at build time.
+  - The tab opens with <blockquote class="scope"> (PLAN.md section 6). Detail that is correct but not needed
+    by every reader goes in <details class="deep-dive"><summary>Deep dive: …</summary> … </details>.
+-->
+<h1>07 — Action graph</h1>
+<p><em>Stage 5 of the pipeline, as built: how <code>Scheduler::BuildActionGraph</code> turns the motion planner's timed trajectories into the dependency graph of commands that Dispatch executes. For an engineer who will change <code>action_graph.cpp</code> or needs to read a plan response.</em></p>
+<blockquote class="scope">
+  <p><strong>You will learn:</strong> why the scheduler sends an order of commands rather than a timetable; how each motion becomes an <code>ActionNode</code> and which dependency edges are added, from what; how VRC commands are inserted and ordered; what goes over the wire and what the base schedule does today; what a change to stage 5 must keep true and which tests catch it.</p>
+  <p><strong>Read first:</strong> <a href="#doc-plan-call">Plan call and data</a> (the event DAG and <code>PlanContext</code>) and <a href="#doc-motion-planning">Motion planning</a> (<code>GarageTimeline</code>, <code>Trajectory</code>, <code>Motion</code>). <strong>Not covered here:</strong> the theory of action dependency graphs (<a href="#doc-theory">Theory and design notes</a>), how Dispatch executes the graph (<a href="#doc-dispatch">Dispatch</a>), how to run the tests (<a href="#doc-build-test-debug">Build, test and debug</a>).</p>
+  <p><strong>Checked against:</strong> <code>main</code> at <code>0c91dfda0</code> (2026-11-24).</p>
+</blockquote>
+
+<h2 data-num id="ad-why-a-timed-plan-is-not-enough">Why a timed plan is not enough</h2>
+<p>A timed plan is collision-free only if every machine is exactly on time, and none is. So the scheduler does not send times. It sends an <em>action dependency graph</em> (ADG): one command per action, and for every action the actions that must finish before it may start. Dispatch starts an action when its parents are done. A late AGV then delays the actions that depend on it, and nothing else; the order, which is what keeps robots apart, never changes.</p>
+<p>The motion planner (<code>PlanEventTrajectories</code>, <a href="#doc-motion-planning">Motion planning</a>) returns, for every AGV, bay and charger, motions with start and end times, chosen so that no two footprints overlap at any instant. In practice an AGV is slowed by acceleration limits, a door, a lift or a late acknowledgement, and other AGVs finish early. <a class="ref" href="#ad-fig-84_adg_delay">Figure 1</a> shows what happens when such a plan is executed by the clock: AGV-1's first move takes longer than planned, AGV-2 starts on time, and both are in cell <code>B</code> at once.</p>
+<figure id="ad-fig-84_adg_delay">
+  <img src="figures/84_adg_delay.svg" alt="Why a timed plan needs an ADG">
+  <figcaption><strong>Timestamps versus dependencies.</strong> Panel 1: the plan. Panel 2: AGV-1's first move takes 2.5 s instead of 1 s; executed by the clock, AGV-2 enters <code>B</code> while AGV-1 is still in it. Panel 3: executed by dependencies, AGV-2's move into <code>B</code> waits until AGV-1's move out of <code>B</code> has finished. The order is the plan's; only the times change.</figcaption>
+</figure>
+<p>Replanning on every delay would stop the fleet for seconds each time, and padding every time with a margin wastes throughput and still fails on a large delay. Keeping the order instead of the times needs neither, as long as each machine stays on its planned path and reports when it finishes. How an ADG is built from a timed plan in general, why executing it is safe and why it finishes, and how its timing is computed are in <a href="#doc-theory">Theory and design notes</a> (<a class="ref bare" href="#ad-from-a-timed-plan-to-an-adg">section 2</a> there). This tab describes the graph the scheduler actually builds.</p>
+
+<h2 data-num id="ad-the-adg-in-our-software">What stage 5 takes and produces</h2>
+<p>Stage 5 is one call at the end of <code>Scheduler::Plan</code>: <code>BuildActionGraph(ctx, planned_timeline)</code> in <code>src/action_graph.cpp</code>. It reads the event DAG and the jobs in the plan context and the timeline the motion planner returned, and it returns the actions of the new schedule in a topological order, each with the indices of its parents. As a side effect it writes each job's action indices into <code>ctx-&gt;scheduled_jobs</code>.</p>
+<pre><code class="language-cpp">// include/scheduler/scheduler.hpp — Scheduler
+stdx::Expected&lt;std::vector&lt;interfaces::msg::ActionNode&gt;&gt; BuildActionGraph(
+    PlanContextSPtr ctx, const motion_planner::GarageTimeline&amp; planned_timeline) const;
+</code></pre>
+<table>
+  <thead>
+    <tr><th>Input</th><th>What stage 5 uses from it</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>planned_timeline</code> (<code>motion_planner::GarageTimeline</code>)</td><td><code>GetTrajectories()</code>: a <code>TrajectoryMap</code> from entity id to <code>Trajectory</code>, an entity's <code>Motion</code>s in time order. AGVs, bays, chargers, VRCs and trays standing on the ground have trajectories; a carried tray moves with its AGV and has none, and a VRC's trajectory is one rest that never changes</td></tr>
+    <tr><td>Each <code>Motion</code></td><td>Entity, interval, collision id (the footprint: bare AGV, tray, payload size, bay), event id (the event DAG vertex it serves), source and target pose, and an optional state change (<code>AgvPoseChanged</code>, <code>AgvLiftChanged</code>, <code>BayStateChanged</code> or <code>VecsStateChanged</code>)</td></tr>
+    <tr><td><code>ctx-&gt;event_dag</code> (<code>EventDag</code>)</td><td>The event behind each motion, and the event edges to copy</td></tr>
+    <tr><td><code>ctx-&gt;scheduled_jobs</code></td><td>The job GUID for each action's <code>job_id</code>; receives <code>node_indices</code></td></tr>
+    <tr><td><code>ctx-&gt;initial_state</code></td><td>The floor each VRC carriage starts at</td></tr>
+    <tr><td><code>Scheduler</code> members</td><td><code>layout_</code> (node floors, VRC membership), <code>collision_table_</code> and <code>motion_graph_</code> (occupancy), <code>cost_model_</code> (VRC command durations), <code>logger_</code></td></tr>
+  </tbody>
+</table>
+<p>Renamed from: the stage's function was called <code>ResponseFromTrajectories</code>, and a motion's "delta" is now its "state change" (the motion-planner renames are in <a class="ref" href="#mp-renamed-from">section 0</a>). <code>Plan()</code> takes the returned vector, marks the jobs executing and puts it in <code>PlanResponse.schedule.nodes</code> (<a class="ref" href="#ad-what-goes-over-the-wire">section 6</a>).</p>
+
+<h3 data-num id="ad-two-dags-two-jobs">Two DAGs, two jobs</h3>
+<p>The pipeline holds two DAGs, both built on <code>planner_core</code>'s <code>Dag</code> template, and only the second is an ADG. The event DAG says what must happen and in which order it is planned; the action DAG says which command may start after which.</p>
+<table>
+  <thead>
+    <tr><th></th><th>Event DAG</th><th>Action DAG (the ADG)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Type</td><td><code>EventDag</code> (<code>Dag&lt;ScheduleEvent&gt;</code>), in <code>ctx-&gt;event_dag</code></td><td><code>Dag&lt;interfaces::msg::ActionNode&gt;</code>, the local <code>final_actions_dag</code>; sent as <code>Schedule.nodes</code></td></tr>
+    <tr><td>A vertex is</td><td>A planner event: <code>AgvMove</code> (a drive, a lift or a lower), <code>TrayMove</code>, <code>BayTransition</code>, <code>VecsTransition</code></td><td>One command to one machine: an AGV drive, rotate, lift or lower; a bay, VECS or VRC command</td></tr>
+    <tr><td>An edge means</td><td>"plan this event after that one" (job logic and assignment)</td><td>"start this command only after that one has finished" (shared space, entity order, job logic)</td></tr>
+    <tr><td>Times</td><td>None</td><td>Read from the trajectories to order the motions, then dropped; only <code>ActionNode.duration</code> is kept</td></tr>
+    <tr><td>Built by</td><td>Job expansion, tray assignment, AGV assignment (<a href="#doc-task-planning">Task planning</a>)</td><td><code>BuildActionGraph</code>, after motion planning</td></tr>
+    <tr><td>Consumed by</td><td>The motion planner, as the order to plan in; stage 5, for its edges</td><td>Dispatch, as the order to execute in</td></tr>
+  </tbody>
+</table>
+
+<h2 data-num id="ad-how-the-action-dag-is-built">How <code>BuildActionGraph</code> builds the action DAG</h2>
+<p><code>BuildActionGraph</code> runs a fixed sequence of file-local steps on one <code>Dag</code>. It collects every motion that changes something and sorts them by start time; makes one action per motion and adds edges from the same machine's previous action and from every earlier user of the same space; copies the event DAG's edges; inserts the VRC commands; and writes one topological order out with parent indices. <code>RemoveRedundantEdges()</code>, the transitive reduction, runs after the occupancy edges, after the event edges and after VRC insertion.</p>
+<pre><code class="language-cpp">// src/action_graph.cpp — Scheduler::BuildActionGraph, trimmed: each step's failure is logged with
+// LOG_ERROR and returned as stdx::Unexpected (section 4); the PrintDagIfEnabled calls are left out.
+ScheduledMotions all_motions;
+CollectAndCollapseTrajectoryMotions(planned_timeline, *layout_, all_motions);
+ActionSpanByEvent action_span_by_event;
+Dag&lt;interfaces::msg::ActionNode&gt; final_actions_dag;
+GarageOccupancyChecker&lt;std::shared_ptr&lt;interfaces::msg::ActionNode&gt;&gt; occupancy_history(
+    collision_table_, motion_graph_);
+BuildActionDagFromMotions(all_motions, ctx, final_actions_dag, occupancy_history, action_span_by_event);
+final_actions_dag.RemoveRedundantEdges();
+TransferEventDagDepsToActionDag(ctx, action_span_by_event, final_actions_dag);
+final_actions_dag.RemoveRedundantEdges();
+InsertVrcActionsIntoDag(final_actions_dag, *layout_, ctx-&gt;initial_state, cost_model_);
+final_actions_dag.RemoveRedundantEdges();
+const auto final_ordering = final_actions_dag.GetTopologicalOrdering();
+auto scheduled_actions = BuildScheduledActionsArray(final_actions_dag, *final_ordering);
+WriteJobActionIndices(ctx, scheduled_actions);
+return scheduled_actions;
+</code></pre>
+<ol>
+  <li><strong>Collect and sort motions</strong> (<code>CollectAndCollapseTrajectoryMotions</code>): every trajectory's motions go into one <code>std::set</code> ordered by start time; waits are dropped and a run of cross-floor motions becomes one ride (<a class="ref" href="#ag-collecting-and-ordering-motions">section 3.1</a>).</li>
+  <li><strong>Actions and geometric edges</strong> (<code>BuildActionDagFromMotions</code>): one <code>ActionNode</code> per motion (<code>ToActionNode</code>, <a class="ref" href="#ag-one-action-per-motion">section 3.2</a>), an edge from the entity's previous action, and an edge from every earlier occupant of a conflicting location (<a class="ref" href="#ad-the-construction-step-by-step">section 3.3</a>).</li>
+  <li><strong>Event edges</strong> (<code>TransferEventDagDepsToActionDag</code>): for every event edge, the last action of the first event before the first action of the second (<a class="ref" href="#ag-event-edges">section 3.4</a>).</li>
+  <li><strong>VRC commands</strong> (<code>InsertVrcActionsIntoDag</code>): approach moves, rides turned into VRC moves, and the access order (<a class="ref" href="#bg-vrcs-lifts-between-floors">section 5</a>).</li>
+  <li><strong>Serialise</strong> (<code>BuildScheduledActionsArray</code>, <code>WriteJobActionIndices</code>): one topological order, parents as indices, each job's action indices (<a class="ref" href="#ag-serialising">section 3.5</a>).</li>
+</ol>
+<figure id="bg-fig-32_motions_to_actions">
+  <img src="figures/32_motions_to_actions.svg" alt="Motions to actions">
+  <figcaption>From timed trajectories to <code>ActionNode[]</code>, on the shape of a single retrieve (as in the <code>RetrieveJob.FromStall</code> scenario). Every motion that changes the garage becomes one action; waits are dropped. Nodes and times are illustrative.</figcaption>
+</figure>
+
+<h3 data-num id="ag-collecting-and-ordering-motions">Collecting and ordering motions</h3>
+<p>The order in which actions are created decides which earlier action a new one depends on, so the first step fixes a total order on motions. <code>CollectAndCollapseTrajectoryMotions</code> walks every trajectory of the planned timeline and inserts each motion into <code>ScheduledMotions</code>, a <code>std::set&lt;ScheduledMotion, MotionScheduleOrder&gt;</code>. Planned start time comes first, because the occupancy rule (<a class="ref" href="#ad-the-construction-step-by-step">section 3.3</a>) orders conflicting motions by it; the tie-breaks make the order total and deterministic. Three kinds of motion are treated specially.</p>
+<ul>
+  <li><strong>Waits are dropped.</strong> A motion whose <code>IsIdle()</code> is true (no state change, or one that leaves the state as it is, as a resting bay's does) gets no action. Waiting is what the dependency edges make machines do. Trays on the ground only ever have waits in their trajectories, so a tray never produces an action; the AGV that carries it does.</li>
+  <li><strong>A ride becomes one motion.</strong> A run of consecutive <code>AgvPoseChanged</code> motions whose two nodes are on different floors (<code>IsAgvMotionBetweenFloors</code>) is replaced by one <code>Motion::Traverse</code> from the first ride motion's source to the last one's target, timed from the first ride motion's start to the start of the motion that follows. Stage 5 later replaces this motion by a VRC command (<a class="ref" href="#bg-vrcs-lifts-between-floors">section 5</a>).</li>
+  <li><strong>Duplicates fail the plan.</strong> <code>InsertScheduledMotion</code> returns "Failed to add … to set of all motions" if the set already holds an equal motion.</li>
+</ul>
+<details class="deep-dive" id="ag-deep-dive-ride-collapse">
+  <summary>Deep dive: the exact motion order, and what the collapsed ride motion carries</summary>
+  <p>A <code>ScheduledMotion</code> keeps the motion with its state change serialized once (<code>ToScheduledMotion</code>) and a hash of both (<code>HashMotion</code>). <code>MotionScheduleOrder</code> compares, in order: start time, event id, the hash, then every other field (end time, collision id, entity, the pose or edge, the state change type) and finally the serialized bytes of the state change. So two motions are equal only if they are the same motion, and the order does not depend on how the hash falls.</p>
+  <p>The combined ride motion is built inside the loop when the first motion that is not a ride arrives, and it takes its tags (entity, collision id, event id) from that following motion, not from the ride motions. Its interval ends where the following motion begins, so a wait on the carriage at the far floor is counted in the ride. Two consequences, neither covered by a test: the ride's action belongs to the job of the following motion's event; and if the following motion were a wait with no event (<code>kNoEventId</code>, used for rests and reservations), looking up its event in <code>BuildActionDagFromMotions</code> would throw. A trajectory that ended on a ride would lose the ride, since the collapse is only flushed by a following motion. In the plans seen so far an AGV drives off the carriage in the same event, so none of this happens; it is not checked that it cannot.</p>
+</details>
+
+<h3 data-num id="ag-one-action-per-motion">One action per motion: <code>ToActionNode</code></h3>
+<p><code>ToActionNode(motion, job_id, event)</code> makes the <code>interfaces::msg::ActionNode</code> for one motion. Every action gets a fresh <code>guid</code> from <code>GenerateNextActionGuid</code> (a process-wide counter, <code>MakeGuid(0, n)</code>), the GUID of the job its event belongs to, and the motion's duration in seconds. The rest depends on the motion's state change:</p>
+<table>
+  <thead>
+    <tr><th>State change</th><th><code>type</code></th><th>Fields set</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>AgvPoseChanged</code> (drive or rotate one edge)</td><td><code>TYPE_AGV_COMMAND</code></td><td><code>agv_id</code>; <code>agv_command.src.pose</code> and <code>dst.pose</code> from the change's current and next node and heading; <code>src.lift = dst.lift = IsLiftedMotion(motion)</code></td></tr>
+    <tr><td><code>AgvLiftChanged</code> (lift or lower)</td><td><code>TYPE_AGV_COMMAND</code></td><td><code>agv_id</code>; <code>src.pose = dst.pose</code> = the motion's pose; <code>src.lift = !raised</code>, <code>dst.lift = raised</code></td></tr>
+    <tr><td><code>BayStateChanged</code></td><td><code>TYPE_BAY_COMMAND</code></td><td><code>bay_id</code>; <code>bay_command</code> copied from the <code>BayTransition</code> event (its <code>command_id</code> was set in job expansion). Fails if the event is not a <code>BayTransition</code></td></tr>
+    <tr><td><code>VecsStateChanged</code></td><td><code>TYPE_VECS_COMMAND</code></td><td><code>vecs_id</code>; <code>COMMAND_TYPE_START_CHARGING</code> when the next state is <code>CHARGING</code>, <code>COMMAND_TYPE_STOP_CHARGING</code> when it is <code>READY_TO_CHARGE</code>; <code>command_id</code> is the action's GUID as a string. Any other next state fails</td></tr>
+    <tr><td>None</td><td></td><td>Fails: "Motion … has no state change"</td></tr>
+  </tbody>
+</table>
+<p><code>IsLiftedMotion</code> is true when the motion's collision id is not the bare AGV, that is, when the AGV carries a tray or a payload. This is how the tray is paired with its AGV in the output: a carried tray has no action of its own, and the AGV commands that carry it have <code>lift = true</code> at both ends. Dispatch rejects a plan whose AGV command does not start at the pose and lift state the AGV will have (<a class="ref" href="#ds-what-dispatch-does-with-the-response">section 0</a>), so the lift flags must match the lift and lower actions around them. Nothing in stage 5 makes a <code>TYPE_VRC_COMMAND</code> from a motion: VRC commands come only from <code>InsertVrcActionsIntoDag</code>.</p>
+
+<h3 data-num id="ad-the-construction-step-by-step">Entity chains and occupancy edges</h3>
+<p><code>BuildActionDagFromMotions</code> takes the motions in order and, for each, adds two kinds of edge. The <strong>entity chain</strong> keeps each machine's commands in order: an edge from the previous action of the same entity (<code>last_entity_action</code>, keyed by AGV, bay or VECS id). The <strong>occupancy edges</strong> keep machines apart: an edge from every earlier action that occupied a location this motion's footprint conflicts with. Together with the event edges they are everything the dispatcher needs to keep the plan's order.</p>
+<p>The loop body, for each motion:</p>
+<ol>
+  <li>Look up the motion's event in <code>ctx-&gt;event_dag</code> and its job in <code>ctx-&gt;scheduled_jobs</code>; make the action with <code>ToActionNode</code> (a failure ends stage 5 with its message).</li>
+  <li>Record the action in <code>action_span_by_event</code>: the first action of its event if the event has none yet, and the last action in any case. An event's motions belong to one entity and run one after another, so first and last are well defined.</li>
+  <li>Add the action to the DAG with an edge from <code>last_entity_action[entity]</code>, then make it the entity's last action.</li>
+  <li>Ask <code>occupancy_history.GetBlockers(cell, collision_id, lifted)</code> for every earlier occupant that conflicts with this footprint at this cell (the motion's pose, or the edge it crosses: <code>Motion::GetOccupiedCell</code>), and add an edge from each.</li>
+  <li>Record the action as an occupant: <code>AddOccupant(cell, collision_id, action, lifted)</code> marks every pose and edge where some entity would collide with this footprint, using <code>CollisionTable::Query</code>.</li>
+</ol>
+<p>Three details decide which edges appear.</p>
+<ul>
+  <li><strong>Occupancy is never cleared.</strong> <code>GarageOccupancyChecker</code> has <code>ClearOccupant</code>, but stage 5 never calls it, so "occupant" means "has used this space at some earlier time". A motion depends on every earlier user of its space, not only the last one. The code comment says it plainly: "RemoveRedundantEdges() prunes the excess". After the reduction the hand-over chain remains: each user waits for the one before.</li>
+  <li><strong>Every footprint counts as lifted.</strong> Stage 5 passes <code>lifted = IsLiftedMotion(motion)</code>, which is true for every footprint that is not the bare AGV. So the checker's special case for a tray standing on the ground (blocking an AGV only through its legs, <code>TRAY_LEGS</code>) never applies here: the lower that set a tray down is recorded with the tray's full footprint, and a later AGV that needs a conflicting cell is ordered after it. This is conservative, not unsafe.</li>
+  <li><strong>Locations the occupancy graph cannot check.</strong> <code>GetBlockers</code> and <code>AddOccupant</code> return an error for a cell that is not in the motion graph, and stage 5 ignores that error. Bay and VECS motions carry their node without a heading, and some edges AGVs drive are missing from the occupancy graph, so such motions order nothing and are ordered after nothing geometrically. The code comment adds that this "does not mean it cannot conflict, only that this graph cannot tell". The event edges carry those orders instead.</li>
+</ul>
+<figure id="ad-fig-126_action_dag_construction">
+  <img src="figures/126_action_dag_construction.svg" alt="Building the action DAG, motion by motion">
+  <figcaption><strong>Building the action DAG, motion by motion,</strong> on a small retrieve in the Pecos layout. AGV-2 leaves W22; AGV-1 lifts the car's tray T23 at P23, carries it through W22 and W41 into bay B21 and lowers it; the bay hands the car over. Step through it: each motion becomes an action, is chained to its entity's previous action, depends on every earlier occupant of the space it needs, and then occupies that space; <code>RemoveRedundantEdges()</code> removes the implied edge; the event edge from the lower to the hand-over is added; one topological order is written out.</figcaption>
+</figure>
+
+<h3 data-num id="ag-event-edges">Event edges</h3>
+<p>Some orders are logical, not geometric: a bay must not hand a car over before the tray has arrived, and an AGV must not lift before the AGV it waits for has left, even when the occupancy graph cannot see the two share anything. <code>TransferEventDagDepsToActionDag</code> copies them. For every edge <span class="math">e \to e'</span> of the event DAG it adds an edge from the last action of <span class="math">e</span> to the first action of <span class="math">e'</span>, using <code>action_span_by_event</code>.</p>
+<p>Lifts and lowers are <code>AgvMove</code> events of their own, added by AGV assignment around each <code>TrayMove</code>, so event edges into a tray move land on its lift (the code comment: "Tray-move deps land on the lifts, not the motions"). Most event edges between events of one AGV duplicate its entity chain and disappear in the second <code>RemoveRedundantEdges()</code>. Every event in the DAG must have at least one action. An event with no action and no parent fails stage 5 with "Failed to transfer dependencies: … has no associated motions!"; one with a parent is looked up first, from its parent, with <code>action_span_by_event.at()</code>, which throws <code>std::out_of_range</code> instead.</p>
+<figure id="ad-fig-87_adg_in_scheduler">
+  <img src="figures/87_adg_in_scheduler.svg" alt="The action DAG the scheduler builds">
+  <figcaption><strong>The three kinds of edge on one retrieve.</strong> (1) The event DAG, with the lift and lower as separate <code>AgvMove</code> events. (2) The motions per entity. (3) The action DAG: AGV-1's chain; the occupancy edge <code>b1 → a3</code>, because AGV-2 swept W2, which AGV-1 enters later; the event edge <code>e3 → e4</code> as <code>a5 → c1</code>; and the occupancy edge <code>a1 → a3</code>, implied by AGV-1's chain and removed. (4) The serialised <code>Schedule.nodes</code>. Illustrative.</figcaption>
+</figure>
+
+<h3 data-num id="ag-serialising">Serialising: topological order, parents and job indices</h3>
+<p>The DAG holds shared pointers; the wire format is an array in which each action names its parents by index. <code>GetTopologicalOrdering()</code> (Boost's topological sort) gives one valid order, and <code>BuildScheduledActionsArray</code> walks it, copies each action out of the DAG, and turns its in-edges into indices of earlier entries in <code>parents</code>. The DAG itself is not modified.</p>
+<p>It also re-adds one edge per action: the edge from the previous action of the same AGV, bay or VRC, if the reductions removed it. That edge is implied by the graph, so it does not change the order, but Dispatch requires it: <code>Schedule::Append</code> in <code>central</code> rejects an entity command that lacks the entity's trailing command among its parents. VECS commands are not keyed by VECS id in this step: they all get an empty entity key, so each VECS command is given the previous VECS command as a parent, whichever VECS it was. Finally <code>WriteJobActionIndices</code> appends each action's index to the <code>node_indices</code> of the job whose GUID is its <code>job_id</code>. VRC commands carry the job of the AGV action they serve, so they count for that job.</p>
+
+<h2 data-num id="ag-how-a-failure-comes-back">How a failure comes back</h2>
+<p>Every step of stage 5 returns <code>stdx::Result</code> or <code>stdx::Expected</code> with a message, and <code>BuildActionGraph</code> logs the first error and returns it. <code>Plan()</code> then fails every job of the request with "Failed to build the action graph: " and that message, and still answers with <code>success = true</code>, an empty schedule and each job in <code>STATE_ERROR</code>. Stage 5 is meant not to throw (one lookup can, <a class="ref" href="#ag-event-edges">section 3.4</a>) and does not fail one job alone.</p>
+<pre><code class="language-cpp">// src/action_graph.cpp — Scheduler::BuildActionGraph: the pattern every step follows
+if(const auto collected = CollectAndCollapseTrajectoryMotions(planned_timeline, *layout_, all_motions);
+    !collected) {
+  LOG_ERROR(logger_, "{}", collected.error());
+  return stdx::Unexpected(collected.error());
+}
+
+// src/scheduler.cpp — Scheduler::Plan
+auto action_graph = BuildActionGraph(ctx, planned_timeline);
+if(!action_graph) {
+  const auto failure = "Failed to build the action graph: " + action_graph.error();
+  return fail_all_jobs(failure, failure);
+}
+</code></pre>
+<table>
+  <thead>
+    <tr><th>Step</th><th>Message</th><th>Means</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Collect</td><td>"Motion … has no state change", "Cannot serialize the state change of …", "Failed to add … to set of all motions"</td><td>The timeline holds a motion stage 5 cannot convert, or the same motion twice</td></tr>
+    <tr><td>Actions</td><td>"Bay state change of motion … belongs to …, not to a bay transition", "Charger state … of motion … has no command", "Motion … has no state change"</td><td><code>ToActionNode</code> cannot map the motion to a command</td></tr>
+    <tr><td>Any reduction</td><td>"The graph must be a DAG."</td><td>An edge closed a cycle; <code>RemoveRedundantEdges()</code> found no topological order</td></tr>
+    <tr><td>Event edges</td><td>"Failed to get total ordering for input events!", "Failed to transfer dependencies: … has no associated motions!"</td><td>The event DAG has a cycle, or an event produced no action</td></tr>
+    <tr><td>VRC</td><td>"Failed to order actions by motion start: the action DAG has a cycle", "Cannot process move across floors from node … to node … as they are not on the same VRC", "Cannot order VRC … access for AGV … from node … to …"</td><td>See <a class="ref" href="#bg-vrcs-lifts-between-floors">section 5</a></td></tr>
+    <tr><td>Serialise</td><td>"Failed to get final ordering for action DAG!"</td><td>A cycle after VRC insertion</td></tr>
+  </tbody>
+</table>
+<p>Two failures are silent on purpose: <code>GetBlockers</code> and <code>AddOccupant</code> errors for cells outside the occupancy graph (<a class="ref" href="#ad-the-construction-step-by-step">section 3.3</a>). To see the DAG between steps, turn on the scheduler's <code>is_dag_printing_enabled</code> parameter: <code>PrintDagIfEnabled</code> prints it labelled <code>after_occupancy_ordering</code>, <code>after_occupancy_ordering_reduced</code>, <code>after_event_dag_merge</code>, <code>after_event_dag_merge_reduced</code> and <code>after_vrc_insertion</code>, prefixed with the request id (<a href="#doc-build-test-debug">Build, test and debug</a>).</p>
+
+<h2 data-num id="bg-vrcs-lifts-between-floors">VRC commands and the access order</h2>
+<p>The motion planner does not plan VRC carriages. It plans a ride as the AGV's own motion along a cross-floor edge, and the VRC's place in the timeline never changes. Stage 5 adds the VRC commands afterwards: <code>InsertVrcActionsIntoDag</code> walks the AGV actions in planned motion order, keeps the floor each carriage would be on, inserts a move to bring the carriage to the AGV when it is elsewhere, replaces each ride by a VRC move in place, and orders every use of a VRC after the previous one. Task planning creates no VRC events either (<a class="ref" href="#bg-vrcs-in-task-planning">section in Task planning</a>); <a href="#doc-garage-model">Garage model</a> describes VRCs end to end.</p>
+<figure id="ag-fig-187_vrc_commands_in_action_dag">
+  <img src="figures/187_vrc_commands_in_action_dag.svg" alt="VRC commands in the action DAG">
+  <figcaption><strong>Two rides on one VRC.</strong> AGV-1 rides r1 from floor 1 to 2; later AGV-2 rides it from floor 3 to 4. The walk replaces each ride by a VRC move, inserts the approach <code>v2</code> because the carriage is on floor 2 when AGV-2 needs it on floor 3, and makes <code>v2</code> wait for AGV-1's exit <code>a3</code>. The case of the test <code>VrcInsertionCycle.ParallelRoutesUseCarriageInMotionOrder</code>.</figcaption>
+</figure>
+<p>For each AGV action in the walk whose source or destination node belongs to a VRC (<code>Layout::GetVrcForNodeId</code>):</p>
+<ol>
+  <li><strong>Which floor the carriage must be on.</strong> The source's floor if the source is on the VRC, otherwise the destination's (a drive onto the carriage is on one floor). A cross-floor action must have both nodes on the same VRC, or the plan fails.</li>
+  <li><strong>Where the carriage is.</strong> The floor simulated so far for this VRC; at the first use, <code>current_floor</code> from <code>ctx-&gt;initial_state</code> (or the required floor if the state has no such VRC).</li>
+  <li><strong>Approach.</strong> If the two differ, a new <code>TYPE_VRC_COMMAND</code> moves the carriage to the required floor, with an edge from it to the AGV action. That command is now the first use of the VRC by this access; otherwise the AGV action is.</li>
+  <li><strong>Access order.</strong> An edge from the previous access of this VRC to the first use (<a class="ref" href="#ag-the-access-order">section 5.1</a>).</li>
+  <li><strong>Ride.</strong> A cross-floor action is replaced, in the same DAG vertex and with the same edges, by a VRC move to the destination floor (<code>Dag::Replace</code>). The AGV gets no command for the ride: the carriage carries it, and Dispatch's future state moves the AGV with the VRC. The previous access becomes the AGV's exit, its next action starting at the ride's destination node, found among the vertex's children; if none is found, the VRC move itself.</li>
+  <li><strong>Visit on one floor.</strong> A drive on or off the carriage without a ride becomes the previous access itself.</li>
+  <li>The simulated floor becomes the action's destination floor.</li>
+</ol>
+<p>Every VRC command is <code>COMMAND_TYPE_MOVE</code> with <code>requested_floor</code>, <code>vrc_id</code>, the <code>job_id</code> of the AGV action it serves, and the literal <code>command_id</code> <code>"VrcCommand"</code> (unlike VECS commands, it is not unique). Its duration is <code>ComputeVrcFloorTransitSeconds</code>: the cost model's time for the vertical distance between the two floors' heights (<code>VRC_TRANSITION</code>) plus <code>VrcDoorsDuration()</code>, the gate close time plus the gate open time. There is no gate command. The VRC node closes the gate, moves and opens the gate as one move, and Dispatch checks that the carriage is on the right floor with its gate open before it sends an AGV command onto or off a VRC; both are in the Dispatch tab (<a class="ref bare" href="#ds-vrcs-in-dispatch">section 0</a>).</p>
+<pre><code class="language-cpp">// src/action_graph.cpp — InsertVrcActionsIntoDag (file-local), the access order
+auto first_access_action = action;
+if(vrc_current_floor != required_start_floor) {
+  first_access_action = make_vrc_move_action(vrc_current_floor, required_start_floor);
+  actions_dag.Add(first_access_action);
+  actions_dag.AddDependency(first_access_action, action);
+}
+
+// A ride's exit is its own previous access.
+if(const auto last_action = last_vrc_action.find(vrc.id);
+    last_action != last_vrc_action.end() &amp;&amp; last_action-&gt;second != first_access_action) {
+  if(actions_dag.WouldCreateCycle(last_action-&gt;second, first_access_action)) {
+    return stdx::Unexpected("Cannot order VRC {} access for AGV {} from node {} to {}", vrc.id,
+        action-&gt;agv_id, src_node.id, dst_node.id);
+  }
+  actions_dag.AddDependency(last_action-&gt;second, first_access_action);
+}
+</code></pre>
+
+<h3 data-num id="ag-the-access-order">The access order (PR #1095)</h3>
+<p>Every access to a VRC waits for the previous access to that VRC to finish, and accesses are taken in the order the motion planner planned them. Without that, Dispatch could send the carriage away while an AGV is still on it, or send it to a floor it is already at and wait forever for a move that never happens. Both rules come from PR #1095 (SW2-1337).</p>
+<ul>
+  <li><strong>The walk order is the motion order.</strong> <code>GetTopologicalOrderingByMotionStart</code> is Kahn's algorithm with a priority queue that always takes the lowest-numbered ready vertex. Action vertices were added in <code>MotionScheduleOrder</code>, so the lowest number is the earliest planned motion. A plain topological order could interleave two independent AGV routes, and the simulated carriage floor would then not be the floor the carriage has when the action runs.</li>
+  <li><strong>Every access gets the edge,</strong> also when the carriage is already at the required floor.</li>
+  <li><strong>A cycle fails the plan.</strong> If the edge from the previous access would close a cycle, stage 5 returns "Cannot order VRC … access …". No known scenario reaches it, so it has no test.</li>
+</ul>
+<p>What this does not do: the carriage's moves are not part of the motion plan, so an approach move adds time the planner did not see when it chose routes and start times; Dispatch's schedule has the true duration, the plan's makespan does not. VRC commands in the base schedule are not excluded from a new plan (<a class="ref" href="#ad-persistent-planning-base-schedule-and-the-split">section 7</a>), and the starting floor is <code>current_floor</code> even if the carriage is moving. Reserving the carriage in the motion planner is proposed work (<a href="#doc-refactor">Refactor</a>).</p>
+
+<h2 data-num id="ad-what-goes-over-the-wire">What goes over the wire</h2>
+<p>The stage's output is <code>PlanResponse.schedule.nodes</code>: the new actions only, in a topological order, each naming its parents by index. <code>Schedule.msg</code> says so in its own comment: "A schedule is a DAG. Nodes are provided in a topological order." Each job comes back in <code>scheduled_jobs</code> with the indices of its actions.</p>
+<table>
+  <thead>
+    <tr><th><code>ActionNode</code> field</th><th>Set by stage 5</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>guid</code></td><td>A fresh GUID per action (<code>GenerateNextActionGuid</code>); the counter lives as long as the scheduler process</td></tr>
+    <tr><td><code>job_id</code></td><td>The GUID of the job whose event produced the motion (for a VRC command, of the AGV action it serves)</td></tr>
+    <tr><td><code>type</code></td><td><code>TYPE_AGV_COMMAND</code>, <code>TYPE_BAY_COMMAND</code>, <code>TYPE_VECS_COMMAND</code> or <code>TYPE_VRC_COMMAND</code></td></tr>
+    <tr><td><code>parents</code></td><td>Indices into <code>Schedule.nodes</code>, each smaller than the node's own index; includes the same entity's previous command</td></tr>
+    <tr><td><code>duration</code></td><td>Seconds: the motion's planned duration; for a VRC command, transit plus gates</td></tr>
+    <tr><td><code>agv_id</code>, <code>agv_command</code></td><td>For AGV commands: one edge, one rotation, one lift or one lower (<code>src</code> and <code>dst</code> pose and lift). <code>agv_command.id</code> is left empty</td></tr>
+    <tr><td><code>bay_id</code>, <code>bay_command</code>; <code>vecs_id</code>, <code>vecs_command</code>; <code>vrc_id</code>, <code>vrc_command</code></td><td>For the other three types, as in <a class="ref" href="#ag-one-action-per-motion">section 3.2</a> and <a class="ref" href="#bg-vrcs-lifts-between-floors">section 5</a></td></tr>
+    <tr><td><code>status</code>, <code>outside_split</code></td><td>Not set (<code>STATUS_NOT_RECEIVED</code>, <code>false</code>); Dispatch owns them</td></tr>
+  </tbody>
+</table>
+<p>After stage 5, <code>Plan()</code> sets every planned job to <code>STATE_EXECUTING</code>. For a <code>TYPE_RETRIEVE</code> job it also fills <code>bay_id</code> and <code>bay_arrival_node_guid</code> from the job's <code>PROCESS_RETRIEVE</code> bay command (<code>FindPayloadDeliveryAction</code>); a retrieve without one is logged as an error and still reported as executing. <code>node_indices</code> lists every action of the job, not only the last ones as the message comment allows.</p>
+<p>Dispatch builds its new schedule from these nodes (<a class="ref" href="#ds-what-dispatch-does-with-the-response">section in Dispatch</a>). It rejects the response if a parent index is not smaller than the node's own, if an entity command lacks the entity's previous command as a parent, or if an AGV command does not start at the pose and lift state the AGV will have by then. When an action is ready to send, and how consecutive AGV commands are batched, is Dispatch's business (<a class="ref" href="#ds-from-node-to-command">section 0</a>).</p>
+
+<h2 data-num id="ad-persistent-planning-base-schedule-and-the-split">Persistent planning: <code>base_schedule</code> and the split</h2>
+<p>The interface is designed for planning while the fleet moves, but on <code>main</code> it is not used that way. The scheduler treats every action of the request's <code>base_schedule</code> as committed and keeps its resources out of the new plan, but it returns only the new actions and adds no edges to the committed ones. Dispatch, for its part, would reject a response that does not repeat every base-schedule node, and it only plans when no job is active, so the base schedule it sends is always empty.</p>
+<p>The design, as the messages describe it:</p>
+<ul>
+  <li><code>PlanRequest.base_schedule</code> is "the immutable portion of the current schedule"; the scheduler "is to assume that all of these actions will be completed". <code>planned_jobs</code> and <code>active_jobs</code> name the jobs those actions serve.</li>
+  <li><code>ActionNode.outside_split</code> marks a node that "is outside the split in the schedule while waiting on the plan call response and will not be sent": while a plan call is in flight, Dispatch would keep executing the actions before the split and hold the rest.</li>
+</ul>
+<p>What the code does:</p>
+<ul>
+  <li><strong>Scheduler.</strong> Right after validating the base state, <code>Plan()</code> calls <code>ExcludeCommittedResources</code> (file-local in <code>scheduler.cpp</code>). For every committed AGV command it disables the AGV and the nodes the command starts and ends on; for a bay command, the bay; for a VECS command, the charger. VRC commands and the paths between nodes are not excluded. So a new plan shares no AGV, bay, charger or end node with the committed one, and needs no edges into it; the cost is that a busy AGV is unavailable for the whole new plan. <code>planned_jobs</code> and <code>active_jobs</code> are not read. Stage 5 neither copies the base nodes into the response nor links to them. The base schedule and reservations are in <a href="#doc-plan-call">Plan call and data</a> (<a class="ref bare" href="#bg-the-base-schedule-reserved-assets-and-keep-out-filters">section there</a>).</li>
+  <li><strong>Dispatch.</strong> <code>GetPlannerServiceRequest</code> fills <code>base_schedule</code> with every incomplete node only when jobs are active. <code>ShouldCallPlanner</code> refuses to plan while jobs are active unless <code>enable_overlapping_planning_</code> is set, and that member is <code>false</code> with no setter. <code>SplitSchedule</code> is commented out ("Replanning needs this"). When a response arrives, <code>PlanClientCallback</code> checks that every base-schedule node is in it unchanged ("Not every node in the base schedule exists in the plan response schedule!"), and <code>CreateExecutionStatePtr</code> builds the new schedule from the response nodes alone.</li>
+</ul>
+<p>The consequence for a change: turning on overlapping planning needs the scheduler to return the base nodes unchanged, with the same GUIDs, and to order new actions after the committed ones that share their resources. Today the only test of a non-empty base schedule is <code>MoveJob.BaseScheduleReservesAgvAndNodes</code>, which checks the reservation and records a response without the base node.</p>
+
+<h2 data-num id="ad-our-edges-versus-type-1-and-type-2">Our edges versus Type 1 and Type 2</h2>
+<p>The scheduler's graph is a textbook ADG with three differences: its edges come from footprint conflicts rather than equal cells, its occupancy rule is conservative and relies on the transitive reduction, and it adds edges the geometry cannot see. The textbook construction and its Type 1 and Type 2 edges are in <a href="#doc-theory">Theory and design notes</a> (<a class="ref bare" href="#ad-type-1-edges">sections 0</a> and <a class="ref bare" href="#ad-type-2-edges">0</a>). An <code>ActionNode</code> lists its parents but not the kind of each edge, so Dispatch cannot tell a Type 1 parent from a Type 2 one: a node is ready only when every parent has completed, apart from the consecutive commands of one AGV that it sends together as a motion batch (<a class="ref" href="#ds-from-node-to-command">section 0</a>).</p>
+<details class="deep-dive" id="ag-deep-dive-type-edges">
+<summary>Deep dive: the scheduler's edges against the textbook ADG, row by row</summary>
+<table>
+  <thead>
+    <tr><th>Textbook ADG</th><th>The scheduler</th><th>Why</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Type 1: consecutive actions of one robot</td><td>The entity chain, for AGVs, bays and chargers; VRC commands are ordered through the access order</td><td>Bays, chargers and VRCs are machines with command queues too</td></tr>
+    <tr><td>Type 2: a later action enters the cell an earlier action of another robot left</td><td>An edge from every earlier action whose footprint conflicts at a pose or along an edge, the same entity included</td><td>AGVs, trays and payloads are rectangles of different sizes, and a move sweeps an area; the extra edges are implied and removed by the reduction</td></tr>
+    <tr><td>No task-level edges</td><td>Event edges, last action to first action</td><td>Some orders are logical: a bay hands a car over after the tray arrives</td></tr>
+    <tr><td>Wait actions are vertices</td><td>Waits are dropped</td><td>A wait only delays; the edges already make machines wait</td></tr>
+  </tbody>
+</table>
+</details>
+<p>Like the textbook rule, the occupancy rule relates motions by planned start time. If two conflicting motions started at the same instant, the tie-break in <code>MotionScheduleOrder</code> would decide which goes first; a collision-free plan never contains such a pair.</p>
+
+<h2 data-num id="ad-what-this-means-for-the-refactor">What a change to stage 5 must keep true</h2>
+<p>Stage 5 is the last step before the response, so it shows every change made upstream, and Dispatch checks its output strictly. A change to <code>action_graph.cpp</code>, to the motion planner's output types or to the events must keep these true:</p>
+<ol>
+  <li><strong>Topological order.</strong> Every <code>parents</code> index is smaller than the node's own index.</li>
+  <li><strong>Explicit entity chains.</strong> Every AGV, bay, VECS and VRC command has the same entity's previous command among its parents (Dispatch rejects the plan otherwise). <code>BuildScheduledActionsArray</code> keys VECS commands by an empty id, which chains all VECS commands into one sequence; the scenario recordings depend on it. Dispatch's <code>Schedule::Append</code> checks the chain per VECS (keyed by <code>VecsId</code>), so when a command of another charger falls between two commands of one charger in the order (A1, B1, A2) and the reduction has removed A1 → A2 because another path from A1 to A2 exists, A2 gets B1 as its re-added parent but not A1, and Dispatch rejects the plan. Read from the code; no test covers two chargers in one plan.</li>
+  <li><strong>Commands continue each other.</strong> Each AGV command starts at the pose and lift state the previous command of that AGV ends in, counting a VRC ride as moving the AGV. Lifted motions are those whose collision id is not the bare AGV.</li>
+  <li><strong>Every pair of conflicting motions is ordered</strong>, through occupancy edges, entity chains or event edges, in the order of their planned start times. The occupancy rule depends on motions being processed in <code>MotionScheduleOrder</code>.</li>
+  <li><strong>Every event edge is kept</strong> between the last action of one event and the first of the next, and every event has at least one action.</li>
+  <li><strong>Vertices are numbered in motion order</strong> until VRC insertion: <code>GetTopologicalOrderingByMotionStart</code> relies on it. Removing vertices from the action DAG (which renumbers them) or adding them out of order before <code>InsertVrcActionsIntoDag</code> breaks the access order.</li>
+  <li><strong>Every VRC access waits for the previous one</strong>, the carriage is never sent to the floor it is already at, and a ride's exit is the previous access for the next one.</li>
+  <li><strong>Determinism.</strong> The same request gives the same schedule up to GUIDs. The <code>Deterministic</code> tests plan every scenario of a suite twice and compare.</li>
+  <li><strong>Failures are values.</strong> Each step returns <code>stdx::Expected</code> or <code>stdx::Result</code> with a message that names the motion, event or VRC.</li>
+</ol>
+<p>When comparing two versions of the scheduler, compare actions by content (entity, command, poses) and the reduced edge sets, not array positions: GUIDs are fresh on every call and the array is one of many topological orders. The scenario recordings are stricter than that. They store <code>Schedule.nodes</code> with each GUID replaced by its position, so a change of topological order shows as a diff even if execution would be the same.</p>
+
+<h2 data-num id="ag-what-to-remember">What to remember</h2>
+<ul>
+  <li>The scheduler sends an order, not a timetable: one <code>ActionNode</code> per motion that changes the garage, and parents that say what must finish first.</li>
+  <li>Edges come from three sources: the entity chain, occupancy (every earlier user of a conflicting footprint, then reduced), and the event DAG (last action to first action).</li>
+  <li>Waits produce no action, a carried tray produces no action, and a ride produces a VRC command instead of an AGV command.</li>
+  <li>VRC commands are inserted after motion planning, in planned motion order, and every access to a VRC waits for the previous one (PR #1095).</li>
+  <li>Any error fails every job of the request with "Failed to build the action graph: …".</li>
+  <li>The response holds only new actions. The base schedule only reserves resources, and Dispatch never sends a non-empty one today.</li>
+</ul>
+
+<h2 data-num id="ag-where-the-tests-are">Where the tests are</h2>
+<p>No unit test calls the stage 5 helpers on their own; the scenario tests reach stage 5 through <code>Scheduler::Plan</code>, and two tests call <code>BuildActionGraph</code> directly. How to run them is in <a href="#doc-build-test-debug">Build, test and debug</a>.</p>
+<table>
+  <thead>
+    <tr><th>What</th><th>Where</th><th>What it checks</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Plan scenarios</td><td><code>scheduler/test/src/jobs/*_tests.cpp</code> with <code>test/scenarios/plan/&lt;suite&gt;/*.yaml</code></td><td>Assertions on the response (AGV commands continue each other, lift flags, dependencies with <code>IsDependentOn</code>, bay commands' parents); with <code>SCHEDULER_CHECK_RECORDINGS=1</code>, the whole recorded <code>Schedule.nodes</code></td></tr>
+    <tr><td>Determinism</td><td>the <code>Deterministic</code> test in most job suites (<code>scenarios::ExpectDeterministic</code>)</td><td>Two plans of the same request give the same canonical response</td></tr>
+    <tr><td>Base schedule</td><td><code>MoveJob.BaseScheduleReservesAgvAndNodes</code></td><td>A committed AGV command reserves its AGV and nodes</td></tr>
+    <tr><td>VRC insertion</td><td><code>scheduler_advanced_tests/test/vrc_insertion_cycle_tests.cpp</code></td><td><code>CrossFloorRetrieve</code>: a cross-floor retrieve on <code>550_w21st</code> plans without a cycle. <code>ParallelRoutesUseCarriageInMotionOrder</code>: <code>BuildActionGraph</code> on a hand-built timeline gives VRC floors 2, 3, 4 and orders the approach after the first exit</td></tr>
+    <tr><td>Cross-floor plans</td><td><code>scheduler_advanced_tests/test/cross_floor_pathing_tests.cpp</code></td><td>A retrieve behind three trays across floors plans</td></tr>
+    <tr><td>What Dispatch accepts</td><td><code>central/test/schedule_tests.cpp</code></td><td><code>Schedule::Append</code> and the readiness rules the response must satisfy</td></tr>
+  </tbody>
+</table>

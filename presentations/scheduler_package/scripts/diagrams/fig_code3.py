@@ -70,12 +70,12 @@ def tray_flow():
     # ---- steps: walk concrete events e0, e1, e2 (+ its blocker e4) through the loop
     S0 = d.step("Start of AssignTrays(): a TrayAssignmentState holds a copy of the initial state (working_state) "
                 "and an empty occupancy_history. The loop visits the events in topological order: e0, e1, e2, ...")
-    S1 = d.step("e0 is a BayTransition (TO_RETRIEVE on B21), not a TrayMove. ApplyBayOrChargerTransition() "
+    S1 = d.step("e0 is a BayTransition (TO_RETRIEVE on B21), not a TrayMove. RecordTransitionOccupancy() "
                 "registers its pose in occupancy_history, applies it to working_state and the loop continues.")
     S2 = d.step("e1 moves T21 out of bay B21 but has no destination. AssignDestinationAndUnblockingMoves() runs "
-                "ResolveBlockingTrays(T21): OpenSpaceSearch finds parking spot P23 in tier 1, then the loop continues.")
+                "ResolveBlockingTrays(T21): FindPathToOpenSpace finds parking spot P23 in tier 1, then the loop continues.")
     S3 = d.step("e2 (T17: P17 -> B21) has a tray id and a destination. B21 is free in working_state because e1 already "
-                "ran (ResolveDestinationHeading checks it). BlockingTraySearch walks the critical path P17 -> P15 -> W13 -> ... -> B21 and finds T15 on P15.")
+                "ran (ResolveDestinationHeading checks it). tray_path_search::FindPath walks the critical path P17 -> P15 -> W13 -> ... -> B21 and finds T15 on P15.")
     S4 = d.step("Blocking loop, first pass: ResolveBlockingTrays(T15) with T17 immobile and the critical path banned "
                 "finds P19 for T15.")
     S5 = d.step("The blocker move is emitted as a new event e4 (T15: P15 -> P19) with the edge e4 -> e2, plus edges "
@@ -87,7 +87,7 @@ def tray_flow():
     S8 = d.step("What if ResolveBlockingTrays had found no spot for T15? Fallback 1 advances T17 one step along its "
                 "critical path and resolves again; fallback 2 retries without the critical-path ban, else it errors.")
     S9 = d.step("A later event e5 that asks for 'any empty tray' has no tray id. AssignEmptyTrayToMove() runs "
-                "EmptyTraySearch from the destination (time + 30 s per blocker), then continues at 'has destination?'.")
+                "FindNearestEmptyTray from the destination (time + 30 s per blocker), then continues at 'has destination?'.")
     S10 = d.step("After the last event the loop ends. Every TrayMove now has a tray id and a destination; "
                  "RemoveRedundantEdges() is deliberately not called here.")
     cx = 250
@@ -97,7 +97,7 @@ def tray_flow():
     q1 = _diamond(d, cx, loop.y1 + 60, "TrayMove?", w=170)
     p_l_q1 = [(cx, loop.y1), (cx, q1.y0)]
     connect(d, p_l_q1, kind="flow", color=T.faint, size=7)
-    nt = _box(d, cx + 160, q1.cy - 34, 330, "ApplyBayOrChargerTransition()",
+    nt = _box(d, cx + 160, q1.cy - 34, 330, "RecordTransitionOccupancy() + ApplyTo",
               ["bay / VECS transition: register its pose,", "apply it, continue"], col=BAYC, title_col=BAYC)
     p_q1_nt = [(q1.x1, q1.cy), (nt.x0, q1.cy)]
     connect(d, p_q1_nt, kind="flow", color=T.faint, size=7, label="no",
@@ -107,7 +107,7 @@ def tray_flow():
     connect(d, p_q1_q2, kind="flow", color=T.faint, size=7, label="yes",
             label_at=(cx + 18, (q1.y1 + q2.y0) / 2))
     a1 = _box(d, cx + 160, q2.cy - 34, 330, "AssignEmptyTrayToMove()",
-              ["EmptyTraySearch from the destination: cheapest", "empty tray (time + 30 s per blocker)"], col=TRAY, title_col=TRAY)
+              ["FindNearestEmptyTray from the destination: cheapest", "empty tray (time + 30 s per blocker)"], col=TRAY, title_col=TRAY)
     p_q2_a1 = [(q2.x1, q2.cy), (a1.x0, q2.cy)]
     connect(d, p_q2_a1, kind="flow", color=T.faint, size=7, label="no",
             label_at=((q2.x1 + a1.x0) / 2, q2.cy - 12))
@@ -117,12 +117,12 @@ def tray_flow():
     p_a1_q3 = [(a1.cx, a1.y1), (a1.cx, a1.y1 + 14), (cx + 40, a1.y1 + 14), (cx + 40, q3.y0 + 6)]
     connect(d, p_a1_q3, kind="flow", color=T.faint, size=7)
     a2 = _box(d, cx + 160, q3.cy - 44, 330, "AssignDestinationAndUnblockingMoves()",
-              ["ResolveBlockingTrays(tray): OpenSpaceSearch", "tier 1 parking, tier 2 waypoint stash;",
+              ["ResolveBlockingTrays(tray): FindPathToOpenSpace", "tier 1 parking, tier 2 waypoint stash;",
                "adds blocker moves; then continue"], col=TRAY, title_col=TRAY)
     p_q3_a2 = [(q3.x1, q3.cy), (a2.x0, q3.cy)]
     connect(d, p_q3_a2, kind="flow", color=T.faint, size=7, label="no",
             label_at=((q3.x1 + a2.x0) / 2, q3.cy - 12))
-    s1 = _box(d, cx - 230, q3.y1 + 40, 460, "ResolveDestinationHeading, BlockingTraySearch",
+    s1 = _box(d, cx - 230, q3.y1 + 40, 460, "ResolveDestinationHeading, FindPath",
               ["critical path = tray pose -> dest; collect trays on it",
                "error if the destination is occupied/disabled"])
     p_q3_s1 = [(cx, q3.y1), (cx, s1.y0)]
@@ -206,7 +206,7 @@ def tray_flow():
         S1: ("e0  BayTransition TO_RETRIEVE @ B21", BAYC,
              "not a TrayMove -> register B21 in occupancy_history, ApplyTo(e0), continue"),
         S2: ("e1  TrayMove T21: B21 -> ?", TRAY,
-             "tray id yes, destination no -> OpenSpaceSearch tier 1 picks P23; continue"),
+             "tray id yes, destination no -> FindPathToOpenSpace tier 1 picks P23; continue"),
         S3: ("e2  TrayMove T17: P17 -> B21", TRAY,
              "B21 free (T21 left in e1); critical path P17 -> P15 -> W13 -> W18 -> W22 -> W41 -> B21; blocker: T15"),
         S4: ("e2  blocker T15 on P15", TRAY,
@@ -218,7 +218,7 @@ def tray_flow():
         S8: ("what if: no spot for T15?", T.red,
              "fallback 1: move T17 one step, resolve again; fallback 2: allow the critical path; else error"),
         S9: ("e5  TrayMove ?: -> dest (empty tray wanted)", TRAY,
-             "no tray id -> EmptyTraySearch from dest, cheapest empty tray; then 'has destination?'"),
+             "no tray id -> FindNearestEmptyTray from dest, cheapest empty tray; then 'has destination?'"),
         S10: ("loop finished", T.green, "every TrayMove has a tray id and a destination; no RemoveRedundantEdges() here"),
     }
     for k, (ev, col, what) in cur.items():
@@ -227,7 +227,7 @@ def tray_flow():
             d.text(cx - 216, py + 63, what, size=11, fill=T.fg2)
     frame(d, title="Inside AssignTrays()",
           subtitle="One pass over the event DAG in topological order. Searches come from motion_planner "
-                   "(EmptyTraySearch, OpenSpaceSearch, BlockingTraySearch) and all run through SingleSourceSearch.",
+                   "(FindNearestEmptyTray, FindPathToOpenSpace, FindPath in tray_path_search) and all run through BestFirstSearch.",
           badge_key="as-built",
           legend=[("box", TRAY, "tray work"), ("box", BAYC, "non-tray event"), ("dashbox", T.red, "fallback"),
                   ("arrow", T.faint, "control flow"), ("box", T.fg, "current step")])
@@ -245,7 +245,7 @@ def freeing_moves():
             "every earlier event whose footprint collides there.")
     S0 = d.step("Start: occupancy_history (a GarageOccupancyChecker in TrayAssignmentState) is empty. T21 sits in bay B21, T15 on P15, T17 on "
                 "P17, T20 on P20.")
-    S1 = d.step("e0, the BayTransition TO_RETRIEVE, is processed: ApplyBayOrChargerTransition() records e0 as an "
+    S1 = d.step("e0, the BayTransition TO_RETRIEVE, is processed: RecordTransitionOccupancy() records e0 as an "
                 "occupant of the bay pose B21. The dashed arrow previews the next event, e1 (T21 -> P23).")
     S2 = d.step("e1 (TrayMove T21 -> P23) is processed: its source pose B21 gets e1 as a second occupant. T21 now "
                 "stands on P23 in working_state.")
@@ -298,7 +298,7 @@ def freeing_moves():
     tx = mb.x1 + 36
     tw = 1060 - tx
     d.text(tx, 12, "occupancy_history contents, filled as events are processed", size=12.5, weight=600, fill=T.fg)
-    rows = [("B21 (bay pose)", "e0  BayTransition TO_RETRIEVE", "ApplyBayOrChargerTransition", S1),
+    rows = [("B21 (bay pose)", "e0  BayTransition TO_RETRIEVE", "RecordTransitionOccupancy", S1),
             ("B21 (bay pose)", "e1  TrayMove T21 -> P23", "source pose of a move", S2),
             ("P23, W22, W41 ...", "e1  (path poses)", "every pose on e1's path", S3),
             ("P15", "e4  TrayMove T15 -> P19", "source pose of a move", S4),
@@ -371,11 +371,11 @@ def agv_matching():
     S7 = d.step("Raise the limit to 36 s: AGV-2/e4 and AGV-2/e1 both need AGV-2, so still only one move can be matched.")
     S8 = d.step("At 41 s, AGV-1/e4 joins and {AGV-1/e4, AGV-2/e1} matches both moves; the threshold is 41 s. The "
                 "cheaper total {AGV-2/e4 19 s, AGV-1/e1 48 s} loses because its worst pair is 48 s.")
-    S9 = d.step("The matching goes to BuildAgvOrderDag(), which orders matched AGVs whose paths would collide; then each "
-                "pair is expanded into AGV events (the green legs show the drives to the trays).")
+    S9 = d.step("The matching goes to BuildAgvOrderDag(), which puts a matched AGV after any matched AGV standing on its "
+                "pickup; then each pair is expanded into AGV events (the green legs show the drives to the trays).")
     P1 = d.step("Playing the plan: AGV-1 drives from W26 to P15 and stops under T15, the tray of e4.")
-    P2 = d.step("AGV-2 drives from W18 past W22 and W41 into bay B21 and stops under T21, the tray of e1. The two "
-                "drives share no node, so BuildAgvOrderDag() adds no order between them.")
+    P2 = d.step("AGV-2 drives from W18 past W22 and W41 into bay B21 and stops under T21, the tray of e1. Neither of the "
+                "AGVs stands on the other's pickup, so BuildAgvOrderDag() adds no order between them.")
     s = 22
     m = Map(d, 0, 0, s, QA_X, QA_Y)
     m.base(labels=True, zones=False, axes=False)
@@ -471,12 +471,12 @@ def agv_matching():
                   "worst case of 41 s, although {AGV-2/e4 19 s, AGV-1/e1 48 s} has the lower total. busy_duration_by_agv "
                   "starts at zero (a TODO), so work an AGV already has is not yet modelled.", title="What gets optimised", accent=T.amber)
     cp = code_panel(d, 0, max(mb.y1, nb.y1) + 30, 1080, [
-        "// AssignAgvs() (agv_assignment.cpp), one outer iteration (simplified)",
-        "// cost(agv, move) = max(busy(agv) - earliest_start(move), 0) + travel(agv.pose -> tray.pose) + lift_up",
-        "edge_costs[{agv_id, root_event}] = ComputeAgvAssignmentCost(agv_id, *tray_move, working_state, agv_wait, path_filter);",
-        "auto assignment_opt = BottleneckAssignment(edge_costs, available_agv_ids, root_events, Interval::Duration::max());",
-        "const auto& [root_event_by_agv, bottleneck_threshold] = *assignment_opt;",
-        "auto agv_order_dag = BuildAgvOrderDag(root_event_by_agv, state.working_state);  // order matched AGVs that would collide",
+        "// Scheduler::AssignAgvs() (agv_assignment.cpp), one round, trimmed",
+        "// cost(agv, move) = max(busy(agv) - earliest_start(move), 0) + travel(agv.pose -> pickup pose) + lift_up",
+        "const auto edge_costs = ComputeAgvAssignmentEdgeCosts(state, root_events, available_agv_ids);",
+        "// an AGV on a ready tray's node takes that move (AssignAgvsOnTrayNodes); the rest go to BottleneckAssignment",
+        "const auto root_event_by_agv_opt = MatchAgvsToTrayMoves(state.working_state, available_agv_ids, root_events, edge_costs);",
+        "auto agv_order_dag = BuildAgvOrderDag(root_event_by_agv, state.working_state);  // A first if A stands on B's pickup",
     ], title="task_planner::BottleneckAssignment", size=11.5)
     for k in range(S1, S9 + 1):
         a, b = (1, 2) if k <= S5 else ((3, 4) if k <= S8 else (5, 5))

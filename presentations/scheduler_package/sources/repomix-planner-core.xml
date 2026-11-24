@@ -424,7 +424,7 @@ private:
   }
 };
 
-class ScheduleEventDag : public Dag<ScheduleEvent> {
+class EventDag : public Dag<ScheduleEvent> {
 public:
   [[nodiscard]] stdx::Result ApplyEventsTo(volley::DiscreteGarageState& state) const;
 
@@ -494,7 +494,6 @@ using VrcStateChangedMsg = interfaces::msg::VrcStateChanged;
 <file path="include/planner_core/schedule_events.hpp">
 #pragma once
 #include <common/enum.hpp>
-#include <common/types.hpp>
 #include <common_ros/discrete_garage_state.hpp>
 #include <common_ros/print_utils.hpp>
 #include <interfaces/msg/agv_lift_changed.hpp>
@@ -506,12 +505,13 @@ using VrcStateChangedMsg = interfaces::msg::VrcStateChanged;
 #include <interfaces/msg/vecs_state_changed.hpp>
 #include <interfaces/msg/vrc_state_changed.hpp>
 #include <optional>
+#include <stdx/expected.hpp>
 #include <string>
 #include <variant>
 
 namespace volley {
 
-BoolStringPair ApplyBayCommand(
+[[nodiscard]] stdx::Result ApplyBayCommand(
     const interfaces::msg::BayCommand& command, unsigned int bay_id, volley::DiscreteGarageState& state);
 
 enum class ScheduleEventType : uint8_t {
@@ -536,7 +536,7 @@ public:
   ScheduleEvent(ScheduleEvent&&) = default;
   ScheduleEvent(ScheduleEvent const&) = default;
 
-  virtual BoolStringPair ApplyTo(volley::DiscreteGarageState& state) const = 0;
+  [[nodiscard]] virtual stdx::Result ApplyTo(volley::DiscreteGarageState& state) const = 0;
   virtual std::optional<interfaces::msg::GarageEntityId> GetGarageEntityId() const = 0;
   unsigned int GetJobIndex() const { return job_index_; }
   ScheduleEventType GetType() const { return type_; }
@@ -557,9 +557,9 @@ public:
   explicit AgvMove(unsigned int job_index,
       const std::variant<interfaces::msg::AgvLiftChanged, interfaces::msg::AgvPoseChanged>& change);
 
-  const std::variant<interfaces::msg::AgvLiftChanged, interfaces::msg::AgvPoseChanged>& GetDiscreteChange()
+  const std::variant<interfaces::msg::AgvLiftChanged, interfaces::msg::AgvPoseChanged>& GetStateChange()
       const {
-    return discrete_change_;
+    return state_change_;
   }
 
   uint16_t GetAgvId() const;
@@ -568,22 +568,23 @@ public:
     return volley::AgvId(GetAgvId());
   }
 
-  std::optional<interfaces::msg::GaragePose> GetSrc() const;
-  std::optional<interfaces::msg::GaragePose> GetDest() const;
+  std::optional<interfaces::msg::GaragePose> GetSource() const;
+  void SetSourcePose(const interfaces::msg::GaragePose& pose);
+  std::optional<interfaces::msg::GaragePose> GetDestination() const;
 
   std::string ToString() const override {
     std::string result = ScheduleEvent::ToString();
     result += " Agv ID: ";
     result += std::to_string(GetAgvId());
     std::visit(
-        [&result](auto&& arg) { result += " Discrete Change: " + std::to_string(arg); }, discrete_change_);
+        [&result](auto&& arg) { result += " Discrete Change: " + std::to_string(arg); }, state_change_);
     return result;
   }
 
-  BoolStringPair ApplyTo(volley::DiscreteGarageState& state) const override;
+  [[nodiscard]] stdx::Result ApplyTo(volley::DiscreteGarageState& state) const override;
 
 private:
-  std::variant<interfaces::msg::AgvLiftChanged, interfaces::msg::AgvPoseChanged> discrete_change_;
+  std::variant<interfaces::msg::AgvLiftChanged, interfaces::msg::AgvPoseChanged> state_change_;
 };
 
 // Tray assignment fills in the tray and the destination, AGV assignment the AGV.
@@ -601,13 +602,13 @@ public:
     return std::nullopt;
   }
 
-  std::optional<interfaces::msg::GaragePose> GetDest() const { return dest_; }
-  void SetDest(interfaces::msg::GaragePose dest) { dest_ = dest; }
+  std::optional<interfaces::msg::GaragePose> GetDestination() const { return dest_; }
+  void SetDestination(interfaces::msg::GaragePose dest) { dest_ = dest; }
 
   std::optional<uint16_t> GetAgvId() const { return agv_id_; }
   void SetAgvId(uint16_t id) { agv_id_ = id; }
 
-  BoolStringPair ApplyTo(volley::DiscreteGarageState& state) const override;
+  [[nodiscard]] stdx::Result ApplyTo(volley::DiscreteGarageState& state) const override;
 
   std::string ToString() const override;
 
@@ -630,7 +631,7 @@ public:
     return volley::BayId(GetBayId());
   }
 
-  BoolStringPair ApplyTo(volley::DiscreteGarageState& state) const override;
+  [[nodiscard]] stdx::Result ApplyTo(volley::DiscreteGarageState& state) const override;
 
   std::string ToString() const override {
     std::string result = ScheduleEvent::ToString();
@@ -655,7 +656,7 @@ public:
     return volley::VecsId(GetVecsId());
   }
 
-  BoolStringPair ApplyTo(volley::DiscreteGarageState& state) const override;
+  [[nodiscard]] stdx::Result ApplyTo(volley::DiscreteGarageState& state) const override;
 
   std::string ToString() const override {
     std::string result = ScheduleEvent::ToString();
@@ -682,7 +683,7 @@ public:
   }
 
   // Two steps: IDLE to MOVING, then MOVING to IDLE at the new floor, with the entities on board.
-  BoolStringPair ApplyTo(volley::DiscreteGarageState& state) const override;
+  [[nodiscard]] stdx::Result ApplyTo(volley::DiscreteGarageState& state) const override;
 
   std::string ToString() const override {
     std::string result = ScheduleEvent::ToString();
@@ -710,22 +711,24 @@ std::string to_string(const volley::ScheduleEvent& event);
 <file path="src/event_dag.cpp">
 #include "planner_core/event_dag.hpp"
 
+#include <tuple>
+
 namespace volley {
 
-stdx::Result ScheduleEventDag::ApplyEventsTo(volley::DiscreteGarageState& state) const {
+stdx::Result EventDag::ApplyEventsTo(volley::DiscreteGarageState& state) const {
   const auto events = GetEventsInTopologicalOrder();
   if(!events.has_value()) {
     return stdx::Unexpected("The graph must be a DAG.");
   }
   for(const auto& event : *events) {
-    if(const auto [success, error] = event->ApplyTo(state); !success) {
-      return stdx::Unexpected("Event " + std::to_string(*event) + ": " + error);
+    if(const auto applied = event->ApplyTo(state); !applied) {
+      return stdx::Unexpected("Event {}: {}", std::to_string(*event), applied.error());
     }
   }
   return {};
 }
 
-std::optional<std::vector<ScheduleEventSPtr>> ScheduleEventDag::GetEventsInTopologicalOrder() const {
+std::optional<std::vector<ScheduleEventSPtr>> EventDag::GetEventsInTopologicalOrder() const {
   const auto ordering = GetTopologicalOrdering();
   if(!ordering.has_value()) {
     return std::nullopt;
@@ -738,7 +741,7 @@ std::optional<std::vector<ScheduleEventSPtr>> ScheduleEventDag::GetEventsInTopol
   return events;
 }
 
-std::vector<ScheduleEventSPtr> ScheduleEventDag::GetLeafEvents() const {
+std::vector<ScheduleEventSPtr> EventDag::GetLeafEvents() const {
   std::vector<ScheduleEventSPtr> leaf_events;
   for(const auto& vertex : GetLeafVertices()) {
     leaf_events.push_back(GetEvent(vertex));
@@ -746,7 +749,7 @@ std::vector<ScheduleEventSPtr> ScheduleEventDag::GetLeafEvents() const {
   return leaf_events;
 }
 
-std::vector<ScheduleEventSPtr> ScheduleEventDag::GetRootEvents() const {
+std::vector<ScheduleEventSPtr> EventDag::GetRootEvents() const {
   std::vector<ScheduleEventSPtr> root_events;
   for(const auto& vertex : GetRootVertices()) {
     root_events.push_back(GetEvent(vertex));
@@ -758,14 +761,15 @@ std::vector<ScheduleEventSPtr> ScheduleEventDag::GetRootEvents() const {
   return root_events;
 }
 
-std::optional<std::vector<ScheduleEventDag::Vertex>> ScheduleEventDag::GetTopologicalOrdering() const {
+std::optional<std::vector<EventDag::Vertex>> EventDag::GetTopologicalOrdering() const {
   std::vector<Vertex> ordering;
 
-  // Min-heap on job index: of the vertices ready at each step, the earliest job's comes first.
-  const auto later_job_first = [this](Vertex left, Vertex right) {
-    return GetEvent(left)->GetJobIndex() > GetEvent(right)->GetJobIndex();
+  const auto is_later_event = [this](Vertex left, Vertex right) {
+    const auto left_job = GetEvent(left)->GetJobIndex();
+    const auto right_job = GetEvent(right)->GetJobIndex();
+    return std::tie(left_job, left) > std::tie(right_job, right);
   };
-  std::priority_queue<Vertex, std::vector<Vertex>, decltype(later_job_first)> ready_vertices(later_job_first);
+  std::priority_queue<Vertex, std::vector<Vertex>, decltype(is_later_event)> ready_vertices(is_later_event);
 
   std::unordered_map<Vertex, size_t> unvisited_parent_count;
   for(const auto& vertex : boost::make_iterator_range(GetVertices())) {
@@ -805,43 +809,42 @@ std::optional<std::vector<ScheduleEventDag::Vertex>> ScheduleEventDag::GetTopolo
 
 namespace volley {
 
-BoolStringPair ApplyBayCommand(
+stdx::Result ApplyBayCommand(
     const BayCommandMsg& command, unsigned int bay_id, volley::DiscreteGarageState& state) {
   BayStateChangedMsg bay_state_changed {};
   bay_state_changed.bay_id = bay_id;
 
   auto bay_opt = state.GetBay(bay_id);
   if(!bay_opt.has_value()) {
-    return std::make_pair(
-        false, std::to_string(volley::BayId(bay_id)) + " does not exist in the discrete garage state!");
+    return stdx::Unexpected(
+        "{} does not exist in the discrete garage state!", std::to_string(volley::BayId(bay_id)));
   }
 
   switch(command.command_type) {
   case BayCommandMsg::COMMAND_TYPE_TRANSITION_TO_INSERT: {
     bay_state_changed.state_curr = BayReportMsg::STATE_READY_TO_RETRIEVE;
     bay_state_changed.state_next = BayReportMsg::STATE_READY_TO_INSERT;
-    return state.OnEvent(bay_state_changed);
+    return state.ApplyEvent(bay_state_changed);
   }
   case BayCommandMsg::COMMAND_TYPE_PROCESS_RETRIEVE: {
     auto tray_opt = state.GetTrayOnNode(bay_id);
     if(!tray_opt.has_value()) {
-      return std::make_pair(false, "No tray on bay node " + std::to_string(bay_id) +
-                                       " so cannot remove payload during process retrieve");
+      return stdx::Unexpected(
+          "No tray on bay node {} so cannot remove payload during process retrieve", bay_id);
     }
 
     auto payload_opt = state.GetPayload(tray_opt->payload_id);
 
     if(!payload_opt) {
-      return std::make_pair(false, "Payload " + std::to_string(tray_opt->payload_id) + " On t" +
-                                       std::to_string(tray_opt->id) + " doesn't exist in discrete state");
+      return stdx::Unexpected("Payload {} On t{} doesn't exist in discrete state",
+          std::to_string(tray_opt->payload_id), tray_opt->id);
     }
 
     // After processing a retrieve the bay state will be in Ready to Insert
     bay_state_changed.state_curr = BayReportMsg::STATE_READY_TO_RETRIEVE;
     bay_state_changed.state_next = BayReportMsg::STATE_READY_TO_INSERT;
-    auto [success, message] = state.OnEvent(bay_state_changed);
-    if(!success) {
-      return std::make_pair(success, message);
+    if(const auto applied = state.ApplyEvent(bay_state_changed); !applied) {
+      return applied;
     }
 
     PayloadExistenceChangedMsg payload_existence_changed {};
@@ -855,7 +858,7 @@ BoolStringPair ApplyBayCommand(
     payload_existence_changed.ev_charge_requested = payload_opt->payload.ev_charge_requested;
     payload_existence_changed.reciprocal_to_tray = payload_opt->reciprocal_to_tray;
 
-    return state.OnEvent(payload_existence_changed);
+    return state.ApplyEvent(payload_existence_changed);
   }
   case BayCommandMsg::COMMAND_TYPE_TRANSITION_TO_RETRIEVE: {
     if(bay_opt->state == BayReportMsg::STATE_READY_TO_INSERT) {
@@ -865,50 +868,54 @@ BoolStringPair ApplyBayCommand(
       bay_state_changed.state_curr = BayReportMsg::STATE_VEHICLE_INSERTED;
     }
     else {
-      return std::make_pair(
-          false, "Bay " + std::to_string(bay_id) + " is not in a state that can transition to retrieve");
+      return stdx::Unexpected("Bay {} is not in a state that can transition to retrieve", bay_id);
     }
     bay_state_changed.state_next = BayReportMsg::STATE_READY_TO_RETRIEVE;
-    return state.OnEvent(bay_state_changed);
+    return state.ApplyEvent(bay_state_changed);
   }
   default:
     break;
   }
-  return std::make_pair(
-      false, "Failed to apply BayCommand for " + std::to_string(volley::BayId(bay_id)) +
-                 " to DiscreteGarageState: Unknown BayCommand type: " + std::to_string(command.command_type));
+  return stdx::Unexpected(
+      "Failed to apply BayCommand for {} to DiscreteGarageState: Unknown BayCommand type: {}",
+      std::to_string(volley::BayId(bay_id)), command.command_type);
 }
 
 // AgvMove
 
 AgvMove::AgvMove(
-    unsigned int job_index, const std::variant<AgvLiftChangedMsg, AgvPoseChangedMsg>& discrete_change) :
-    ScheduleEvent(ScheduleEventType::AGV_MOVE, job_index), discrete_change_(discrete_change) {
+    unsigned int job_index, const std::variant<AgvLiftChangedMsg, AgvPoseChangedMsg>& state_change) :
+    ScheduleEvent(ScheduleEventType::AGV_MOVE, job_index), state_change_(state_change) {
 }
 
-BoolStringPair AgvMove::ApplyTo(volley::DiscreteGarageState& state) const {
-  return std::visit(
-      [this, &state](auto&& arg) -> BoolStringPair { return state.OnEvent(arg); }, discrete_change_);
+stdx::Result AgvMove::ApplyTo(volley::DiscreteGarageState& state) const {
+  return std::visit([&state](auto&& arg) -> stdx::Result { return state.ApplyEvent(arg); }, state_change_);
 }
 
 uint16_t AgvMove::GetAgvId() const {
-  return std::visit([](auto&& arg) -> uint16_t { return arg.agv_id; }, discrete_change_);
+  return std::visit([](auto&& arg) -> uint16_t { return arg.agv_id; }, state_change_);
 }
 
-std::optional<GaragePoseMsg> AgvMove::GetSrc() const {
-  if(std::holds_alternative<AgvLiftChangedMsg>(discrete_change_)) {
+std::optional<GaragePoseMsg> AgvMove::GetSource() const {
+  if(std::holds_alternative<AgvLiftChangedMsg>(state_change_)) {
     return std::nullopt;
   }
-  auto pose_change = std::get<AgvPoseChangedMsg>(discrete_change_);
+  auto pose_change = std::get<AgvPoseChangedMsg>(state_change_);
   return volley::ConstructGaragePose(pose_change.node_id_curr, pose_change.heading_curr);
 }
 
-std::optional<GaragePoseMsg> AgvMove::GetDest() const {
-  if(std::holds_alternative<AgvLiftChangedMsg>(discrete_change_)) {
+std::optional<GaragePoseMsg> AgvMove::GetDestination() const {
+  if(std::holds_alternative<AgvLiftChangedMsg>(state_change_)) {
     return std::nullopt;
   }
-  auto pose_change = std::get<AgvPoseChangedMsg>(discrete_change_);
+  auto pose_change = std::get<AgvPoseChangedMsg>(state_change_);
   return volley::ConstructGaragePose(pose_change.node_id_next, pose_change.heading_next);
+}
+
+void AgvMove::SetSourcePose(const interfaces::msg::GaragePose& pose) {
+  auto& change = std::get<interfaces::msg::AgvPoseChanged>(state_change_);
+  change.node_id_curr = pose.node_id;
+  change.heading_curr = pose.heading;
 }
 
 // TrayMove
@@ -927,17 +934,16 @@ std::string TrayMove::ToString() const {
   return result;
 }
 
-BoolStringPair TrayMove::ApplyTo(volley::DiscreteGarageState& state) const {
+stdx::Result TrayMove::ApplyTo(volley::DiscreteGarageState& state) const {
   if(!GetTrayId().has_value()) {
     // Not sure what to do here yet, there will be a tray at the dest but we don't know
     // which one yet.
     // This is fine for now, but might cause issues with blocking tray calculations
     // for independent tray moves or reasoning about the bay states since there will
     // not be a tray in the bay in the discrete state
-    return std::make_pair(true, "");
-    // return std::make_pair(false, "Tray ID not set in TrayMove!");
+    return {};
   }
-  if(!GetDest().has_value()) {
+  if(!GetDestination().has_value()) {
     // TODO(Gunther): Right now we're removing it, instead we should set it
     // to an invalid pose (or a pose of (0@0)) to indicate that it could be anywhere,
     // but still allow future tasks to see its existence and its payload.
@@ -949,21 +955,20 @@ BoolStringPair TrayMove::ApplyTo(volley::DiscreteGarageState& state) const {
 
       auto payload_existence_changed = volley::Reverse(volley::GetAddEvent(payload));
 
-      auto [success, msg] = state.OnEvent(payload_existence_changed);
-      if(!success) {
-        return std::make_pair(false, "Failed to remove payload " + std::to_string(payload.payload.id) +
-                                         " from DiscreteGarageState: " + msg);
+      if(const auto applied = state.ApplyEvent(payload_existence_changed); !applied) {
+        return stdx::Unexpected("Failed to remove payload {} from DiscreteGarageState: {}",
+            std::to_string(payload.payload.id), applied.error());
       }
     }
 
     auto tray_existence_changed =
         volley::Reverse(volley::GetAddEvent(state.GetTray(GetTrayId().value()).value()));
 
-    return state.OnEvent(tray_existence_changed);
+    return state.ApplyEvent(tray_existence_changed);
   }
 
   // Move the blocking tray to 0@0. This should really just happen in job planning
-  auto blocking_tray_opt = state.GetTrayOnNode(GetDest()->node_id);
+  auto blocking_tray_opt = state.GetTrayOnNode(GetDestination()->node_id);
   if(blocking_tray_opt.has_value() && GetTrayId().value() != blocking_tray_opt->id) {
     auto blocking_tray = blocking_tray_opt.value();
 
@@ -975,9 +980,8 @@ BoolStringPair TrayMove::ApplyTo(volley::DiscreteGarageState& state) const {
     tray_pose_changed.heading_next = 0;
     // TODO(someone) if a later step of this function fails then we should undo this change.
     // Probably doesn't matter though for how we are using it now
-    auto [success, message] = state.OnEvent(tray_pose_changed);
-    if(!success) {
-      return std::make_pair(success, "Couldn't move blocking tray to 0@0.  " + message);
+    if(const auto applied = state.ApplyEvent(tray_pose_changed); !applied) {
+      return stdx::Unexpected("Couldn't move blocking tray to 0@0.  {}", applied.error());
     }
   }
 
@@ -987,36 +991,36 @@ BoolStringPair TrayMove::ApplyTo(volley::DiscreteGarageState& state) const {
   auto tray_opt = state.GetTray(GetTrayId().value());
   if(!GetAgvId()) {
     if(!tray_opt.has_value()) {
-      return std::make_pair(false,
-          std::to_string(volley::TrayId(*GetTrayId())) + " does not exist in the discrete garage state!");
+      return stdx::Unexpected(
+          "{} does not exist in the discrete garage state!", std::to_string(volley::TrayId(*GetTrayId())));
     }
 
     interfaces::msg::TrayPoseSetManually tray_pose_changed {};
     tray_pose_changed.tray_id = tray_opt->id;
     tray_pose_changed.node_id_curr = tray_opt->pose.node_id;
     tray_pose_changed.heading_curr = tray_opt->pose.heading;
-    tray_pose_changed.node_id_next = GetDest()->node_id;
-    tray_pose_changed.heading_next = GetDest()->heading;
-    return state.OnEvent(tray_pose_changed);
+    tray_pose_changed.node_id_next = GetDestination()->node_id;
+    tray_pose_changed.heading_next = GetDestination()->heading;
+    return state.ApplyEvent(tray_pose_changed);
   }
 
   auto agv_opt = state.GetAgv(GetAgvId().value());
   if(!agv_opt.has_value()) {
-    return std::make_pair(false,
-        std::to_string(volley::AgvId(GetAgvId().value())) + " does not exist in the discrete garage state!");
+    return stdx::Unexpected(
+        "{} does not exist in the discrete garage state!", std::to_string(volley::AgvId(GetAgvId().value())));
   }
 
   if(!volley::IsAngleOrReciprocal(tray_opt->pose, agv_opt->pose)) {
-    return std::make_pair(false, "Tray move has assigned AGV but AGV is not at tray pose!");
+    return stdx::Unexpected("Tray move has assigned AGV but AGV is not at tray pose!");
   }
 
   if(!agv_opt->lift) {
-    return std::make_pair(false, "Tray move has assigned AGV but AGV is not lifted!");
+    return stdx::Unexpected("Tray move has assigned AGV but AGV is not lifted!");
   }
 
   if(agv_opt->tray_id != GetTrayId().value()) {
-    return std::make_pair(false, "Tray move has assigned AGV a" + std::to_string(GetAgvId().value()) +
-                                     " but it is not carrying t" + std::to_string(GetTrayId().value()));
+    return stdx::Unexpected(
+        "Tray move has assigned AGV a{} but it is not carrying t{}", GetAgvId().value(), GetTrayId().value());
   }
 
   int agv_heading_offset = (tray_opt->pose.heading == agv_opt->pose.heading) ? 0 : 180;
@@ -1025,20 +1029,18 @@ BoolStringPair TrayMove::ApplyTo(volley::DiscreteGarageState& state) const {
   agv_pose_changed.agv_id = GetAgvId().value();
   agv_pose_changed.node_id_curr = agv_opt->pose.node_id;
   agv_pose_changed.heading_curr = agv_opt->pose.heading;
-  agv_pose_changed.node_id_next = GetDest()->node_id;
-  agv_pose_changed.heading_next = static_cast<int16_t>(volley::Wrap(GetDest()->heading + agv_heading_offset));
+  agv_pose_changed.node_id_next = GetDestination()->node_id;
+  agv_pose_changed.heading_next =
+      static_cast<int16_t>(volley::Wrap(GetDestination()->heading + agv_heading_offset));
 
-  auto [success, msg] = state.OnEvent(agv_pose_changed);
-
-  if(!success) {
-    return std::make_pair(false, "Failed to move  a" + std::to_string(GetAgvId().value()) +
-                                     " carrying tray " + std::to_string(GetTrayId().value()) + " to " +
-                                     std::to_string(GetDest().value()) + " in DiscreteGarageState: " + msg);
+  if(const auto applied = state.ApplyEvent(agv_pose_changed); !applied) {
+    return stdx::Unexpected("Failed to move  a{} carrying tray {} to {} in DiscreteGarageState: {}",
+        GetAgvId().value(), GetTrayId().value(), std::to_string(GetDestination().value()), applied.error());
   }
 
   // TODO(Gunther): Deal with lift states, ie if the agv is lifted, lower it after moving it
 
-  return std::make_pair(true, "");
+  return {};
 }
 
 // BayTransition
@@ -1048,18 +1050,17 @@ BayTransition::BayTransition(
     ScheduleEvent(ScheduleEventType::BAY_TRANSITION, job_index), src_state_(src_state), command_(command) {
 }
 
-BoolStringPair BayTransition::ApplyTo(volley::DiscreteGarageState& state) const {
+stdx::Result BayTransition::ApplyTo(volley::DiscreteGarageState& state) const {
   // Make sure the source state matches the discrete bay state in the discrete garage state before
   // applying
   auto bay_opt = state.GetBay(src_state_.id);
   if(!bay_opt.has_value()) {
-    return std::make_pair(false,
-        std::to_string(volley::BayId(src_state_.id)) + " does not exist in the discrete garage state!");
+    return stdx::Unexpected(
+        "{} does not exist in the discrete garage state!", std::to_string(volley::BayId(src_state_.id)));
   }
   if(bay_opt->state != src_state_.state) {
-    return std::make_pair(
-        false, "Not applying BayTransition: bay states do not match! Src: " + std::to_string(src_state_) +
-                   " |Current state: " + std::to_string(bay_opt.value()));
+    return stdx::Unexpected("Not applying BayTransition: bay states do not match! Src: {} |Current state: {}",
+        std::to_string(src_state_), std::to_string(bay_opt.value()));
   }
 
   return ApplyBayCommand(command_, src_state_.id, state);
@@ -1071,8 +1072,8 @@ VecsTransition::VecsTransition(unsigned int job_index, const VecsStateChangedMsg
     ScheduleEvent(ScheduleEventType::VECS_TRANSITION, job_index), state_change_(state_change) {
 }
 
-BoolStringPair VecsTransition::ApplyTo(volley::DiscreteGarageState& state) const {
-  return state.OnEvent(state_change_);
+stdx::Result VecsTransition::ApplyTo(volley::DiscreteGarageState& state) const {
+  return state.ApplyEvent(state_change_);
 }
 
 // VrcTransition
@@ -1085,25 +1086,23 @@ VrcTransition::VrcTransition(unsigned int job_index, const VrcStateChangedMsg& s
     to_vrc_node_id_(to_vrc_node_id) {
 }
 
-BoolStringPair VrcTransition::ApplyTo(volley::DiscreteGarageState& state) const {
+stdx::Result VrcTransition::ApplyTo(volley::DiscreteGarageState& state) const {
   // Step 1: IDLE → MOVING (VRC cannot go from IDLE to IDLE at a different floor directly)
   VrcStateChangedMsg step1;
   step1.current_discrete_state = state_change_.current_discrete_state;
   step1.next_discrete_state = state_change_.current_discrete_state;
   step1.next_discrete_state.state.value = vrc_interfaces::msg::VrcState::STATE_MOVING;
   step1.next_discrete_state.requested_floor = state_change_.next_discrete_state.current_floor;
-  auto [s1, m1] = state.OnEvent(step1);
-  if(!s1) {
-    return {false, "VrcTransition (IDLE->MOVING): " + m1};
+  if(const auto applied = state.ApplyEvent(step1); !applied) {
+    return stdx::Unexpected("VrcTransition (IDLE->MOVING): {}", applied.error());
   }
 
   // Step 2: MOVING → IDLE at new floor
   VrcStateChangedMsg step2;
   step2.current_discrete_state = step1.next_discrete_state;
   step2.next_discrete_state = state_change_.next_discrete_state;
-  auto [s2, m2] = state.OnEvent(step2);
-  if(!s2) {
-    return {false, "VrcTransition (MOVING->IDLE): " + m2};
+  if(const auto applied = state.ApplyEvent(step2); !applied) {
+    return stdx::Unexpected("VrcTransition (MOVING->IDLE): {}", applied.error());
   }
 
   // Teleport any AGV at from_vrc_node_id to to_vrc_node_id
@@ -1121,9 +1120,9 @@ BoolStringPair VrcTransition::ApplyTo(volley::DiscreteGarageState& state) const 
     pose_change.heading_curr = agv.pose.heading;
     pose_change.node_id_next = to_vrc_node_id_;
     pose_change.heading_next = agv.pose.heading;
-    auto [s3, m3] = state.OnEvent(pose_change);
-    if(!s3) {
-      return {false, std::format("VrcTransition AGV teleport for a{}: {}", std::to_string(agv_id), m3)};
+    if(const auto applied = state.ApplyEvent(pose_change); !applied) {
+      return stdx::Unexpected(
+          "VrcTransition AGV teleport for a{}: {}", std::to_string(agv_id), applied.error());
     }
   }
 
@@ -1143,13 +1142,13 @@ BoolStringPair VrcTransition::ApplyTo(volley::DiscreteGarageState& state) const 
     pose_change.heading_curr = tray.pose.heading;
     pose_change.node_id_next = to_vrc_node_id_;
     pose_change.heading_next = tray.pose.heading;
-    auto [s4, m4] = state.OnEvent(pose_change);
-    if(!s4) {
-      return {false, std::format("VrcTransition tray teleport for t{}: {}", std::to_string(tray_id), m4)};
+    if(const auto applied = state.ApplyEvent(pose_change); !applied) {
+      return stdx::Unexpected(
+          "VrcTransition tray teleport for t{}: {}", std::to_string(tray_id), applied.error());
     }
   }
 
-  return {true, ""};
+  return {};
 }
 
 }  // namespace volley
@@ -1170,7 +1169,7 @@ std::string to_string(const volley::AgvMove& move) {
     os << "Task ID: " << std::to_string(move.GetJobIndex()) << " "
        << common::EnumNameString(move.GetType());
     os << std::visit([](auto&& arg) -> std::string { return std::to_string(arg); },
-                     move.GetDiscreteChange());
+                     move.GetStateChange());
 
     return os.str();
 }

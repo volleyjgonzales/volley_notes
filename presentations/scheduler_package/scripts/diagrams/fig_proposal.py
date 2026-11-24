@@ -10,6 +10,7 @@ from svgkit import BBox, Doc, text_width
 from theme import T, S
 
 DOC2 = "02-issue-and-proposal.html"
+
 CTX, SOLVE, PASS, PURE, WRITE, ARG = T.sky, T.amber, T.violet, T.green, T.red, T.amber
 M = 12
 
@@ -140,69 +141,6 @@ BEFORE = [
 ]
 
 
-@figure("59_tray_tree_before", "Tray call tree today (UML)", DOC2)
-def tray_tree_before():
-    d = Doc("59_tray_tree_before", "Tray call tree today",
-            "All functions are Scheduler members; chips show what each one writes: PlanContext (red), "
-            "an argument passed by reference (amber) or nothing (green).")
-    W = 1180
-    # PlanContext + TrayMove on top
-    ctx = uml_class(d, 0, 0, "PlanContext", accent=CTX, stereo="struct · existing", size=M,
-                    attrs=["+ initial_state: DiscreteGarageState", "+ event_dag: ScheduleEventDag",
-                           "+ first_event_by_tray: unordered_map<uint16_t, ScheduleEventSPtr>"])
-    tm = uml_class(d, ctx.x1 + 60, 0, "TrayMove", accent=CTX, stereo="planner_core · event in ctx->event_dag",
-                   size=M, methods=["+ SetTrayId(uint16_t)", "+ SetDest(GaragePose)"])
-    # Scheduler box
-    y0 = max(ctx.y1, tm.y1) + 90
-    head = 46
-    rows = []
-    y = y0 + head + 14
-    for sig, writes, nt, ind in BEFORE:
-        rows.append((y, sig, writes, nt, ind))
-        y += 24 if not writes and not nt else 48
-    h = y - y0 + 6
-    d.rect(0, y0, W, h, rx=8, fill=T.card, stroke=CTX, sw=1.5)
-    d.path(f"M0 {y0 + head} L0 {y0 + 8} Q0 {y0} 8 {y0} L{W - 8} {y0} Q{W} {y0} {W} {y0 + 8} L{W} {y0 + head} Z",
-           fill=T.tint(CTX, 0.16))
-    d.text(W / 2, y0 + 14, "«existing · tray call tree only, abridged»", size=S.tiny, fill=T.muted, anchor="middle")
-    d.text(W / 2, y0 + 32, "Scheduler", size=S.h, family="mono", weight=700, fill=CTX, anchor="middle")
-    for yy, sig, writes, nt, ind in rows:
-        x = 16 + ind * 28
-        if ind:
-            d.text(x - 14, yy, "•", size=12, fill=T.faint)
-        d.text(x, yy, sig, size=12, family="mono", weight=600 if not ind else 400,
-               fill=T.fg if not ind else T.fg2)
-        if writes or nt:
-            cx = x + 16
-            if writes:
-                d.text(cx, yy + 24, "writes", size=S.small, fill=T.muted)
-                cx += 46
-            for wtxt, col in writes:
-                b = chip(d, cx, yy + 24, wtxt, col, size=10.5)
-                cx = b.x1 + 6
-            if nt:
-                d.text(cx + 10, yy + 24, nt, size=S.small, fill=T.sky, style="italic")
-    sched = BBox(0, y0, W, y0 + h)
-    connect(d, [(ctx.cx, sched.y0), (ctx.cx, ctx.y1)], kind="dep", color=WRITE, label="«writes»  (red chips)",
-            label_at=(ctx.cx, (ctx.y1 + sched.y0) / 2))
-    connect(d, [(tm.cx, sched.y0), (tm.cx, tm.y1)], kind="dep", color=WRITE, label="«writes»  (red chips)",
-            label_at=(tm.cx, (tm.y1 + sched.y0) / 2))
-    note(d, tm.x1 + 40, 0, W - tm.x1 - 40,
-         "Nothing in the signatures separates the 5 green helpers from the rest: all are members, all can reach "
-         "every Scheduler field, and 3 of them are also called by job expansion.", title="What the shape hides")
-    frame(d, title="Tray call tree today",
-          subtitle="Every function is a Scheduler member. Chips list what each one writes. Red: something in "
-                   "PlanContext (the DAG, the hand-off map, or an event's fields). Amber: an argument passed by "
-                   "reference or a local. Green: nothing.",
-          badge_key="as-built",
-          legend=[("box", WRITE, "writes PlanContext"), ("box", ARG, "writes an argument / local"),
-                  ("box", PURE, "writes nothing"), ("dep", WRITE, "«writes»")],
-          footnote="Signatures abridged; all in src/tray_assignment.cpp at main a468657f (TrayAssignmentState and the "
-                   "file-local ChainTrayEvent are defined there too). Line numbers and full parameter lists: Task planning "
-                   "tab, Tray assignment.")
-    return d
-
-
 # --------------------------------------------------------------------------------------
 # 60 — after: proposed tray_assignment module (Pass nested inside DefaultSolver)
 # --------------------------------------------------------------------------------------
@@ -235,125 +173,106 @@ def _package(d: Doc, x, y, w, h, name, color, sub=""):
         d.text(x + tw + 12, y + 13, sub, size=S.small, fill=T.muted)
 
 
-@figure("60_tray_tree_after", "Tray call tree after (UML)", DOC2)
+@figure("60_tray_tree_after", "SW2-1203 tray_assignment module (branch)", "11-refactor.html")
 def tray_tree_after():
-    d = Doc("60_tray_tree_after", "Proposed tray_assignment module",
-            "UML of the proposed module: Solver interface, DefaultSolver with Pass nested inside, Input and Result, "
-            "pure free functions grouped by header, and ApplyTrayAssignment as the only writer of PlanContext.")
-    GAP = 40
-    # ---- outside the module: Scheduler and PlanContext ----
-    sched = uml_class(d, 0, 0, "Scheduler", accent=CTX, stereo="existing · abridged", size=M,
-                      attrs=["- services_: scheduler_core::GarageServices", "- tray_solver_: unique_ptr<tray_assignment::Solver>"],
-                      methods=["+ Plan(request): PlanResponse", "  // Solve(), then ApplyTrayAssignment()",
-                               "- Expand<Type>Job(...)  (as today)"])
-    ctx = uml_class(d, sched.x1 + 60, 0, "PlanContext", accent=CTX, stereo="struct · existing (plan_context.hpp)", size=M,
-                    attrs=["+ initial_state: DiscreteGarageState",
-                           "+ event_dag: EventDag  // today ScheduleEventDag",
-                           "+ first_event_by_tray: unordered_map<uint16_t, ScheduleEventSPtr>"])
-    top = max(sched.y1, ctx.y1) + 80
-
-    # ---- package tray_assignment ----
-    px0 = 0
-    y = top + 44
-    iface = uml_class(d, 24, y, "Solver", accent=SOLVE, stereo="interface · solver.hpp", abstract=True, size=M,
-                      methods=["+ Solve(input: const Input&) const", "    : stdx::Expected<Result> = 0"])
-    inp = uml_class(d, iface.x1 + GAP, y, "Input", accent=SOLVE, stereo="struct · solver.hpp", size=M,
-                    attrs=["+ initial_state: const DiscreteGarageState&", "+ event_dag: const EventDag&"])
-    res = uml_class(d, inp.x1 + GAP, y, "Result", accent=SOLVE, stereo="struct · solver.hpp", size=M,
-                    attrs=["+ fills: vector<TrayFill>", "+ edits: vector<DagEdit>  // ordered",
+    d = Doc("60_tray_tree_after", "The tray_assignment module of SW2-1203",
+            "UML of the module on the SW2-1203 branch (draft PR #1099): six headers of free functions over a "
+            "read-only GarageServices bundle; every write to PlanContext stays in tray_assignment.cpp.")
+    GAP = 36
+    # ---- outside the module: Scheduler (tray_assignment.cpp) and PlanContext ----
+    sched = uml_class(d, 0, 0, "Scheduler", accent=CTX, stereo="scheduler library · abridged", size=M,
+                      attrs=["- services_: GarageServices  // copy and move deleted"],
+                      methods=["+ AssignTrays(ctx: PlanContextSPtr) const : stdx::Result",
+                               "+ Services() const : const GarageServices&",
+                               "- AssignDestinationAndUnblockingMoves(...)",
+                               "- FindUnoccupiedChargersByTravelTime(...)"])
+    emit = uml_class(d, sched.x1 + GAP, 0, "tray_assignment.cpp", accent=WRITE, stereo="file-local, still writes the DAG",
+                     size=M, methods=["EmitMoveChain(services, ctx, state, moves, ...)",
+                                      "  // was two copies of the emission block",
+                                      "CommitRootMove(services, ctx, state, event, ...)",
+                                      "  // was the root-move tail",
+                                      "TrayAssignmentState, ChainTrayEvent"])
+    ctx = uml_class(d, emit.x1 + GAP, 0, "PlanContext", accent=CTX, stereo="plan_context.hpp · on main", size=M,
+                    attrs=["+ initial_state: DiscreteGarageState", "+ event_dag: EventDag",
                            "+ first_event_by_tray: unordered_map<...>"])
-    y2 = max(iface.y1, inp.y1, res.y1) + 60
-    dflt, pas = _nested_class(
-        d, 24, y2,
-        dict(name="DefaultSolver", accent=SOLVE, stereo="class · default_solver.hpp",
-             attrs=["- services_: const GarageServices&"],
-             methods=["+ Solve(input) const : stdx::Expected<Result>", "  // was AssignTrays(ctx)"]),
-        dict(name="Pass", accent=PASS, stereo="private nested class · src/task_planning/tray_assignment/pass.hpp",
-             attrs=["- working_state_: DiscreteGarageState  // copy", "- freeing_moves_: GarageOccupancyChecker<...>",
-                    "- last_event_by_tray_: unordered_map<...>", "- result_: Result  // returned by Solve"],
-             methods=["+ RecordStateChange(event): stdx::Result", "  // was ApplyBayOrChargerTransition",
-                      "+ Fill(event, tray_id, destination)", "  // was SetTrayId / SetDest on the input",
-                      "+ EmitMoveChain(moves, ...)", "  // was the 2 copies of the emission block",
-                      "+ CommitRootMove(event, resolved): stdx::Result", "  // was the root-move tail",
-                      "+ TakeResult() &&: Result"]))
-    app = uml_class(d, dflt.x1 + GAP, y2, "apply.hpp", accent=WRITE, stereo="free function", size=M,
-                    methods=["+ ApplyTrayAssignment(PlanContext& ctx,", "    const Result& r): stdx::Result",
-                             "  // new: the only function that", "  // takes a mutable context"])
-    fx = dflt.x1 + GAP
-    fy = app.y1 + 30
-    et = uml_class(d, fx, fy, "empty_tray.hpp", accent=PURE, stereo="public · pure", size=M,
-                   methods=["+ ChooseEmptyTray(services, state, destination)", "    : stdx::Expected<TrayChoice>",
-                            "  // was AssignEmptyTrayToMove"])
-    bt = uml_class(d, fx, et.y1 + 20, "blocking_trays.hpp", accent=PURE, stereo="public · pure", size=M,
-                   methods=["+ ResolveBlockingTrays(services, request)", "    : stdx::Expected<BlockingResolution>",
-                            "+ ChooseParkingSpot(services, state, tray, job)", "    : stdx::Expected<ParkingPlan>",
-                            "  // was 1st half of AssignDestinationAndUnblockingMoves",
-                            "- detail::FindOpenSpace(...)  // was FindDestinationForRootTray",
-                            "- detail::TryResolveBlocker(...)", "  // was FindBlockingTrayResolution"])
-    cp = uml_class(d, fx, bt.y1 + 20, "critical_path.hpp", accent=PURE, stereo="private (src/) · pure", size=M,
-                   methods=["+ CheckDestinationUsable(...): stdx::Result", "+ FindCriticalPath(...)",
-                            "    : stdx::Expected<CriticalPath>", "+ TryAdvanceRoot(...): optional<PlannedTrayMove>",
-                            "+ BlockersOnPath(...): vector<uint16_t>", "  // all four were inline in the main loop"])
-    right = max(res.x1, app.x1, et.x1, bt.x1, cp.x1) + 24
-    bottom = max(dflt.y1, cp.y1) + 24
-    _package(d, px0, top, right - px0, bottom - top, "task_planning/tray_assignment", SOLVE)
-    d.text(right - 24, top + 13, "namespace volley::task_planning::tray_assignment", size=S.small, fill=T.muted,
-           anchor="end")
+    top = max(sched.y1, emit.y1, ctx.y1) + 80
 
-    # ---- package common ----
+    # ---- package: task_planning/tray_assignment (library scheduler_tray_assignment) ----
+    y1 = top + 44
+    hd = uml_class(d, 24, y1, "headings.hpp", accent=PURE, stereo="free functions", size=M,
+                   methods=["PreferredRetrievalHeading(services, node_id, payload)", "  : optional<int16_t>",
+                            "ResolveTrayParkingPose(services, dest, heading, payload)",
+                            "IsParkingNode(layout, node_id) : bool", "IsWaypointNode(layout, node_id) : bool"])
+    mk = uml_class(d, hd.x1 + GAP, y1, "masks.hpp", accent=PURE, stereo="free functions", size=M,
+                   methods=["BuildImmobileTrayMask(services, footprint, state, trays)",
+                            "  : TraversabilityMask", "TrayCollisionId(services, state, tray_id)",
+                            "CollectTraysHeldInBays(state) : set<uint16_t>", "ListTraysHeldInBays(...) : string"])
+    et = uml_class(d, mk.x1 + GAP, y1, "empty_tray.hpp", accent=PURE, stereo="free functions", size=M,
+                   methods=["ChooseEmptyTray(services, state, destination)", "  : stdx::Expected<TrayChoice>",
+                            "  // was AssignEmptyTrayToMove"])
+    y2 = max(hd.y1, mk.y1, et.y1) + 30
+    bt = uml_class(d, 24, y2, "blocking_trays.hpp", accent=PURE, stereo="free functions + plain data", size=M,
+                   attrs=["PlannedTrayMove {tray_id, destination, occupied_poses}",
+                          "PlannedAgvMove {agv_id, source, destination}",
+                          "TrayParkingPlan {destination, tray_moves, agv_moves}", "ParkingRequest {...}"],
+                   methods=["FindTrayParkingPlan(services, state, request)", "  : optional<TrayParkingPlan>",
+                            "  // was ResolveBlockingTrays",
+                            "ApplyTrayMove(state&, move) : stdx::Result"])
+    ev = uml_class(d, bt.x1 + GAP, y2, "agv_eviction.hpp", accent=PURE, stereo="free functions", size=M,
+                   attrs=["ChargerQuery {trial_state, agv, excluded_charger_node_ids}",
+                          "FindChargersCallback = function<vector<GaragePose>(const ChargerQuery&)>"],
+                   methods=["FindParkingPlanByEvictingAgvs(services, state, request, find_chargers)",
+                            "  : stdx::Expected<TrayParkingPlan>",
+                            "ChooseTrayParkingPlan(services, state, request, find_chargers, ...)",
+                            "  : stdx::Expected<TrayParkingPlan>",
+                            "  // was the first half of AssignDestinationAndUnblockingMoves"])
+    y3 = max(bt.y1, ev.y1) + 30
+    rp = uml_class(d, 24, y3, "root_path.hpp", accent=PURE, stereo="free functions: the main loop's decisions",
+                   size=M, attrs=["RootTrayPath {steps, footprint, blocking_trays, illegal_poses}"],
+                   methods=["ResolveDestinationHeading(services, mask, tray_id, dest) : Expected<GaragePose>",
+                            "FindRootTrayPath(services, state, mask, tray_id, dest) : Expected<RootTrayPath>",
+                            "TraysBlockingPath(services, state, tray_id, footprint, path) : vector<uint16_t>",
+                            "  // were inline blocks of AssignTrays"])
+    right = max(et.x1, ev.x1, rp.x1) + 24
+    bottom = max(rp.y1, ev.y1) + 24
+    _package(d, 0, top, right, bottom - top, "task_planning/tray_assignment", SOLVE,
+             "library scheduler_tray_assignment")
+    d.text(right - 24, top + 13, "namespace volley::scheduler::task_planning::tray_assignment", size=S.small,
+           fill=T.muted, anchor="end")
+    note(d, rp.x1 + GAP, y3, right - rp.x1 - GAP - 24,
+         "No header here includes scheduler.hpp or plan_context.hpp, and no function returns an event: results are "
+         "tray ids, poses and plans. The module's test binaries link this library without the scheduler library.",
+         title="The boundary", accent=SOLVE)
+
+    # ---- GarageServices and the shared utils library ----
     cy0 = bottom + 50
     gs = uml_class(d, 24, cy0 + 44, "GarageServices", accent=T.teal, stereo="struct · garage_services.hpp", size=M,
-                   attrs=["+ motion_graph: const MotionGraph&", "+ collision_table: const CollisionTable&",
-                          "+ cost_model: const MotionCostModel&", "+ layout: const Layout&", "+ logger: rclcpp::Logger"])
-    hd = uml_class(d, gs.x1 + GAP, cy0 + 44, "headings.hpp", accent=PURE, stereo="public · pure · shared", size=M,
-                   methods=["+ FindPreferredTrayHeadingForRetrieval(services, node, payload)", "    : optional<int16_t>",
-                            "+ KeepTrayHeadingIfEquivalent(dest&, tray_heading)",
-                            "  // EvChargeHeading is gone: PR #1018 deleted",
-                            "  // the Eccles heading exception"])
-    cbottom = max(gs.y1, hd.y1) + 24
-    _package(d, 0, cy0, right, cbottom - cy0, "scheduler/core", T.teal, "namespace volley::scheduler_core")
+                   attrs=["+ motion_graph: const GarageGraph&", "+ collision_table: const CollisionTable&",
+                          "+ cost_model: const cost::MotionCostModel&", "+ layout: const Layout&",
+                          "+ logger: rclcpp::Logger"])
+    ut = uml_class(d, gs.x1 + GAP, cy0 + 44, "scheduler_utils", accent=T.teal, stereo="static library", size=M,
+                   methods=["utils.cpp, move_events.cpp", "  // moved out of the scheduler library",
+                            "  // so the module need not link it"])
+    cbottom = max(gs.y1, ut.y1) + 24
+    _package(d, 0, cy0, right, cbottom - cy0, "shared by the scheduler and the module", T.teal)
 
     # ---- relations ----
-    ax = min(iface.x1 - 30, sched.x1 - 120)
-    connect(d, [(ax, sched.y1), (ax, iface.y0)], kind="assoc", color=CTX, mult_end="1",
-            label="tray_solver_", label_at=(ax, (sched.y1 + top) / 2))
-    gx = (inp.x1 + res.x0) / 2
-    connect(d, [(sched.x1 - 40, sched.y1), (sched.x1 - 40, top - 30), (gx, top - 30), (gx, app.y0)],
-            kind="dep", color=CTX, label="«call»  after Solve", label_at=((sched.x1 + gx) / 2, top - 30))
-    connect(d, [(app.x1, app.cy), (right + 40, app.cy), (right + 40, ctx.y1 + 40), (ctx.x1 - 60, ctx.y1 + 40),
-                (ctx.x1 - 60, ctx.y1)], kind="dep", color=WRITE, label="«writes»",
-            label_at=(right + 40, (app.cy + ctx.y1 + 40) / 2))
-    # realization DefaultSolver -> Solver
-    d.arrowhead((iface.cx, iface.y1), (iface.cx, iface.y1 + 30), kind="triangle", color=SOLVE, size=11, sw=1.5)
-    d.line(iface.cx, iface.y1 + 13, iface.cx, dflt.y0, stroke=SOLVE, sw=1.5, dash="6 4", layer="edges")
-    label_pill(d, iface.cx, (iface.y1 + dflt.y0) / 2 + 4, "realizes", color=SOLVE)
-    connect(d, [(iface.x1, iface.y0 + 54), (inp.x0, iface.y0 + 54)], kind="dep", color=SOLVE, label="«read»",
-            label_at=((iface.x1 + inp.x0) / 2, iface.y0 + 40))
-    connect(d, [(inp.x1, inp.y0 + 54), (res.x0, inp.y0 + 54)], kind="dep", color=SOLVE, label="«return»",
-            label_at=((inp.x1 + res.x0) / 2, inp.y0 + 40))
-    # DefaultSolver calls the pure functions (bus on the left of the header boxes)
-    bx = fx - GAP / 2
-    d.line(dflt.x1, dflt.y0 + 90, bx, dflt.y0 + 90, stroke=PURE, sw=1.4, dash="6 4", layer="edges")
-    d.line(bx, dflt.y0 + 90, bx, cp.cy, stroke=PURE, sw=1.4, dash="6 4", layer="edges")
-    for b in (et, bt, cp):
-        connect(d, [(bx, b.cy), (b.x0, b.cy)], kind="dep", color=PURE)
-    label_pill(d, bx, (dflt.y0 + 90 + et.cy) / 2, "«call»", color=PURE)
-    connect(d, [(dflt.cx, dflt.y1), (dflt.cx, cy0 - 24), (hd.cx, cy0 - 24), (hd.cx, hd.y0)], kind="dep",
-            color=PURE, label="«call»", label_at=((dflt.cx + hd.cx) / 2, cy0 - 24))
-    # job planning also calls the public pure functions
-    note(d, ctx.x1 + 40, 0, 320,
-         "Scheduler's job methods call ChooseEmptyTray, ResolveBlockingTrays and the heading functions directly "
-         "with services_. No back-pointer to Scheduler.", title="Shared with job planning")
-    frame(d, title="Proposed tray_assignment module",
-          subtitle="Pass is a private nested class of DefaultSolver: it is created inside Solve and holds the only "
-                   "state that changes during a solve. ApplyTrayAssignment is the only function that writes "
-                   "PlanContext. Everything green is a pure function.",
-          badge_key="proposed",
-          legend=[("box", CTX, "existing"), ("box", SOLVE, "solver types"), ("box", PASS, "private mutable state"),
-                  ("box", PURE, "pure functions"), ("box", WRITE, "writes PlanContext"),
-                  ("real", SOLVE, "realizes"), ("dep", T.fg2, "dependency")],
-          footnote="// was ... names the Scheduler member or inline block (previous figure) that each item replaces. "
-                   "'services' is a const GarageServices&. Names follow Issue & proposal, Naming and the ROS boundary (MotionGraph and Pose are aliases in core/vocabulary.hpp).")
+    connect(d, [(sched.cx, sched.y1), (sched.cx, top)], kind="dep", color=CTX, label="«call»",
+            label_at=(sched.cx, (sched.y1 + top) / 2))
+    connect(d, [(emit.cx, emit.y1), (emit.cx, emit.y1 + 30), (ctx.cx, emit.y1 + 30), (ctx.cx, ctx.y1)],
+            kind="dep", color=WRITE, label="«writes»", label_at=((emit.cx + ctx.cx) / 2, emit.y1 + 30))
+    connect(d, [(sched.x1, sched.y0 + 40), (emit.x0, sched.y0 + 40)], kind="dep", color=CTX)
+    connect(d, [(gs.cx, bottom), (gs.cx, gs.y0)], kind="dep", color=T.teal, label="«read»",
+            label_at=(gs.cx + 30, (bottom + cy0) / 2))
+    frame(d, title="The tray_assignment module of SW2-1203 (draft PR #1099, not on main)",
+          subtitle="Tray assignment's decisions as free functions over a read-only GarageServices bundle. They return "
+                   "plain data; EmitMoveChain and CommitRootMove in tray_assignment.cpp turn the plans into events and "
+                   "remain the only code that writes PlanContext. SW2-484 replaces those two with a solver and an adapter.",
+          badge_key="in-progress",
+          legend=[("box", CTX, "scheduler, on main"), ("box", WRITE, "writes PlanContext"),
+                  ("box", PURE, "module: free functions"), ("box", T.teal, "shared"), ("dep", T.fg2, "dependency")],
+          footnote="From branch jmg/SW2-1203/tray-assignment-module at d5cbb4eb7 (rebased on main 0c91dfda0). Signatures "
+                   "abridged; 'services' is a const GarageServices&. '// was' names the main function each replaces.")
     return d
 
 
@@ -376,180 +295,15 @@ def _box(d: Doc, x, y, w, title, sub, lines, color, *, mono=True):
     return BBox(x, y, x + w, y + h)
 
 
-@figure("83_naming_boundary", "Naming and the ROS boundary", DOC2)
-def naming_boundary():
-    d = Doc("83_naming_boundary", "Naming and the ROS boundary",
-            "Three layers: ROS messages and common_ros keep their names; a boundary inside the scheduler translates "
-            "them; scheduler and planner_core code uses the new names and internal types.")
-    OUT, BND, INS = T.faint, T.amber, T.green
-    W = 1500
-    # ---- band 1: outside ----
-    def lane_for(y, boxes, title, color):
-        _lane(d, 0, y, W, max(bx.y1 for bx in boxes) - y + 24, title, color)
-        return max(bx.y1 for bx in boxes) + 24
-    y1 = 0
-    b_if = _box(d, 24, y1 + 46, 700, "interfaces  (ROS messages)", "used by every node; renames wait for one versioned change",
-                ["interfaces::msg::GaragePose, GarageEntityId, Guid",
-                 "SchedulerJob, ScheduledJobData",
-                 "PlanRequest / PlanResponse, ActionNode",
-                 "DiscreteAgvState, BayCommand, ...  // inside DGS and events"], T.sky)
-    b_cr = _box(d, 760, y1 + 46, 716, "common_ros", "used by many packages; renames deferred",
-                ["GarageGraph, PoseGraph, CollisionTable, Layout",
-                 "CollisionEntityId(_t), VertexCollisionIdMap",
-                 "TransitionType::LOCOMOTE / STRAFE / ...",
-                 "DiscreteGarageState                     // stores messages"], T.teal)
-    e1 = lane_for(y1, [b_if, b_cr], "outside the scheduler · unchanged in this refactor", OUT)
-    # ---- band 2: boundary ----
-    y2 = e1 + 70
-    b_sr = _box(d, 24, y2 + 46, 340, "scheduler_ros.cpp", "existing ROS node: services, timers",
-                ["Plan service -> Scheduler::Plan()", "the only rclcpp code besides", "  the logger"], BND)
-    b_cv = _box(d, 388, y2 + 46, 440, "ros/convert.hpp", "messages <-> internal types; edge code only",
-                ["ToAssetId(msg::GarageEntityId)", "ToMsg(AssetId) -> msg::GarageEntityId",
-                 "ToMsg(ScheduledJob) -> msg::ScheduledJobData", "rclcpp::Time -> Interval::Timepoint"], BND)
-    b_vo = _box(d, 852, y2 + 46, 624, "core/vocabulary.hpp", "aliases and thin wrappers; zero run-time cost",
-                ["using MotionGraph = GarageGraph;", "using Pose = interfaces::msg::GaragePose;",
-                 "using FootprintId = CollisionEntityId_t;", "transition_type::RIDE_VRC = VRC_TRANSITION"], BND)
-    e2 = lane_for(y2, [b_sr, b_cv, b_vo], "boundary · new files in scheduler", BND)
-    # ---- band 3: inside ----
-    y3 = e2 + 70
-    b_sc = _box(d, 24, y3 + 46, 804, "scheduler", "catalogue rows for scheduler; most were renamed in PR #1018",
-                ["PlanContext, motion_graph_, collision_table_  // done in PR #1018",
-                 "Expand<Type>Job, AssignTrays, AssignAgvs      // done in PR #1018",
-                 "last_event_by_asset  // today last_event_by_entity",
-                 "ScheduledJob, AssetId  // core/types.hpp"], INS)
-    b_ta = _box(d, 852, y3 + 46, 384, "tray_ / agv_assignment", "new modules, written with the new names",
-                ["GarageServices{motion_graph, ...}", "Input{initial_state, event_dag}",
-                 "Result{fills, edits,", "       first_event_by_tray}", "no ros/ include"], INS)
-    b_pc = _box(d, 1260, y3 + 46, 216, "planner_core", "renamed, [[deprecated]] aliases",
-                ["EventDag", "BayStateChange, ...", "SetDestination", "others migrate later"], INS)
-    lane_for(y3, [b_sc, b_ta, b_pc], "inside · new names and internal types", INS)
-    # ---- arrows ----
-    connect(d, [(b_sr.cx, b_if.y1), (b_sr.cx, b_sr.y0)], kind="flow", color=T.sky, size=8,
-            label="requests", label_at=(b_sr.cx + 8, (b_if.y1 + b_sr.y0) / 2), label_anchor="start")
-    connect(d, [(b_cv.cx, b_if.y1), (b_cv.cx, b_cv.y0)], kind="flow", color=T.sky, size=8,
-            label="messages", label_at=(b_cv.cx + 8, (b_if.y1 + b_cv.y0) / 2), label_anchor="start")
-    connect(d, [(b_vo.x0 + 300, b_cr.y1), (b_vo.x0 + 300, b_vo.y0)], kind="flow", color=T.teal, size=8,
-            label="old names", label_at=(b_vo.x0 + 308, (b_cr.y1 + b_vo.y0) / 2), label_anchor="start")
-    connect(d, [(b_sr.cx, b_sr.y1), (b_sr.cx, b_sc.y0)], kind="flow", color=BND, size=8,
-            label="Plan()", label_at=(b_sr.cx + 8, (b_sr.y1 + b_sc.y0) / 2), label_anchor="start")
-    connect(d, [(b_cv.cx, b_cv.y1), (b_cv.cx, b_sc.y0)], kind="flow", color=BND, size=8,
-            label="internal types", label_at=(b_cv.cx + 8, (b_cv.y1 + b_sc.y0) / 2), label_anchor="start")
-    connect(d, [(b_ta.cx, b_vo.y1), (b_ta.cx, b_ta.y0)], kind="flow", color=BND, size=8,
-            label="new names", label_at=(b_ta.cx + 8, (b_vo.y1 + b_ta.y0) / 2), label_anchor="start")
-    frame(d, title="Naming and the ROS boundary",
-          subtitle="Renames stay inside scheduler and planner_core. common_ros names are translated by aliases in one "
-                   "header; messages the scheduler builds or keys maps with become internal types at the edge. "
-                   "DiscreteGarageState and the event payloads still carry messages: they pass through unchanged.",
-          badge_key="proposed",
-          legend=[("box", OUT, "unchanged packages"), ("box", BND, "boundary (new)"), ("box", INS, "new names"),
-                  ("arrow", T.fg2, "data or names flow")],
-          footnote="Proposed in Issue & proposal, Naming and the ROS boundary; the full list of names is the naming catalogue. File paths are under "
-                   "scheduler/include/scheduler/ (headers) and scheduler/src/ (sources).")
-    return d
-
-
 # --------------------------------------------------------------------------------------
 # 95 — module layout: Option 1 (stage folders in scheduler) vs Option 2 (one package per stage)
 # --------------------------------------------------------------------------------------
-
-@figure("95_module_layout", "Stage folders vs stage packages", DOC2)
-def module_layout():
-    d = Doc("95_module_layout", "Stage folders vs stage packages",
-            "Option 1 keeps one scheduler package with a folder per pipeline stage. Option 2 makes each stage a "
-            "package; motion planning already is one (motion_planner), and a scheduler_core package is needed first.")
-    W, G = 1500, 50
-    ORC, TP, MP, AG, CORE, LOW = T.amber, T.violet, T.sky, T.green, T.teal, T.faint
-
-    def lane_for(y, boxes, title, color):
-        _lane(d, 0, y, W, max(bx.y1 for bx in boxes) - y + 24, title, color)
-        return max(bx.y1 for bx in boxes) + 24
-
-    def down(a, b, x, label=None, kind="flow", color=T.fg2):
-        connect(d, [(x, a.y1), (x, b.y0)], kind=kind, color=color, size=8,
-                label=label, label_at=(x + 8, (a.y1 + b.y0) / 2) if label else None, label_anchor="start")
-
-    # ---------------- Option 1 ----------------
-    y = 0
-    o1 = _box(d, 24, y + 46, 1452, "scheduler/  scheduler.hpp, plan_context.hpp, ros/",
-              "orchestrator: Scheduler::Plan() runs the five stages in order and applies their results",
-              ["owns GarageServices and the two solvers; PlanContext lives in plan_context.hpp",
-               "ros/convert.hpp: messages <-> internal types, used only here and by scheduler_ros.cpp"], ORC)
-    ry = o1.y1 + G
-    t1 = _box(d, 24, ry, 600, "task_planning/", "stages 1-3: jobs -> finished event DAG",
-              ["job_expansion/     // Expand<Type>Job, one file per type",
-               "tray_assignment/   // Solver, DefaultSolver, ChooseEmptyTray",
-               "agv_assignment/    // Solver, DefaultSolver, travel cost",
-               "validation/        // ValidateEvents",
-               "uses planner_core, motion_planner searches,",
-               "     task_planner (BottleneckAssignment)"], TP)
-    m1 = _box(d, 688, ry, 380, "motion_planning/", "stage 4: adapter around CHUGG",
-              ["PlanMotions(event_dag, state, ...)", "  -> ContinuousState", "about 30 lines today",
-               "uses motion_planner (CHUGG)"], MP)
-    a1 = _box(d, 1092, ry, 384, "action_graph/", "stage 5: timed motions -> action DAG",
-              ["BuildActionDag(...)", "CopyEventDependencies", "InsertVrcActions",
-               "uses planner_core, common_ros, cost_functions"], AG)
-    cy = max(t1.y1, m1.y1, a1.y1) + G
-    c1 = _box(d, 24, cy, 1452, "core/", "shared by every stage; includes no stage and no scheduler.hpp",
-              ["GarageServices, types.hpp (AssetId, ...), vocabulary.hpp (aliases for common_ros names), headings"],
-              CORE)
-    for b in (t1, m1, a1):
-        down(o1, b, b.cx, "calls")
-        down(b, c1, b.cx, kind="dep", color=CORE)
-    d.text(24, c1.y1 + 26, "Rule, checked by a CI include grep: a stage folder never includes another stage folder, "
-           "scheduler.hpp or ros/. Inside task_planning, job_expansion may call tray_assignment's public functions.",
-           size=S.small, fill=T.red)
-    e1 = lane_for(y, [o1, t1, m1, a1, c1, BBox(24, c1.y1, 1476, c1.y1 + 36)],
-                  "Option 1 · one package, one folder per stage (recommended now)", ORC)
-
-    # ---------------- Option 2 ----------------
-    y = e1 + 70
-    o2 = _box(d, 24, y + 46, 1452, "scheduler  (package)", "orchestrator and ROS node; keeps the stage-4 adapter",
-              ["Scheduler::Plan(), scheduler_ros, ros/convert",
-               "PlanMotions stays here: the stage-4 algorithm already is a package (motion_planner)"], ORC)
-    ry = o2.y1 + G
-    t2 = _box(d, 24, ry, 600, "task_planning  (new package)", "stages 1-3; installed headers become public API",
-              ["job_expansion, tray_assignment, agv_assignment,", "validation as folders inside",
-               "needs PlanContext and GarageServices", "  -> scheduler_core must exist first"], TP)
-    m2 = _box(d, 688, ry, 380, "motion_planner  (exists)", "CHUGG, SIPP, searches, filters",
-              ["already its own package", "nothing to move"], MP)
-    a2 = _box(d, 1092, ry, 384, "action_graph  (new package)", "stage 5",
-              ["inputs: event DAG, ContinuousState,", "  job list, initial state",
-               "no PlanContext needed once", "  the inputs are narrowed"], AG)
-    ly = max(t2.y1, m2.y1, a2.y1) + G
-    c2 = _box(d, 24, ly, 600, "scheduler_core  (new package)", "PlanContext, GarageServices, types, vocabulary",
-              ["a new package with its own CMake, package.xml", "and review owners"], CORE)
-    l2 = _box(d, 688, ly, 788, "existing lower packages", "unchanged",
-              ["planner_core, cost_functions, task_planner, common_ros, interfaces"], LOW)
-    for b in (t2, m2, a2):
-        down(o2, b, b.cx, "depends on", kind="dep")
-    down(t2, c2, t2.cx, kind="dep", color=CORE)
-    down(m2, l2, m2.cx, kind="dep", color=LOW)
-    down(a2, l2, a2.cx, kind="dep", color=LOW)
-    connect(d, [(t2.x1, t2.y0 + 40), (m2.x0, t2.y0 + 40)], kind="dep", color=MP, size=8,
-            label="searches", label_at=((t2.x1 + m2.x0) / 2, t2.y0 + 30))
-    connect(d, [(c2.x1, c2.cy), (l2.x0, c2.cy)], kind="dep", color=LOW, size=8)
-    lane_for(y, [o2, t2, m2, a2, c2, l2], "Option 2 · one package per stage (target for proven stages)", TP)
-
-    frame(d, title="Stage folders vs stage packages",
-          subtitle="Both options follow the five pipeline stages. Option 1 draws the boundaries as folders inside "
-                   "scheduler; Option 2 makes them packages, which needs a scheduler_core package first. Recommended: "
-                   "Option 1 now, promote action_graph first, task_planning only after its interfaces are stable.",
-          badge_key="proposed",
-          legend=[("box", ORC, "orchestrator"), ("box", TP, "task planning (stages 1-3)"),
-                  ("box", MP, "motion planning (stage 4)"), ("box", AG, "action graph (stage 5)"),
-                  ("box", CORE, "shared core"), ("arrow", T.fg2, "calls"), ("dep", T.fg2, "depends on")],
-          footnote="Proposed in Issue & proposal (module layout section). Folder paths are under scheduler/include/scheduler/, "
-                   "scheduler/src/ and scheduler/test/. Since PR #1018 each stage is already one file in scheduler/src/ "
-                   "(job_expansion, tray_assignment, agv_assignment, validation, action_graph .cpp); Option 1 turns "
-                   "those files into folders.")
-    return d
-
 
 # --------------------------------------------------------------------------------------
 # 99 — swappable motion planners: problem, solvers, validator
 # --------------------------------------------------------------------------------------
 
-@figure("99_motion_solver_interface", "Swappable motion planners", "07-issue-and-proposal.html")
+@figure("99_motion_solver_interface", "Swappable motion planners", "11-refactor.html")
 def motion_solver_interface():
     d = Doc("99_motion_solver_interface", "Swappable motion planners",
             "The scheduler's motion_planning folder turns the event DAG into a solver-neutral MotionProblem; any "
@@ -562,7 +316,7 @@ def motion_solver_interface():
     a = _box(d, 24, y + 46, 330, "BuildMotionProblem", "motion_planning/ (adapter, scheduler)",
              ["event DAG + start state", "+ GarageServices", "-> MotionProblem", "events -> goals, edges -> precedence"], SCH)
     s = _box(d, 390, y + 46, 330, "SelectSolver", "configuration + capabilities",
-             ["parameter: which solver", "check problem.Needs()", "  against solver.Capabilities()", "fallback: CHUGG"], SCH)
+             ["parameter: which solver", "check problem.Needs()", "  against solver.Capabilities()", "fallback: event planner"], SCH)
     v = _box(d, 756, y + 46, 330, "ValidateMotionPlan", "one checker for every solver",
              ["every goal reached", "every precedence respected", "no conflict (CollisionTable)", "else: error, job fails"], VAL)
     g = _box(d, 1122, y + 46, 354, "action_graph/", "unchanged",
@@ -575,10 +329,10 @@ def motion_solver_interface():
              ["World: motion graph, conflict model, timing model", "Start: agents, loads, blocked places, devices",
               "Tasks: goals + precedence edges", "Settings: objective, time budget",
               "Solve(problem) -> Expected<MotionPlan>", "Capabilities(): what the solver supports"], MP)
-    c = _box(d, 580, y2 + 46, 280, "ChuggSolver", "wraps SolveSequential",
+    c = _box(d, 580, y2 + 46, 280, "EventTrajectorySolver", "wraps PlanEventTrajectories",
              ["goal sequences, precedence,", "footprints, devices: yes", "objective: first feasible"], MP)
-    n = _box(d, 896, y2 + 46, 280, "CbsSolver (new)", "SIPP low level (SippAgv)",
-             ["landmark / avoid constraints", "exist already", "precedence: later step"], NEW)
+    n = _box(d, 896, y2 + 46, 280, "CBS solver (new)", "low level: safe-interval AGV planner",
+             ["CBS was deleted in PR #1071;", "it would be written again", "precedence: later step"], NEW)
     m = _box(d, 1212, y2 + 46, 264, "other solvers", "PBS, LaCAM, learned, ...",
              ["anything that implements", "MotionSolver and passes", "the validator"], NEW)
     e2 = max(b.y1 for b in (i, c, n, m)) + 24
@@ -601,10 +355,10 @@ def motion_solver_interface():
     frame(d, title="Swappable motion planners",
           subtitle="The same Strategy pattern as the tray and AGV solvers: the scheduler builds a solver-neutral "
                    "problem, any solver behind one interface answers it, and one validator decides whether the answer "
-                   "is usable. CHUGG becomes one implementation among several.",
+                   "is usable. The event trajectory planner becomes one implementation among several.",
           badge_key="proposed",
-          legend=[("box", SCH, "scheduler (adapter, selection)"), ("box", MP, "motion_planner (interface, CHUGG)"),
+          legend=[("box", SCH, "scheduler (adapter, selection)"), ("box", MP, "motion_planner (interface, event planner)"),
                   ("box", NEW, "new solvers"), ("box", VAL, "validator"), ("real", MP, "implements")],
-          footnote="Proposed in Issue & proposal, Swappable motion planners. Names are proposals; the types live in "
+          footnote="Proposed in the Refactor tab, Swappable motion planners. Names are proposals; the types live in "
                    "motion_planner so that solvers there can implement the interface without depending on scheduler.")
     return d

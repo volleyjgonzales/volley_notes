@@ -1,0 +1,622 @@
+<!--
+  01 — source of truth for the "Overview" tab. Edit this file; the site build (site/) renders it.
+  Plan and rules for the rework: docs_plan/PLAN.md. Build check: see PLAN.md section 10.
+
+  Conventions (shared by all twelve tabs)
+  - <h2 data-num> / <h3 data-num> / <h4 data-num>: numbered at build time ("<h2>.<k>", "<h2>.<k>.<j>").
+    No number in the text.
+  - Every heading and figure has a stable id. Ids keep the prefix of the tab they were first written in
+    ("bg-", "ad-", "ly-", "nm-", ...), so links survive moves between tabs. New ids in this tab use "ov-".
+  - <a class="ref" href="#id">section 7</a> / <a class="ref" href="#…-fig-…">Figure 3</a>: the build
+    replaces the number with the current one; a reference into another tab also names that tab.
+  - <figure id="…-fig-NAME"><img src="figures/NAME.svg" alt="…"><figcaption>…</figcaption></figure>:
+    numbered at build time; NAME is the SVG from scripts/diagrams.
+  - <span class="math">TeX</span>, <div class="math">TeX</div>: rendered to MathML at build time.
+  - Links to another tab: <a href="#doc-KEY">Tab name</a> (keys in site/src/data/docs.ts). Keyword links
+    (glossary.yaml) and code highlighting are added at build time.
+  - The tab opens with <blockquote class="scope"> (PLAN.md section 6). Detail that is correct but not needed
+    by every reader goes in <details class="deep-dive"><summary>Deep dive: …</summary> … </details>.
+-->
+<h1>01 — Overview</h1>
+<p><em>The scheduler at a glance: what it decides, the five stages of one plan call and what each produces, which package and file owns each stage, and the words the rest of the site uses. Everyone reads this tab first; it stays at the level of “what” and links to the tab that explains “how”.</em></p>
+<blockquote class="scope">
+  <p><strong>You will learn:</strong> what the scheduler decides and what it leaves to Dispatch; the five stages of <code>Scheduler::Plan</code> and what each one produces; which package and file owns each stage; the known limits of the pipeline; which tab to read next for your task.</p>
+  <p><strong>Read first:</strong> nothing. <strong>Not covered here:</strong> how each stage works inside (<a href="#doc-task-planning">Task planning</a>, <a href="#doc-motion-planning">Motion planning</a>, <a href="#doc-action-graph">Action graph</a>), the garage model (<a href="#doc-garage-model">Garage model</a>), the request and response fields (<a href="#doc-plan-call">Plan call and data</a>), building and testing (<a href="#doc-build-test-debug">Build, test and debug</a>).</p>
+  <p><strong>Checked against:</strong> <code>main</code> at <code>0c91dfda0</code> (2026-11-24).</p>
+</blockquote>
+<h2 data-num id="bg-what-problem-does-this-software-solve">What the scheduler does</h2>
+<p>The scheduler turns a list of jobs, such as “retrieve this car” or “charge this AGV”, into a schedule: a graph of commands for AGVs, bays, VECS and VRCs, with edges that say which command must finish before another may start. It decides <em>what</em> has to move, <em>who</em> moves it, <em>when</em>, and in <em>which order</em>. It never drives a motor and never talks to a machine: Dispatch, in the <code>central</code> package, executes the schedule.</p>
+<p>The physical words, briefly. A customer vehicle (the <strong>payload</strong>) sits on a <strong>tray</strong>. An <strong>AGV</strong> (automated guided vehicle) drives under a tray, raises its lift and carries the tray. A <strong>bay</strong> is the room where a customer hands over or collects the car; a <strong>parking</strong> node stores trays; a <strong>waypoint</strong> is a node to drive through; an <strong>AGV charge</strong> node is where AGVs recharge. Some sites have <strong>VECS</strong> (EV charging stations on parking nodes) and <strong>VRCs</strong> (vertical reciprocating conveyors: lifts that carry an AGV, with its tray, between floors). The <a href="#doc-garage-model">Garage model</a> tab explains all of them and the graph the code builds from the site layout.</p>
+<p>The scheduler keeps nothing between plan calls. Each <code>PlanRequest</code> carries the current garage state and the jobs to plan, and each <code>PlanResponse</code> is a complete new schedule for those jobs. What the <code>Scheduler</code> object does keep is fixed at start-up: the parsed layout, the search graph built from it, the collision table and the motion-cost parameters.</p>
+<h3 id="bg-the-pipeline-in-one-picture">The pipeline in one picture</h3>
+<p>One call to <code>Scheduler::Plan</code> (<code>scheduler.cpp</code>) runs five stages. The first three build one graph, the <strong>event DAG</strong>, which says what must change and in which order but not when. The fourth gives every event a time and a collision-free path. The fifth builds a second graph, the <strong>action DAG</strong>, which is what Dispatch executes.</p>
+<figure id="bg-fig-01_pipeline">
+  <img src="figures/01_pipeline.svg" alt="The five stages of Scheduler::Plan">
+  <figcaption>The five stages of <code>Scheduler::Plan</code>, from <code>PlanRequest</code> to the schedule Dispatch runs. The strip underneath shows what exists after each stage: stages 1–3 enrich the same event DAG (<code>ctx->event_dag</code>); <code>PlanEventTrajectories</code> turns it into a <code>GarageTimeline</code>, a timed trajectory per entity; stage 5 builds a new graph of actions from that timeline. The brackets give the standard names for each step.</figcaption>
+</figure>
+<table>
+  <thead>
+    <tr>
+      <th>Stage</th>
+      <th>Entry point (file)</th>
+      <th>Produces</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>1 · Job expansion</td>
+      <td><code>Scheduler::ExpandJob</code> → one <code>Expand&lt;Type>Job</code> per job type (<code>job_expansion.cpp</code>)</td>
+      <td>Events (<code>ScheduleEvent</code>s) in <code>ctx->event_dag</code>, with “must finish before” edges. Some <code>TrayMove</code>s still have no tray or no destination.</td>
+    </tr>
+    <tr>
+      <td>2 · Tray assignment</td>
+      <td><code>Scheduler::AssignTrays</code> (<code>tray_assignment.cpp</code>)</td>
+      <td>The same DAG with every <code>TrayMove</code> complete, extra moves for trays in the way, and edges between events that use the same space.</td>
+    </tr>
+    <tr>
+      <td>3 · AGV assignment and checks</td>
+      <td><code>Scheduler::AssignAgvs</code> (<code>agv_assignment.cpp</code>), <code>CheckRetrievedTraysCanLeaveBays</code> (<code>job_expansion.cpp</code>), <code>EventDag::RemoveRedundantEdges</code>, <code>Scheduler::ValidateEventSequence</code> (<code>validation.cpp</code>)</td>
+      <td>The finished event DAG: an AGV on every <code>TrayMove</code>, with its approach, lift and lower events; redundant edges removed; the whole DAG replayed once as a check.</td>
+    </tr>
+    <tr>
+      <td>4 · Motion planning</td>
+      <td><code>Scheduler::PlanMotions</code> (<code>scheduler.cpp</code>) → <code>motion_planner::PlanEventTrajectories</code> (<code>event_trajectory_planner.cpp</code>)</td>
+      <td>A <code>GarageTimeline</code>: for every AGV, tray, bay and VECS, a <code>Trajectory</code> of timed <code>Motion</code>s that do not collide.</td>
+    </tr>
+    <tr>
+      <td>5 · Action graph</td>
+      <td><code>Scheduler::BuildActionGraph</code> (<code>action_graph.cpp</code>)</td>
+      <td><code>PlanResponse.schedule.nodes</code>: <code>ActionNode</code>s in topological order, each with the indices of its parents.</td>
+    </tr>
+  </tbody>
+</table>
+<p>Around the stages, <code>Plan()</code> does three more things. Before stage 1 it checks the base state against the layout (<code>ValidateBaseState</code>), takes out every resource the running schedule uses (<code>ExcludeCommittedResources</code>), creates the per-call <code>PlanContext</code> and builds the keep-out masks (<code>BuildKeepOutMasks</code>). A job whose expansion fails is dropped alone: <code>Plan()</code> restores the context it copied before that job and reports the job as failed. After stage 5, <code>Plan()</code> marks every planned job <code>STATE_EXECUTING</code> and returns. The <a href="#doc-plan-call">Plan call and data</a> tab lists every step (<a class="ref" href="#bg-one-plan-call-step-by-step">section 3</a>).</p>
+<p><strong>Dispatch</strong>, outside this package, starts each action as soon as all its parents are done. To plan anything new it sends a new <code>PlanRequest</code> with the current garage state (<a href="#doc-dispatch">Dispatch</a>).</p>
+<h3 id="bg-a-request-is-not-a-plan">A request is not a plan</h3>
+<p>A <code>PlanRequest</code> describes a moment in a schedule that may already be running: the garage now (<code>base_state</code>), the actions that keep running during the call (<code>base_schedule</code>), the jobs to plan (<code>pending_jobs</code>) and two lists of AGVs the plan may not assign or may not move out of the way (<code>unassignable_agvs</code>, <code>unevictable_agvs</code>). Only <code>pending_jobs</code> are planned. <code>ExcludeCommittedResources</code> marks every AGV, bay and VECS that <code>base_schedule</code> uses, and the start and end node of each of its AGV commands, as disabled, so the new plan leaves them alone. The scheduler does not read <code>planned_jobs</code> or <code>active_jobs</code>.</p>
+<p>In practice <code>base_schedule</code> is empty: Dispatch calls the planner only when no job is executing (<code>Dispatch::ShouldCallPlanner</code>; the switch that would allow overlapping plans, <code>enable_overlapping_planning_</code>, is <code>false</code> and has no parameter). <a class="ref" href="#bg-the-base-schedule-reserved-assets-and-keep-out-filters">Section 4</a> explains the reservation.</p>
+<h3 id="bg-four-representations-of-one-plan">Four representations of one plan</h3>
+<p>The same plan exists in four forms. Each stage consumes one and produces the next. Keeping them apart is the key to reading the code: a job says <em>what outcome</em>, an event says <em>what change, after what</em>, a motion says <em>when and where</em>, an action says <em>which command, after which others</em>.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Layer</th>
+      <th>Question</th>
+      <th>Example</th>
+      <th>Where it lives</th>
+      <th>Structure</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Job</td>
+      <td>What outcome is requested?</td>
+      <td>Retrieve a payload</td>
+      <td><code>SchedulerJob</code> messages in <code>PlanRequest.pending_jobs</code></td>
+      <td>a list</td>
+    </tr>
+    <tr>
+      <td>Event</td>
+      <td>What discrete change is needed, and after what?</td>
+      <td>Move tray 17 into bay 21, after bay 21 turns to retrieve</td>
+      <td><code>ScheduleEvent</code> subclasses in <code>ctx->event_dag</code> (an <code>EventDag</code>)</td>
+      <td>the <strong>event DAG</strong>, no times</td>
+    </tr>
+    <tr>
+      <td>Motion</td>
+      <td>When, and through which poses, does each thing move?</td>
+      <td>AGV 2 waits at node 6 until 6 s, then drives 6 → 9 → 12</td>
+      <td><code>Motion</code>s in the <code>Trajectory</code> of each entity, inside a <code>GarageTimeline</code></td>
+      <td>a timeline per entity</td>
+    </tr>
+    <tr>
+      <td>Action</td>
+      <td>Which command goes to which machine, after which others?</td>
+      <td><code>TYPE_AGV_COMMAND</code> from node 13 to node 15, after action 4</td>
+      <td><code>ActionNode</code> messages in <code>PlanResponse.schedule</code></td>
+      <td>the <strong>action DAG</strong>, an array with parent indices</td>
+    </tr>
+  </tbody>
+</table>
+<p>Events and actions are both discrete changes, and an edge means “must finish before” in both graphs, so the two DAGs are easy to confuse. The event DAG is the planner's working input, built before any time exists. The action DAG is its output, built from the planned motions; it receives the event DAG's edges but is not a conversion of it (<a href="#doc-action-graph">Action graph</a>).</p>
+<h3 id="bg-how-to-think-about-the-scheduler">How to think about the scheduler</h3>
+<p>In the vocabulary of multi-robot planning, the five stages are three standard steps, and Dispatch is the executor:</p>
+<table>
+  <thead>
+    <tr>
+      <th>Standard step</th>
+      <th>Here</th>
+      <th>What it decides</th>
+      <th>What it ignores</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Task planning and allocation</strong></td>
+      <td>Stages 1–3</td>
+      <td>Which changes are needed, which tray and AGV do each, which change must come first</td>
+      <td>Time. Choices use single-AGV travel-time estimates that assume nothing else moves</td>
+    </tr>
+    <tr>
+      <td><strong>Multi-agent path finding (MAPF)</strong> with precedence constraints</td>
+      <td>Stage 4: prioritized planning, one event at a time, with a safe-interval search per AGV</td>
+      <td>When each event happens and which poses each AGV passes through, without two footprints overlapping</td>
+      <td>The content of the plan: it cannot reorder, reassign or add events, only time them</td>
+    </tr>
+    <tr>
+      <td><strong>Action dependency graph (ADG)</strong></td>
+      <td>Stage 5</td>
+      <td>Which action must wait for which, so that machines running early or late still never collide</td>
+      <td>The planned times, which survive only as each action's <code>duration</code></td>
+    </tr>
+    <tr>
+      <td><strong>Executor</strong></td>
+      <td>Dispatch (<code>central</code>)</td>
+      <td>When to start each action: as soon as its parents are done</td>
+      <td>Planning; anything new means a new <code>PlanRequest</code></td>
+    </tr>
+  </tbody>
+</table>
+<p>Four ideas make the code easier to read:</p>
+<ul>
+  <li><strong>Discrete state, replayed.</strong> Until stage 4 the garage is a <code>DiscreteGarageState</code> snapshot, and an event is applied to it in one step (<code>ScheduleEvent::ApplyTo</code>). A stage that needs “where is everything now?” copies <code>ctx->initial_state</code> and replays the events so far (the <strong>working state</strong>).</li>
+  <li><strong>Edges come from many places.</strong> Job rules, shared space between tray moves, AGV occupancy and path repair all add edges to the same event DAG, and <code>RemoveRedundantEdges</code> prunes the ones implied by others.</li>
+  <li><strong>The topological order is a priority order.</strong> <code>EventDag::GetTopologicalOrdering</code> always takes, among the events whose parents are done, the one with the lowest job index, then the lowest vertex. Stages replay events, and the motion planner plans them, in this order, so an earlier event gets first claim on space and time.</li>
+  <li><strong>Time appears late and leaves early.</strong> Before stage 4, durations are cost estimates. Stage 4 assigns real start times. The response keeps only each action's duration and the order between actions.</li>
+</ul>
+<p>The <a href="#doc-theory">Theory and design notes</a> tab explains MAPF, prioritized planning and action dependency graphs from first principles, for readers who want them.</p>
+<h2 data-num id="bg-where-the-scheduler-runs-the-node-and-its-interfaces">The node and its interfaces</h2>
+<p>The scheduler runs as one ROS 2 node, <code>scheduler</code>. It has one service that matters, <code>plan</code>, which Dispatch calls with a <code>PlanRequest</code> and which returns a <code>PlanResponse</code>. The package builds a shared library, <code>scheduler</code>, with the planning code, and a component, <code>scheduler_component</code>, with the ROS code; the component is also installed as the executable <code>scheduler_node</code>. Three layers wrap each other:</p>
+<ol>
+  <li><strong><code>SchedulerComponent</code></strong> (<code>scheduler_component.cpp</code>) is <code>rclcppx::Component&lt;SchedulerRos></code>, registered under the plugin name <code>volley::scheduler::SchedulerComponent</code>.</li>
+  <li><strong><code>SchedulerRos</code></strong> (<code>scheduler_ros.cpp</code>) reads the parameters in <code>SchedulerRos::LoadParameters</code>, builds the <code>Scheduler</code> and owns every ROS object. The layout name and every motion-cost parameter (AGV speeds and accelerations, loaded speeds, the restricted-node speed multiplier, lift, bay door, VECS, VRC door and wheel-turn times, VRC transit speed) are required: if one is missing, the constructor throws. <code>scheduler.bay_readiness_ratio</code>, <code>scheduler.cost_audit</code> and <code>printdags</code> are optional.</li>
+  <li><strong><code>Scheduler</code></strong> (<code>scheduler.hpp</code>, namespace <code>volley::scheduler</code>) is the planning core. Apart from a logger and <code>rclcpp::Time</code> it knows nothing about ROS, so tests construct it directly.</li>
+</ol>
+<figure id="bg-fig-20_system_context">
+  <img src="figures/20_system_context.svg" alt="The scheduler node and its ROS interfaces">
+  <figcaption>The scheduler node and its ROS interfaces. Dispatch (in the central package) calls <code>plan</code> and executes the schedule it gets back. The scheduler calls back into <code>/central</code> to ask for follow-up jobs through three <code>std::function</code> members that <code>SchedulerRos</code> fills in, so <code>Scheduler</code> never holds a ROS client. The publish timers run in their own callback group, so a long <code>Plan()</code> cannot delay them.</figcaption>
+</figure>
+<p>The <code>plan</code> callback calls <code>Scheduler::Plan</code>, stamps <code>time_planned</code> on every returned job, failed or not, and returns. Three side channels matter when you debug:</p>
+<ul>
+  <li><code>set_bay_readiness_ratio</code> (<code>SetFloat32</code>) sets the fraction of bays to keep ready for inserts. It rejects values outside [0, 1] and non-finite ones, and, when the value changes, calls <code>/central/rebalance_garage</code> so that Dispatch queues a rebalance.</li>
+  <li>A failed <code>TYPE_INSERT</code> job calls <code>/central/clean_garage</code> (a clean-garage job is expanded by <code>ExpandClearWaypointsJob</code>). A successfully expanded insert asks <code>/central/transition_bay_to_insert</code> to turn its bay back to insert, as a separate job; Dispatch accepts that request only in manual mode (<code>CanAcceptManualJob</code>), so in automatic mode it is refused. How Dispatch receives all three is in the Dispatch tab (<a class="ref bare" href="#ds-the-scheduler-calls-back">section 0</a>).</li>
+  <li><code>debug/printdags</code> toggles printing of the event and action DAGs at each stage (it needs <code>libgraph-easy-perl</code>). The <a href="#doc-build-test-debug">Build, test and debug</a> tab shows how to read them.</li>
+</ul>
+<h2 data-num id="bg-the-whole-journey-of-one-job">The whole journey of one job</h2>
+<p>This section follows one retrieve through the five stages, with the current function names, so the stage tabs have a story to hang on. The example is the one in <a class="ref" href="#bg-fig-26_retrieve_walkthrough">Figure 3</a>: Dispatch asks to retrieve the payload on tray T17 at parking node P17; bay B21 is ready to insert and holds the empty tray T21; tray T15 stands on T17's way to the bay; AGV 1 is idle.</p>
+<figure id="bg-fig-26_retrieve_walkthrough">
+  <img src="figures/26_retrieve_walkthrough.svg" alt="One retrieve job, stage by stage">
+  <figcaption>One <code>TYPE_RETRIEVE</code> job on the Pecos layout, stages 1–3. Step through it to watch the event DAG grow; map numbers match event ids. Band 1: job expansion creates the intent, including a move of the empty tray T21 out of the bay with no destination yet. Band 2: tray assignment gives T21 a destination and adds a move for T15, which blocks T17's path. Band 3: AGV assignment wraps every <code>TrayMove</code> in approach, lift and lower, and <code>OrderAllTransitionsAroundAgvLifts</code> ties the bay transitions to the right lift and lower. The last steps play the plan on the map. Destinations and AGV order are illustrative.</figcaption>
+</figure>
+<p><strong>Request.</strong> <code>Plan()</code> validates the base state, creates the <code>PlanContext</code> (<code>ctx</code>) with <code>initial_state</code>, and passes the job to <code>ExpandJob</code>, which dispatches on <code>SchedulerJob.type</code> to <code>ExpandRetrieveJob</code>.</p>
+<p><strong>1 · Job expansion.</strong> <code>ExpandRetrieveJob</code> replays the events already planned onto a copy of the initial state (<code>ComputeStateAfterPlannedEvents</code>), checks that the payload exists and that its tray is not in a keep-out area, and picks a bay (<code>FindBayForRetrieve</code>). Because B21 is ready to insert, it adds a <code>BayTransition</code> to retrieve. Because B21 holds T21, it expands a repark of T21 with no destination. It adds a <code>TrayMove</code> of T17 to the bay's inbound pose, then a <code>BayTransition</code> with <code>COMMAND_TYPE_PROCESS_RETRIEVE</code>, ordered after every other event of the job (<code>OrderAfterJobLeafEvents</code>). Each event is chained after the last event of the same entity (<code>PlanContext::AddChainedEvent</code>). See <a class="ref" href="#bg-job-expansion-from-jobs-to-events">section 2</a>.</p>
+<p><strong>2 · Tray assignment.</strong> <code>AssignTrays</code> walks the events in topological order on a working state. The move of T21 has no destination, so <code>AssignDestinationAndUnblockingMoves</code> finds one and the moves that clear its way. For the move of T17, <code>tray_path_search::FindPath</code> finds the tray's path to the bay; T15 stands on it, so T15 is a <strong>blocking tray</strong> and gets its own move first. Wherever two events use the same space, <code>OrderAfterPriorOccupants</code> adds an edge. See <a class="ref" href="#bg-tray-assignment-dotrayassignments">section 4</a>.</p>
+<p><strong>3 · AGV assignment and checks.</strong> <code>AssignAgvs</code> repeatedly takes the <code>TrayMove</code>s that have no unplanned parents and matches AGVs to them: an AGV already on a tray's node takes that tray, the rest are matched by <code>BottleneckAssignment</code> (<code>task_planner</code>) on travel-time costs. For each match, <code>AssignAgvToTrayMove</code> adds an <code>AgvMove</code> to the tray, a lift, sets the AGV on the <code>TrayMove</code>, and adds a lower. Repair passes then order AGV moves after the AGVs that block them (<code>OrderAgvMovesAfterBlockingAgvs</code>) and tie bay transitions to lifts (<code>OrderAllTransitionsAroundAgvLifts</code>). <code>Plan()</code> then checks that the retrieved tray could leave the bay in a later plan (<code>CheckRetrievedTraysCanLeaveBays</code>), prunes redundant edges, and replays the whole DAG once (<code>ValidateEventSequence</code>). See <a class="ref" href="#bg-agv-assignment-doagvassignments">section 5</a>.</p>
+<p><strong>4 · Motion planning.</strong> <code>PlanMotions</code> builds a <code>GarageTimeline</code> from <code>ctx->initial_state</code>, computes the duration of every graph edge and the shortest durations between poses, and calls <code>PlanEventTrajectories</code>. Its <code>EventTrajectoryPlanner</code> plans the events one at a time in topological order. An AGV move or a tray move is a safe-interval search for that AGV (<code>safe_interval_path_planning::AgvPlanner</code>) that avoids every motion already committed; a bay or VECS transition is a timed motion of the bay or charger. A final check (<code>FindCollisions</code>) rejects any colliding pair. See the <a href="#doc-motion-planning">Motion planning</a> tab.</p>
+<p><strong>5 · Action graph.</strong> <code>BuildActionGraph</code> turns every motion that is not a wait into an <code>ActionNode</code> (a ride between floors becomes one action), adds an edge before each action from every earlier action that used the same space, copies the event DAG's edges onto the actions, inserts VRC commands, and writes the actions in topological order with parent indices. <code>Plan()</code> marks the retrieve <code>STATE_EXECUTING</code> and stores the bay and the guid of its <code>PROCESS_RETRIEVE</code> action in the job's <code>ScheduledJobData</code>. <a class="ref" href="#ad-fig-87_adg_in_scheduler">Figure 4</a> follows a retrieve of the same shape through this stage.</p>
+<p><strong>Dispatch</strong> checks the response, rejects it if, for example, an AGV command does not start where that AGV will be, and otherwise starts every action whose parents are done. The <a href="#doc-dispatch">Dispatch</a> tab follows that side.</p>
+<h2 data-num id="bg-package-anatomy-files-and-classes">Package map by pipeline stage</h2>
+
+<p>The scheduler package holds the orchestration, task planning (stages 1–3) and the action graph (stage 5). Motion planning (stage 4) and the searches that task planning calls live in <code>motion_planner</code>. The garage model, the events and the event DAG, the cost model and the messages are shared libraries that every stage uses. The paths below are under <code>src/</code> in the volley repository.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Package (path)</th>
+      <th>What it owns</th>
+      <th>Used by</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>interfaces</code> (<code>interfaces/interfaces</code>)</td>
+      <td>The ROS messages and services: <code>srv/Plan</code>, <code>PlanRequest</code>, <code>PlanResponse</code>, <code>Schedule</code>, <code>ActionNode</code>, <code>SchedulerJob</code>, <code>ScheduledJobData</code>, <code>DiscreteGarageState</code> and the garage event messages. The sibling packages <code>agv_</code>, <code>bay_</code>, <code>vrc_</code> and <code>external_interfaces</code> serve the machines and outside systems.</td>
+      <td>The request and the response; every stage</td>
+    </tr>
+    <tr>
+      <td><code>common_ros</code> (<code>common_ros</code>)</td>
+      <td>The garage model: <code>Layout</code> (<code>layout.hpp</code>), <code>PoseGraph</code>, <code>GarageGraph</code>, <code>CollisionTable</code> (<code>collision_geometry.hpp</code>), <code>DiscreteGarageState</code>, <code>GarageOccupancyChecker</code>, <code>GarageSafetyChecker</code></td>
+      <td>Every stage, and <code>central</code></td>
+    </tr>
+    <tr>
+      <td><code>planner_core</code> (<code>planner/planner_core</code>)</td>
+      <td>The events (<code>schedule_events.hpp</code>: <code>ScheduleEvent</code>, <code>AgvMove</code>, <code>TrayMove</code>, <code>BayTransition</code>, <code>VecsTransition</code>, <code>VrcTransition</code>) and the DAG (<code>event_dag.hpp</code>: <code>Dag&lt;T></code>, <code>EventDag</code>)</td>
+      <td>Stages 1–5</td>
+    </tr>
+    <tr>
+      <td><code>cost_functions</code> (<code>planner/cost_functions</code>)</td>
+      <td>How long things take: <code>MotionCostParams</code>, <code>MotionCostModel</code> (<code>motion_cost_model.hpp</code>), the trapezoid profile (<code>TrapezoidDuration</code>), motion runs (<code>CoalesceMotionRuns</code>)</td>
+      <td>Stages 2–5</td>
+    </tr>
+    <tr>
+      <td><code>task_planner</code> (<code>planner/task_planner</code>)</td>
+      <td>One header, <code>assignment.hpp</code>: <code>BottleneckAssignment</code>, the matching used to pair AGVs with tray moves</td>
+      <td>Stage 3</td>
+    </tr>
+    <tr>
+      <td><code>motion_planner</code> (<code>planner/motion_planner</code>)</td>
+      <td>Stage 4: <code>event_trajectory_planner</code>, <code>safe_interval_agv_planner</code>, <code>safe_interval_path_planning</code>, <code>safe_interval_table</code>, <code>garage_timeline</code>, <code>trajectory</code>, <code>interval</code>, <code>planning_inputs</code>. The single-agent searches of stages 1–3: <code>best_first_search</code> (the one search engine every search uses), <code>tray_path_search</code>, <code>agv_arrangement_under_trays</code>, <code>static_path_planning</code>, <code>traversability_mask</code></td>
+      <td>Stages 1–4</td>
+    </tr>
+    <tr>
+      <td><code>scheduler</code> (<code>planner/scheduler</code>)</td>
+      <td><code>Scheduler</code>, <code>PlanContext</code>, stages 1–3 and 5, the ROS node; scenario-file tests under <code>test/</code> and the plan viewer under <code>tools/</code></td>
+      <td>The node Dispatch calls</td>
+    </tr>
+    <tr>
+      <td><code>scheduler_advanced_tests</code> (<code>planner/scheduler_advanced_tests</code>)</td>
+      <td>More scenario tests of the scheduler</td>
+      <td>Tests only</td>
+    </tr>
+    <tr>
+      <td><code>central</code> (<code>central</code>)</td>
+      <td>Dispatch (<code>dispatch.cpp</code>) and the rest of the executor side: execution state, command sending, garage tracking, VRC tracking</td>
+      <td>The scheduler's only client</td>
+    </tr>
+    <tr>
+      <td><code>launcher</code>, <code>sim</code>, <code>scenario</code>, <code>vis</code></td>
+      <td>Launch files and parameters, the simulator, scenario files, visualisation</td>
+      <td>Running the system (<a href="#doc-simulation">Simulation</a>)</td>
+    </tr>
+  </tbody>
+</table>
+<p>Inside <code>scheduler</code>, each stage has its own source file, and each stage file starts with its entry point. All planning code is in namespace <code>volley::scheduler</code>; the libraries and the helpers in <code>utils.hpp</code> are in <code>volley</code> (with <code>volley::motion_planner</code> and <code>volley::cost</code> for those two packages).</p>
+<table>
+  <thead>
+    <tr>
+      <th>Stage</th>
+      <th>Files in <code>scheduler</code></th>
+      <th>Library code it calls</th>
+      <th>Explained in</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Request and context</td>
+      <td><code>scheduler.hpp</code>, <code>scheduler.cpp</code> (<code>Plan</code>, <code>ExpandJob</code>, <code>PlanMotions</code>, <code>MakeFailedJob</code>), <code>plan_context.hpp</code>, <code>utils.cpp</code> (<code>ValidateBaseState</code>), <code>job_failure.hpp</code>, <code>format.hpp</code></td>
+      <td><code>DiscreteGarageState</code>, <code>BuildKeepOutMasks</code>, <code>EventDag</code></td>
+      <td><a href="#doc-plan-call">Plan call and data</a></td>
+    </tr>
+    <tr>
+      <td>1 · Job expansion</td>
+      <td><code>job_expansion.cpp</code>, <code>move_events.cpp</code> (<code>MakeTrayMove</code>, <code>MakeAgvPoseMove</code>), <code>bay_rebalancing.cpp</code></td>
+      <td><code>FindAgvArrangementUnderTrays</code>, <code>FindPosePath</code>, <code>BuildTraversabilityMask</code></td>
+      <td><a href="#doc-task-planning">Task planning</a></td>
+    </tr>
+    <tr>
+      <td>2 · Tray assignment</td>
+      <td><code>tray_assignment.cpp</code> (<code>AssignTrays</code>, <code>ResolveBlockingTrays</code>)</td>
+      <td><code>tray_path_search::FindPath</code>, <code>FindPathToOpenSpace</code>, <code>FindNearestEmptyTray</code>, <code>GarageOccupancyChecker</code></td>
+      <td><a href="#doc-task-planning">Task planning</a></td>
+    </tr>
+    <tr>
+      <td>3 · AGV assignment and checks</td>
+      <td><code>agv_assignment.cpp</code> (<code>AssignAgvs</code>), <code>validation.cpp</code> (<code>ValidateEventSequence</code>), <code>job_expansion.cpp</code> (<code>CheckRetrievedTraysCanLeaveBays</code>)</td>
+      <td><code>BottleneckAssignment</code>, <code>FindPosePath</code>, <code>ComputePathDuration</code>, <code>EventDag::RemoveRedundantEdges</code></td>
+      <td><a href="#doc-task-planning">Task planning</a></td>
+    </tr>
+    <tr>
+      <td>4 · Motion planning</td>
+      <td><code>scheduler.cpp</code> (<code>PlanMotions</code> only)</td>
+      <td><code>PlanEventTrajectories</code>, <code>ComputeEdgeDurations</code>, <code>ComputeShortestDurations</code>, <code>GarageTimeline</code></td>
+      <td><a href="#doc-motion-planning">Motion planning</a></td>
+    </tr>
+    <tr>
+      <td>5 · Action graph</td>
+      <td><code>action_graph.cpp</code> (<code>BuildActionGraph</code>, <code>InsertVrcActionsIntoDag</code>)</td>
+      <td><code>Dag&lt;ActionNode></code>, <code>GarageOccupancyChecker</code>, <code>MotionCostModel</code></td>
+      <td><a href="#doc-action-graph">Action graph</a></td>
+    </tr>
+    <tr>
+      <td>ROS node</td>
+      <td><code>scheduler_ros.hpp</code>, <code>scheduler_ros.cpp</code>, <code>scheduler_component.cpp</code></td>
+      <td><code>rclcppx</code></td>
+      <td><a class="ref" href="#bg-where-the-scheduler-runs-the-node-and-its-interfaces">Section 2</a></td>
+    </tr>
+  </tbody>
+</table>
+<p>The stages differ in kind: motion planning and the action graph are general algorithms that know nothing about cars, bays or VECS, while task planning is where the garage rules live (thirteen job types, bay modes, headings, EV charging, blocking trays). The <a href="#doc-build-test-debug">Build, test and debug</a> tab gives a reading route through the source by symbol.</p>
+<h2 data-num id="bg-vocabulary">Glossary</h2>
+<p>The terms the code and this site use, with the current name on <code>main</code>, where it is declared, and where it is explained. An old name is kept in the meaning as “renamed from”, so that search finds it. In the text, the first mention of a glossary term in each section links to the section that explains it; hovering a code name shows its declaration.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Term</th>
+      <th>Meaning</th>
+      <th>Declared in</th>
+      <th>Explained in</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>job (<code>SchedulerJob</code>)</td>
+      <td>A requested outcome, such as <code>TYPE_RETRIEVE</code>. Thirteen types; <code>TYPE_MOVE_TRAY</code> and <code>TYPE_REPARK_TRAY</code> share one expansion, and <code>TYPE_CLEAN_GARAGE</code> is expanded by <code>ExpandClearWaypointsJob</code> (renamed from <code>ExpandCleanGarageJob</code>)</td>
+      <td><code>interfaces/msg/SchedulerJob.msg</code></td>
+      <td><a class="ref" href="#bg-job-expansion-from-jobs-to-events">Section 2</a></td>
+    </tr>
+    <tr>
+      <td><code>JobFailure</code></td>
+      <td>Why a job's expansion failed, and whether Dispatch should retry it (<code>is_retryable</code>, sent as <code>retain_job</code>)</td>
+      <td><code>job_failure.hpp</code></td>
+      <td><a href="#doc-plan-call">Plan call and data</a></td>
+    </tr>
+    <tr>
+      <td><code>DiscreteGarageState</code></td>
+      <td>Where every AGV, tray, payload, bay, VECS and VRC is, and its state. A snapshot, not a trajectory. Garage events are applied with <code>ApplyEvent</code> (renamed from <code>OnEvent</code>), which checks before it changes anything and returns <code>stdx::Result</code></td>
+      <td><code>common_ros/discrete_garage_state.hpp</code></td>
+      <td><a class="ref" href="#bg-discretegaragestate-the-bridge-between-the-garage-and-the-planner">Section 3</a></td>
+    </tr>
+    <tr>
+      <td>node, heading, pose</td>
+      <td>A node is a place in the layout; a heading is the direction something there faces, in degrees; a pose is a node plus a heading (<code>GaragePose</code>)</td>
+      <td><code>interfaces/msg/GaragePose.msg</code></td>
+      <td><a class="ref" href="#bg-the-garage-model-in-code">Section 2</a></td>
+    </tr>
+    <tr>
+      <td><code>GarageGraph</code>, <code>Vertex</code></td>
+      <td>The search graph over poses, built from the layout's <code>PoseGraph</code>; the scheduler's <code>motion_graph_</code>. A <code>Vertex</code> is a pose's index in it, not a node: one node with four headings is four vertices</td>
+      <td><code>common_ros/garage_graph.hpp</code></td>
+      <td><a class="ref" href="#bg-the-garage-model-in-code">Section 2</a></td>
+    </tr>
+    <tr>
+      <td><code>CollisionTable</code></td>
+      <td>Precomputed answers to “does footprint A at this pose or edge collide with footprint B at that one?”</td>
+      <td><code>common_ros/collision_geometry.hpp</code></td>
+      <td><a class="ref" href="#bg-the-garage-model-in-code">Section 2</a></td>
+    </tr>
+    <tr>
+      <td><code>TraversabilityMask</code></td>
+      <td>For one footprint type, which vertices and edges of the graph it may enter. Built by <code>BuildTraversabilityMask(s)</code>; the per-call keep-out masks (<code>ctx->keep_out_masks</code>, <code>FindKeepOutMask</code>) come from <code>BuildKeepOutMasks</code>. Renamed from <code>GraphFilterProperties</code>, static and keep-out “filters” (<code>BuildStaticObstacleFilter</code>, <code>BuildKeepOutFilters</code>)</td>
+      <td><code>motion_planner/traversability_mask.hpp</code></td>
+      <td><a class="ref" href="#mp-single-agent-searches">Section 7</a></td>
+    </tr>
+    <tr>
+      <td>event (<code>ScheduleEvent</code>)</td>
+      <td>One discrete change: <code>AgvMove</code> (one pose change or one lift change), <code>TrayMove</code> (one tray to one pose, carried by one AGV), <code>BayTransition</code>, <code>VecsTransition</code>, <code>VrcTransition</code>. A C++ class, not a ROS message; <code>ApplyTo</code> applies it to a <code>DiscreteGarageState</code></td>
+      <td><code>planner_core/schedule_events.hpp</code></td>
+      <td><a class="ref" href="#bg-event-types-and-polymorphism">Section 6</a></td>
+    </tr>
+    <tr>
+      <td>incomplete <code>TrayMove</code></td>
+      <td>A tray move created without a tray, a destination or an AGV. Tray assignment fills the tray and destination, AGV assignment the AGV</td>
+      <td><code>planner_core/schedule_events.hpp</code></td>
+      <td><a class="ref" href="#bg-tray-assignment-dotrayassignments">Section 4</a></td>
+    </tr>
+    <tr>
+      <td>event DAG (<code>EventDag</code>)</td>
+      <td>The events of one plan call with edges <span class="math">u \to v</span>: <span class="math">u</span> must finish before <span class="math">v</span> starts. Built by stages 1–3, planned by stage 4. No times. Renamed from <code>ScheduleEventDag</code></td>
+      <td><code>planner_core/event_dag.hpp</code></td>
+      <td><a class="ref" href="#bg-directed-acyclic-graphs-then-scheduleeventdag">Section 7</a></td>
+    </tr>
+    <tr>
+      <td><code>PlanContext</code> (<code>ctx</code>)</td>
+      <td>All mutable data of one plan call: <code>initial_state</code>, the keep-out masks, the event DAG, the planned jobs and the bookkeeping maps. Created in <code>Plan()</code>, freed when it returns. Renamed from <code>ScheduleContext</code></td>
+      <td><code>scheduler/plan_context.hpp</code></td>
+      <td><a class="ref" href="#bg-schedulecontext-the-per-call-workspace">Section 8</a></td>
+    </tr>
+    <tr>
+      <td>working state</td>
+      <td><code>ctx->initial_state</code> with the events so far replayed on a copy (<code>EventDag::ApplyEventsTo</code>). Recomputed whenever needed, never stored</td>
+      <td>—</td>
+      <td><a href="#doc-task-planning">Task planning</a></td>
+    </tr>
+    <tr>
+      <td>committed resources</td>
+      <td>The AGVs, bays, VECS and AGV-command end nodes used by <code>base_schedule</code>; <code>ExcludeCommittedResources</code> marks them disabled in <code>initial_state</code></td>
+      <td><code>scheduler.cpp</code></td>
+      <td><a class="ref" href="#bg-the-base-schedule-reserved-assets-and-keep-out-filters">Section 4</a></td>
+    </tr>
+    <tr>
+      <td>blocking tray</td>
+      <td>A tray that stands on the path another tray must take; it gets its own move first (<code>ResolveBlockingTrays</code>)</td>
+      <td><code>scheduler/scheduler.hpp</code></td>
+      <td><a class="ref" href="#bg-tray-assignment-dotrayassignments">Section 4</a></td>
+    </tr>
+    <tr>
+      <td>occupancy history</td>
+      <td>A <code>GarageOccupancyChecker</code> mapping poses and edges to the events (in stage 5, the actions) that used them, so a later user of the same space is ordered after them</td>
+      <td><code>common_ros/garage_occupancy_checker.hpp</code></td>
+      <td><a class="ref" href="#bg-tray-assignment-dotrayassignments">Section 4</a></td>
+    </tr>
+    <tr>
+      <td>AMIGA, bottleneck matching</td>
+      <td>“Arguably More Intelligent aGv Assignment”: AGV assignment's travel-time costs (<code>ComputeAgvAssignmentCost</code>), matched by <code>BottleneckAssignment</code>, which minimises the largest single cost rather than the total</td>
+      <td><code>agv_assignment.cpp</code>, <code>task_planner/assignment.hpp</code></td>
+      <td><a class="ref" href="#bg-agv-assignment-doagvassignments">Section 5</a></td>
+    </tr>
+    <tr>
+      <td><code>BestFirstSearch</code></td>
+      <td>The one search engine behind every single-agent search (tray paths, pose paths, AGVs under trays, the safe-interval search). Renamed from <code>SingleSourceSearch</code></td>
+      <td><code>motion_planner/best_first_search.hpp</code></td>
+      <td><a class="ref" href="#mp-single-agent-searches">Section 7</a></td>
+    </tr>
+    <tr>
+      <td><code>tray_path_search</code></td>
+      <td>The tray searches of tray assignment: <code>FindPath</code>, <code>FindPathToOpenSpace</code>, <code>FindNearestEmptyTray</code>. Renamed from the blocking-tray, open-space and empty-tray search environments</td>
+      <td><code>motion_planner/tray_path_search.hpp</code></td>
+      <td><a class="ref" href="#mp-single-agent-searches">Section 7</a></td>
+    </tr>
+    <tr>
+      <td><code>FindAgvArrangementUnderTrays</code></td>
+      <td>Finds where to park idle AGVs under trays, out of the way. Renamed from <code>FindAgvUnderTrayAssignment</code></td>
+      <td><code>motion_planner/agv_arrangement_under_trays.hpp</code></td>
+      <td><a class="ref" href="#mp-single-agent-searches">Section 7</a></td>
+    </tr>
+    <tr>
+      <td>MAPF</td>
+      <td>Multi-agent path finding: collision-free paths in time for many agents. Here with precedence constraints between the events of different entities</td>
+      <td>—</td>
+      <td><a href="#doc-theory">Theory and design notes</a></td>
+    </tr>
+    <tr>
+      <td>prioritized planning</td>
+      <td>Planning one event at a time against everything already planned, in a fixed order, never revising an earlier choice. What stage 4 does</td>
+      <td>—</td>
+      <td><a class="ref" href="#bg-chugg-the-motion-planner">Section 3</a></td>
+    </tr>
+    <tr>
+      <td><code>EventTrajectoryPlanner</code>, <code>PlanEventTrajectories</code></td>
+      <td>The motion planner of stage 4: plans every event of the event DAG, in topological order, into timed, collision-free trajectories. <code>PlanEventTrajectories</code> is the public function; the class is internal to <code>event_trajectory_planner.cpp</code>. Renamed from CHUGG (<code>volley::Chugg</code>, <code>Chugg::SolveSequential</code>); its unfinished conflict-based search was deleted</td>
+      <td><code>motion_planner/event_trajectory_planner.hpp</code></td>
+      <td><a class="ref" href="#bg-chugg-the-motion-planner">Section 3</a></td>
+    </tr>
+    <tr>
+      <td>safe-interval path planning, <code>AgvPlanner</code></td>
+      <td>The single-AGV search of stage 4, over (pose, safe time window) states; it avoids every motion already planned and never moves one. <code>safe_interval_path_planning::AgvPlanner</code> keeps one AGV's <code>SafeIntervalTable</code>. Renamed from SIPP (<code>SippAgv</code>, <code>SippEnvironment</code>)</td>
+      <td><code>motion_planner/safe_interval_agv_planner.hpp</code>, <code>safe_interval_path_planning.hpp</code></td>
+      <td><a href="#doc-motion-planning">Motion planning</a></td>
+    </tr>
+    <tr>
+      <td><code>PlanningInputs</code></td>
+      <td>What stage 4 reads besides the events: the graph, the collision table, edge durations, shortest durations and the cost parameters</td>
+      <td><code>motion_planner/planning_inputs.hpp</code></td>
+      <td><a href="#doc-motion-planning">Motion planning</a></td>
+    </tr>
+    <tr>
+      <td><code>GarageTimeline</code>, <code>Trajectory</code>, <code>Motion</code></td>
+      <td>Stage 4's output: per entity, a <code>Trajectory</code> of <code>Motion</code>s; a motion is a wait at a pose or a move along one edge, with a time interval and the event it implements. Renamed from <code>ContinuousState</code> (“continuous” meant continuous time)</td>
+      <td><code>motion_planner/garage_timeline.hpp</code>, <code>trajectory.hpp</code></td>
+      <td><a class="ref" href="#bg-continuousstate-the-timeline">Section 5</a></td>
+    </tr>
+    <tr>
+      <td><code>MotionCostModel</code></td>
+      <td>Durations from the motion-cost parameters: trapezoid timing per run of edges, per-edge speed limits, the restricted-node multiplier, wheel turns, lift, door and VRC gate times</td>
+      <td><code>cost_functions/motion_cost_model.hpp</code></td>
+      <td><a class="ref" href="#bg-timing-parameters-and-the-cost-model">Section 4</a></td>
+    </tr>
+    <tr>
+      <td>action DAG (ADG)</td>
+      <td>An action dependency graph: one action per motion that changes something, with edges that order shared space and edges copied from the event DAG</td>
+      <td><code>action_graph.cpp</code></td>
+      <td><a href="#doc-action-graph">Action graph</a></td>
+    </tr>
+    <tr>
+      <td><code>ActionNode</code></td>
+      <td>One action of the action DAG: an AGV, bay, VECS or VRC command with its duration and the indices of its parents in <code>Schedule.nodes</code>. The only thing Dispatch executes</td>
+      <td><code>interfaces/msg/ActionNode.msg</code></td>
+      <td><a href="#doc-action-graph">Action graph</a></td>
+    </tr>
+    <tr>
+      <td>bay, VECS</td>
+      <td>A bay is the customer handover room, with a state machine (ready to insert, vehicle inserted, ready to retrieve, …). A VECS is an EV charger on a parking node. Job expansion creates their <code>BayTransition</code> and <code>VecsTransition</code> events</td>
+      <td><code>interfaces/msg/DiscreteBayState.msg</code>, <code>DiscreteVecsState.msg</code></td>
+      <td><a class="ref" href="#bg-bays-vecs-and-vrcs">Section 9</a></td>
+    </tr>
+    <tr>
+      <td>VRC, VRC gate</td>
+      <td>A VRC carries an AGV, with its tray, between floors along <code>VRC_TRANSITION</code> edges. Its gates are the doors at each floor: a ride costs one gate close and one gate open (<code>MotionCostModel::VrcDoorsDuration</code>), and <code>central</code> tracks the gates and checks them before an AGV drives on or off. Stage 5 adds the VRC move commands</td>
+      <td><code>interfaces/msg/DiscreteVrcState.msg</code>, <code>common_ros/layout.hpp</code></td>
+      <td><a href="#doc-garage-model">Garage model</a></td>
+    </tr>
+    <tr>
+      <td>ODP</td>
+      <td>Overdrive plate: the barrier at a bay's entrance. <code>BAY_ODP</code> is the collision footprint of the space it takes; a bay transition needs that space clear (<code>IsBayOdpAreaClear</code>)</td>
+      <td><code>scheduler.cpp</code></td>
+      <td><a class="ref" href="#bg-reduce-and-sanitycheckevents">Section 6</a></td>
+    </tr>
+    <tr>
+      <td><code>stdx::Result</code>, <code>stdx::Expected&lt;T></code></td>
+      <td>Success or an error message (<code>Result</code>), a value or an error (<code>Expected</code>). The return type of every planning step that can fail; all are <code>[[nodiscard]]</code></td>
+      <td><code>stdx/expected.hpp</code></td>
+      <td><a href="#doc-build-test-debug">Build, test and debug</a></td>
+    </tr>
+  </tbody>
+</table>
+<h3 id="bg-acronyms">Acronyms</h3>
+<p>Acronyms that the glossary above does not explain. Research terms (CBS, PBS, STN, …) and conference names are explained in the <a href="#doc-theory">Theory and design notes</a> tab.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Acronym</th>
+      <th>Stands for</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr><td>AGV</td><td>Automated guided vehicle</td></tr>
+    <tr><td>BGL</td><td>Boost Graph Library, which <code>Dag&lt;T></code> and <code>GarageGraph</code> are built on</td></tr>
+    <tr><td>CAD</td><td>Computer-aided design: the drawing that defines garage north</td></tr>
+    <tr><td>CCW</td><td>Counter-clockwise</td></tr>
+    <tr><td>DAG</td><td>Directed acyclic graph</td></tr>
+    <tr><td>EV</td><td>Electric vehicle</td></tr>
+    <tr><td>GUID</td><td>Globally unique identifier, 128 bits (<code>interfaces/msg/Guid</code>)</td></tr>
+    <tr><td>RMF</td><td>Robotics Middleware Framework (Open-RMF), an open-source fleet-management framework</td></tr>
+    <tr><td>VECS</td><td>Volley EV charging station</td></tr>
+    <tr><td>VRC</td><td>Vertical reciprocating conveyor</td></tr>
+  </tbody>
+</table>
+<h2 data-num id="bg-known-limitations-and-reading-checkpoint">Known limitations</h2>
+<p>These limits of the pipeline on <code>main</code> are worth knowing before you change it or read a surprising plan. Each was checked in the code; most carry a <code>TODO(any)</code> there. The <a href="#doc-refactor">Refactor</a> tab says which are being worked on.</p>
+<ul>
+  <li><strong>One failure after expansion fails every job.</strong> Job expansion fails jobs one at a time, but if tray assignment, AGV assignment, the put-away check, the edge reduction, the sanity check, motion planning or the action graph fails, <code>Plan()</code> reports every job of the request as failed with the same message. The response still has <code>success == true</code>; only an invalid base state gives <code>success == false</code>.</li>
+  <li><strong>Exceptions are not caught.</strong> Some checks throw instead of returning an error: the motion planner's input checks (<code>std::logic_error</code> for an event DAG with no topological order or a <code>TrayMove</code> without tray, AGV or destination) and the AGV order DAG in AGV assignment (<code>std::runtime_error</code>). Nothing in the scheduler catches them, so they leave the <code>plan</code> callback.</li>
+  <li><strong>AGV busy time starts at zero.</strong> AGV assignment starts every AGV's busy time at zero (<code>busy_duration_by_agv</code> in <code>AssignAgvs</code>) instead of the time until the AGV finishes the work it already has.</li>
+  <li><strong>Stage 4 times loaded moves at unloaded speed.</strong> The motion planner and the tray searches pass <code>is_agv_loaded = false</code> to the cost model. The loaded-speed parameters affect only AGV assignment's cost estimates (<code>ComputeTravelDuration</code>).</li>
+  <li><strong>The search heuristic is not admissible.</strong> The A* heuristic is seeded with per-edge durations, which are not a lower bound once a run of edges is costed as one move, so the safe-interval search may return a slower path than the best one. The comment in <code>PlanMotions</code> accepts this for speed.</li>
+  <li><strong>Prioritized planning can fail where another order would not.</strong> Stage 4 never revises an event it has planned. If a later event finds no path, motion planning fails with a message naming that event, and all jobs fail.</li>
+  <li><strong>Where <code>RemoveRedundantEdges</code> runs is load-bearing.</strong> The comment in <code>Plan()</code> says planning may fail without the call after AGV assignment, and that calling it after tray assignment instead breaks AGV assignment.</li>
+  <li><strong><code>PROCESS_RETRIEVE</code> is a fixed 60 s.</strong> The motion planner plans a bay's process-retrieve as a 60 s motion, a constant in <code>event_trajectory_planner.cpp</code>, not a parameter.</li>
+  <li><strong>A retrieve without its bay action is still reported as executing.</strong> If <code>Plan()</code> cannot find a retrieve's <code>PROCESS_RETRIEVE</code> action, it logs an error and returns the job as <code>STATE_EXECUTING</code> without a bay.</li>
+  <li><strong>Task planning has no VRC rule.</strong> No stage creates a <code>VrcTransition</code> event, and the motion planner rejects one. A floor change is an AGV drive along <code>VRC_TRANSITION</code> edges; the VRC's own moves and the order of VRC accesses are added only in stage 5, by <code>InsertVrcActionsIntoDag</code>.</li>
+  <li><strong>Planning during execution is not used.</strong> Dispatch plans only when no job is executing, so <code>base_schedule</code> is empty. The scheduler's side is incomplete too: it excludes the committed resources but does not copy the <code>base_schedule</code> actions into its response, which Dispatch requires when <code>base_schedule</code> is not empty.</li>
+</ul>
+<h2 data-num id="bg-how-to-use-this-guide">Where to go next</h2>
+<p>The site has twelve tabs in five groups. The concept tabs (02–04) describe the data every stage works on; the pipeline tabs (05–08) describe the stages in the order a plan call runs them; 09 and 10 are how-to tabs; 11 says what is changing and 12 is optional theory. Pick a row by what you need to do.</p>
+<table>
+  <thead>
+    <tr>
+      <th>I need to…</th>
+      <th>Read</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Understand the garage, its graph and its state</td>
+      <td><a href="#doc-garage-model">Garage model</a>, then the <a href="#doc-layout-file">Layout file</a> reference for the YAML keys</td>
+    </tr>
+    <tr>
+      <td>Know what goes in and out of a plan call, and what <code>Plan()</code> does step by step</td>
+      <td><a href="#doc-plan-call">Plan call and data</a></td>
+    </tr>
+    <tr>
+      <td>Add a job type or change what a job does</td>
+      <td><a href="#doc-plan-call">Plan call and data</a> (events and the event DAG), then job expansion in <a href="#doc-task-planning">Task planning</a> (<a class="ref bare" href="#bg-job-expansion-from-jobs-to-events">section 2</a>)</td>
+    </tr>
+    <tr>
+      <td>Change tray assignment (destinations, blocking trays, empty trays)</td>
+      <td><a class="ref" href="#bg-tray-assignment-dotrayassignments">Section 4</a>, and the tray searches in <a href="#doc-motion-planning">Motion planning</a> (<a class="ref bare" href="#mp-single-agent-searches">section 7</a>)</td>
+    </tr>
+    <tr>
+      <td>Change AGV assignment or AGV ordering</td>
+      <td><a class="ref" href="#bg-agv-assignment-doagvassignments">Section 5</a></td>
+    </tr>
+    <tr>
+      <td>Change timing, speeds or the cost model</td>
+      <td><a href="#doc-motion-planning">Motion planning</a> (<a class="ref bare" href="#bg-timing-parameters-and-the-cost-model">section 4</a>)</td>
+    </tr>
+    <tr>
+      <td>Change what is sent to Dispatch, or VRC commands</td>
+      <td><a href="#doc-action-graph">Action graph</a>, then <a href="#doc-dispatch">Dispatch</a> for what it checks and rejects</td>
+    </tr>
+    <tr>
+      <td>Debug a failed or surprising plan</td>
+      <td><a class="ref" href="#bg-known-limitations-and-reading-checkpoint">Section 5</a> above, then <a href="#doc-build-test-debug">Build, test and debug</a> (DAG printing, logs, failure messages)</td>
+    </tr>
+    <tr>
+      <td>Build, run the tests, add a scenario test</td>
+      <td><a href="#doc-build-test-debug">Build, test and debug</a></td>
+    </tr>
+    <tr>
+      <td>Check a change in the simulator</td>
+      <td><a href="#doc-simulation">Simulation</a></td>
+    </tr>
+    <tr>
+      <td>Know what has changed recently and what is planned</td>
+      <td><a href="#doc-refactor">Refactor</a></td>
+    </tr>
+    <tr>
+      <td>Understand the algorithms behind the design (MAPF, ADGs)</td>
+      <td><a href="#doc-theory">Theory and design notes</a></td>
+    </tr>
+  </tbody>
+</table>
+<h3 id="bg-how-to-read-the-code-snippets">Conventions on this site</h3>
+<p>Code names are the names on <code>main</code> at the commit in each tab's opening box. An old name appears once, as “renamed from”, so that search finds it. Code is cited by file and symbol (<code>tray_assignment.cpp</code>, <code>Scheduler::AssignTrays</code>), never by line number. A code block shows real code, trimmed, and says which file it is from. In the code, <code>ctx</code> is the <code>PlanContext</code> of the current call, members of <code>Scheduler</code> end in <code>_</code> (<code>layout_</code>, <code>motion_graph_</code>, <code>collision_table_</code>, <code>cost_model_</code>), and <code>job_index</code> is a job's position in <code>ctx->scheduled_jobs</code>, stored in every event the job creates. A grey box marked “Deep dive” holds detail most readers can skip.</p>

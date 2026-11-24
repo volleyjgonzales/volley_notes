@@ -33,7 +33,7 @@ The content is organized as follows:
 <notes>
 - Some files may have been excluded based on .gitignore rules and Repomix's configuration
 - Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
-- Only files matching these patterns are included: package.xml, setup.py, setup.cfg, scenario/**/*.py, batch_configs/**/*.yaml, scenarios/5675_pecos_sandbox_*.yaml, scenarios/tiny_lot*.yaml, scenarios/clean_garage_unstashes_waypoint_tray.yaml, scenarios/multisize_inserts_and_retrieves.yaml, scenarios/events_insert_retrieve.yaml, scenarios/repark_tray.yaml, scenarios/charge_then_repark.yaml, scenarios/payload_starts_in_bay.yaml, scenarios/single_triple_pick_retrieve.yaml, scenarios/try_odp_agv_collide_bay_outbound_node.yaml, scenarios/exercise_576_eccles.yaml
+- Only files matching these patterns are included: package.xml, setup.py, setup.cfg, scenario/**/*.py, batch_configs/**/*.yaml, scenarios/5675_pecos_sandbox_*.yaml, scenarios/5675_pecos_combined_*.yaml, scenarios/tiny_lot*.yaml, scenarios/clean_garage_unstashes_waypoint_tray.yaml, scenarios/multisize_inserts_and_retrieves.yaml, scenarios/events_insert_retrieve.yaml, scenarios/repark_tray.yaml, scenarios/charge_then_repark.yaml, scenarios/payload_starts_in_bay.yaml, scenarios/single_triple_pick_retrieve.yaml, scenarios/try_odp_agv_collide_bay_outbound_node.yaml, scenarios/exercise_576_eccles.yaml
 - Files matching these patterns are excluded: **/readme_*.md, scenarios/275_*
 - Files matching patterns in .gitignore are excluded
 - Files matching default ignore patterns are excluded
@@ -64,24 +64,23 @@ scenario/
   __init__.py
   exercise_sim_events.py
 scenarios/
-  5675_pecos_sandbox_combined_empty_start_in_auto.yaml
-  5675_pecos_sandbox_combined_events_drain_from_full.yaml
-  5675_pecos_sandbox_combined_events_fill_from_empty.yaml
-  5675_pecos_sandbox_combined_events_move_each_node.yaml
-  5675_pecos_sandbox_combined_full_start_in_auto.yaml
-  5675_pecos_sandbox_combined_single_agv_start_in_manual.yaml
+  5675_pecos_combined_empty_start_in_auto.yaml
+  5675_pecos_combined_events_drain_from_full.yaml
+  5675_pecos_combined_events_fill_from_empty.yaml
+  5675_pecos_combined_full_start_in_auto.yaml
+  5675_pecos_combined_insert_blocked_by_agv_on_charger.yaml
+  5675_pecos_combined_single_agv_start_in_manual.yaml
+  5675_pecos_sandbox_eng_critical_agv_in_bay.yaml
   5675_pecos_sandbox_eng_empty_no_op.yaml
   5675_pecos_sandbox_eng_empty_start_in_auto.yaml
   5675_pecos_sandbox_eng_events_drain_from_full.yaml
   5675_pecos_sandbox_eng_events_fill_from_empty.yaml
-  5675_pecos_sandbox_eng_events_move_each_node.yaml
   5675_pecos_sandbox_eng_full_no_op.yaml
   5675_pecos_sandbox_eng_full_start_in_auto.yaml
   5675_pecos_sandbox_qa_empty_no_op.yaml
   5675_pecos_sandbox_qa_empty_start_in_auto.yaml
   5675_pecos_sandbox_qa_events_drain_from_full.yaml
   5675_pecos_sandbox_qa_events_fill_from_empty.yaml
-  5675_pecos_sandbox_qa_events_move_each_node.yaml
   5675_pecos_sandbox_qa_full_no_op.yaml
   5675_pecos_sandbox_qa_full_start_in_auto.yaml
   5675_pecos_sandbox_qa_single_agv_start_in_manual.yaml
@@ -89,7 +88,6 @@ scenarios/
   clean_garage_unstashes_waypoint_tray.yaml
   events_insert_retrieve.yaml
   exercise_576_eccles.yaml
-  multisize_inserts_and_retrieves.yaml
   payload_starts_in_bay.yaml
   repark_tray.yaml
   single_triple_pick_retrieve.yaml
@@ -852,9 +850,9 @@ if __name__ == "__main__":
     main()
 </file>
 
-<file path="scenarios/5675_pecos_sandbox_combined_empty_start_in_auto.yaml">
+<file path="scenarios/5675_pecos_combined_empty_start_in_auto.yaml">
 ---
-layout: 5675_pecos_sandbox_combined
+layout: 5675_pecos_combined
 initial_conditions:
   agvs:
     - id: 1
@@ -920,7 +918,7 @@ events:
     enabled: true
 </file>
 
-<file path="scenarios/5675_pecos_sandbox_combined_events_drain_from_full.yaml">
+<file path="scenarios/5675_pecos_combined_events_drain_from_full.yaml">
 ---
 events:
   - type: retrieve_request
@@ -954,7 +952,7 @@ events:
     payload_id: 00070024-0000-0000-0000-000000002424
 </file>
 
-<file path="scenarios/5675_pecos_sandbox_combined_events_fill_from_empty.yaml">
+<file path="scenarios/5675_pecos_combined_events_fill_from_empty.yaml">
 ---
 events:
   - type: patron_arrival
@@ -1008,223 +1006,9 @@ events:
     wait_for_job_completion: true
 </file>
 
-<file path="scenarios/5675_pecos_sandbox_combined_events_move_each_node.yaml">
+<file path="scenarios/5675_pecos_combined_full_start_in_auto.yaml">
 ---
-events:
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 1
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 2
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 3
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 4
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 5
-      heading: -90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 6
-      heading: -90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 7
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 8
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 9
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 10
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 11
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 13
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 14
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 15
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 16
-      heading: -90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 17
-      heading: -90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 18
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 19
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 20
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 21
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 22
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 23
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 24
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 25
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 26
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 27
-      heading: 90
-  - type: done_events_wait_jobs_end_simulation
-</file>
-
-<file path="scenarios/5675_pecos_sandbox_combined_full_start_in_auto.yaml">
----
-layout: 5675_pecos_sandbox_combined
+layout: 5675_pecos_combined
 initial_conditions:
   agvs:
     - id: 1
@@ -1330,9 +1114,110 @@ events:
     enabled: true
 </file>
 
-<file path="scenarios/5675_pecos_sandbox_combined_single_agv_start_in_manual.yaml">
+<file path="scenarios/5675_pecos_combined_insert_blocked_by_agv_on_charger.yaml">
 ---
-layout: 5675_pecos_sandbox_combined
+layout: 5675_pecos_combined
+initial_conditions:
+  agvs:
+    - id: 1
+      garage_pose:
+        node_id: 14
+        heading: -90
+    - id: 2
+      garage_pose:
+        node_id: 5
+        heading: 90
+  trays:
+    - id: 27
+      garage_pose:
+        node_id: 7
+        heading: 90
+    - id: 7
+      garage_pose:
+        node_id: 5
+        heading: 90
+    - id: 10
+      garage_pose:
+        node_id: 19
+        heading: 90
+    - id: 2
+      garage_pose:
+        node_id: 2
+        heading: 90
+      payload:
+        id: 00010022-0000-0000-0000-000000000022
+        length_m: 5.182
+        width_m: 2.21
+    - id: 3
+      garage_pose:
+        node_id: 3
+        heading: 90
+      payload:
+        id: 00010033-0000-0000-0000-000000000033
+        length_m: 5.182
+        width_m: 2.21
+    - id: 6
+      garage_pose:
+        node_id: 6
+        heading: 90
+      payload:
+        id: 00020047-0000-0000-0000-000000000066
+        length_m: 5.182
+        width_m: 2.21
+    - id: 17
+      garage_pose:
+        node_id: 17
+        heading: 90
+      payload:
+        id: 00030017-0000-0000-0000-000000001717
+        length_m: 5.182
+        width_m: 2.21
+    - id: 20
+      garage_pose:
+        node_id: 20
+        heading: 90
+      payload:
+        id: 00050020-0000-0000-0000-000000002020
+        length_m: 5.182
+        width_m: 2.21
+    - id: 23
+      garage_pose:
+        node_id: 23
+        heading: 90
+      payload:
+        id: 00060023-0000-0000-0000-000000002323
+        length_m: 5.182
+        width_m: 2.21
+    - id: 24
+      garage_pose:
+        node_id: 24
+        heading: 90
+      payload:
+        id: 00070024-0000-0000-0000-000000002424
+        length_m: 5.182
+        width_m: 2.21
+events:
+  - type: set_bay_readiness_ratio
+    time: 0.0
+    bay_readiness_ratio: 0.0
+  - type: set_dispatch_mode
+    time: 0.5
+    mode: 2
+  - type: start_dispatch
+    time: 1.0
+  - type: transition_bay_to_insert
+    time: 40.0
+    bay_id: 7
+  - type: patron_arrival
+    time: 45.0
+    payload_id: 00000000-0000-0000-0000-000000000027
+    length_m: 5.182
+    width_m: 2.21
+</file>
+
+<file path="scenarios/5675_pecos_combined_single_agv_start_in_manual.yaml">
+---
+layout: 5675_pecos_combined
 initial_conditions:
   agvs:
     - id: 1
@@ -1348,6 +1233,66 @@ events:
     bay_readiness_ratio: 0.0
   - type: start_dispatch
     time: 1.0
+</file>
+
+<file path="scenarios/5675_pecos_sandbox_eng_critical_agv_in_bay.yaml">
+---
+# SW2-1164: critical a1 should leave bay 7 to charge while a2 handles the arriving patron's insert.
+#
+# The sim ignores initial-condition battery_fraction and doesn't implement set_agv_battery_fraction,
+# so set a1's battery right after launch:
+#   ros2 topic pub --once -w 1 /agv/a1/batteryfraction interfaces/msg/AgvBatteryFraction \
+#     "{agv_id: 1, battery_fraction: 0.105}"
+layout: 5675_pecos_sandbox_eng
+initial_conditions:
+  agvs:
+    - id: 1
+      garage_pose:
+        node_id: 7
+        heading: 90
+    - id: 2
+      garage_pose:
+        node_id: 4
+        heading: 90
+  trays:
+    - id: 1
+      garage_pose:
+        node_id: 7
+        heading: 90
+    - id: 2
+      garage_pose:
+        node_id: 2
+        heading: 90
+    - id: 3
+      garage_pose:
+        node_id: 3
+        heading: 90
+    - id: 5
+      garage_pose:
+        node_id: 5
+        heading: 90
+    - id: 6
+      garage_pose:
+        node_id: 6
+        heading: 90
+events:
+  - type: set_dispatch_mode
+    time: 0.5
+    mode: 1
+  - type: set_bay_readiness_ratio
+    time: 0.5
+    bay_readiness_ratio: 1.0
+  - type: start_dispatch
+    time: 1.0
+  - type: set_auto_planner
+    time: 5.0
+    enabled: true
+  - type: patron_arrival
+    time: 60.0
+    payload_id: 00000000-0000-0000-0000-000000001164
+    length_m: 4.5
+    width_m: 2.0
+    height_m: 1.4
 </file>
 
 <file path="scenarios/5675_pecos_sandbox_eng_empty_no_op.yaml">
@@ -1458,100 +1403,6 @@ events:
     length_m: 5.182
     width_m: 2.21
     wait_for_job_completion: true
-</file>
-
-<file path="scenarios/5675_pecos_sandbox_eng_events_move_each_node.yaml">
----
-events:
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 1
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 2
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 3
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 4
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 5
-      heading: -90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 6
-      heading: -90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 7
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 8
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 9
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 10
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 11
-      heading: 90
-  - type: done_events_wait_jobs_end_simulation
 </file>
 
 <file path="scenarios/5675_pecos_sandbox_eng_full_no_op.yaml">
@@ -1804,132 +1655,6 @@ events:
     length_m: 5.182
     width_m: 2.21
     wait_for_job_completion: true
-</file>
-
-<file path="scenarios/5675_pecos_sandbox_qa_events_move_each_node.yaml">
----
-events:
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 13
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 14
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 15
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 16
-      heading: -90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 17
-      heading: -90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 18
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 19
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 20
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 21
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 22
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 23
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 24
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 25
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 26
-      heading: 90
-  - type: wait_for_any_non_busy_agv
-    sleep: 1.0
-  - type: move_agv
-    sleep: 1.0
-    agv_id: 1
-    pose:
-      node_id: 27
-      heading: 90
-  - type: done_events_wait_jobs_end_simulation
 </file>
 
 <file path="scenarios/5675_pecos_sandbox_qa_full_no_op.yaml">
@@ -2726,75 +2451,6 @@ initial_conditions:
         node_id: 39
       id: 39
 layout: 576_eccles
-</file>
-
-<file path="scenarios/multisize_inserts_and_retrieves.yaml">
----
-layout: multisize
-initial_conditions:
-  agvs:
-    - id: 1
-      garage_pose:
-        node_id: 11
-        heading: 90
-    - id: 2
-      garage_pose:
-        node_id: 9
-        heading: 0
-  trays:
-    - id: 7
-      garage_pose:
-        node_id: 7
-        heading: 0
-    - id: 8
-      garage_pose:
-        node_id: 8
-        heading: 0
-    - id: 9
-      garage_pose:
-        node_id: 9
-        heading: 0
-    - id: 10
-      garage_pose:
-        node_id: 10
-        heading: 90
-    - id: 11
-      garage_pose:
-        node_id: 11
-        heading: 90
-    - id: 12
-      garage_pose:
-        node_id: 12
-        heading: 90
-events:
-  - type: set_dispatch_mode
-    time: 0.5
-    mode: 1 # auto
-  - type: start_dispatch
-    time: 1.0
-  - type: patron_arrival
-    time: 1.5
-    payload_id: 00000000-0000-0000-0000-000000000001
-    length_m: 5.4 # EXTRA_LONG
-    width_m: 2.1
-  - type: patron_arrival
-    time: 2.0
-    payload_id: 00000000-0000-0000-0000-000000000002
-    length_m: 5.0 # STANDARD
-    width_m: 2.1
-  - type: patron_arrival
-    time: 2.5
-    payload_id: 00000000-0000-0000-0000-000000000003
-    length_m: 4.4 # COMPACT
-    width_m: 2.1
-  - type: retrieve_request
-    time: 180.0
-    payload_id: 00000000-0000-0000-0000-000000000002
-  - type: patron_arrival
-    time: 180.5
-    payload_id: 00000000-0000-0000-0000-000000000004
-    length_m: 4.4 # COMPACT
-    width_m: 2.1
 </file>
 
 <file path="scenarios/payload_starts_in_bay.yaml">

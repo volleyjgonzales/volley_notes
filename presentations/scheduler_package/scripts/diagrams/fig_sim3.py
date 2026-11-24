@@ -20,7 +20,7 @@ from registry import figure
 from svgkit import BBox, Doc, text_width, wrap
 from theme import S, T
 
-DOC = "09-simulation.html"
+DOC = "10-simulation.html"
 SIM, SCH, PROD = T.sky, T.green, T.fg2
 FILE = T.muted
 
@@ -86,7 +86,7 @@ def sim_architecture():
          "/vecs/v<N>/vecs_sim_node", "fakes the charger"),
         ("lift", "VRC (car lift)", "BLift sites only",
          "/bay/b<N>/vrc_lift_bridge", "connects a BLift bay to its VRC",
-         "/vrc/r<N>/manager", "fakes the VRC: floors, travel, doors"),
+         "/vrc/r<N>/manager", "VRC state machine with a mock driver"),
         ("clock", "wall clock", "real time",
          "every node", "reads the time for its timers",
          "/sim/clock", "publishes simulated time on /clock; can run faster, slower, or pause"),

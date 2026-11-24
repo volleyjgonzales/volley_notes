@@ -1,6 +1,6 @@
 """PlanContext figures for doc 01: anatomy (fields, groups, related types) and lifecycle
 (which Plan() stage creates, reads or writes each field). Code: include/scheduler/plan_context.hpp and
-src/*.cpp at main a468657f."""
+src/*.cpp at main 0c91dfda0."""
 from __future__ import annotations
 
 from components import chip, connect, frame, label_pill, note, uml_class
@@ -19,16 +19,19 @@ GROUPS = [
     ]),
     ("fixed inputs", INP, "set at the start of Plan(), then only read", [
         ("initial_state", "DiscreteGarageState", "the garage at request time; base of every replay"),
-        ("keep_out_filter_by_footprint", "unordered_map<CollisionEntityId_t, ...>",
-         "unusable vertices per footprint type; read through FindKeepOutFilter"),
+        ("keep_out_masks", "unordered_map<CollisionEntityId_t, TraversabilityMask>",
+         "where each footprint may never go; read through FindKeepOutMask"),
+        ("unassignable_agvs", "unordered_set<uint16_t>", "from the request; AssignAgvs skips them"),
+        ("unevictable_agvs", "unordered_set<uint16_t>", "from the request; tray assignment never evicts them"),
     ]),
     ("the plan being built", PLAN, "grows stage by stage", [
-        ("event_dag", "ScheduleEventDag", "every stage adds events and edges"),
+        ("event_dag", "EventDag", "every stage adds events and edges"),
         ("scheduled_jobs", "vector<interfaces::msg::ScheduledJobData>", "entry k = the job with job_index k"),
     ]),
     ("bookkeeping", BOOK, "links between events, consumed later", [
         ("last_event_by_entity", "unordered_map<GarageEntityId, ScheduleEventSPtr>", "written by ChainAfterLastEntityEvent, read by OrderAfterBayAndChargerEvents"),
         ("first_event_by_tray", "unordered_map<uint16_t, ScheduleEventSPtr>", "tray assignment -> AGV assignment"),
+        ("agv_evictions", "unordered_set<ScheduleEventSPtr>", "tray assignment's AGV evictions -> AGV assignment"),
     ]),
 ]
 
@@ -38,7 +41,7 @@ METHODS = [
     ("ChainAfterLastEntityEvent(entity, event)", "edge last[entity] -> event, then last[entity] = event"),
     ("AddChainedEvent(event)", "AddEvent, then ChainAfterLastEntityEvent on the event's own entity (if it has one)"),
     ("OrderAfterJobLeafEvents(event)", "edge from every leaf with the event's job index"),
-    ("FindKeepOutFilter(collision_id)", "Expected<cref<GraphFilterProperties>>; an error if the footprint has none"),
+    ("FindKeepOutMask(collision_id)", "Expected<cref<TraversabilityMask>>; an error if the footprint has none"),
 ]
 
 
@@ -54,7 +57,7 @@ def schedule_context_anatomy():
     d.text(16, 42, "ctx : PlanContextSPtr", size=11.5, family="mono", fill=T.fg)
     d.text(16, 60, "= std::make_shared<PlanContext>(...)", size=10.5, family="mono", fill=T.muted)
     d.text(16, 92, "the same pointer is passed to:", size=S.small, fill=T.muted)
-    for i, nm in enumerate(["ExpandJob(ctx, job)", "  -> Expand<Type>Job  x12", "AssignTrays(ctx)", "AssignAgvs(ctx)",
+    for i, nm in enumerate(["ExpandJob(ctx, job)", "  -> one Expand<Type>Job", "AssignTrays(ctx)", "AssignAgvs(ctx)",
                             "ValidateEventSequence(ctx)", "PlanMotions(ctx)", "BuildActionGraph(ctx, ...)"]):
         d.text(28, 116 + i * 22, nm, size=11.5, family="mono", fill=T.fg2)
         if not nm.startswith(" "):
@@ -117,7 +120,7 @@ def schedule_context_anatomy():
     dgs = uml_class(d, rx, field_y["initial_state"] - 40, "DiscreteGarageState", accent=INP,
                     stereo="value type · DiscreteGarageState", size=M,
                     attrs=["agvs, trays, payloads,", "bays, vecs, vrcs,", "disabled nodes"])
-    dag = uml_class(d, rx, dgs.y1 + 30, "ScheduleEventDag", accent=PLAN, stereo="planner_core · event DAG", size=M,
+    dag = uml_class(d, rx, dgs.y1 + 30, "EventDag", accent=PLAN, stereo="planner_core · event DAG", size=M,
                     attrs=["vertices: shared_ptr<ScheduleEvent>", "edge u -> v: u finishes first"],
                     methods=["AddEvent, AddDependency", "GetTopologicalOrdering,", "RemoveRedundantEdges"])
     sjd = uml_class(d, rx, dag.y1 + 30, "ScheduledJobData", accent=PLAN, stereo="interfaces::msg", size=M,
@@ -128,7 +131,7 @@ def schedule_context_anatomy():
         fy = field_y[nm]
         mx = ctx.x1 + off
         connect(d, [(ctx.x1, fy), (mx, fy), (mx, box.cy), (box.x0, box.cy)], kind="comp", color=T.fg2)
-    for nm in ("last_event_by_entity", "first_event_by_tray"):
+    for nm in ("last_event_by_entity", "first_event_by_tray", "agv_evictions"):
         fy = field_y[nm]
         mx = ctx.x1 + 18
         connect(d, [(ctx.x1, fy), (mx, fy), (mx, ev.cy), (ev.x0, ev.cy)], kind="assoc", color=BOOK)
@@ -147,8 +150,8 @@ def schedule_context_anatomy():
           legend=[("box", ID, "identity"), ("box", INP, "fixed inputs"), ("box", PLAN, "the plan being built"),
                   ("box", BOOK, "bookkeeping maps"), ("comp", T.fg2, "holds by value"),
                   ("assoc", BOOK, "holds a pointer to")],
-          footnote="keep_out_filter_by_footprint = unordered_map<CollisionEntityId_t, GraphFilterProperties>, filled "
-                   "once by motion_planner's BuildKeepOutFilters. last_event_by_entity is keyed by "
+          footnote="keep_out_masks = unordered_map<CollisionEntityId_t, TraversabilityMask>, filled "
+                   "once by motion_planner::BuildKeepOutMasks. last_event_by_entity is keyed by "
                    "interfaces::msg::GarageEntityId.")
     return d
 
@@ -157,22 +160,26 @@ def schedule_context_anatomy():
 # 62 — lifecycle matrix
 # --------------------------------------------------------------------------------------
 
-STAGES = [("construct", "make_shared"), ("filters", "BuildKeep-\nOutFilters"),
+STAGES = [("construct", "make_shared"), ("masks +\nAGV lists", "BuildKeep-\nOutMasks"),
           ("job\nexpansion", "ExpandJob,\nExpand<Type>Job"), ("tray\nassignment", "AssignTrays"),
-          ("AGV\nassignment", "AssignAgvs"), ("reduce +\nvalidate", "RemoveRedundant-\nEdges, Validate-\nEventSequence"),
+          ("AGV\nassignment", "AssignAgvs"), ("put-away\ncheck", "CheckRetrieved-\nTraysCanLeave-\nBays"),
+          ("reduce +\nvalidate", "RemoveRedundant-\nEdges, Validate-\nEventSequence"),
           ("motion\nplanning", "PlanMotions"), ("action\ngraph", "BuildAction-\nGraph"),
           ("fill\nresponse", "end of Plan()")]
 
 # codes: C created with a value, E created empty, R read, W write, RW both, D debug-only read
 LIFE = [
-    ("request_id", ID, ["C", "", "", "D", "", "D", "", "D", ""]),
-    ("start_time", ID, ["C", "", "", "", "", "", "R", "", ""]),
-    ("initial_state", INP, ["C", "R", "R", "R", "R", "R", "R", "R", ""]),
-    ("keep_out_filter_by_footprint", INP, ["E", "W", "R", "", "", "R", "", "", ""]),
-    ("event_dag", PLAN, ["E", "", "RW", "RW", "RW", "RW", "R", "R", ""]),
-    ("scheduled_jobs", PLAN, ["E", "", "RW", "", "", "", "", "RW", "RW"]),
-    ("last_event_by_entity", BOOK, ["E", "", "RW", "", "", "", "", "", ""]),
-    ("first_event_by_tray", BOOK, ["E", "", "", "W", "R", "", "", "", ""]),
+    ("request_id", ID, ["C", "", "", "D", "", "", "D", "", "D", ""]),
+    ("start_time", ID, ["C", "", "", "", "", "", "", "R", "", ""]),
+    ("initial_state", INP, ["C", "R", "R", "R", "R", "R", "R", "R", "R", ""]),
+    ("keep_out_masks", INP, ["E", "W", "R", "", "", "", "R", "", "", ""]),
+    ("unassignable_agvs", INP, ["E", "W", "R", "", "R", "", "", "", "", ""]),
+    ("unevictable_agvs", INP, ["E", "W", "", "R", "", "", "", "", "", ""]),
+    ("event_dag", PLAN, ["E", "", "RW", "RW", "RW", "R", "RW", "R", "R", ""]),
+    ("scheduled_jobs", PLAN, ["E", "", "RW", "", "", "R", "", "", "RW", "RW"]),
+    ("last_event_by_entity", BOOK, ["E", "", "RW", "RW", "", "", "", "", "", ""]),
+    ("first_event_by_tray", BOOK, ["E", "", "", "W", "R", "", "", "", "", ""]),
+    ("agv_evictions", BOOK, ["E", "", "", "W", "R", "", "", "", "", ""]),
 ]
 
 CODE = {"C": ("created", T.violet), "E": ("created empty", T.faint), "R": ("read", T.sky), "W": ("written", T.red),
@@ -182,7 +189,7 @@ CODE = {"C": ("created", T.violet), "E": ("created empty", T.faint), "R": ("read
 @figure("62_schedule_context_lifecycle", "PlanContext lifecycle", DOC1)
 def schedule_context_lifecycle():
     d = Doc("62_schedule_context_lifecycle", "Which Plan() stage touches which PlanContext field",
-            "Matrix: rows are the eight fields, columns are the Plan() stages in order; each cell says whether "
+            "Matrix: rows are the fields, columns are the Plan() stages in order; each cell says whether "
             "the stage creates, reads or writes that field.")
     name_w = 240
     cw = 108
@@ -220,15 +227,15 @@ def schedule_context_lifecycle():
     tot = name_w + len(STAGES) * cw
     nw = (tot - 2 * 20) / 3
     note(d, 0, yb + 28, nw,
-         "last_event_by_entity is only maintained while jobs are expanded (AddChainedEvent, "
-         "ChainAfterLastEntityEvent). Tray and AGV assignment keep their own last-event maps, so after stage 3 "
-         "it is stale.", title="Stale after job expansion")
+         "last_event_by_entity is maintained while jobs are expanded (AddChainedEvent, "
+         "ChainAfterLastEntityEvent); tray assignment updates it only for AGV evictions. Tray and AGV assignment "
+         "keep their own last-event maps, so after stage 3 it is stale.", title="Stale after job expansion")
     note(d, nw + 20, yb + 28, nw,
          "first_event_by_tray is empty until tray assignment fills it (ChainTrayEvent), and only AGV assignment "
          "reads it: it is the hand-off between those two stages.", title="A hand-off map")
     note(d, 2 * (nw + 20), yb + 28, nw,
-         "Stage 8 reads each event's job through scheduled_jobs[job_index] and WriteJobActionIndices appends "
-         "the action positions to node_indices in place; stage 9 sets each job's state. The entries keep "
+         "Stage 9 reads each event's job through scheduled_jobs[job_index] and WriteJobActionIndices appends "
+         "the action positions to node_indices in place; stage 10 sets each job's state. The entries keep "
          "request order throughout.", title="Written again at the end")
     frame(d, title="Which Plan() stage touches which PlanContext field",
           subtitle="Stages left to right in the order Plan() runs them. Read along a row to see a field's life; read "
@@ -237,7 +244,7 @@ def schedule_context_lifecycle():
           legend=[("box", CODE[k][1], f"{k}  {CODE[k][0]}") for k in ("C", "E", "R", "W", "RW", "D")],
           footnote="From src/*.cpp: accesses through ctx-> and the PlanContext methods, grouped by the stage whose "
                    "function contains them. Stage 3 also copies the whole context before each job and restores it "
-                   "when the job fails. Stage 6 reads keep_out_filter_by_footprint through FindKeepOutFilter in "
+                   "when the job fails. Stage 7 reads keep_out_masks through FindKeepOutMask in "
                    "ValidateMoveDestinationAndPath. D: PrintDagIfEnabled names its dumps after request_id.")
     return d
 
@@ -272,7 +279,7 @@ def scheduled_jobs_flow():
         ("request_data", "const interfaces::msg::PlanRequest&  (parameter)", T.sky,
          ["pending_jobs: SchedulerJob[]   <- what to plan", "(also id, base_state, base_schedule, ...)"]),
         ("ctx", "PlanContextSPtr = std::shared_ptr<PlanContext>", T.violet,
-         ["scheduled_jobs: vector<ScheduledJobData>", "event_dag: ScheduleEventDag  (every event has a job_index)"]),
+         ["scheduled_jobs: vector<ScheduledJobData>", "event_dag: EventDag  (every event has a job_index)"]),
         ("response", "interfaces::msg::PlanResponse  (local, returned)", OK,
          ["scheduled_jobs: ScheduledJobData[]  <- sent to Dispatch", "(also success, message, id, schedule)"]),
     ]
@@ -364,7 +371,7 @@ def scheduled_jobs_flow():
           legend=[("box", OK, "planned job"), ("box", BAD, "failed job"), ("box", IDX, "job_index"),
                   ("box", T.violet, "ctx (PlanContext)"), ("box", T.sky, "request_data")],
           footnote="Event counts are illustrative. A failed INSERT also calls the clean-garage request callback. If a "
-                   "later stage (tray or AGV assignment, validation, CHUGG, the action graph) fails, Plan() returns early "
+                   "later stage (tray or AGV assignment, validation, motion planning, the action graph) fails, Plan() returns early "
                    "through fail_all_jobs, which appends a MakeFailedJob entry for every job in ctx->scheduled_jobs.")
     return d
 
@@ -544,80 +551,6 @@ def first_tray_event_flow():
 # --------------------------------------------------------------------------------------
 # 72 — CHUGG: inputs, what is known inside, outputs
 # --------------------------------------------------------------------------------------
-
-@figure("72_chugg_io", "CHUGG inputs and outputs", DOC1)
-def chugg_io():
-    d = Doc("72_chugg_io", "CHUGG: what goes in, what comes out",
-            "PlanMotions builds seven inputs, constructs volley::Chugg and calls SolveSequential; the result is a "
-            "ContinuousState of per-entity trajectories that BuildActionGraph turns into ActionNodes.")
-    ins = [("motion_graph_", "GarageGraph: poses and moves"), ("collision_table_", "CollisionTable: footprint conflicts"),
-           ("ctx->event_dag", "the reduced event DAG (what, in which order)"),
-           ("initial_trajectories", "ContinuousState(initial_state, collision_table_, layout, start_time)"),
-           ("edge_durations", "ComputeEdgeDurations(motion_graph_, cost_model_): trapezoid profile"),
-           ("heuristics", "ComputeAllPairsShortestPathCosts(...): A* heuristic"),
-           ("cost_model_", "MotionCostModel: speeds, lift times, ...")]
-    y = 0
-    ib = []
-    for nm, desc in ins:
-        d.rect(0, y, 380, 40, rx=8, fill=T.card, stroke=T.sky, sw=1.2)
-        d.text(14, y + 13, nm, size=12, family="mono", weight=700, fill=T.sky)
-        d.text(14, y + 29, desc, size=10.5, fill=T.fg2)
-        ib.append(BBox(0, y, 380, y + 40))
-        y += 48
-    # CHUGG box
-    cx0, cy0, cw, ch = 470, 0, 480, max(y - 8, 360)
-    d.rect(cx0, cy0, cw, ch, rx=12, fill=T.tint(T.amber, 0.06, T.bg), stroke=T.amber, sw=1.6)
-    d.text(cx0 + 16, cy0 + 22, "volley::Chugg  (motion_planner/chugg.hpp)", size=13, family="mono", weight=700,
-           fill=T.amber)
-    d.text(cx0 + 16, cy0 + 42, "Constrained Huge Unknown Graph alGorithm", size=11, family="mono",
-           fill=T.fg2)
-    d.rect(cx0 + 16, cy0 + 60, cw - 32, ch - 120, rx=8, fill="none", stroke=T.amber, sw=1.1)
-    d.text(cx0 + 28, cy0 + 78, "inside (chugg_common.cpp, chugg_sequential.cpp)", size=11, fill=T.muted)
-    inside = ["InitializeEventOrder: one topological order", "  of the event DAG = the priority order",
-              "for each event in that order:", "  wait for dependencies (GetDependency-",
-              "    CompletionTime), then plan it:",
-              "  AGV / tray: SIPP on this AGV's safe-",
-              "    interval table, others frozen in place",
-              "  bay / VECS: fixed duration (params; 60 s",
-              "    hard-coded for PROCESS_RETRIEVE)",
-              "  commit; carve into every other AGV's table",
-              "pairwise collision check of all new motions"]
-    for i, ln in enumerate(inside):
-        d.text(cx0 + 28, cy0 + 102 + i * 18, ln, size=11, family="mono", fill=T.fg2)
-    d.text(cx0 + 16, cy0 + ch - 44, "nullopt -> every job fails:", size=11, fill=T.red)
-    d.text(cx0 + 16, cy0 + ch - 26, "\"CHUGG failed to find a solution, event dag may be infeasible\"", size=10.5,
-           family="mono", fill=T.red)
-    for b in ib:
-        connect(d, [(b.x1, b.cy), (cx0 - 30, b.cy), (cx0 - 30, cy0 + ch / 2), (cx0, cy0 + ch / 2)], kind="flow",
-                color=T.sky, size=7, sw=1.1)
-    # outputs
-    ox = cx0 + cw + 80
-    d.rect(ox, cy0, 380, 230, rx=10, fill=T.card, stroke=T.green, sw=1.5)
-    d.text(ox + 14, cy0 + 20, "ContinuousState", size=13, family="mono", weight=700, fill=T.green)
-    d.text(ox + 14, cy0 + 38, "GetTrajectories(): entity -> list of Motion", size=11, family="mono", fill=T.fg2)
-    mlines = ["Motion", "  GetEntityId()    which AGV / bay / VECS ...", "  GetInterval()    [start, end] time",
-              "  GetCollisionId() footprint (AGV, AGV+tray, ...)", "  GetActionId()    = event vertex in event_dag",
-              "  GetSourcePose(), GetLocation()", "  GetDelta()       discrete change, if any", "  IsIdle()"]
-    for i, ln in enumerate(mlines):
-        d.text(ox + 14, cy0 + 66 + i * 19, ln, size=11, family="mono", fill=T.fg if i == 0 else T.fg2)
-    connect(d, [(cx0 + cw, cy0 + 110), (ox, cy0 + 110)], kind="flow", color=T.green, size=8, label="optional",
-            label_at=((cx0 + cw + ox) / 2, cy0 + 96))
-    rb = BBox(ox, cy0 + 270, ox + 380, cy0 + 360)
-    d.rect(rb.x0, rb.y0, rb.w, rb.h, rx=10, fill=T.card, stroke=T.violet, sw=1.4)
-    d.text(ox + 14, rb.y0 + 20, "BuildActionGraph", size=12.5, family="mono", weight=700, fill=T.violet)
-    d.text(ox + 14, rb.y0 + 42, "one ActionNode per motion with a delta;", size=11, fill=T.fg2)
-    d.text(ox + 14, rb.y0 + 60, "action id -> event -> job guid", size=11, fill=T.fg2)
-    connect(d, [(ox + 190, cy0 + 230), (ox + 190, rb.y0)], kind="flow", color=T.violet, size=8)
-    frame(d, title="CHUGG: what goes in, what comes out",
-          subtitle="The scheduler decides WHAT happens and in which order (the event DAG). CHUGG decides WHEN and "
-                   "WHERE along the graph, so that bodies never collide: it returns timed trajectories for every entity.",
-          badge_key="as-built",
-          legend=[("box", T.sky, "inputs built in PlanMotions"), ("box", T.amber, "volley::Chugg::SolveSequential"),
-                  ("box", T.green, "output")],
-          footnote="Inputs and the call are from Scheduler::PlanMotions; the inside of the amber box is from motion_planner "
-                   "(chugg_common.cpp, chugg_sequential.cpp); the Motion accessors are from trajectory.hpp.")
-    return d
-
 
 # --------------------------------------------------------------------------------------
 # 73 — ScheduledJobData: complete UML with who writes what

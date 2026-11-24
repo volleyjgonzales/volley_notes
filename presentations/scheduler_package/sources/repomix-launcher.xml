@@ -62,20 +62,16 @@ launcher/
   vrc_nodes.py
 params/
   installations/
-    params_1355_fulton.yaml
     params_360_w_broadway.yaml
     params_38_gramercy.yaml
     params_415_east_grand_ave.yaml
+    params_5675_pecos_all.yaml
     params_5675_pecos_bench.yaml
-    params_5675_pecos_sandbox_combined.yaml
+    params_5675_pecos_combined.yaml
     params_5675_pecos_sandbox_eng.yaml
     params_5675_pecos_sandbox_qa.yaml
-    params_576_eccles_budget_sandbox_mini.yaml
-    params_576_eccles_budget_sandbox.yaml
-    params_576_eccles_half.yaml
+    params_5675_pecos_showcase.yaml
     params_576_eccles_mini.yaml
-    params_576_eccles_no_bay.yaml
-    params_576_eccles_under_vcr.yaml
     params_576_eccles.yaml
     params_vrc_sandbox.yaml
   lifts/
@@ -561,28 +557,41 @@ def _find_vrc_id_for_bay(layout, bay_id):
     return None
 
 
+def _is_multi_floor_bay(bay_node):
+    """BLifts need the type check: their system_floors default to the node's own floor."""
+    return (
+        bay_node.type == GarageNode.TYPE_BLIFT
+        or len(bay_node.system_floors) > 1
+        or bay_node.system_floors[0] != bay_node.insert_floor
+    )
+
+
+def _floor_spec_for_bay(params, bay_node):
+    """The installation's floor spec only describes its multi-floor bay(s). Plain bays
+    keep the default spec ('') so their doors match StateMachineComponent's."""
+    return params["bay"]["floor_spec"] if _is_multi_floor_bay(bay_node) else ""
+
+
+def get_bay_floor_specs(params):
+    """Map of bay_id -> floor spec name for every bay in the layout."""
+    layout = common_py.layout.load_layout(params["bay"]["layout"])
+    return {
+        bay_id: _floor_spec_for_bay(params, layout.get_node(bay_id))
+        for bay_id in layout.get_bay_ids()
+    }
+
+
 def get_core_composable_nodes(params):
     # Get the core composable nodes
     bay_id_to_core_nodes = dict()
     layout = common_py.layout.load_layout(params["bay"]["layout"])
     for bay_id in layout.get_bay_ids():
         bay_node = layout.get_node(bay_id)
-        # Use BliftStateMachineComponent when the bay needs multi-floor handling. Two
-        # orthogonal triggers, both needed:
-        #   - type == TYPE_BLIFT: the new "bay node IS the lift terminal" case (e.g.
-        #     38 Gramercy node 26). The legacy system_floors clauses don't fire here
-        #     because system_floors and insert_floor default to [node.floor].
-        #   - len(system_floors) > 1, or system_floors[0] != insert_floor: pre-BLift
-        #     case for regular type: Bay nodes whose system doors live on a different
-        #     floor than the bay itself (Pecos-style "Bay above, separate Lift below").
-        if (
-            bay_node.type == GarageNode.TYPE_BLIFT
-            or len(bay_node.system_floors) > 1
-            or bay_node.system_floors[0] != bay_node.insert_floor
-        ):
-            state_machine_plugin = "bay::BliftStateMachineComponent"
+        # Use BliftStateMachineComponent when the bay needs multi-floor handling.
+        if _is_multi_floor_bay(bay_node):
+            state_machine_plugin = "volley::bay::BliftStateMachineComponent"
         else:
-            state_machine_plugin = "bay::StateMachineComponent"
+            state_machine_plugin = "volley::bay::StateMachineComponent"
 
         # For a TYPE_BLIFT the bay's "lift" is a VRC commanded by the scheduler as part of
         # AGV cross-floor plans, so the bay must NOT command the lift itself — it observes
@@ -591,6 +600,7 @@ def get_core_composable_nodes(params):
         bay_state_machine_params = {
             "bay_id": bay_id,
             "bay.external_lift_driver": bay_node.type == GarageNode.TYPE_BLIFT,
+            "bay.floor_spec": _floor_spec_for_bay(params, bay_node),
         }
 
         core_nodes = [
@@ -599,14 +609,14 @@ def get_core_composable_nodes(params):
                 plugin=state_machine_plugin,
                 name="bay_state_machine",
                 namespace="/bay/b" + str(bay_id),
-                parameters=[bay_state_machine_params, params],
+                parameters=[params, bay_state_machine_params],
                 remappings=[
                     ("/rosout", "/bay/b" + str(bay_id) + "/rosout"),
                 ],
             ),
             ComposableNode(
                 package="bay",
-                plugin="bay::VehicleEstimatorComponent",
+                plugin="volley::bay::VehicleEstimatorComponent",
                 name="vehicle_estimator",
                 namespace="/bay/b" + str(bay_id),
                 parameters=[params],
@@ -616,7 +626,7 @@ def get_core_composable_nodes(params):
             ),
             ComposableNode(
                 package="bay",
-                plugin="bay::BayGuidanceComponent",
+                plugin="volley::bay::BayGuidanceComponent",
                 name="bay_guidance",
                 namespace="/bay/b" + str(bay_id),
                 parameters=[params],
@@ -639,7 +649,7 @@ def get_core_composable_nodes(params):
             core_nodes.append(
                 ComposableNode(
                     package="bay",
-                    plugin="bay::VrcLiftBridgeComponent",
+                    plugin="volley::bay::VrcLiftBridgeComponent",
                     name="vrc_lift_bridge",
                     namespace="/bay/b" + str(bay_id),
                     parameters=[params],
@@ -662,20 +672,21 @@ def get_driver_composable_nodes(params):
     bay_id_to_driver_nodes = dict()
     layout = common_py.layout.load_layout(params["bay"]["layout"])
     for bay_id in layout.get_bay_ids():
+        floor_spec = _floor_spec_for_bay(params, layout.get_node(bay_id))
         driver_nodes = [
             ComposableNode(
                 package="bay",
-                plugin="bay::PlcControlComponent",
+                plugin="volley::bay::PlcControlComponent",
                 name="plc_control",
                 namespace="/bay/b" + str(bay_id),
-                parameters=[params, {"bay_id": bay_id}],
+                parameters=[params, {"bay_id": bay_id, "bay.floor_spec": floor_spec}],
                 remappings=[
                     ("/rosout", "/bay/b" + str(bay_id) + "/rosout"),
                 ],
             ),
             ComposableNode(
                 package="bay",
-                plugin="bay::IoLinkDriverComponent",
+                plugin="volley::bay::IoLinkDriverComponent",
                 name="io_link_driver",
                 namespace="/bay/b" + str(bay_id),
                 parameters=[params],
@@ -685,7 +696,7 @@ def get_driver_composable_nodes(params):
             ),
             ComposableNode(
                 package="bay",
-                plugin="bay::LoadCellDriverComponent",
+                plugin="volley::bay::LoadCellDriverComponent",
                 name="load_cell_driver",
                 namespace="/bay/b" + str(bay_id),
                 parameters=[params],
@@ -823,7 +834,7 @@ def get_composable_nodes(params):
         ),
         ComposableNode(
             package="scheduler",
-            plugin="volley::SchedulerComponent",
+            plugin="volley::scheduler::SchedulerComponent",
             namespace="scheduler",
             name="scheduler",
             parameters=[params],
@@ -1120,6 +1131,9 @@ from launcher import paths
 from launcher import utils
 import copy
 
+# Simulated garages all use this test installation.
+SIM_INSTALLATION_ID = 9998
+
 
 def write_grid_to_file(layout, layout_md5sum):
     """
@@ -1146,6 +1160,8 @@ def load_params_and_initial_conditions(scenario_filepath):
     # Make sure that any simulated environment has the GITSHA variable set for
     # the consistency monitor
     os.environ.setdefault("GITSHA", "unknown")
+    # rest_api reads its garage from INSTALLATION_ID; keep a configured one.
+    os.environ.setdefault("INSTALLATION_ID", str(SIM_INSTALLATION_ID))
 
     # Choose a fixed default domain ID if unset.
     if "ROS_DOMAIN_ID" not in os.environ:
@@ -1154,7 +1170,10 @@ def load_params_and_initial_conditions(scenario_filepath):
     # Load the scenario and parameters
     scenario = common_py.scenario.load_scenario(scenario_filepath)
     params, _ = utils.load_params(
-        "sim", layout=scenario["layout"], installation_id=9998, use_sim_time=True
+        "sim",
+        layout=scenario["layout"],
+        installation_id=SIM_INSTALLATION_ID,
+        use_sim_time=True,
     )
 
     initial_conditions = common_py.scenario.load_initial_conditions(scenario)
@@ -1275,6 +1294,7 @@ def get_sim_launch_description_entities(
     )
 
     # Launch the bays
+    bay_floor_specs = bay_nodes.get_bay_floor_specs(params)
     for bay_id, core_nodes in bay_nodes.get_core_composable_nodes(params).items():
         core_nodes = core_nodes + [
             ComposableNode(
@@ -1282,7 +1302,10 @@ def get_sim_launch_description_entities(
                 plugin="volley::sim::BaySimComponent",
                 name="bay_sim",
                 namespace=f"/bay/b{bay_id}",
-                parameters=[params, {"bay_id": bay_id}],
+                parameters=[
+                    params,
+                    {"bay_id": bay_id, "bay.floor_spec": bay_floor_specs[bay_id]},
+                ],
                 remappings=[
                     ("/rosout", "/sim/rosout"),
                 ],
@@ -1851,26 +1874,6 @@ def get_vrc_sim_nodes(params, initial_conditions=None):
     return vrc_id_to_nodes
 </file>
 
-<file path="params/installations/params_1355_fulton.yaml">
-bay:
-  io_link:
-    master1:
-      address: "192.168.1.60"
-      devices_in_ports: [ 11, 12, 0, 0, 40, 41, 0, 0 ]
-    master2:
-      address: "192.168.1.61"
-      devices_in_ports: [ 13, 10, 20, 21, 0, 0, 0, 0 ]
-  load_cells:
-    scale: 0.001
-  estimator:
-    sensor_bounding_box:
-      length_m: 5.1816
-      width_m: 2.2098
-
-scheduler:
-  bay_readiness_ratio: 0.5 # fraction of bays we wish to be ready-to-insert
-</file>
-
 <file path="params/installations/params_360_w_broadway.yaml">
 ---
 # Installation parameter overrides for 360 W Broadway
@@ -1897,11 +1900,24 @@ bay:
       devices_in_ports: [ 11, 13, 12, 10, 33, 32, 0, 0 ]
 </file>
 
+<file path="params/installations/params_5675_pecos_all.yaml">
+# Installation overrides for 5675 Pecos (whole garage: eng, qa and Showcase zones).
+#
+# Only the Showcase BLift (node 148) uses the floor spec; bays 7 and 21 are
+# plain bays.
+bay:
+  floor_spec: 5675_pecos_showcase_blift
+  estimator:
+    sensor_bounding_box:
+      length_m: 5.791
+      width_m: 2.2098 # XL_MEZZ in the layout depends on this width
+</file>
+
 <file path="params/installations/params_5675_pecos_bench.yaml">
 
 </file>
 
-<file path="params/installations/params_5675_pecos_sandbox_combined.yaml">
+<file path="params/installations/params_5675_pecos_combined.yaml">
 bay:
   io_link:
     master1:
@@ -1948,76 +1964,21 @@ bay:
       width_m: 2.2098
 </file>
 
-<file path="params/installations/params_576_eccles_budget_sandbox_mini.yaml">
+<file path="params/installations/params_5675_pecos_showcase.yaml">
+# Installation overrides for 5675 Pecos Showcase.
+#
+# Showcase combines a Bay and a VRC into a single "BLift" node at node 148.
+# Patrons insert vehicles on floor 0 (ground); trays are retrieved on floor 0
+# or on floor 1 (mezzanine) via VRC 2.
 bay:
-  io_link:
-    master1:
-      address: "192.168.1.62"
-      devices_in_ports: [ 11, 12, 0, 0, 40, 41, 0, 0 ]
-    master2:
-      address: "192.168.1.60"
-      devices_in_ports: [ 13, 10, 20, 21, 0, 0, 0, 0 ]
-  estimator:
-    sensor_bounding_box:
-      length_m: 5.1816
-      width_m: 2.2098
-</file>
-
-<file path="params/installations/params_576_eccles_budget_sandbox.yaml">
-bay:
-  io_link:
-    master1:
-      address: "192.168.1.62"
-      devices_in_ports: [ 11, 12, 0, 0, 40, 41, 0, 0 ]
-    master2:
-      address: "192.168.1.60"
-      devices_in_ports: [ 13, 10, 20, 21, 0, 0, 0, 0 ]
+  floor_spec: 5675_pecos_showcase_blift
   estimator:
     sensor_bounding_box:
       length_m: 5.791
-      width_m: 2.2098
-</file>
-
-<file path="params/installations/params_576_eccles_half.yaml">
-bay:
-  io_link:
-    master1:
-      address: "192.168.1.62"
-      devices_in_ports: [ 11, 12, 0, 0, 40, 41, 0, 0 ]
-    master2:
-      address: "192.168.1.60"
-      devices_in_ports: [ 13, 10, 20, 21, 0, 0, 0, 0 ]
-  estimator:
-    sensor_bounding_box:
-      length_m: 5.1816
-      width_m: 2.2098
+      width_m: 2.2098 # XL_MEZZ in the layout depends on this width
 </file>
 
 <file path="params/installations/params_576_eccles_mini.yaml">
-bay:
-  io_link:
-    master1:
-      address: "192.168.1.62"
-      devices_in_ports: [ 11, 12, 0, 0, 40, 41, 0, 0 ]
-    master2:
-      address: "192.168.1.60"
-      devices_in_ports: [ 13, 10, 20, 21, 0, 0, 0, 0 ]
-  estimator:
-    sensor_bounding_box:
-      length_m: 5.1816
-      width_m: 2.2098
-</file>
-
-<file path="params/installations/params_576_eccles_no_bay.yaml">
-bay:
-  io_link:
-    master1:
-      devices_in_ports: [ 31, 30, 21, 20, 0, 0, 41, 40 ]
-    master2:
-      devices_in_ports: [ 11, 13, 12, 10, 33, 32, 0, 0 ]
-</file>
-
-<file path="params/installations/params_576_eccles_under_vcr.yaml">
 bay:
   io_link:
     master1:
@@ -2075,13 +2036,14 @@ lift:
 </file>
 
 <file path="params/params_b21.yaml">
+---
 bay:
   io_link:
     master1:
-      address: '192.168.1.62'
-      devices_in_ports: [11, 10, 20, 21, 40, 41, 0, 0]
+      address: 192.168.1.62
+      devices_in_ports: [11, 10, 20, 21, 41, 40, 0, 0]
     master2:
-      address: '192.168.1.60'
+      address: 192.168.1.60
       devices_in_ports: [13, 12, 0, 0, 0, 0, 0, 0]
   estimator:
     sensor_bounding_box:
@@ -2090,16 +2052,17 @@ bay:
 </file>
 
 <file path="params/params_b7.yaml">
+---
 bay:
   load_cells:
     scale: 0.001 # 5kN scale factor
   io_link:
     num_masters: 3
     master1:
-      address: '192.168.1.60'
+      address: 192.168.1.60
       devices_in_ports: [13, 10, 0, 0, 40, 41, 0, 0]
     master2:
-      address: '192.168.1.62'
+      address: 192.168.1.62
       devices_in_ports: [11, 12, 20, 21, 0, 0, 0, 0]
     master3:
       address: 192.168.1.61
@@ -2152,7 +2115,7 @@ agv:
       loaded_speed: 0.8 # m/s. Applied instead of speed when the vehicle is loaded
       accel: 0.2 # m/s^2
     strafe:
-      speed: 0.6 # m/s
+      speed: 0.4 # m/s
       loaded_speed: 0.32 # m/s. Applied instead of speed when the vehicle is loaded
       accel: 0.2 # m/s^2
     rotate:
@@ -2182,6 +2145,7 @@ bay:
     port: 5020
     scale: 0.01 # Factor to multiply raw readings by to convert to kg. Ex: 0.01 for 10kN load cells. 0.001 for 5kN load cells.
   floor_spec: ''
+  auto_confirm_retrieve: true # Only sim is able to send a confirm_retrieve automatically.  In production, no path exists to confirm, so it has to be true
   io_link:
     port: 502
     num_masters: 2
@@ -2215,6 +2179,10 @@ bay:
 
 dispatch:
   garage_dirtiness_threshold_ratio: 0.10 # GarageDirtiness() threshold to queue a CleanGarageJob while idle
+  # Below this, an AGV is sent to charge even while the garage is busy, and gets no work until it
+  # recovers. Must stay above agv_monitor.low_agv_battery_fraction_threshold (checked at startup).
+  very_low_agv_battery_fraction: 0.15
+  recovered_agv_battery_fraction: 0.35 # A very-low AGV gets work again at this battery fraction
 
 garage_monitor:
   status_period_ms: 10000
@@ -2410,14 +2378,17 @@ class TestParamLoadAndMerge(unittest.TestCase):
 
         # Confirm that a different layout has different values
         params, device_id = utils.load_params(
-            "central", layout="1355_fulton", installation_id=4321, use_sim_time=True
+            "central",
+            layout="5675_pecos_combined",
+            installation_id=4321,
+            use_sim_time=True,
         )
-        self.assertEqual(params["garage_monitor"]["layout"], "1355_fulton")
+        self.assertEqual(params["garage_monitor"]["layout"], "5675_pecos_combined")
         self.assertEqual(params["garage_monitor"]["installation_id"], 4321)
         self.assertTrue(params["garage_monitor"]["use_sim_time"])
         self.assertEqual(device_id, 0)
 
-        # Params overridden by the layout-specific params (params_1355_fulton.yaml)
+        # Params overridden by the layout-specific params (params_5675_pecos_combined.yaml)
         self.assertEqual(params["bay"]["io_link"]["master1"]["devices_in_ports"][0], 11)
 
         # We can load nonsensical layouts as long as they are directly specified

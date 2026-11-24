@@ -1,4 +1,4 @@
-// Scheduler Refactor Study — client behaviour (plain JS, inlined into index.html at build time).
+// Scheduler Engineering Guide — client behaviour (plain JS, inlined into index.html at build time).
 // Tabs and deep links: the URL hash is always an element id ("doc-<key>" for a tab, or a heading / figure id).
 (() => {
   'use strict';
@@ -22,6 +22,9 @@
 
   const docs = $$('.doc');
   const tabs = $$('.tab');
+  const tabStrip = $('.tabs');
+  // old tab keys (#doc-background, ...) -> the tab that holds their content now
+  const aliases = JSON.parse(($('#doc-aliases') || {}).textContent || '{}');
   const tocs = $$('.toc');
   const rails = $$('.rail-section');
   const scrollMemory = {};
@@ -36,6 +39,7 @@
     current = key;
     for (const d of docs) d.hidden = d.dataset.doc !== key;
     for (const t of tabs) t.setAttribute('aria-selected', String(t.dataset.doc === key));
+    revealTab(tabs.find((t) => t.dataset.doc === key));
     for (const t of tocs) t.hidden = t.dataset.doc !== key;
     headings = $$(`#doc-${key} .prose h2[id], #doc-${key} .prose h3[id], #doc-${key} .prose h4[id]`);
     activeH2 = null;
@@ -43,6 +47,34 @@
     applyFilter();
     store.set('study-doc', key);
     return true;
+  }
+
+  // the tab strip scrolls sideways when the tabs do not fit: keep the current tab in view
+  function revealTab(tab) {
+    if (!tab || !tabStrip || tabStrip.scrollWidth <= tabStrip.clientWidth) return;
+    const s = tabStrip.getBoundingClientRect();
+    const r = tab.getBoundingClientRect();
+    if (r.left < s.left + 24) tabStrip.scrollLeft += r.left - s.left - 48;
+    else if (r.right > s.right - 24) tabStrip.scrollLeft += r.right - s.right + 48;
+  }
+  if (tabStrip) {
+    // a vertical wheel over the strip scrolls it sideways (only when it overflows)
+    tabStrip.addEventListener(
+      'wheel',
+      (e) => {
+        if (tabStrip.scrollWidth <= tabStrip.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+        tabStrip.scrollLeft += e.deltaY;
+        e.preventDefault();
+      },
+      { passive: false },
+    );
+  }
+
+  // a target inside a closed <details> (a deep dive) is invisible: open every enclosing <details> first
+  function openEnclosingDetails(el) {
+    for (let d = el.parentElement && el.parentElement.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) {
+      if (!d.open) d.open = true;
+    }
   }
 
   function scrollToEl(el, smooth) {
@@ -54,7 +86,11 @@
   }
 
   function route(smooth) {
-    const id = decodeURIComponent(location.hash.slice(1));
+    let id = decodeURIComponent(location.hash.slice(1));
+    if (id.startsWith('doc-') && aliases[id.slice(4)]) {
+      id = 'doc-' + aliases[id.slice(4)];
+      history.replaceState(null, '', '#' + id);
+    }
     if (!id) {
       const remembered = store.get('study-doc');
       activate(docs.some((d) => d.dataset.doc === remembered) ? remembered : docs[0].dataset.doc);
@@ -66,6 +102,7 @@
     const doc = el.classList.contains('doc') ? el : el.closest('.doc');
     if (!doc) return;
     const switched = activate(doc.dataset.doc);
+    if (el !== doc) openEnclosingDetails(el);
     if (el === doc) {
       window.scrollTo({ top: switched ? scrollMemory[doc.dataset.doc] || 0 : 0 });
     } else {
@@ -94,7 +131,8 @@
     const a = e.target.closest('a[href^="#"]');
     if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
     const id = a.getAttribute('href').slice(1);
-    if (!id || !document.getElementById(id)) return;
+    const known = (k) => k && (document.getElementById(k) || (k.startsWith('doc-') && aliases[k.slice(4)]));
+    if (!known(id)) return;
     e.preventDefault();
     if (location.hash.slice(1) !== id) history.pushState(null, '', '#' + id);
     route(true);
@@ -119,6 +157,7 @@
     let h2 = null;
     let sub = null;
     for (const h of headings) {
+      if (h.closest('details:not([open])')) continue; // inside a closed deep dive: not on screen
       if (h.getBoundingClientRect().top > line) break;
       if (h.tagName === 'H2') {
         h2 = h;
@@ -523,9 +562,17 @@
     } else if (e.key === '/' && !typing && !lightbox.open) {
       e.preventDefault();
       openPalette();
-    } else if (!typing && !palette.open && !lightbox.open && /^[123]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      const key = docNumToKey['0' + e.key];
+    } else if (!typing && !palette.open && !lightbox.open && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // 1-9 open tabs 01-09, 0 opens tab 10; [ and ] go to the previous / next tab
+      let key;
+      if (/^[0-9]$/.test(e.key)) key = docNumToKey[e.key === '0' ? '10' : '0' + e.key];
+      else if (e.key === '[' || e.key === ']') {
+        const i = meta.findIndex((m) => m.key === current);
+        const j = i + (e.key === ']' ? 1 : -1);
+        if (i >= 0 && j >= 0 && j < meta.length) key = meta[j].key;
+      }
       if (key) {
+        e.preventDefault();
         history.pushState(null, '', '#doc-' + key);
         route(false);
       }

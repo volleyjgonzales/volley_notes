@@ -23,20 +23,20 @@
   to: bg-the-definition-annotated
   def: "The garage at request time, with everything used by base_schedule marked disabled (reserved). Never changed after construction."
 
-- term: keep_out_filter_by_footprint
-  code: [keep_out_filter_by_footprint, "ctx->keep_out_filter_by_footprint", FindKeepOutFilter, BuildKeepOutFilters, disabledness_filters, "ctx->disabledness_filters", GetDisabledEntitiesFilters]
+- term: keep_out_masks
+  code: [keep_out_masks, "ctx->keep_out_masks", FindKeepOutMask, BuildKeepOutMasks, keep_out_filter_by_footprint, "ctx->keep_out_filter_by_footprint", FindKeepOutFilter, BuildKeepOutFilters, disabledness_filters, "ctx->disabledness_filters", GetDisabledEntitiesFilters]
   to: bg-disabledness-filters-the-keep-out-map
-  def: "Keep-out map built once per Plan() call by BuildKeepOutFilters: per footprint type, the graph vertices and edges that reserved or disabled assets and nodes make unusable (disabledness_filters before PR #1018)."
+  def: "Keep-out masks built once per Plan() call by motion_planner::BuildKeepOutMasks: per footprint, a TraversabilityMask of the motion-graph vertices and edges that reserved or disabled assets and nodes make unusable. Was keep_out_filter_by_footprint (BuildKeepOutFilters), and disabledness_filters before that."
 
 - term: base_schedule reservation
   code: [ExcludeCommittedResources, SetAgvDisabled, SetNodeDisabled, SetBayDisabled, SetVecsDisabled]
   to: bg-the-base-schedule-reserved-assets-and-keep-out-filters
   def: "ExcludeCommittedResources marks every AGV, bay, VECS and AGV-command source and destination node of the running base_schedule as disabled, so the new plan never uses them."
 
-- term: OnEvent
-  code: [OnEvent, "state.OnEvent", "DiscreteGarageState::OnEvent"]
+- term: ApplyEvent
+  code: [ApplyEvent, "state.ApplyEvent", "DiscreteGarageState::ApplyEvent", OnEvent, "state.OnEvent", "DiscreteGarageState::OnEvent"]
   to: bg-what-onevent-is
-  def: "DiscreteGarageState's overloaded event handlers (common_ros): one per garage event message; each checks the event against the state, then changes it, and returns a BoolStringPair."
+  def: "DiscreteGarageState's overloaded event handlers (common_ros), one per garage event message: each checks the event against the state and changes the state only if every check passes; returns stdx::Result. Replaced OnEvent, which returned BoolStringPair."
 
 - term: scheduled_jobs
   code: [scheduled_jobs, ctx->scheduled_jobs, result.scheduled_jobs, AddScheduledJob, PushBackScheduledJob]
@@ -55,8 +55,8 @@
   def: One per pending job in the response - the job with its status, its action indices, and for a retrieve the bay-arrival action.
 
 - term: MakeFailedJob
-  code: [MakeFailedJob, JobFailure, FailJob]
-  to: bg-scheduled_jobs-in-detail
+  code: [MakeFailedJob, JobFailure, FailJob, fail_all_jobs]
+  to: pc-job-failures
   def: "Builds the response entry of a failed job - STATE_ERROR, the failure message and retain_job (JobFailure::is_retryable). FailJob before PR #1018."
 
 - term: last_event_by_entity
@@ -71,12 +71,12 @@
 
 - term: ChainAfterLastEntityEvent
   code: [ChainAfterLastEntityEvent, AddChainedEvent, UpdateLastEntityEvent]
-  to: bg-the-three-helper-methods
+  to: bg-schedulecontext-in-depth-job-indices-and-bookkeeping-maps
   def: "PlanContext method (plan_context.hpp): adds the edge last_event_by_entity[entity] -> event, then records the event as the entity's last. AddChainedEvent adds an event and calls it with the event's own entity. UpdateLastEntityEvent before PR #1018."
 
 - term: OrderAfterJobLeafEvents
   code: [OrderAfterJobLeafEvents, UpdateLeafDependencies]
-  to: bg-the-three-helper-methods
+  to: bg-schedulecontext-in-depth-job-indices-and-bookkeeping-maps
   def: "PlanContext method (plan_context.hpp): adds an edge from every current leaf of the same job (same GetJobIndex()) to the new event. UpdateLeafDependencies before PR #1018."
 
 - term: OrderAfterBayAndChargerEvents
@@ -114,22 +114,22 @@
   to: bg-the-subclasses-and-what-apply-does
   def: The concrete ScheduleEvent types and what each one's ApplyTo does.
 
-- term: ScheduleEventDag
-  decl: "ScheduleEventDag"
-  code: [ScheduleEventDag, "volley::ScheduleEventDag", "Dag<T>", Dag, event_dag, ctx->event_dag, "DagBase<T>", DagBase, ctx->events]
+- term: EventDag
+  decl: "EventDag"
+  code: [EventDag, "volley::EventDag", ScheduleEventDag, "volley::ScheduleEventDag", "Dag<T>", Dag, event_dag, ctx->event_dag, "DagBase<T>", DagBase, ctx->events]
   to: bg-the-class-dagbaset-and-scheduleeventdag
-  def: "The event DAG - a Boost graph of shared_ptr<ScheduleEvent> (class Dag<T>, DagBase<T> before PR #1018); an edge u -> v means u finishes first."
+  def: "The event DAG (planner_core/event_dag.hpp; ScheduleEventDag before PR #1056): a Dag<ScheduleEvent>, a Boost graph of shared_ptr<ScheduleEvent>; an edge u -> v means u finishes first."
 
 - term: DAG operations
   code: [AddEvent, AddDependency, WouldCreateCycle, GetRootEvents, GetLeafEvents, GetEvent, GetNode, ApplyEventsTo, GetEventFromVertex]
   to: bg-the-operations
-  def: The ScheduleEventDag operations used by every stage.
+  def: The EventDag operations used by every stage.
 
 - term: Topological ordering
   code: [GetTopologicalOrdering, GetTopologicalOrdering(), GetEventsInTopologicalOrder]
   text: [topological ordering, topological order]
   to: bg-what-a-topological-ordering-is-in-plain-words
-  def: An order of the events in which every event comes after everything it depends on.
+  def: "An order of the events in which every event comes after everything it depends on. EventDag's puts lower job indices first, then lower vertices."
 
 - term: RemoveRedundantEdges()
   code: [RemoveRedundantEdges(), RemoveRedundantEdges, "ctx->event_dag.RemoveRedundantEdges()", Reduce(), "ctx->events.Reduce()", Reduce]
@@ -142,7 +142,7 @@
   def: The one entry point - validate, expand jobs, assign trays and AGVs, check, plan motions, build the action graph and the response.
 
 - term: Job expansion
-  code: [ExpandJob, ExpandRetrieveJob, ExpandInsertJob, ExpandReparkTrayJob, ExpandAgvMoveJob, ExpandBayTransitionJob, ExpandChargePayloadJob, ExpandReadyForInsertJob, ExpandReadyForRetrieveJob, ExpandAgvChargeJob, ExpandCleanGarageJob, ExpandRebalanceGarageJob, ReparkWaypointStashedTrays, AddBayTransitionToRetrieve]
+  code: [ExpandJob, ExpandRetrieveJob, ExpandInsertJob, ExpandReparkTrayJob, ExpandAgvMoveJob, ExpandBayTransitionJob, ExpandChargePayloadJob, ExpandReadyForInsertJob, ExpandReadyForRetrieveJob, ExpandAgvChargeJob, ExpandClearWaypointsJob, ExpandCleanGarageJob, ExpandRebalanceGarageJob, MoveAgvsUnderTrays, ReparkWaypointStashedTrays, AddBayTransitionToRetrieve, AssignTraysToBayFillMoves]
   to: bg-the-shape-of-every-job-method
   def: "The Expand*Job methods (job_expansion.cpp), dispatched by ExpandJob - each turns one SchedulerJob into events and edges in ctx->event_dag or returns a JobFailure. Plan*Job before PR #1018."
 
@@ -208,9 +208,9 @@
   def: "Precomputed conflict sets - for an entity type at a pose or edge, where another entity type may not be. Cached on disk. The scheduler's collision_table_ (table_ before PR #1018)."
 
 - term: SchedulerRos
-  code: [SchedulerRos, "volley::scheduler::SchedulerRos", SchedulerComponent]
+  code: [SchedulerRos, "volley::scheduler::SchedulerRos", SchedulerComponent, "volley::scheduler::SchedulerComponent", "SchedulerRos::LoadParameters", LoadParameters]
   to: bg-where-the-scheduler-runs-the-node-and-its-interfaces
-  def: The ROS adapter that owns the Scheduler and exposes the plan service; SchedulerComponent loads it as a plugin.
+  def: "The ROS adapter: reads the parameters (LoadParameters), owns the Scheduler and exposes the plan service. SchedulerComponent is rclcppx::Component<SchedulerRos>, the plugin the launcher loads."
 
 - term: AssignTrays
   code: [AssignTrays, TrayAssignmentState, DoTrayAssignments]
@@ -220,9 +220,9 @@
 
 - term: Blocking trays
   code: [ResolveBlockingTrays, FindBlockingTrayResolution, FindDestinationForRootTray, TrayDestinationPlan]
-  text: [blocking trays, blocking tray, critical path]
+  text: [blocking trays, blocking tray]
   to: bg-the-blocking-tray-loop
-  def: Trays on another tray's critical path; they must be moved first.
+  def: Trays standing on the route another tray must take; they are moved first.
 
 - term: AssignEmptyTrayToMove
   code: [AssignEmptyTrayToMove, AssignTrayIdForEmptyMove]
@@ -245,27 +245,85 @@
   to: bg-agv-assignment-doagvassignments
   def: "Stage 3 (agv_assignment.cpp; DoAgvAssignments before PR #1018): matches AGVs to tray moves (AMIGA bottleneck matching) and wraps each move in approach, lift and lower events."
 
+- term: VRC ride
+  code: [IsVrcAccessSafe, VrcDoorsDuration, DiscreteVrcStateMsg]
+  text: [VRC ride, VRC rides, VRC gate, VRC gates]
+  to: gm-vrc-floors-gates-and-the-ride
+  def: "An AGV crossing a VRC_TRANSITION edge: close the gate at the current floor, move the carriage, open the gate at the destination. Planned as an edge whose time includes one gate close and one gate open (VrcDoorsDuration), commanded as a VRC move in the action graph; central sends an AGV on or off only when the VRC is idle at that floor with the gate open (IsVrcAccessSafe)."
+
 - term: AGV path repair
   code: [OrderAgvMovesAfterBlockingAgvs, AddNextMissingAgvMoveOrder, OrderAgvMoveAfterBlockerDeparture, EnsureAgvMovePathsClear]
   to: bg-repairing-paths-after-assignment
   def: "Repair passes that add edges so AGV paths are clear after assignment (EnsureAgvMovePathsClear before PR #1018)."
+
+- term: BottleneckAssignment
+  code: [BottleneckAssignment, MatchAgvsToTrayMoves, AssignAgvsOnTrayNodes, TrayMoveIndex]
+  text: [bottleneck matching, bottleneck assignment]
+  to: tp-matching
+  def: "AGV assignment's matching (task_planner/assignment.hpp): an AGV on a ready tray's node takes that move, then the rest are matched so that the largest single cost is as small as possible."
+
+- term: AGV order DAG
+  code: [BuildAgvOrderDag, FindAssignedAgvsBlockingPickup]
+  text: [AGV order DAG]
+  to: tp-the-agv-order-dag
+  def: "Dag<uint16_t> of the AGVs matched in one round, with an edge A -> B when AGV A stands on B's pickup; matches are expanded in its topological order."
+
+- term: AGV eviction
+  code: [ResolveByEvictingAgvs, PlanAgvEvictionsToChargers, agv_evictions, AreTrayMovesReachable]
+  text: [eviction, evictions]
+  to: tp-parked-agvs-and-evictions
+  def: "Tray assignment moves parked AGVs to free chargers when the only other destination for a tray is a waypoint stash."
+
+- term: Held tray
+  code: [CollectTraysHeldInBays, CollectTraysHeldInBaysExcept]
+  text: [held trays, held tray]
+  to: tp-the-walk-over-events
+  def: "A tray in a bay that is not READY_TO_RETRIEVE; tray assignment's searches neither move it nor route through it."
+
+- term: Retrieve put-away check
+  code: [CheckRetrievedTraysCanLeaveBays]
+  text: [put-away check]
+  to: tp-retrieve-put-away-check
+  def: "After AGV assignment, rejects a plan that would leave a retrieved car's tray in its bay with no reachable stall."
 
 - term: ValidateEventSequence
   code: [ValidateEventSequence, ValidateMoveDestinationAndPath, SanityCheckEvents]
   to: bg-reduce-and-sanitycheckevents
   def: "Replays the final DAG and checks every move's destination and path before motion planning (SanityCheckEvents before PR #1018)."
 
-- term: CHUGG
-  code: [Chugg, "volley::Chugg", PlanMotions, SolveSequential, ComputeEdgeDurations, ComputeAllPairsShortestPathCosts]
-  text: [CHUGG]
+- term: scenario recording
+  code: [SCHEDULER_CHECK_RECORDINGS, RECORD_REFERENCE_OUTPUT, SCHEDULER_TEST_LOG, "scenarios::Plan", "scenarios::Plan()", "scenarios::ExpectStage", "scenarios::ExpectDeterministic"]
+  to: dv-test-environment-variables
+  def: "The recorded part of a scheduler test's scenario file: compared with the run when SCHEDULER_CHECK_RECORDINGS is set, rewritten when RECORD_REFERENCE_OUTPUT is set; CI only checks the assertions."
+
+- term: plan viewer
+  code: [view_scheduler_tests, "tools/view_scheduler_tests", plan_viewer, "tools/plan_viewer/", "poe scheduler-test-viewer"]
+  to: dv-plan-viewer
+  def: "tools/view_scheduler_tests renders every scheduler scenario file into one HTML page (artifacts/scheduler-tests.html) where a recorded plan can be stepped through."
+
+- term: Event trajectory planner
+  code: [PlanEventTrajectories, "motion_planner::PlanEventTrajectories", EventTrajectoryPlanner, Chugg, "volley::Chugg", SolveSequential, "Chugg::SolveSequential"]
+  text: [event trajectory planner, CHUGG]
   to: bg-chugg-the-motion-planner
-  def: Constrained Huge Unknown Graph alGorithm - the motion planner; plans the event DAG's events one at a time (prioritized planning with SIPP) into timed, collision-free trajectories.
-  decl: Chugg
+  def: "The motion planner (PlanEventTrajectories, event_trajectory_planner.cpp; CHUGG before PR #1076): plans the event DAG's events one at a time in topological order, each against everything already planned, into a GarageTimeline."
+  decl: PlanEventTrajectories
+
+- term: Motion planning interface
+  code: [PlanMotions, "Scheduler::PlanMotions", PlanningInputs, "motion_planner::PlanningInputs", ComputeEdgeDurations, ComputeShortestDurations, ComputeAllPairsShortestPathCosts, EdgeDurations, ShortestDurations]
+  to: mp-the-interface
+  def: "Scheduler::PlanMotions builds the initial GarageTimeline, the edge durations and the all-pairs shortest durations, packs them into PlanningInputs and calls PlanEventTrajectories once per Plan()."
+  decl: PlanningInputs
 
 - term: Building the action graph
   code: [BuildActionGraph, ToActionNode, BuildActionDagFromMotions, BuildScheduledActionsArray, ResponseFromTrajectories]
   to: ad-how-the-action-dag-is-built
-  def: "Stage 5 (action_graph.cpp): BuildActionGraph converts CHUGG's trajectories into ActionNodes; Plan() then fills ScheduledJobData. ResponseFromTrajectories before PR #1018."
+  def: "Stage 5 (action_graph.cpp): BuildActionGraph turns the planned GarageTimeline's motions into ActionNodes with parent indices, adds the VRC commands, and writes each job's node_indices. Was ResponseFromTrajectories."
+
+- term: VRC command insertion
+  code: [InsertVrcActionsIntoDag, GetTopologicalOrderingByMotionStart, ComputeVrcFloorTransitSeconds]
+  text: [VRC access order]
+  to: bg-vrcs-lifts-between-floors
+  def: "Stage 5 adds VRC moves after motion planning: an approach when the carriage is on the wrong floor, a VRC move in place of each ride, and an edge from the previous access of that VRC to every new one (PR #1095)."
 
 - term: VECS and VRC
   text: [VECS, VRC, VRCs]
@@ -276,17 +334,22 @@
   code: [BoolStringPair]
   to: pr-errors-stdxexpected-instead-of-boolstringpair
   decl: BoolStringPair
-  def: "The (bool, message) return convention of common_ros and planner_core (OnEvent, ScheduleEvent::ApplyTo); the scheduler replaced it with stdx::Expected in PR #1018."
+  def: "The (bool, message) return convention, replaced by stdx::Result in the scheduler (PR #1018) and planner_core (PR #1056); it remains in central and parts of common_ros."
 
 - term: stdx::Expected
   code: ["stdx::Expected", "stdx::Expected<Result>", "stdx::Result", "stdx::Expected<void, JobFailure>"]
-  to: pr-errors-stdxexpected-instead-of-boolstringpair
-  def: "A value or an error (stdx::Result: success or an error message); since PR #1018 the return type of every scheduler function that can fail, replacing BoolStringPair."
+  to: bg-c-concepts-and-idioms-in-context
+  def: "A value or an error (stdx::Result: success or an error message); the return type of every scheduler and planner_core function that can fail (PRs #1018, #1056), replacing BoolStringPair."
+
+- term: tray_assignment module
+  code: [GarageServices, ChooseEmptyTray, FindTrayParkingPlan, ChooseTrayParkingPlan, FindRootTrayPath, EmitMoveChain]
+  to: pr-the-new-pieces-and-how-they-fit-together
+  def: "SW2-1203 (draft PR #1099, not on main): tray assignment's decisions as free functions over a read-only GarageServices bundle, returning plain data; EmitMoveChain and CommitRootMove write the DAG."
 
 - term: Proposed tray solver
-  code: ["tray_assignment::Solver", "tray_assignment::DefaultSolver", DefaultSolver, ApplyTrayAssignment, GarageServices, "Result::edits"]
-  to: pr-the-new-pieces-and-how-they-fit-together
-  def: The proposed split - DefaultSolver::Solve decides and returns a Result; ApplyTrayAssignment writes it into the context.
+  code: ["tray_assignment::Solver", "tray_assignment::DefaultSolver", DefaultSolver]
+  to: pr-tray-solver-interface
+  def: "SW2-484 (proposed): tray assignment behind a Solver with plain-data input and result; DefaultSolver runs today's loop, an adapter applies the result to the event DAG."
 
 - term: action dependency graph
   text: [action dependency graph, action dependency graphs, ADG, ADGs]
@@ -303,29 +366,78 @@
   def: "The longest path through a DAG weighted by durations; it fixes the makespan"
 
 
-- term: ContinuousState
-  code: [ContinuousState, "volley::ContinuousState", Trajectory, "volley::Trajectory", Motion, "volley::Motion", Interval, "volley::Interval"]
+- term: GarageTimeline, Trajectory and Motion
+  code: [GarageTimeline, "motion_planner::GarageTimeline", ContinuousState, "volley::ContinuousState", Trajectory, "motion_planner::Trajectory", "volley::Trajectory", Motion, "motion_planner::Motion", "volley::Motion", Interval, "motion_planner::Interval", "volley::Interval", TrajectoryMap, MotionTags]
   to: bg-continuousstate-the-timeline
-  def: Every entity's trajectory over continuous time - the timeline CHUGG extends and the response code reads.
-  decl: ContinuousState
+  def: "Every entity's trajectory over continuous time (ContinuousState before PR #1076): the timeline the motion planner extends and BuildActionGraph reads. A Trajectory is a time-ordered vector of Motions."
+  decl: GarageTimeline
 
 - term: Motion cost parameters
-  code: [MotionCostParams, "cost::MotionCostParams", MotionCostModel, "cost::MotionCostModel", cost_model_]
+  code: [MotionCostParams, "cost::MotionCostParams", MotionCostModel, "cost::MotionCostModel", cost_model_, restricted_speed_multiplier, VelocityLimitsFor, "cost::VelocityLimitsFor"]
   to: bg-what-can-be-configured
-  def: Speeds, accelerations and event durations from ROS parameters; the only knobs of the motion planner.
+  def: "Speeds, accelerations, the restricted-edge multiplier and event durations from required ROS parameters (launcher/params/params.yaml); the only knobs of the motion planner."
   decl: MotionCostParams
 
-- term: motion_planner toolbox
-  code: [SingleSourceSearch, "volley::SingleSourceSearch", FindPosePath, "volley::FindPosePath", BuildStaticObstacleFilter, BuildStaticObstacleFilters, FindAgvUnderTrayAssignment, GraphFilterProperties, "volley::GraphFilterProperties", GetPosePath, GetStaticFilter, HideAgvs]
+- term: Searches task planning calls
+  text: [single-agent searches, single-agent search]
   to: bg-the-motion-planner-toolbox
-  def: Single-agent searches and filters used while the event DAG is built; CHUGG is the only multi-agent planner.
+  def: "Single-agent searches used while the event DAG is built (BestFirstSearch, tray_path_search, FindPosePath, FindAgvArrangementUnderTrays, TraversabilityMask); the event trajectory planner is the only multi-agent one."
 
-- term: SIPP
-  code: [SippAgv, "volley::SippAgv", SippEnvironment, SafeIntervalTable, SippState, SippGoal]
-  text: [SIPP, safe intervals, safe interval]
+- term: Safe interval path planning
+  code: [FindSafeIntervalPath, "safe_interval_path_planning::FindSafeIntervalPath", SafeIntervalEnvironment, "safe_interval_path_planning::State", "safe_interval_path_planning::Goal", SippEnvironment, SippState, SippGoal, kStepCost]
+  text: [SIPP, safe interval path planning, safe intervals, safe interval]
   to: bg-sipp-the-single-agv-search
-  def: Safe Interval Path Planning - CHUGG's single-AGV search over (place, safe time window) states.
-  decl: SippAgv
+  def: "SIPP: the timed single-AGV search (FindSafeIntervalPath) over (place, safe time window) states, run on BestFirstSearch for each AGV or tray move."
+  decl: FindSafeIntervalPath
+
+- term: AgvPlanner
+  code: [AgvPlanner, "safe_interval_path_planning::AgvPlanner", SippAgv, "volley::SippAgv", PlanTrajectory, AvoidMotion]
+  to: mp-agv-planner
+  def: "One per movable AGV (SippAgv before PR #1076): holds the AGV's event goals and safe-interval table, reserves other entities' motions, and plans one event at a time."
+  decl: AgvPlanner
+
+- term: Safe-interval table
+  code: [SafeIntervalTable, "safe_interval_path_planning::SafeIntervalTable", SubtractInterval, IntervalSet]
+  text: [safe-interval table, safe-interval tables]
+  to: mp-safe-interval-table
+  def: "Per footprint and vertex or edge, the sorted time windows in which nothing is reserved; a missing entry means always safe. IntervalSet became a vector carved by SubtractInterval."
+  decl: SafeIntervalTable
+
+- term: BestFirstSearch
+  code: [BestFirstSearch, "motion_planner::BestFirstSearch", SearchEnvironment, SearchResult, SearchStats, kMaxExpansions, SingleSourceSearch, "volley::SingleSourceSearch"]
+  to: mp-single-source-search
+  def: "The one A* function template every search in motion_planner runs on (SingleSourceSearch before PR #1085); the problem comes from a SearchEnvironment."
+  decl: BestFirstSearch
+
+- term: TraversabilityMask
+  code: [TraversabilityMask, TraversabilityMasks, "motion_planner::TraversabilityMask", BuildTraversabilityMask, BuildTraversabilityMasks, IgnoredObstacles, BuildImmobileTrayMask, MaskBuilder, GraphFilterProperties, "volley::GraphFilterProperties", BuildStaticObstacleFilter, BuildStaticObstacleFilters, GetStaticFilter]
+  text: [traversability mask, traversability masks]
+  to: mp-static-filters
+  def: "Two boolean maps over the motion graph's vertices and edges: where one footprint may be in a frozen garage state (traversability_mask.hpp; GraphFilterProperties and the static filters before PR #1083). Built by BuildTraversabilityMask(s); the keep-out masks are a set of them."
+  decl: TraversabilityMask
+
+- term: tray_path_search
+  code: [tray_path_search, "tray_path_search::FindPath", FindPathToOpenSpace, "tray_path_search::FindPathToOpenSpace", FindNearestEmptyTray, "tray_path_search::FindNearestEmptyTray", OpenSpaceOptions, kBlockingTrayCost]
+  to: mp-tray-searches
+  def: "Static searches for a tray: the route to a pose and the trays on it, the nearest open space, the nearest empty tray; 30 s per tray crossed (the blocking-tray search environments before PR #1085)."
+
+- term: FindAgvArrangementUnderTrays
+  code: [FindAgvArrangementUnderTrays, "motion_planner::FindAgvArrangementUnderTrays", FindReachablePosesUnderTrays, AgvArrangement, FindAgvUnderTrayAssignment, HideAgvs]
+  to: mp-hide-agvs
+  def: "A pose under a tray for every enabled AGV: one search per AGV, nearest first, with backtracking (FindAgvUnderTrayAssignment before PR #1076)."
+  decl: FindAgvArrangementUnderTrays
+
+- term: FindPosePath and ComputePathDuration
+  code: [ComputePathDuration, "motion_planner::ComputePathDuration", FindPosePath, "motion_planner::FindPosePath", "volley::FindPosePath", GetPosePath, ConvertPosePathToTrajectory]
+  to: mp-pose-path
+  def: "FindPosePath finds the quickest static pose path for one footprint; ComputePathDuration times a pose path as runs with per-edge speed limits, wheel turns and VRC gates, loaded or not. Used for AGV assignment costs (ComputePathDuration replaced ConvertPosePathToTrajectory in PR #1085)."
+  decl: FindPosePath
+
+- term: Motion failure reason
+  text: [motion failure reason, motion failure reasons]
+  code: ["Motion planning failed"]
+  to: mp-failure-reasons
+  def: "The message PlanEventTrajectories returns when it cannot plan an event (\"Failed to plan event <event>: <reason>\"); Plan() fails every scheduled job with \"Motion planning failed: <reason>\"."
 
 - term: Prioritized planning
   text: [prioritized planning, sequential assumption]
@@ -333,10 +445,10 @@
   def: Plan one event at a time against everything already planned, in the event DAG's topological order, never revising earlier choices.
 
 - term: Trapezoid profile
-  code: [Trapezoid, "cost::Trapezoid", TimeAtDistance, MotionRun, CoalesceMotionRuns]
+  code: [Trapezoid, "cost::Trapezoid", TrapezoidDuration, TimeAtDistance, MotionRun, CoalesceMotionRuns, ContinuesRun, "cost::ContinuesRun", RunEdgeEndTimes, SegmentEndTimes, IsRestrictedEdge, IsWheelTurnRequired]
   text: [trapezoid profile, trapezoidal velocity profile]
   to: bg-the-cost-model
-  def: Accelerate, cruise, decelerate - the timing model for every move; a short move is a triangle that never reaches full speed.
+  def: "Accelerate, cruise, decelerate - the timing model for every move, with a speed limit per edge (restricted edges at 0.4x); a short move is a triangle that never reaches full speed, and a run of edges is timed as one motion."
   decl: Trapezoid
 
 - term: faces_reciprocal
@@ -357,7 +469,7 @@
 - term: parking_windows
   code: [parking_windows, parking_window_buffer]
   to: ly-parking-windows-and-the-buffer
-  def: "The payload size classes in the layout file (plus an automatic TRAY window), sorted by area; a window's position is its resource size index."
+  def: "The payload size classes in the layout file (plus an automatic TRAY window), sorted by area; a window's position is its resource size index. The buffer is used only by the visualizer."
 
 - term: disallowed_edge_orientation
   code: [disallowed_edge_orientation]
@@ -367,13 +479,31 @@
 - term: prioritization_value
   code: [prioritization_value, bay_prioritization_]
   to: ly-bay-only-fields
-  def: "Layout key on bays; bays are ordered by it, highest first (ties: higher bay id first). Pecos order is [21, 7]."
+  def: "Layout key on bays; bays are ordered by it, highest first (ties: higher bay id first). Pecos gives bay 7 the value 1, so its order is [7, 21]."
 
 - term: Dispatch
   code: [Dispatch, DispatchRos, central, "Dispatch::GetPlannerServiceRequest", PlanClientCallback, ShouldCallPlanner]
   text: [Dispatch]
   to: ds-the-central-package-at-a-glance
   def: "The dispatcher in the central package: queues jobs, calls the scheduler's Plan service, checks the response and executes the schedule. The scheduler's only client."
+
+- term: ExecutionState
+  code: [ExecutionState, ExecutionGarageState, CreateExecutionStatePtr]
+  to: ds-latest-and-future-state
+  decl: ExecutionState
+  def: "Dispatch's executing schedule plus two garage states: latest (as far as the schedule has completed; sent as base_state) and future (after every node). Rebuilt from each accepted plan response."
+
+- term: command send horizon
+  code: [kCommandSendHorizon]
+  text: [command send horizon, command horizon]
+  to: ds-from-node-to-command
+  def: "30 s. Dispatch sends an action only if its expected start time, summed over incomplete ancestors, is below this."
+
+- term: motion batch
+  code: [MotionBatch, CoalesceMotionBatches]
+  text: [motion batch, motion batches]
+  to: ds-from-node-to-command
+  def: "Consecutive commands of one AGV that Dispatch sends as one command list; a new batch starts at a lift or where the AGV must wait for another machine."
 
 # ---- acronyms (plain-text links; expansion on hover)
 
@@ -425,7 +555,7 @@
 - term: "SVG"
   text: ["SVG"]
   to: bg-acronyms
-  def: "SVG: Scalable Vector Graphics: the format of this pack's figures"
+  def: "SVG: Scalable Vector Graphics: the format of this site's figures"
 
 - term: "UML"
   text: ["UML"]
@@ -449,8 +579,8 @@
 
 - term: "ODP"
   text: ["ODP"]
-  to: bg-acronyms
-  def: "ODP: overdrive plate, the retractable part at the front of a tray; BAY_ODP is the space it takes up at a bay"
+  to: bg-vocabulary
+  def: "ODP: overdrive plate, the barrier at a bay's entrance (scheduler.hpp); BAY_ODP is the collision footprint of the space it takes, which must be clear for a bay transition"
 
 - term: "RMF"
   text: ["RMF"]
@@ -559,35 +689,45 @@
 
 - term: "AAMAS"
   text: ["AAMAS"]
-  to: bg-acronyms
+  to: ad-references
   def: "AAMAS: International Conference on Autonomous Agents and Multiagent Systems"
 
 - term: "AAAI"
   text: ["AAAI"]
-  to: bg-acronyms
+  to: ad-references
   def: "AAAI: AAAI Conference on Artificial Intelligence (Association for the Advancement of Artificial Intelligence)"
 
 - term: "ICAPS"
   text: ["ICAPS"]
-  to: bg-acronyms
+  to: ad-references
   def: "ICAPS: International Conference on Automated Planning and Scheduling"
 
 - term: "SoCS"
   text: ["SoCS"]
-  to: bg-acronyms
+  to: ad-references
   def: "SoCS: Symposium on Combinatorial Search"
 
 - term: "AIJ"
   text: ["AIJ"]
-  to: bg-acronyms
+  to: ad-references
   def: "AIJ: Artificial Intelligence (journal)"
 
 - term: "RA-L"
   text: ["RA-L"]
-  to: bg-acronyms
+  to: ad-references
   def: "RA-L: IEEE Robotics and Automation Letters"
 
 - term: "IEEE"
   text: ["IEEE"]
-  to: bg-acronyms
+  to: ad-references
   def: "IEEE: Institute of Electrical and Electronics Engineers"
+
+- term: system test
+  text: [system test, system tests]
+  to: sm-run-the-system-tests
+  def: "A launch_test in src/system_tests that runs the whole simulated garage with assertions; the system tests run on every pull request and push to main."
+
+- term: stand-in
+  text: [stand-in, stand-ins]
+  to: sm-what-runs-during-a-simulation
+  def: "A small program that replaces hardware, patrons or the clock in simulation; the production software talks to it as it would to the real thing."

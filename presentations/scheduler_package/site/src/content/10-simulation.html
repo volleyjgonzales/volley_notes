@@ -1,0 +1,634 @@
+<!--
+  10 — source of truth for the "Simulation" tab. Edit this file; the site build (site/) renders it.
+  Plan and rules for the rework: docs_plan/PLAN.md. Build check: see PLAN.md section 10.
+
+  Conventions (shared by all twelve tabs)
+  - <h2 data-num> / <h3 data-num> / <h4 data-num>: numbered at build time ("<h2>.<k>", "<h2>.<k>.<j>").
+    No number in the text.
+  - Every heading and figure has a stable id. Ids keep the prefix of the tab they were first written in
+    ("bg-", "ad-", "ly-", "nm-", ...), so links survive moves between tabs. New ids in this tab use "sm-".
+  - <a class="ref" href="#id">section 7</a> / <a class="ref" href="#…-fig-…">Figure 3</a>: the build
+    replaces the number with the current one; a reference into another tab also names that tab.
+  - <figure id="…-fig-NAME"><img src="figures/NAME.svg" alt="…"><figcaption>…</figcaption></figure>:
+    numbered at build time; NAME is the SVG from scripts/diagrams.
+  - <span class="math">TeX</span>, <div class="math">TeX</div>: rendered to MathML at build time.
+  - Links to another tab: <a href="#doc-KEY">Tab name</a> (keys in site/src/data/docs.ts). Keyword links
+    (glossary.yaml) and code highlighting are added at build time.
+  - The tab opens with <blockquote class="scope"> (PLAN.md section 6). Detail that is correct but not needed
+    by every reader goes in <details class="deep-dive"><summary>Deep dive: …</summary> … </details>.
+
+  Sources for this tab: src/sim, src/scenario, src/launcher, src/vis, src/config/site_config on main, plus
+  src/system_tests, src/sim_metrics, src/agvhito/src/sim, src/central_api and .github/workflows read with
+  git show origin/main:<path>. Colour roles in this tab's figures: blue = a simulated stand-in; green = the
+  scheduler; grey = everything else; red = a problem.
+-->
+<h1>10 — Simulation</h1>
+<p><em>How the garage software runs with no garage attached, and how to use that to check a change to the scheduler. For an engineer who changes the scheduler and wants to see a plan carried out, or to run the tests that carry plans out.</em></p>
+<blockquote class="scope">
+  <p><strong>You will learn:</strong> what runs in a simulation and which parts are stand-ins; how a scenario file becomes a running garage; how to launch a simulation, park and retrieve cars in it and record it; which simulated tests run on every pull request and every night, and how to run them yourself.</p>
+  <p><strong>Read first:</strong> <a href="#doc-overview">Overview</a>; <a href="#doc-dispatch">Dispatch</a> for the plan loop. <strong>Not covered here:</strong> the scheduler's own unit and scenario-file tests (<a href="#doc-build-test-debug">Build, test and debug</a>); the layout file format (<a href="#doc-layout-file">Layout file</a>).</p>
+  <p><strong>Checked against:</strong> <code>main</code> at <code>0c91dfda0</code> (2026-11-24). The recipes were checked against the code and scripts, not run.</p>
+</blockquote>
+
+<h2 data-num id="sm-simulation-in-brief">Simulation in brief</h2>
+<p>A simulation runs the production garage software unchanged and replaces the hardware, the patrons and the clock with small programs written for the purpose, <strong>stand-ins</strong>. Dispatch, the scheduler, the bay state machines and the garage tracker cannot tell the difference: they send the same commands and receive the same kind of reports. So a simulation exercises the scheduler on realistic, changing garage states, and every plan it makes is carried out and checked for collisions.</p>
+<figure id="sm-fig-127_sim_architecture">
+  <img src="figures/127_sim_architecture.svg" alt="On site and in simulation">
+  <figcaption><strong>On site and in simulation.</strong> Each row is one thing outside the software (left), the production program that talks to it (middle, unchanged), and the stand-in that replaces it in simulation (right, blue). The scheduler (green) talks only to Dispatch, so a simulation exercises it exactly as the site does.</figcaption>
+</figure>
+<p>A simulation shows whether plans can be carried out without collisions, whether jobs succeed, how long they take, and how the system behaves over many jobs. It cannot show whether the hardware behaves like its stand-in. The simulated AGV reads the same speed, acceleration, lift and wheel-turn parameters as the scheduler's cost model (<a class="ref" href="#sm-what-is-real-and-what-is-simulated">section 3.1</a>), so a simulation checks the plans, not the timing model.</p>
+<p>Terms used in this tab:</p>
+<table>
+  <thead><tr><th>Term</th><th>Meaning here</th><th>Example</th></tr></thead>
+  <tbody>
+    <tr><td>layout file</td><td>The map of one garage (<a href="#doc-layout-file">Layout file</a>), in <code>src/config/site_config/layouts/</code></td><td><code>5675_pecos_sandbox_qa</code></td></tr>
+    <tr><td>scenario file (start file)</td><td>The starting state of one simulation: the layout, where the AGVs and trays are, which cars are parked, parameter overrides and timed actions</td><td><code>5675_pecos_sandbox_qa_full_start_in_auto.yaml</code></td></tr>
+    <tr><td>events file</td><td>A list of actions (park a car, retrieve a car, move an AGV) fed into a running simulation one after the other</td><td><code>5675_pecos_sandbox_qa_events_drain_from_full.yaml</code></td></tr>
+    <tr><td>stand-in</td><td>A node that exists only in simulation and replaces hardware, people or time</td><td><code>/agv/a1/sim</code> plays AGV-1</td></tr>
+    <tr><td>simulated time</td><td>The time every node sees, published on <code>/clock</code>; it can run faster than real time or pause</td><td><code>real_time_factor:=10</code></td></tr>
+    <tr><td>scenario clock</td><td>Seconds since the Simulator first saw Dispatch stopped and consistent; the times in a scenario file count from there</td><td><code>time: 5.0</code></td></tr>
+    <tr><td>patron</td><td>A customer who parks (insert) or collects (retrieve) a car</td><td><code>patron_arrival</code></td></tr>
+    <tr><td>system test</td><td>A <code>launch_test</code> script in <code>src/system_tests/tests/</code> that launches a simulation, drives it and asserts on the result</td><td><code>system_fill_garage</code></td></tr>
+  </tbody>
+</table>
+
+<h2 data-num id="sm-from-the-layout-to-a-running-simulation">From the layout to a running simulation</h2>
+<p>One launch command reads three kinds of file once and starts one set of nodes: the scenario file says which layout and which AGVs, the layout says which bays, chargers and car lifts exist, and the parameter files hold the settings. <a class="ref" href="#sm-fig-131_sim_layout_to_site">Figure 2</a> follows the Pecos QA sandbox from the files to the processes.</p>
+<figure id="sm-fig-131_sim_layout_to_site">
+  <img src="figures/131_sim_layout_to_site.svg" alt="From files to running processes">
+  <figcaption><strong>From files to running processes.</strong> 1: three kinds of configuration file. 2: the launch file reads them once. 3: the nodes that then run, grouped by why they exist. Two simulated AGVs because the scenario lists two; one set of bay nodes because the layout has one bay; no charger or lift nodes because the layout has none; and a fixed set in every simulation.</figcaption>
+</figure>
+<ul>
+  <li><strong>The scenario file</strong> (<code>src/scenario/scenarios/&lt;name&gt;.yaml</code>) names the layout, places AGVs and trays on its node ids, says which trays hold cars, may override parameters, and lists timed set-up actions such as "start Dispatch at 1 s" (<a class="ref" href="#sm-the-scenario-file">section 5.1</a>).</li>
+  <li><strong>The layout file</strong> is looked up by name in the installed <code>site_config/layouts/</code> folder. Every node receives the name as its <code>layout</code> parameter, so all nodes run on the same layout by construction.</li>
+  <li><strong>The parameter files</strong> (<code>src/launcher/params/</code>) hold defaults, simulation changes and the site's hardware settings (<a class="ref" href="#sm-parameters">section 6.2</a>).</li>
+</ul>
+<p>Which nodes run (<code>get_sim_launch_description_entities</code> in <code>launcher/sim_nodes.py</code>):</p>
+<table>
+  <thead><tr><th>In the files</th><th>Nodes started</th></tr></thead>
+  <tbody>
+    <tr><td>Each AGV in the scenario's <code>initial_conditions.agvs</code></td><td><code>/agv/a&lt;id&gt;/sim</code>, a simulated AGV that starts at the scenario's pose</td></tr>
+    <tr><td>Each <code>Bay</code> or <code>BLift</code> node in the layout</td><td>The real bay nodes <code>/bay/b&lt;id&gt;/bay_state_machine</code>, <code>vehicle_estimator</code> and <code>bay_guidance</code>, and the stand-in <code>/bay/b&lt;id&gt;/bay_sim</code>, in one container <code>sim/b&lt;id&gt;_nodes</code>. A BLift or multi-floor bay gets <code>BliftStateMachineComponent</code> instead of <code>StateMachineComponent</code>; a BLift also gets <code>vrc_lift_bridge</code>, and the launch fails if the BLift belongs to no <code>vrcs</code> entry</td></tr>
+    <tr><td>Each <code>EvCharge</code> node</td><td><code>/vecs/v&lt;id&gt;/vecs_node</code> (real) and <code>vecs_sim_node</code> (stand-in charger)</td></tr>
+    <tr><td>Each <code>vrcs</code> entry (a car lift)</td><td><code>/vrc/r&lt;id&gt;/manager</code>: floors and heights from the layout, speed and gate times from the <code>vrc</code> parameters, starting floor from the scenario</td></tr>
+    <tr><td>Always</td><td>The simulated clock, the Simulator, the central container with Dispatch, the garage tracker, the monitors and the scheduler, the REST API, and (by default) the visualizer, Foxglove bridge and RViz</td></tr>
+  </tbody>
+</table>
+
+<h3 data-num id="sm-where-the-layouts-are">Which layouts exist, and what simulates them</h3>
+<p>The layouts on <code>main</code> fall into three groups: the Pecos test facility, customer sites, and small synthetic layouts made for one test. Site layouts are named after a street address. The table lists every layout in <code>site_config/layouts/</code> and what runs on it in simulation; "family" means the per-site set of start and events files of <a class="ref" href="#sm-the-scenario-families">section 5.3</a>.</p>
+<table>
+  <thead><tr><th>Layout</th><th>Kind</th><th>Bays, floors, car lifts</th><th>Simulated by</th></tr></thead>
+  <tbody>
+    <tr><td><code>5675_pecos_*</code> (six layouts)</td><td>Pecos test facility, Denver</td><td>See <a class="ref" href="#sm-the-pecos-test-facility">section 2.2</a></td><td>Most system tests; families; nightly fill and drain</td></tr>
+    <tr><td><code>38_gramercy</code></td><td>Customer site, New York</td><td>BLift 26; 2 floors; VRC 1</td><td>Family; <code>system_blift_single_insert</code>, <code>_retrieve</code>; nightly fill and drain (3 AGVs)</td></tr>
+    <tr><td><code>550_w21st</code></td><td>Customer site, New York</td><td>Bay 2; 5 floors; VRC 1 carries AGVs between floors</td><td>Family; the three <code>550_*_car_pick_each</code> batch configurations; <code>single_triple_pick_retrieve</code>; nightly fill and drain (1 AGV)</td></tr>
+    <tr><td><code>175_e82nd</code></td><td>Customer site, New York</td><td>Bay 1; one floor; 3 EV chargers</td><td>Family; nightly fill and drain</td></tr>
+    <tr><td><code>360_w_broadway</code></td><td>Customer site</td><td>BLift 300; 3 floors; VRC 1</td><td>Family (no single-AGV file)</td></tr>
+    <tr><td><code>275_sunrise_b</code></td><td>Site, not identified</td><td>Bays 2052, 2068; one floor; 95 stalls</td><td>Family</td></tr>
+    <tr><td><code>576_eccles</code>, <code>576_eccles_mini</code></td><td>Former test site, South San Francisco</td><td>Bay 39; one floor</td><td><code>exercise_576_eccles</code>, <code>scenario_eccles_playground</code>; <code>system_try_odp_agv_collide_bay_outbound_node</code> on <code>_mini</code></td></tr>
+    <tr><td><code>415_east_grand_ave</code></td><td>Earlier site</td><td>Bay 1; one floor</td><td><code>triple_pick</code></td></tr>
+    <tr><td><code>vrc_sandbox</code></td><td>Car-lift test layout</td><td>Bay 98; 3 floors; VRC 1</td><td><code>system_vrc_sandbox_agvs</code>, <code>_strafe</code></td></tr>
+    <tr><td><code>tiny_lot</code>, <code>triple_pick_lot</code></td><td>Synthetic</td><td>One bay, a few stalls</td><td>Release-build fill and drain; <code>tiny_lot_*</code> scenarios</td></tr>
+    <tr><td><code>corridors_3_10</code>, <code>minimum_spaced_node_maze</code>, <code>multisize_height</code>, <code>varheight_parking</code>, <code>HQ_ev_test</code></td><td>Synthetic, one test each</td><td></td><td><code>system_bays_correct_state_to_start_and_stop</code>, <code>_move_agv_min_node_spacing</code>, <code>_multisize_height_inserts</code>, <code>_varheight_parking_inserts</code>, <code>_ev_charge_insert_and_retrieve</code> (disabled)</td></tr>
+    <tr><td><code>CambridgesideV8</code></td><td>Site layout</td><td>Bay 1; one floor</td><td>No scenario file names it</td></tr>
+  </tbody>
+</table>
+<p>The same folder holds <code>initial_conditions.yaml</code>, which is not a layout: a scenario can name it instead of listing its AGVs and trays inline (<a class="ref" href="#sm-the-scenario-file">section 5.1</a>). Installation parameter files exist only for <code>38_gramercy</code>, <code>360_w_broadway</code>, <code>415_east_grand_ave</code>, the Pecos layouts, <code>576_eccles</code>, <code>576_eccles_mini</code> and <code>vrc_sandbox</code>; every other layout runs with the defaults of <code>params.yaml</code>, including the 4.5 m × 2.0 m bay sensor box.</p>
+
+<h3 data-num id="sm-the-pecos-test-facility">The Pecos test facility as six layouts</h3>
+<p>The Denver test floor is described by six layout files that share node ids and coordinates, so a scenario for one sandbox uses the same P, W and B numbers as the bigger layouts. <code>5675_pecos_sandbox_eng</code> (bay B7, stalls P2, P3, P5, P6, AGV charger C10) and <code>5675_pecos_sandbox_qa</code> (bay B21, stalls P15 to P24, chargers C14 and C16) are joined by the edge W8–W13 in <code>5675_pecos_combined</code>, the layout this site draws (<a class="ref" href="#ly-edges">section 0</a>). <code>5675_pecos_bench</code> is a six-node part of the engineering sandbox. <code>5675_pecos_showcase</code> is a separate zone on two floors with the BLift B148 and VRCs 1 and 2, and <code>5675_pecos_all</code> is the combined floor plus the showcase. In the combined layout bay B7 has <code>prioritization_value: 1</code>, so it is filled before B21.</p>
+<figure id="sm-fig-133_sim_pecos_setups">
+  <img src="figures/133_sim_pecos_setups.svg" alt="The Pecos sandboxes and the combined layout">
+  <figcaption><strong>The Pecos sandboxes and the combined layout.</strong> Geometry from the Pecos YAML; AGVs, trays and cars read from the three <code>full_start_in_auto</code> scenario files. In the QA sandbox both AGVs start lowered under trays T15 and T17. The other start files change only the cars, the AGV positions and the dispatch mode.</figcaption>
+</figure>
+<p>The installation parameters of the sandboxes and the combined layout differ only in hardware: the IO-link master addresses, a 5 kN load-cell scale for <code>sandbox_eng</code>, and a bay sensor box of 5.791 m × 2.2098 m (the XL parking window). <code>params_5675_pecos_bench.yaml</code> is empty and no scenario uses the bench layout.</p>
+
+<h3 data-num id="sm-two-kinds-of-site">Two kinds of site: a bay at grade, and a bay on a car lift</h3>
+<p>The launch file chooses the bay nodes from the node type. A <code>Bay</code> node is a stop on the parking floor and gets the standard bay state machine. A <code>BLift</code> node is a bay whose tray carriage is also a stop of a car lift (VRC): the patron drives onto the tray at one floor and the VRC carries it to the parking floor. It gets the BLift state machine, a bridge that maps <code>/vrc/r&lt;id&gt;/report</code> to the bay's lift interface, and the bay does not drive the lift itself (<code>bay.external_lift_driver</code>): the scheduler commands the VRC as part of the plan.</p>
+<figure id="sm-fig-134_sim_site_archetypes">
+  <img src="figures/134_sim_site_archetypes.svg" alt="Two kinds of site">
+  <figcaption><strong>Two kinds of site.</strong> Schematic side views. A BLift site adds the BLift bay machine, the bridge to its VRC and the VRC node. How the planner handles VRCs is described in <a href="#doc-garage-model">Garage model</a>.</figcaption>
+</figure>
+<p>The BLift sites on <code>main</code> are <code>38_gramercy</code> (patrons insert on floor 1, the car goes down to floor 0), <code>360_w_broadway</code> and <code>5675_pecos_showcase</code> (patrons insert on floor 0; trays are retrieved on floor 0 or, through VRC 2, on floor 1). <code>550_w21st</code> is a third arrangement: a plain bay, with a VRC that carries AGVs and trays between five floors. Only these layouts drive the VRC code paths of the whole stack end to end; the nightly fill and drain of <code>38_gramercy</code> and <code>550_w21st</code> and the <code>system_blift_*</code> and <code>system_vrc_sandbox_*</code> tests do so on every run.</p>
+
+<h2 data-num id="sm-what-runs-during-a-simulation">What runs during a simulation</h2>
+<p>Every production node of the central computer and the bays runs as on site; only the patrons, the operator, the hardware and time are stand-ins. <a class="ref" href="#sm-fig-135_sim_launch_topology">Figure 5</a> shows the processes for the Pecos QA sandbox; the table lists each stand-in.</p>
+<figure id="sm-fig-135_sim_launch_topology">
+  <img src="figures/135_sim_launch_topology.svg" alt="Processes, and the nodes inside them">
+  <figcaption><strong>Processes, and the nodes inside them.</strong> Each large box is one operating-system process; each row inside is one ROS node with its role. The example is the Pecos QA sandbox (bay B21, AGV-1 and AGV-2). The scheduler is one node of the central container, as on site.</figcaption>
+</figure>
+<table>
+  <thead><tr><th>Stand-in node</th><th>Package</th><th>Plays</th><th>Settings it reads</th></tr></thead>
+  <tbody>
+    <tr><td><code>/sim/sim_world</code> (the Simulator)</td><td><code>sim</code></td><td>The patrons and the operator: it seeds the garage with the scenario's AGVs, trays and cars, fires the scenario's timed actions, keeps the queue of patrons waiting to park, and checks every 50 ms that no two bodies overlap</td><td><code>simulator.scenario</code> (the scenario path, set by the launch file)</td></tr>
+    <tr><td><code>/bay/b&lt;id&gt;/bay_sim</code></td><td><code>sim</code></td><td>The bay's sensors (load cells, break beams, vehicle proximity, radar) and doors, and the patron's confirmation of an insert or retrieve</td><td><code>bay_id</code>, <code>bay.door.*</code>, <code>bay.floor_spec</code>, <code>simulator.auto_confirm_insert</code></td></tr>
+    <tr><td><code>/agv/a&lt;id&gt;/sim</code></td><td><code>agvhito</code></td><td>The AGV: it executes the command lists Dispatch sends and reports pose, lift, state and battery. On site the same package's <code>proxy_node</code> talks to the real AGVs</td><td><code>agv_id</code>, <code>initial_node_id</code>, <code>initial_heading</code>, <code>initial_lifted</code> (from the scenario), <code>agv.performance_limits.*</code>, <code>agv.lift.*</code>, <code>agv.wheel_turn_time</code></td></tr>
+    <tr><td><code>/vecs/v&lt;id&gt;/vecs_sim_node</code></td><td><code>vecs</code></td><td>An EV charger's hardware</td><td><code>vecs_id</code></td></tr>
+    <tr><td><code>/vrc/r&lt;id&gt;/manager</code></td><td><code>vrc</code></td><td>A car lift: the VRC's own state machine with its mock hardware driver, which times the carriage travel and the gates</td><td>floors from the layout, <code>vrc.performance_limits.transit.*</code>, <code>vrc.door.*</code>, starting floor</td></tr>
+    <tr><td><code>/sim/clock</code></td><td><code>sim</code></td><td>Time</td><td><code>real_time_factor</code> (1.0), <code>clock_publish_period_ms</code> (5)</td></tr>
+  </tbody>
+</table>
+<p>Two more nodes exist only in simulation but play nothing: the visualizer (<code>/vis/visualizer</code>, with the Foxglove bridge and RViz), which draws the garage from the published state, and the recorder (<code>/sim/recorder</code>) when recording is on.</p>
+
+<h3 data-num id="sm-what-is-real-and-what-is-simulated">What is real and what is simulated</h3>
+<p>The boundary decides what a simulated run can reveal about the scheduler.</p>
+<ul>
+  <li><strong>Real:</strong> Dispatch, the garage tracker and the monitors (<code>central</code>), the scheduler, the bay state machines, vehicle estimators and guidance (<code>bay</code>), the VECS manager, the VRC state machine and the REST API. Dispatch calls <code>/scheduler/plan</code> and carries out the response as on site (<a class="ref" href="#ds-what-goes-into-a-planrequest">section 0</a>).</li>
+  <li><strong>Simulated:</strong> patrons, the bay, charger and lift hardware, the AGVs, time, and the operator actions written in a scenario or events file or sent by a test.</li>
+  <li><strong>Shared timing:</strong> <code>params.yaml</code> gives AGV speeds, accelerations, lift times (6 s up, 6 s down) and the wheel-turn time once. The scheduler declares them as required parameters (<code>SchedulerRos::LoadParameters</code>) and refuses to start without them; the simulated AGV reads the same keys (<code>SimAgvComponent</code>, with built-in defaults). The VRC node and the scheduler both read <code>vrc.performance_limits.transit.*</code> and <code>vrc.door.*</code>. Simulated durations therefore match the planner's estimates by construction: a simulation can reveal a wrong plan, not a wrong cost model.</li>
+</ul>
+<p>Because the scheduler is unchanged in simulation, a difference between two simulated runs of the same scenario comes from the scheduler or from timing (<a class="ref" href="#sm-determinism-and-what-to-compare">section 8.3</a>).</p>
+
+<h3 data-num id="sm-processes-and-containers">How the processes are arranged</h3>
+<ul>
+  <li><strong>Component containers</strong> group nodes into one process to save resources; it changes nothing about how they communicate. <code>sim/sim_nodes</code> holds the simulated AGVs and the Simulator, one <code>sim/b&lt;id&gt;_nodes</code> per bay holds that bay's nodes, and <code>sim/central_sim_nodes</code> holds the central nodes and the scheduler. Each runs a multi-threaded executor.</li>
+  <li><strong>The clock runs in its own process</strong>, on wall time, "to minimize lost-wakeup stalls". Every other node has <code>use_sim_time</code> true.</li>
+  <li>If the clock process or the <code>sim_nodes</code> container exits unexpectedly (for example after a collision, <a class="ref" href="#sm-collision-checking">section 4.4</a>), the launch shuts everything down.</li>
+  <li>The launch sets <code>ROS_DOMAIN_ID</code> to 75 and <code>INSTALLATION_ID</code> to 9998 when they are unset, so a simulation does not see other ROS systems on the network unless they share the domain.</li>
+</ul>
+
+<h3 data-num id="sm-simulated-time">Simulated time</h3>
+<p><code>/sim/clock</code> advances simulated time by 5 ms × <code>real_time_factor</code> every 5 ms of wall time and publishes it on <code>/clock</code>. All timers in the stack follow it, including Dispatch's 850 ms planner timer and the Simulator's 50 ms update.</p>
+<ul>
+  <li><code>real_time_factor:=10</code> runs ten times faster (the system tests' default); 0 pauses everything. The factor can be changed while running (<a class="ref" href="#sm-pause-speed-up-slow-down">section 7.7</a>).</li>
+  <li>Planning takes wall time. At a high factor a plan call takes proportionally more simulated time, so job durations measured in simulated time grow with the factor. Fix the factor when comparing runs.</li>
+  <li>At factors above 10, each <code>/clock</code> message advances time by more than the Simulator's 50 ms update, so timers can fire less often than their period suggests.</li>
+  <li>The exerciser of <a class="ref" href="#sm-events-files-and-the-exerciser">section 5.2</a> runs on wall time: its <code>sleep</code> action and its 1 s polling do not scale with the factor. The system tests' <code>TrialNode</code>, by contrast, runs on simulated time (<code>use_sim_time</code> true), so its stall limits and wait limits are simulated seconds.</li>
+</ul>
+
+<h2 data-num id="sm-one-scenario-run">One scenario run</h2>
+<p>The Simulator does all its work in one update, every 50 ms of simulated time: seed the garage, fire due actions, offer waiting patrons to the bays, check collisions, publish its report. <a class="ref" href="#sm-fig-128_sim_scenario_run">Figure 6</a> follows a run from start to end.</p>
+<figure id="sm-fig-128_sim_scenario_run">
+  <img src="figures/128_sim_scenario_run.svg" alt="One scenario run">
+  <figcaption><strong>One scenario run.</strong> Seeding the garage, the start of the scenario clock, timed actions turned into service calls, the plan call, a patron's insert through the simulated bay, and the collision check that runs on every update.</figcaption>
+</figure>
+
+<h3 data-num id="sm-seeding-and-the-scenario-clock">Seeding the garage, and the scenario clock</h3>
+<p>The first updates tell the garage tracker what is in the garage. The Simulator waits until <code>/central/add_agv</code>, <code>add_tray</code> and <code>add_payload</code> are available, then calls them for every AGV, tray and car of the scenario; a refused call throws and stops the Simulator. <code>add_agv</code> receives only the id: the AGV's pose comes from its simulated AGV, which the launch file started at the scenario's pose.</p>
+<p>The <strong>scenario clock</strong> starts at the first update in which <code>/central/report</code> says Dispatch is stopped and consistent. Action times are seconds after that moment, not after the launch, so a scenario lines up the same way however long start-up takes. Because Dispatch is stopped then, a scenario normally starts with <code>set_dispatch_mode</code> and <code>start_dispatch</code> actions.</p>
+
+<h3 data-num id="sm-events-become-service-calls">Timed actions become service calls</h3>
+<p><code>ScenarioRunner</code> keeps the actions in a <code>std::multimap</code> keyed by time. On each update the Simulator takes every action that is due, in time order and, for equal times, in the order they were added, and sends one service call per action. The calls to Dispatch that change its state (<code>set_mode</code>, <code>start</code>, <code>stop</code>, <code>pause</code>, the auto-planner switch) block until Dispatch answers, so a later action cannot overtake them. All other calls are sent asynchronously: the Simulator does not learn whether they were accepted. Actions can also be added while the simulation runs, through <code>/sim/enqueue_garage_event</code> (<a class="ref" href="#sm-other-actions-by-hand">section 7.6</a>).</p>
+<table>
+  <thead><tr><th>Action <code>type</code></th><th>Fields in the scenario file</th><th>What happens</th></tr></thead>
+  <tbody>
+    <tr><td><code>start_dispatch</code>, <code>stop_dispatch</code>, <code>pause_dispatch</code></td><td>none</td><td><code>/central/start</code>, <code>stop</code>, <code>pause</code></td></tr>
+    <tr><td><code>set_dispatch_mode</code></td><td><code>mode</code>: 1 automatic, 2 manual (as the files use them)</td><td><code>/central/set_mode</code></td></tr>
+    <tr><td><code>patron_arrival</code></td><td><code>payload_id</code>; optional <code>length_m</code> (4.5), <code>width_m</code> (2.0), <code>height_m</code> (1.4), <code>mass</code> (1800 kg), <code>ev_charge_requested</code> (false)</td><td>A patron joins the Simulator's queue and waits for a bay ready to insert (<a class="ref" href="#sm-patrons-and-the-simulated-bay">section 4.3</a>)</td></tr>
+    <tr><td><code>retrieve_request</code>, <code>charge_payload</code></td><td><code>payload_id</code></td><td><code>/central/retrieve</code>, <code>/central/charge_payload</code></td></tr>
+    <tr><td><code>repark_tray</code></td><td><code>tray_id</code>, <code>pose</code>, optional <code>allow_reciprocal</code></td><td><code>/central/repark_tray</code></td></tr>
+    <tr><td><code>move_agv</code>, <code>move_tray</code></td><td><code>agv_id</code> or <code>tray_id</code>, <code>pose</code></td><td><code>/central/move_agv</code>, <code>move_tray</code></td></tr>
+    <tr><td><code>remove_agv</code></td><td><code>agv_id</code></td><td><code>/central/remove_agv</code>; the AGV's collision body is removed too</td></tr>
+    <tr><td><code>set_node_disabledness</code>, <code>set_tray_disabledness</code></td><td><code>node_id</code> or <code>tray_id</code>, <code>disable</code></td><td><code>/central/set_node_disabledness</code>, <code>set_tray_disabledness</code></td></tr>
+    <tr><td><code>transition_bay_to_insert</code>, <code>transition_bay_to_retrieve</code></td><td><code>bay_id</code></td><td><code>/central/transition_bay_to_insert</code>, <code>_retrieve</code></td></tr>
+    <tr><td><code>set_bay_readiness_ratio</code></td><td><code>bay_readiness_ratio</code></td><td><code>/scheduler/set_bay_readiness_ratio</code>, the only action that talks to the scheduler directly; a change also makes the scheduler ask Dispatch for a rebalance</td></tr>
+    <tr><td><code>set_auto_planner</code></td><td><code>enabled</code></td><td><code>/central/start_auto_planner</code> or <code>stop_auto_planner</code>: Dispatch's 850 ms planner timer on or off</td></tr>
+    <tr><td><code>call_planner</code></td><td>none</td><td><code>/central/trigger_plan_call</code>: one plan call now; Dispatch refuses it while its timer runs</td></tr>
+    <tr><td><code>set_agv_battery_fraction</code></td><td><code>agv_id</code>, <code>battery_fraction</code></td><td>Nothing: logged as not implemented (<a class="ref" href="#sm-other-actions-by-hand">section 7.6</a> gives the topic that works)</td></tr>
+  </tbody>
+</table>
+<p>Every action in a scenario file needs a <code>time</code>; a pose is <code>{node_id, heading}</code>; the type is matched without regard to case. For a scheduler test, <code>set_auto_planner</code> with <code>enabled: false</code> followed by <code>call_planner</code> actions makes plan calls happen at chosen moments instead of every 850 ms.</p>
+
+<h3 data-num id="sm-patrons-and-the-simulated-bay">Patrons and the simulated bay</h3>
+<p>A <code>patron_arrival</code> puts a car at the back of the Simulator's insert queue. Every update the Simulator offers the car at the front to each bay in turn (<code>/bay/b&lt;id&gt;/sim_offer_inserting_payload</code>). A bay's stand-in accepts only when its bay reports <code>STATE_READY_TO_INSERT</code> and no insert is in progress; the first bay that accepts takes the patron. If no bay is ready, the patron waits, however long that takes (<a class="ref" href="#sm-insert-a-car-automatically">section 7.1</a> says how bays become ready).</p>
+<p>The stand-in then plays the patron and the hardware every 50 ms, following the bay state machine through its fine-grained state names (<code>BayReport.state_string</code>):</p>
+<ul>
+  <li><strong>Drive-on:</strong> the load cells show the tray's mass plus the car's mass in proportion to the axles on the tray; the patron-side tire sensor reads "broken" for a few ticks to model the wheels crossing it; vehicle proximity sees the car; the radar is always clear; the doors open and close with the <code>bay.door</code> times.</li>
+  <li><strong>Insert confirmation:</strong> with <code>auto_confirm_insert</code> (the default), when the bay reaches <code>awaiting_insert_confirmation</code> the stand-in calls <code>/bay/b&lt;id&gt;/confirm_insert</code> with the patron's car id and dimensions. Otherwise the bay waits for a confirmation from outside, as from the app on site (<a class="ref" href="#sm-confirm-the-insert-yourself">section 7.3</a>), and the stand-in notices it when the bay reaches <code>verifying_insert</code> or <code>awaiting_insert_job</code>. The bay then reports the car, and Dispatch creates the INSERT job that the scheduler plans.</li>
+  <li><strong>Retrieve:</strong> in <code>awaiting_patron</code>, once the doors of the current floor are closed, the stand-in confirms the retrieve once; in <code>awaiting_vehicle_retrieval</code>, when the patron door opens, the car is assumed to leave at once.</li>
+</ul>
+
+<h3 data-num id="sm-collision-checking">Collision checking</h3>
+<p>Every update the Simulator builds a 3D box for every AGV, tray, car and bay from the latest <code>/central/garage_snapshot</code>; AGV chargers and the scenario's obstructions are registered once at start. It tests every pair: two boxes collide when no face of either separates them (the separating-axis test) and their height bands overlap.</p>
+<figure id="sm-fig-129_sim_collision_volumes">
+  <img src="figures/129_sim_collision_volumes.svg" alt="Collision volumes in the simulator">
+  <figcaption><strong>Collision volumes.</strong> The height bands of each body (A) and the separating-axis test in plan view (B). Schematic: the dimensions are constants in <code>common</code>.</figcaption>
+</figure>
+<p>An AGV and a tray whose centres are within 0.15 m in x and in y count as "carried" and are not reported; this also covers AGVs that start lowered under trays. Any other overlap ends the run: the Simulator logs a fatal error with the pair, for example <code>Collision: a3 collided with t17!</code> (a = AGV, t = tray, p = car keyed by its tray, b = bay, c = charger, o = obstruction), and shuts down, which stops the launch.</p>
+<p>This check is independent of the planner's collision model (<a href="#doc-motion-planning">Motion planning</a>). It sees the poses the machines report, so it catches a plan that is unsafe when carried out, not only when planned. It samples every 50 ms of simulated time, so a brief overlap between two updates can be missed, and VRCs are not among the bodies.</p>
+
+<h3 data-num id="sm-what-the-simulator-reports">What the Simulator reports, and how to watch a run</h3>
+<ul>
+  <li><code>/sim/report</code>: whether the scenario clock is running, how many timed actions remain, and the cars waiting to be inserted.</li>
+  <li>RViz and Foxglove (both started by default) show the visualizer's pictures: AGVs and their commands, trays, cars, bays, lifts, the layout, the insert and retrieve queues and the current schedule.</li>
+  <li>The central topics: <code>/central/report</code> (Dispatch's status, mode, consistency and job list), <code>/central/garage_snapshot</code>, <code>/central/discrete_garage_state</code>, and the plan request and response topics (<a class="ref" href="#sm-recording-a-run">section 6.3</a>); <code>/scheduler/report</code> carries the current <code>bay_readiness_ratio</code>; <code>/bay/b&lt;id&gt;/report</code> carries the bay's state.</li>
+</ul>
+
+<h2 data-num id="sm-scenario-files-and-events-files">Scenario files and events files</h2>
+<p>The <code>scenario</code> package keeps two kinds of YAML file in one folder, <code>scenarios/</code>, and installs them to <code>share/scenario/scenarios</code>. A <strong>scenario file</strong> has a <code>layout</code> key; the launch command takes it and the Simulator fires its <code>events</code> at their times. An <strong>events file</strong> has only <code>events</code>; the separate program <code>exercise_sim_events</code> feeds it into a running simulation one action at a time.</p>
+
+<h3 data-num id="sm-the-scenario-file">The scenario file</h3>
+<p>The file is read twice: by the launch file in Python (<code>common_py.scenario</code>), which needs the layout, the AGVs, the VRC starting floors and the parameter overrides, and by the Simulator in C++ (<code>ParseScenarioFile</code>), which needs the layout, the trays, cars, AGVs, obstructions and actions. A required field that is missing stops the start.</p>
+<table>
+  <thead><tr><th>Key</th><th>Content</th><th>Read by</th></tr></thead>
+  <tbody>
+    <tr><td><code>layout</code></td><td>Layout name</td><td>launch file, Simulator</td></tr>
+    <tr><td><code>initial_conditions</code></td><td>Inline, or the name of a file in <code>site_config/layouts/</code> holding them (as <code>initial_conditions.yaml</code> there). Lists <code>agvs</code>, <code>trays</code>, <code>obstructions</code> and <code>vrcs</code></td><td>launch file (AGVs, VRCs), Simulator (the rest, and AGV ids)</td></tr>
+    <tr><td><code>params</code></td><td>Optional overrides, <code>{section: {key: value}}</code>, applied over the parameter files</td><td>launch file</td></tr>
+    <tr><td><code>events</code></td><td>A list of <code>{time, type, ...}</code> (<a class="ref" href="#sm-events-become-service-calls">section 4.2</a>)</td><td>Simulator</td></tr>
+  </tbody>
+</table>
+<table>
+  <thead><tr><th>Entry</th><th>Fields (defaults)</th></tr></thead>
+  <tbody>
+    <tr><td><code>agvs[]</code></td><td><code>id</code>; <code>garage_pose {node_id, heading}</code> (required: the simulated AGV starts there); <code>lift_fraction</code> (0; only exactly 1 starts the AGV lifted); <code>battery_fraction</code> (read, not passed to the AGV, which starts full)</td></tr>
+    <tr><td><code>trays[]</code></td><td><code>id</code>; <code>garage_pose</code>; <code>agv_id</code> and <code>reciprocal_to_agv</code> for a tray on an AGV; <code>disabled</code> (false); optional <code>payload</code></td></tr>
+    <tr><td><code>trays[].payload</code></td><td><code>id</code> (a GUID string); <code>length_m</code> (4.5), <code>width_m</code> (2.0), <code>height_m</code> (1.4), <code>mass</code> (1800 kg); <code>reciprocal_to_tray</code> (false)</td></tr>
+    <tr><td><code>obstructions[]</code></td><td><code>id</code>, <code>x_loc</code>, <code>y_loc</code>, <code>yaw</code> [rad], <code>x_len</code>, <code>y_len</code> [m]; <code>z_loc</code> (0), <code>z_len</code> (the default car height plus the tray height). Collision bodies only: the planner does not know about them</td></tr>
+    <tr><td><code>vrcs[]</code></td><td><code>id</code>, <code>initial_floor</code> (absent: the lowest floor)</td></tr>
+  </tbody>
+</table>
+<p>Conventions in the existing files: tray ids equal the node id of their starting stall (T15 on P15); car lengths are parking-window lengths (5.182 m STANDARD, 5.791 m XL); car GUIDs follow a pattern such as <code>00030017-0000-0000-0000-000000001717</code>. <code>readme_payload_guid_bytes_to_vehicle_model_color.md</code> in the package explains how the GUID's bytes select the car model and colour the visualizer draws.</p>
+
+<h3 data-num id="sm-events-files-and-the-exerciser">Events files and the exerciser</h3>
+<p><code>exercise_sim_events</code> (the "exerciser") is a separate program, started in a second terminal while a simulation runs. It waits until Dispatch reports <code>STATUS_RUNNING</code>, then runs the file's actions in order, each after the previous one is handled, and sends each one to <code>/sim/enqueue_garage_event</code> with time 0, so the Simulator fires it on its next update.</p>
+<pre><code class="language-bash">ros2 run scenario exercise_sim_events -l &lt;layout&gt; -e &lt;events name&gt; [-o &lt;csv&gt;]</code></pre>
+<p><code>-e</code> takes the file name <strong>without</strong> <code>.yaml</code>; the exerciser appends <code>.yaml</code> and looks in the installed <code>share/scenario/scenarios</code>. An absolute path without <code>.yaml</code> also works, because Python's <code>os.path.join</code> drops the folder in front of an absolute path. <code>-l</code> is only printed.</p>
+<figure id="sm-fig-136_sim_two_runners">
+  <img src="figures/136_sim_two_runners.svg" alt="Two ways to feed events">
+  <figcaption><strong>Two ways to feed actions.</strong> A: the scenario file's actions, fired by the Simulator at fixed times. B: an events file, fed one action at a time; an action with <code>wait_for_job_completion</code> holds the next one until its job ends.</figcaption>
+</figure>
+<table>
+  <thead><tr><th>Action <code>type</code></th><th>Fields</th><th>Counts as handled when</th><th>Job it follows</th></tr></thead>
+  <tbody>
+    <tr><td><code>retrieve_request</code></td><td><code>payload_id</code> (optional: a random car in the garage, never the same one twice)</td><td>the service answers</td><td>RETRIEVE</td></tr>
+    <tr><td><code>patron_arrival</code></td><td><code>payload_id</code> (optional: random GUID), <code>length_m</code> (4.5), <code>width_m</code> (2.0), <code>height_m</code> (1.4), <code>mass</code> (1500 kg)</td><td>a bay was ready to insert when the request was sent and has since left that state</td><td>INSERT</td></tr>
+    <tr><td><code>repark_tray</code></td><td><code>tray_id</code>, <code>pose</code>, <code>allow_reciprocal</code> (required)</td><td>the service answers</td><td>REPARK_TRAY</td></tr>
+    <tr><td><code>move_agv</code>, <code>move_tray</code></td><td><code>agv_id</code> or <code>tray_id</code>, <code>pose</code></td><td>the service answers</td><td>MOVE_AGV, MOVE_TRAY</td></tr>
+    <tr><td><code>sleep</code></td><td><code>duration</code> [s, wall time]</td><td>the time has passed</td><td>none</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li><strong>On every action:</strong> <code>wait_for_job_completion: true</code> makes the action count as handled only when its job has ended (SUCCESS or ERROR). The default is false; the per-site events files set it on every action.</li>
+  <li><strong>Which job belongs to an action:</strong> before each action the exerciser notes the jobs of that type already in Dispatch's report; the first new job of that type is taken as the action's job.</li>
+  <li><strong>End:</strong> after the last action, when every followed job has ended, the exerciser writes one CSV row per action (default <code>/tmp/sim_results/events_summary.csv</code>: request, start and end times in simulated seconds, destination node, result), sends SIGINT to every process whose command line contains <code>ros-args</code>, and exits with status 0, or 1 if any job ended in ERROR.</li>
+</ul>
+
+<h3 data-num id="sm-the-scenario-families">The per-site scenario family</h3>
+<p>Each site with standard runs gets the same set of files: start files and events files that pair up. <code>38_gramercy</code>, <code>175_e82nd</code>, <code>275_sunrise_b</code>, <code>360_w_broadway</code>, <code>550_w21st</code>, <code>5675_pecos_combined</code>, <code>5675_pecos_sandbox_eng</code> and <code>5675_pecos_sandbox_qa</code> have one.</p>
+<figure id="sm-fig-137_sim_scenario_families">
+  <img src="figures/137_sim_scenario_families.svg" alt="The per-site scenario family">
+  <figcaption><strong>The per-site scenario family.</strong> Filling an empty garage and draining a full one use the same car GUIDs, so one undoes the other. The <code>*_no_op</code> start files are the starting states of the system tests, which drive the events themselves.</figcaption>
+</figure>
+<p>Two settings in the start files are chosen on purpose. <code>bay_readiness_ratio</code> is 1.0 when the garage starts empty, so every bay is made ready for a patron, and 0.0 when it starts full, so the scheduler does not spend AGV time preparing bays for inserts that will not come. The auto planner is switched on at 5 s, after Dispatch has started in automatic mode at 1 s.</p>
+<p>Besides the families, <code>scenarios/</code> holds files named after one behaviour. Most are the starting states of system tests (<a class="ref" href="#sm-a-scenario-catalogue-for-the-refactor">section 8.2</a>). Those that run on their own:</p>
+<table>
+  <thead><tr><th>Scenario</th><th>Layout</th><th>What it sets up</th></tr></thead>
+  <tbody>
+    <tr><td><code>tiny_lot_retrieve</code>, <code>tiny_lot_move_tray</code>, <code>tiny_lot_idle</code></td><td><code>tiny_lot</code></td><td>A retrieve of the car on T2 at 5 s; a repark of T2 on its own node at heading 180 (a turn in place); automatic mode with nothing to do</td></tr>
+    <tr><td><code>exercise_576_eccles</code></td><td><code>576_eccles</code></td><td>27 trays, 26 with cars; node 26 disabled at 1 s; auto planner on at 10 s</td></tr>
+    <tr><td><code>5675_pecos_combined_insert_blocked_by_agv_on_charger</code></td><td><code>5675_pecos_combined</code></td><td>Manual mode; bay B7 made ready at 40 s and a patron at 45 s, when the only free stall is behind an AGV on a charger</td></tr>
+    <tr><td><code>5675_pecos_sandbox_eng_critical_agv_in_bay</code></td><td><code>5675_pecos_sandbox_eng</code></td><td>AGV-1 in bay B7 with a critically low battery should leave to charge while AGV-2 parks the patron at 60 s (SW2-1164). The battery must be set by hand after launch (<a class="ref" href="#sm-other-actions-by-hand">section 7.6</a>)</td></tr>
+  </tbody>
+</table>
+<p>Some files no longer run on <code>main</code>: <code>exercise_415_east_grand_ave</code> and the seven <code>vrc_map_*</code> files name layouts that are not in <code>site_config/layouts/</code> (<code>exercise_415_east_grand_ave</code> also uses the action types <code>set_scheduler_mode</code> and <code>start_scheduler</code>, which the Simulator does not know), and the events files <code>events_insert_retrieve</code> and <code>tiny_lot_events_fill</code> use action types the exerciser does not know (<code>wait_until_previous_completed</code>, <code>wait_for_next_bay_ready_to_insert</code>, <code>done_events_wait_jobs_end_simulation</code>).</p>
+
+<h3 data-num id="sm-batch-configurations">Batch configurations and simulation in the cloud</h3>
+<p><code>batch_configs/*.yaml</code> group runs for AWS Batch: a <code>batch_name</code> to group results, a <code>layout</code> and <code>layout_version</code>, one start <code>scenario</code>, a list of <code>events</code> names (one Batch job each) and an optional <code>real_time_factor</code>. The <code>sim_metrics</code> package runs them: <code>aws_batch_cli.py upload</code> copies a local <code>&lt;layout&gt;/v&lt;N&gt;/</code> folder (layout, scenarios, events, batch configurations) to S3, <code>submit-batch-job -b &lt;config&gt; [-i &lt;image&gt;]</code> submits the jobs, and <code>download-and-extract-results</code> fetches the CSVs and metrics. In each job, <code>scripts/run_batch_job.sh</code> downloads the three input files from S3, starts <code>sim.launch.py</code> with recording on, runs the exerciser, and uploads the CSV and the compressed recording. <code>generate_sim_in_cloud_files.py</code> writes a fill and drain sweep over tray and AGV counts, and <code>check_pose_reachability.py</code> checks offline that every node and heading of a layout is reachable before paying for a sweep. The steps are in <code>docs/guides/simulation-in-cloud.md</code> in the volley repository.</p>
+<p>Because the jobs read their inputs from S3, the events names in a batch configuration need not exist in <code>scenarios/</code>: the <code>550_*_car_pick_each</code> configurations name <code>550_w21st_events_retrieve_from_&lt;n&gt;</code> files and the standardized-test configurations name <code>5675_pecos_sandbox_*_events_fill_and_drain</code>, none of which are in the repository.</p>
+
+<h2 data-num id="sm-running-a-simulation">Running a simulation</h2>
+<p>A simulation is one launch command in one terminal, plus optional commands in a second terminal to feed it work and watch it. <a class="ref" href="#sm-fig-138_sim_workflow">Figure 9</a> shows the workflow; the subsections give the launch command, the parameter layers, recording, and what goes wrong when the second terminal names the wrong files.</p>
+<figure id="sm-fig-138_sim_workflow">
+  <img src="figures/138_sim_workflow.svg" alt="Running a simulation, end to end">
+  <figcaption><strong>Running a simulation, end to end.</strong> Prepare the files (1, 2), run (3 to 5), evaluate (6, 7). Terminal 1 holds the launch; terminal 2 is for feeding work and for the commands of <a class="ref" href="#sm-recipes">section 7</a>. Nothing checks that step 4 matches the simulation started in step 3 (<a class="ref" href="#sm-mismatch-protection">section 6.4</a>).</figcaption>
+</figure>
+
+<h3 data-num id="sm-launching">Launching</h3>
+<pre><code class="language-bash">source install/setup.bash                                                   # in every terminal
+ros2 run launcher layout_plotter 5675_pecos_sandbox_qa -o /tmp/qa.png       # optional: the map, with node ids
+ros2 launch launcher sim.launch.py \
+  scenario:=5675_pecos_sandbox_qa_full_start_in_auto.yaml \
+  real_time_factor:=4 record_artifacts:=true rviz:=false</code></pre>
+<p>The launch keeps running until Ctrl+C, a collision, or the exerciser stops it. Its arguments:</p>
+<table class="keycol">
+  <thead><tr><th>Argument</th><th>Default</th><th>Effect</th></tr></thead>
+  <tbody>
+    <tr><td><code>scenario:=</code></td><td>(required)</td><td>A path to a scenario file, or a file name in <code>share/scenario/scenarios</code>, including <code>.yaml</code>. A path needs no rebuild after editing the file</td></tr>
+    <tr><td><code>real_time_factor:=</code></td><td><code>1.0</code></td><td>Simulated seconds per wall second (<a class="ref" href="#sm-simulated-time">section 3.3</a>)</td></tr>
+    <tr><td><code>vis:=</code>, <code>rviz:=</code></td><td><code>true</code>, <code>true</code></td><td>Start the visualizer and Foxglove bridge; start RViz too (only with <code>vis</code>)</td></tr>
+    <tr><td><code>record_artifacts:=</code></td><td><code>false</code></td><td>Record every topic to mcap (<a class="ref" href="#sm-recording-a-run">section 6.3</a>)</td></tr>
+    <tr><td><code>artifacts_output_dir:=</code></td><td><code>$ARTIFACTS_DIR/&lt;UTC timestamp&gt;</code>, else <code>$ROS_HOME/artifacts/&lt;UTC timestamp&gt;</code>, else <code>~/.ros/artifacts/&lt;UTC timestamp&gt;</code></td><td>Folder for the recording; the timestamp looks like <code>20261124T120000Z</code></td></tr>
+    <tr><td><code>artifact_basename:=</code></td><td><code>sim</code></td><td>Subfolder name of the recording</td></tr>
+    <tr><td><code>auto_confirm_insert:=</code></td><td><code>true</code> (<code>params.yaml</code>)</td><td>Whether the bay's stand-in confirms inserts itself (<a class="ref" href="#sm-confirm-the-insert-yourself">section 7.3</a>)</td></tr>
+    <tr><td><code>garage_dirtiness_threshold_ratio:=</code></td><td><code>0.10</code> (<code>params.yaml</code>)</td><td>How untidy an idle garage may get before Dispatch queues a clean-garage job</td></tr>
+    <tr><td><code>enable_dispatch_charging_mode:=</code></td><td><code>true</code></td><td>Only <code>false</code> has an effect: Dispatch stops sending AGVs to charge on its own</td></tr>
+    <tr><td><code>printdags:=</code></td><td><code>false</code></td><td>Sets the <code>printdags</code> parameter of every node; the scheduler then prints its DAGs</td></tr>
+    <tr><td><code>use_remote_meshes:=</code>, <code>remote_mesh_prefix:=</code></td><td><code>false</code>; the visualizer's built-in URL</td><td>Load the visualizer's 3D models from a URL instead of <code>package://sim/3d/</code></td></tr>
+  </tbody>
+</table>
+<p>These are not declared launch arguments: <code>get_sim_launch_description</code> reads them from the command line with regular expressions. <code>ros2 launch ... --show-args</code> does not list them, and a misspelled one is ignored without a warning.</p>
+
+<h3 data-num id="sm-parameters">Parameters, from defaults to the scenario</h3>
+<p>Every node gets one merged set of parameters (<code>launcher/utils.py</code>, <code>load_params</code>, then <code>sim_nodes.py</code>). Later layers win:</p>
+<table>
+  <thead><tr><th>Layer</th><th>File or source</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td><code>params/params.yaml</code></td><td>Defaults: AGV speeds, accelerations, lift and wheel-turn times; bay doors and hardware addresses; <code>scheduler.bay_readiness_ratio</code> 0.5, <code>scheduler.cost_audit</code> false; <code>simulator.auto_confirm_insert</code> true; VRC and charger timings</td></tr>
+    <tr><td>2</td><td><code>params/params_sim.yaml</code></td><td>No MySQL for the garage tracker; the bay guidance web socket off</td></tr>
+    <tr><td>3</td><td><code>params_&lt;layout&gt;.yaml</code> (from <code>params/installations/</code>)</td><td>The site's installation file, if there is one (<a class="ref" href="#sm-where-the-layouts-are">section 2.1</a>)</td></tr>
+    <tr><td>4</td><td><code>params_s&lt;DEVICE_ID&gt;.yaml</code></td><td>Optional; <code>DEVICE_ID</code> defaults to 0. The per-device files that exist (<code>params_b7.yaml</code>, <code>params_b21.yaml</code>) are for the bay computers on site and are not loaded in simulation</td></tr>
+    <tr><td>5</td><td>common values</td><td><code>layout</code>, <code>installation_id</code> 9998, <code>use_sim_time</code> true, in every section</td></tr>
+    <tr><td>6</td><td>the scenario's <code>params:</code></td><td>Per-scenario overrides</td></tr>
+    <tr><td>7</td><td>launch arguments</td><td><code>is_simulation</code> true, then the arguments above</td></tr>
+  </tbody>
+</table>
+<p>Layer 6 is the clean way to vary a setting in one scenario, for example <code>params: {scheduler: {bay_readiness_ratio: 0.0}}</code>. Do not remove motion-cost keys there: the scheduler declares the layout and every motion-cost parameter as required and stops at start if one is missing.</p>
+
+<h3 data-num id="sm-recording-a-run">Recording a run, and looking at it again</h3>
+<p><code>record_artifacts:=true</code> adds a recorder (<code>/sim/recorder</code>, on simulated time) that writes every topic, including topics that appear later, to one mcap bag compressed with zstd and not split, in <code>&lt;artifacts_output_dir&gt;/&lt;artifact_basename&gt;</code>.</p>
+<p>Dispatch publishes every request it sends to <code>/scheduler/plan</code> on <code>/central/plan_request</code> and every response it receives on <code>/central/plan_response</code>, "to be bagged" (<code>DispatchRos::CallPlanner</code>). A recording therefore holds every plan call of the run, next to the job lists, the reports and <code>/clock</code>. To look at a recording again with the visualizer and Foxglove (it plays in a loop):</p>
+<pre><code class="language-bash">ros2 launch launcher bagplay.launch.py bagfile:=$HOME/.ros/artifacts/20261124T120000Z/sim</code></pre>
+<p>Write the path out or use <code>$HOME</code>: the shell does not expand <code>~</code> after <code>bagfile:=</code>, and the launch file checks that the path exists.</p>
+
+<h3 data-num id="sm-mismatch-protection">A wrong layout or events file in step 4</h3>
+<p>Step 4 names a layout and an events file a second time, independently of the scenario launched in step 3, and nothing checks that they agree. The exerciser only prints <code>-l</code>, and the Simulator accepts any action whose type it knows.</p>
+<table>
+  <thead><tr><th>Mistake in step 4</th><th>What happens</th><th>Detected</th></tr></thead>
+  <tbody>
+    <tr><td><code>-l</code> names a different layout</td><td>Nothing changes; only the exerciser's log line is wrong</td><td>No</td></tr>
+    <tr><td>The events name is misspelled, or given with <code>.yaml</code></td><td>Loading fails before the first action; the exerciser exits with status 1 and the simulation keeps running, because the exerciser's shutdown step is skipped</td><td>Yes, at once</td></tr>
+    <tr><td>An action type is unknown</td><td>The exerciser stops with "Unknown event type" when it reaches that action, status 1; the simulation keeps running</td><td>Yes, when reached</td></tr>
+    <tr><td>A <code>retrieve_request</code> names a car that is not in this garage</td><td>The Simulator accepts the request (its answer only confirms the action type), Dispatch refuses the retrieve, no job appears, and the exerciser waits for that job without a time limit</td><td>No: the run hangs</td></tr>
+    <tr><td>As above, with <code>move_tray</code>, <code>move_agv</code> or <code>repark_tray</code></td><td>Ids that do not exist here: refused, and the run hangs. Ids that happen to exist here as well: a different but valid move runs, and the run ends with status 0</td><td>No</td></tr>
+  </tbody>
+</table>
+<p>The exerciser records a refused request (<code>_sim_event_failed</code> in <code>event_base.py</code>), but no code reads it, and a job Dispatch creates on its own (a clean-garage tray move, say) can be taken for the job of a refused action. Until that changes, keep events files named after their layout, as the families are, and watch the exerciser's output for "Waiting for event … to be handled" lines that never clear.</p>
+
+<h2 data-num id="sm-recipes">Recipes: parking, retrieving and steering a running simulation</h2>
+<p>The commands assume a launched simulation in terminal 1 and are typed in terminal 2, after <code>source install/setup.bash</code> and with the same <code>ROS_DOMAIN_ID</code> (75 unless set). Bay and node ids are those of the Pecos QA sandbox.</p>
+<figure id="sm-fig-139_sim_insert_paths">
+  <img src="figures/139_sim_insert_paths.svg" alt="How a car gets parked in simulation">
+  <figcaption><strong>How a car gets parked in simulation.</strong> Three ways to make a patron arrive (A, B, C), one queue, the wait for a bay ready to insert, the simulated drive-on, the confirmation (automatic or by hand), and the production software parking the car.</figcaption>
+</figure>
+
+<h3 data-num id="sm-insert-a-car-automatically">Insert a car from the scenario file</h3>
+<p>A patron can park only when a bay is ready to insert: an empty tray stands in the bay and its doors are ready. In automatic mode Dispatch prepares bays by itself when <code>bay_readiness_ratio</code> is above 0 and an empty tray is free; in manual mode nobody prepares a bay unless asked. <code>5675_pecos_sandbox_qa_empty_start_in_auto.yaml</code> sets up all three conditions.</p>
+<ol>
+  <li>Copy the start file and add one action at the end:
+<pre><code class="language-yaml"># my_qa_one_insert.yaml: 5675_pecos_sandbox_qa_empty_start_in_auto.yaml plus the last action
+layout: 5675_pecos_sandbox_qa
+initial_conditions:
+  agvs:
+    - {id: 1, garage_pose: {node_id: 15, heading: 90}}
+    - {id: 2, garage_pose: {node_id: 17, heading: 90}}
+  trays:                                         # six empty trays
+    - {id: 15, garage_pose: {node_id: 15, heading: 90}}
+    - {id: 17, garage_pose: {node_id: 17, heading: 90}}
+    - {id: 19, garage_pose: {node_id: 19, heading: 90}}
+    - {id: 20, garage_pose: {node_id: 20, heading: 90}}
+    - {id: 23, garage_pose: {node_id: 23, heading: 90}}
+    - {id: 24, garage_pose: {node_id: 24, heading: 90}}
+events:
+  - {type: set_dispatch_mode, time: 0.5, mode: 1}                    # automatic
+  - {type: set_bay_readiness_ratio, time: 0.5, bay_readiness_ratio: 1.0}
+  - {type: start_dispatch, time: 1.0}
+  - {type: set_auto_planner, time: 5.0, enabled: true}
+  - type: patron_arrival                                             # the car to park
+    time: 60.0
+    payload_id: 00000000-0000-0000-0000-000000000099
+    length_m: 5.182
+    width_m: 2.21</code></pre></li>
+  <li>Launch it by path: <code>ros2 launch launcher sim.launch.py scenario:=$PWD/my_qa_one_insert.yaml real_time_factor:=4</code>.</li>
+  <li>Watch <code>ros2 topic echo /sim/report</code>: the car is in <code>payloads</code> until a bay takes it.</li>
+</ol>
+<p><strong>Expected:</strong> an AGV brings an empty tray into B21 and the bay becomes ready; at 60 s the patron arrives, the bay's stand-in plays the drive-on and confirms, Dispatch creates an INSERT job, the scheduler plans it and an AGV parks the car. A patron who arrives before the bay is ready waits in the queue.</p>
+<p>To get an exit status as well, put the <code>patron_arrival</code> (without <code>time</code>, with <code>wait_for_job_completion: true</code>) into an events file and run <code>ros2 run scenario exercise_sim_events -l 5675_pecos_sandbox_qa -e $PWD/my_qa_insert_events</code> (no <code>.yaml</code>). The exerciser waits for a ready bay before it sends the patron.</p>
+
+<h3 data-num id="sm-insert-a-car-by-hand">Insert a car while the simulation runs</h3>
+<ol>
+  <li>Send a patron through the Simulator's service, with an id and a size of your choice:
+<pre><code class="language-bash">ros2 service call /sim/enqueue_garage_event interfaces/srv/SimEvent "{type: patron_arrival, time: 0.0,
+  payload: {id: {bytes: [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,153]},
+            mass: 1500.0, length_m: 5.182, width_m: 2.21, height_m: 1.5}}"</code></pre></li>
+  <li>Check the reply: <code>success: true</code> means the action was queued; an unknown <code>type</code> gives <code>success: false</code> with the reason.</li>
+  <li>If no bay becomes ready, make one ready: in automatic mode raise the ratio with <code>"{type: set_bay_readiness_ratio, time: 0.0, float_value: 1.0}"</code>; in manual mode, with an empty tray in the bay, use <code>"{type: transition_bay_to_insert, time: 0.0, resource_id: 21}"</code>.</li>
+</ol>
+<ul>
+  <li><code>time</code> is in seconds of scenario time: 0, or any time already past, fires on the next update; a later time schedules the action.</li>
+  <li><code>id</code> is the 16 bytes of the car's GUID in the order the GUID is written (<code>ParseGuid</code> in <code>common_ros</code>): the bytes above are <code>00000000-0000-0000-0000-000000000099</code>, because 0x99 is 153.</li>
+  <li>The service has no defaults: a size left out is 0.</li>
+</ul>
+<p><code>src/sim/scripts/trigger_patron_arrival.bash</code> sends a patron with 16 random bytes (1500 kg, 5.0 m × 2.0 m × 3.0 m). It also prints a "Generated UUID" that is generated separately and is not the car's id; only the printed byte array is. The 3.0 m height is above the bay's tallest height-check lidar (1.97 m).</p>
+
+<h3 data-num id="sm-confirm-the-insert-yourself">Confirm the insert yourself</h3>
+<p>On site a patron confirms the insert in the app. Launch with <code>auto_confirm_insert:=false</code> to make the bay wait after the drive-on, then:</p>
+<ol>
+  <li>Watch the bay reach <code>awaiting_insert_confirmation</code>: <code>ros2 topic echo /bay/b21/report --field state_string</code>.</li>
+  <li>Confirm through the bay's service, as the REST API would:
+<pre><code class="language-bash">ros2 service call /bay/b21/confirm_insert interfaces/srv/SetPayloadInfo \
+  "{payload_id: {bytes: [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,153]}, ev_charge_requested: false}"</code></pre>
+  or through the REST API, as the app does: <code>POST http://localhost:5000/api/bay/b21/confirm-insert</code> with <code>{"payload_id": "&lt;uuid&gt;", "payload_id_claim": "&lt;uuid&gt;", "patron_name": "", "patron_identity": "", "payload_type": "auto"}</code>. <code>src/sim/scripts/confirm_insert.bash</code> sends that request with a new random UUID to bay B39 of the Eccles layout; edit the bay for Pecos (B7 or B21).</li>
+</ol>
+<p><strong>Expected:</strong> the bay moves on to <code>verifying_insert</code>, and the parked car carries the id given in the confirmation, not the one the patron arrived with. Use this to test a slow confirmation, or to drive the bay by hand.</p>
+
+<h3 data-num id="sm-retrieve-a-car">Retrieve a car</h3>
+<p>A retrieve needs the car's GUID: one from the scenario's <code>initial_conditions</code>, or one given at its <code>patron_arrival</code>. No ready bay is needed: the retrieve job prepares one. The bay's stand-in confirms the retrieve itself, and the car leaves as soon as the patron door opens.</p>
+<ul>
+  <li><strong>From the scenario file:</strong> <code>- {type: retrieve_request, time: 120.0, payload_id: 00030017-0000-0000-0000-000000001717}</code>.</li>
+  <li><strong>From an events file:</strong> a <code>retrieve_request</code> without <code>payload_id</code> picks a random car still in the garage.</li>
+  <li><strong>By hand:</strong> <code>ros2 service call /sim/enqueue_garage_event interfaces/srv/SimEvent "{type: retrieve_request, time: 0.0, payload: {id: {bytes: [...]}}}"</code>.</li>
+</ul>
+
+<h3 data-num id="sm-a-scenario-for-the-running-example">Reproduce one case: a retrieve behind a blocking tray</h3>
+<p>To see the scheduler handle a specific situation end to end, write a start file that sets it up and fire one action. This one is the running example of the pack on the QA sandbox: the car on T17 is enclosed by T15 (empty) and T20 (with a car), so the retrieve needs a blocker moved first.</p>
+<ol>
+  <li>Write the start file:
+<pre><code class="language-yaml"># my_qa_retrieve_with_blocker.yaml
+layout: 5675_pecos_sandbox_qa
+initial_conditions:
+  agvs:
+    - {id: 1, garage_pose: {node_id: 26, heading: 90}}                 # AGV-1 on waypoint W26
+    - {id: 2, garage_pose: {node_id: 24, heading: 90}}                 # AGV-2 on stall P24
+  trays:
+    - {id: 15, garage_pose: {node_id: 15, heading: 90}}                # empty, beside T17
+    - id: 17
+      garage_pose: {node_id: 17, heading: 90}
+      payload: {id: 00030017-0000-0000-0000-000000001717, length_m: 5.182, width_m: 2.21}
+    - id: 20
+      garage_pose: {node_id: 20, heading: 90}
+      payload: {id: 00050020-0000-0000-0000-000000002020, length_m: 5.182, width_m: 2.21}
+params:
+  scheduler: {cost_audit: true}                                       # per-segment cost lines in the log
+events:
+  - {type: set_dispatch_mode, time: 0.5, mode: 1}
+  - {type: set_bay_readiness_ratio, time: 0.5, bay_readiness_ratio: 0.0}
+  - {type: start_dispatch, time: 1.0}
+  - {type: set_auto_planner, time: 5.0, enabled: true}
+  - {type: retrieve_request, time: 10.0, payload_id: 00030017-0000-0000-0000-000000001717}</code></pre></li>
+  <li>Launch it with recording on: <code>ros2 launch launcher sim.launch.py scenario:=$PWD/my_qa_retrieve_with_blocker.yaml record_artifacts:=true</code>.</li>
+  <li>Watch the plan: <code>ros2 topic echo /central/plan_response</code> shows each response; the scheduler's log shows the cost audit lines.</li>
+</ol>
+<p><strong>Expected:</strong> a plan in which T15 or T20 moves before T17 leaves its stall, then T17 delivered to B21 and the RETRIEVE job ending in SUCCESS in <code>/central/report</code>. If Dispatch is in automatic mode it may also queue a clean or rebalance job of its own (<a class="ref" href="#ds-jobs-in-dispatch">section 0</a>), so the first plan call can contain more than the retrieve.</p>
+
+<h3 data-num id="sm-other-actions-by-hand">Other operator actions by hand</h3>
+<p>Every action of <a class="ref" href="#sm-events-become-service-calls">section 4.2</a> can be sent through <code>/sim/enqueue_garage_event</code>. The service has one set of generic fields, so each action uses some of them:</p>
+<table>
+  <thead><tr><th>Action <code>type</code></th><th>Service fields used</th><th>Example</th></tr></thead>
+  <tbody>
+    <tr><td><code>start_dispatch</code>, <code>stop_dispatch</code>, <code>pause_dispatch</code>, <code>call_planner</code></td><td>none</td><td><code>{type: stop_dispatch, time: 0.0}</code></td></tr>
+    <tr><td><code>set_dispatch_mode</code></td><td><code>uint_value</code> = mode</td><td><code>{type: set_dispatch_mode, time: 0.0, uint_value: 2}</code></td></tr>
+    <tr><td><code>set_auto_planner</code></td><td><code>bool_value</code> = enabled</td><td><code>{type: set_auto_planner, time: 0.0, bool_value: false}</code></td></tr>
+    <tr><td><code>set_bay_readiness_ratio</code></td><td><code>float_value</code></td><td><code>{type: set_bay_readiness_ratio, time: 0.0, float_value: 0.5}</code></td></tr>
+    <tr><td><code>move_agv</code>, <code>move_tray</code></td><td><code>resource_id</code> = AGV or tray id, <code>pose</code></td><td><code>{type: move_agv, time: 0.0, resource_id: 1, pose: {node_id: 26, heading: 90}}</code></td></tr>
+    <tr><td><code>repark_tray</code></td><td><code>resource_id</code> = tray id, <code>pose</code>, <code>bool_value</code> = allow_reciprocal</td><td><code>{type: repark_tray, time: 0.0, resource_id: 20, pose: {node_id: 23, heading: 90}, bool_value: true}</code></td></tr>
+    <tr><td><code>remove_agv</code></td><td><code>resource_id</code> = AGV id</td><td><code>{type: remove_agv, time: 0.0, resource_id: 2}</code></td></tr>
+    <tr><td><code>set_node_disabledness</code>, <code>set_tray_disabledness</code></td><td><code>resource_id</code> = node or tray id, <code>bool_value</code> = disable</td><td><code>{type: set_node_disabledness, time: 0.0, resource_id: 22, bool_value: true}</code></td></tr>
+    <tr><td><code>transition_bay_to_insert</code>, <code>transition_bay_to_retrieve</code></td><td><code>resource_id</code> = bay id</td><td><code>{type: transition_bay_to_insert, time: 0.0, resource_id: 21}</code></td></tr>
+    <tr><td><code>charge_payload</code>, <code>retrieve_request</code>, <code>patron_arrival</code></td><td><code>payload</code></td><td>see the recipes above</td></tr>
+  </tbody>
+</table>
+<p>Wrap the whole request in double quotes after <code>interfaces/srv/SimEvent</code>. An AGV's battery is not an action: the simulated AGV starts full, drains while it moves and charges on a charger, and takes a new value from its own topic:</p>
+<pre><code class="language-bash">ros2 topic pub --once -w 1 /agv/a1/batteryfraction interfaces/msg/AgvBatteryFraction \
+  "{agv_id: 1, battery_fraction: 0.105}"</code></pre>
+
+<h3 data-num id="sm-pause-speed-up-slow-down">Pause, speed up, slow down, watch</h3>
+<pre><code class="language-bash">ros2 param set /sim/clock real_time_factor 0     # pause everything
+ros2 param set /sim/clock real_time_factor 1     # real time again; 4 = four times faster
+ros2 topic echo /sim/report                      # scenario clock running? actions left? cars waiting?
+ros2 topic echo /central/report                  # Dispatch: status, mode, consistent or not, jobs</code></pre>
+
+<h2 data-num id="sm-testing-scenarios">What a simulated run can tell you</h2>
+<p>The Simulator by itself fails only on a collision. Everything else a run says about the scheduler is in its topics, and a test has to read them: the system tests do so with assertions, the exerciser with an exit status and a CSV. This section lists the signals, the cases the existing simulated tests cover, and why two runs of one scenario cannot be compared call by call.</p>
+
+<h3 data-num id="sm-what-a-run-can-tell-you">The signals</h3>
+<table>
+  <thead><tr><th>Signal</th><th>Where</th><th>Meaning for the scheduler</th></tr></thead>
+  <tbody>
+    <tr><td>Collision</td><td>fatal log line; the launch stops</td><td>The plan, as carried out, put two bodies in the same place: a motion-planning or action-graph defect, or an execution problem</td></tr>
+    <tr><td>System test result</td><td><code>launch_test</code> exit status and JUnit XML</td><td>The test's assertions held (a job state, a pose, every car parked) before its time limit</td></tr>
+    <tr><td>Exerciser exit status</td><td>0, or 1 if a followed job ended in ERROR</td><td>A job of the workload failed</td></tr>
+    <tr><td>Job outcome</td><td>the job list in <code>/central/report</code>; the exerciser's CSV</td><td>An ERROR from planning means the scheduler failed the job; its message is the scheduler's failure text</td></tr>
+    <tr><td>Rejected plan</td><td>Dispatch log (<code>RejectPlanResponse</code>), no new schedule</td><td>The response broke one of Dispatch's checks (<a href="#doc-dispatch">Dispatch</a>)</td></tr>
+    <tr><td>Stuck run</td><td>the exerciser does not finish; a system test fails when Dispatch stays stopped for 600 s or no AGV moves for 6000 s, measured on the node's simulated clock (<code>TrialNode</code>; the source comments say "real-world s", but the node sets <code>use_sim_time</code>)</td><td>A plan that cannot complete, a job planned again and again, or a deadlock</td></tr>
+    <tr><td>Divergence or inconsistency</td><td><code>/central/report</code></td><td>What the machines did no longer matches the plan; Dispatch stops</td></tr>
+    <tr><td>Durations</td><td>the exerciser's CSV (queued = start − request, duration = end − start)</td><td>Plan quality as the patron sees it</td></tr>
+  </tbody>
+</table>
+
+<h3 data-num id="sm-a-scenario-catalogue-for-the-refactor">Which cases the simulated tests cover</h3>
+<p>The system tests in <code>src/system_tests/tests/</code> launch a simulation from a start file (usually a <code>*_no_op</code> file, so nothing happens until the test acts), drive it through the same <code>SimEvent</code> service with <code>TrialNode</code> helpers, and assert on the result. The table maps the cases a scheduler change most often affects to the tests that exercise them closed loop. The scheduler's scenario-file tests cover many of the same cases one level down, planning one request on a hand-written state with no execution (<a href="#doc-build-test-debug">Build, test and debug</a>).</p>
+<table>
+  <thead><tr><th>Case</th><th>System tests (start file)</th><th>Runs</th></tr></thead>
+  <tbody>
+    <tr><td>Single insert and retrieve</td><td><code>system_single_insert_and_retrieve</code> (<code>5675_pecos_sandbox_eng_empty_no_op</code>)</td><td>every PR</td></tr>
+    <tr><td>Several inserts in a row; insert onto the last free tray</td><td><code>system_multi_insert</code> (<code>multi_insert</code>, combined layout); <code>system_insert_car_onto_last_tray</code></td><td>every PR</td></tr>
+    <tr><td>Tray moves and reparks</td><td><code>system_move_tray</code>, <code>system_double_tray_move</code>, <code>system_repark_tray</code></td><td>every PR</td></tr>
+    <tr><td>Clear waypoints (clean garage)</td><td><code>system_clean_garage_unstashes_waypoint</code> (<code>clean_garage_unstashes_waypoint_tray</code>)</td><td>every PR</td></tr>
+    <tr><td>Disabled node, bay, tray or AGV</td><td><code>system_agv_cannot_move_to_disabled_node</code>, <code>_to_disabled_bay</code>, <code>_disabled_tray</code>, <code>system_disabled_agvs_are_not_used</code></td><td>every PR</td></tr>
+    <tr><td>AGV lost mid-run; AGV deactivated</td><td><code>system_remove_agv_after_start</code>, <code>system_agv_deactivates</code></td><td>every PR</td></tr>
+    <tr><td>Planner on demand</td><td><code>system_manual_planner_calls</code> (auto planner off, <code>call_planner</code>)</td><td>every PR</td></tr>
+    <tr><td>Plan diverges from execution</td><td><code>system_deviate_from_plan_with_agv</code></td><td>every PR</td></tr>
+    <tr><td>Car sizes and heights</td><td><code>system_multisize_height_inserts</code>, <code>system_varheight_parking_inserts</code></td><td>every PR</td></tr>
+    <tr><td>Triple-pick retrieve</td><td><code>system_single_triple_pick_retrieve</code> (two start files)</td><td>every PR</td></tr>
+    <tr><td>Car-lift ride</td><td><code>system_blift_single_insert</code>, <code>_retrieve</code> (<code>38_gramercy_*_no_op</code>); <code>system_vrc_sandbox_agvs</code>, <code>_strafe</code></td><td>every PR</td></tr>
+    <tr><td>Charging between jobs</td><td><code>system_charge_then_insert</code>, <code>system_charge_then_retrieve</code></td><td>every PR</td></tr>
+    <tr><td>Fill an empty garage, drain a full one</td><td><code>system_fill_garage</code>, <code>system_drain_garage</code> (start file generated from the layout)</td><td>release builds (<code>tiny_lot</code>, <code>triple_pick_lot</code>); nightly on the site layouts</td></tr>
+    <tr><td>Low battery, EV charging</td><td><code>system_low_agv_voltage_causes_disable</code>, <code>system_charge_then_repark</code>, <code>system_ev_charge_insert_and_retrieve</code></td><td>disabled (SW2-492)</td></tr>
+  </tbody>
+</table>
+<p>No simulated test retrieves a car behind a blocking tray on purpose or changes the bay readiness ratio mid-run; the fill and drain tests meet both along the way.</p>
+
+<h3 data-num id="sm-determinism-and-what-to-compare">Determinism, and what to compare</h3>
+<p>Two runs of the same scenario do not produce the same plan calls. Timers in different nodes fire in different orders, most service calls are asynchronous, the real time factor stretches planning time differently, the exerciser and the tests poll on wall time, and AGVs finish actions at slightly different simulated times. A job that arrives 50 ms later may land in the next plan call. Comparing two runs request by request therefore shows differences even when the scheduler is unchanged.</p>
+<p>So the comparison is split. The <strong>scheduler</strong> is compared on identical inputs: hand-written requests in its scenario-file tests (<a href="#doc-build-test-debug">Build, test and debug</a>), or plan calls recorded in a run (<a class="ref" href="#sm-replay-recorded-plan-calls">section 9.3</a>). The <strong>system</strong> is compared on outcomes and statistically on durations over repeated runs (<a class="ref" href="#sm-closed-loop-runs">section 9.4</a>).</p>
+
+<h2 data-num id="sm-checking-the-refactor">Checking a scheduler change in simulation</h2>
+<p>A scheduler change passes through up to four levels of checking; the first two run on every pull request without anyone asking. Run the third yourself when the change affects behaviour on a site layout, and the fourth when you need durations under load.</p>
+<table>
+  <thead><tr><th>Level</th><th>What runs</th><th>What it checks</th><th>When it runs</th></tr></thead>
+  <tbody>
+    <tr><td>1 · Scheduler tests</td><td>The scheduler alone, unit and scenario-file tests, no ROS graph</td><td>Plan responses against recorded baselines; stage behaviour</td><td>Every PR (<a href="#doc-build-test-debug">Build, test and debug</a>)</td></tr>
+    <tr><td>2 · System tests</td><td>The full simulation per test, at real time factor 10, through <code>launch_test</code></td><td>Assertions on jobs, poses and bays; no collision; no stall</td><td>Every PR and every push to <code>main</code> (<code>.call-system-tests.yml</code>); release branches add the <code>tiny_lot</code> and <code>triple_pick_lot</code> fill and drain</td></tr>
+    <tr><td>3 · Site fill and drain</td><td><code>system_fill_garage</code> and <code>system_drain_garage</code> on the Pecos layouts, <code>175_e82nd</code>, <code>550_w21st</code> and <code>38_gramercy</code></td><td>Every car parked, then every car retrieved, every bay back to ready</td><td>Nightly at 06:30 UTC on the latest <code>main</code> sim image (<code>nightly-tests.yml</code>); by hand for a branch</td></tr>
+    <tr><td>4 · Cloud sweep</td><td>Exerciser runs in AWS Batch from a batch configuration</td><td>Job times and AGV use, from the CSVs and recordings</td><td>By hand (<a class="ref" href="#sm-batch-configurations">section 5.4</a>)</td></tr>
+  </tbody>
+</table>
+
+<h3 data-num id="sm-run-the-system-tests">Run a system test locally</h3>
+<p>Build the whole workspace first: a system test launches central, the simulator and the bays, not only the planner packages.</p>
+<ol>
+  <li>Isolate the run from other ROS processes: <code>export ROS_DOMAIN_ID=42</code> (any value from 0 to 101 that nothing else uses).</li>
+  <li>Run one test file with <code>launch_test</code>, from the workspace root:
+<pre><code class="language-bash">launch_test src/system_tests/tests/system_single_insert_and_retrieve.py
+launch_test src/system_tests/tests/system_manual_planner_calls.py real_time_factor:=2 vis:=true   # to watch it</code></pre></li>
+  <li>Read the result: <code>launch_test</code> exits 0 when every assertion held; add <code>--junit-xml result.xml</code> for the report CI keeps.</li>
+  <li>Stop a hung run with Ctrl+C (twice if needed), then check for leftovers with <code>ps aux | grep -E 'launch_test|component_container|rviz2'</code>: nodes left on the same domain confuse the next run.</li>
+</ol>
+<p>A system test accepts the launch arguments of <a class="ref" href="#sm-launching">section 6.1</a> (<code>vis</code> defaults to false here), so <code>record_artifacts:=true</code> keeps a recording of a failing run. The groups CI runs, and the arguments of each, are in <code>.github/workflows/.call-system-tests.yml</code>; <code>docs/architecture/system-tests.md</code> in the volley repository explains how to add a test.</p>
+
+<h3 data-num id="sm-run-a-site-fill-and-drain">Run a site fill and drain</h3>
+<ol>
+  <li>Pick the layout and AGV count the nightly job uses (<code>.github/workflows/.call-site-scenario-tests.yml</code>): for example <code>5675_pecos_combined</code> with 2 AGVs at real time factor 10, or <code>38_gramercy</code> with 3 AGVs at 20.</li>
+  <li>Run the fill, then the drain:
+<pre><code class="language-bash">launch_test src/system_tests/tests/system_fill_garage.py  layout:=5675_pecos_combined n_agvs:=2 real_time_factor:=10
+launch_test src/system_tests/tests/system_drain_garage.py layout:=5675_pecos_combined n_agvs:=2 real_time_factor:=10</code></pre></li>
+  <li>Compare with the nightly result on <code>main</code> for the same layout.</li>
+</ol>
+<p>Each test generates its start file from the layout (<code>common_py.scenario_generation</code>) and writes it into the installed <code>share/scenario/scenarios</code> as <code>fill_&lt;layout&gt;.yaml</code> or <code>drain_&lt;layout&gt;.yaml</code>. <code>n_empty_parking_spots:=</code> leaves stalls empty and <code>randomize:=true</code> seeds the generator from the clock. <strong>Expected:</strong> the fill passes when the expected number of cars is on trays, every tray is on a parking or EV-charge node and every bay is ready to insert or retrieve; the drain passes when no car is left; each waits at most 21600 s (6 hours) of simulated time (<code>wait_until</code>), and CI adds a job timeout of 20 to 40 minutes of wall time (<code>.call-site-scenario-tests.yml</code>). On <code>5675_pecos_all</code> use 3 AGVs: with fewer AGVs than bays the fill hangs at start (SW2-1324). A local run there took about 27 minutes.</p>
+
+<h3 data-num id="sm-replay-recorded-plan-calls">Look at the plan calls a run made</h3>
+<p><code>main</code> has no tool that replays recorded plan calls through a scheduler build. What exists is the recording: every request and response of a run on <code>/central/plan_request</code> and <code>/central/plan_response</code>, paired by their <code>id</code>. Use it to find the call where two runs, or a run and your expectation, part ways.</p>
+<ol>
+  <li>Run the scenario with <code>record_artifacts:=true</code> (or a system test with the same argument).</li>
+  <li>Confirm the topics are there: <code>ros2 bag info $HOME/.ros/artifacts/&lt;timestamp&gt;/sim</code>.</li>
+  <li>Read the calls with the bag reader of <code>sim_metrics</code>:
+<pre><code class="language-python">import re
+from sim_metrics.read_bag import BagReader
+
+bag = BagReader("/home/me/.ros/artifacts/20261124T120000Z/sim")
+calls = bag.parse_topics(re.compile(r"/central/plan_(request|response)$"))
+requests = calls["/central/plan_request"]["messages"]
+responses = {bytes(r.id.bytes): r for r in calls["/central/plan_response"]["messages"]}
+for request in requests:
+    response = responses.get(bytes(request.id.bytes))
+    print(len(request.pending_jobs), "pending,",
+          "no response" if response is None else f"success={response.success} {response.message}")</code></pre></li>
+</ol>
+<p>A request holds the whole <code>base_state</code>, the <code>base_schedule</code> and the planned, active and pending jobs, so one call can be studied on its own. Turning it into a scheduler scenario-file test needs a converter that does not exist yet (<a class="ref" href="#sm-gaps-and-improvements">section 10</a>).</p>
+
+<h3 data-num id="sm-closed-loop-runs">Compare two builds closed loop</h3>
+<p>Replay would check the scheduler on one run's requests; a closed-loop comparison checks that the whole system still behaves when each plan's outcome shapes the next request. Use the exerciser, because it writes durations.</p>
+<ol>
+  <li>Choose a start file and events file pair, for example <code>5675_pecos_sandbox_qa_empty_start_in_auto.yaml</code> with <code>5675_pecos_sandbox_qa_events_fill_from_empty</code>, and fix <code>real_time_factor</code>.</li>
+  <li>On the baseline build, run the pair <span class="math">R</span> times, each time with a new <code>-o</code> file and a fresh launch.</li>
+  <li>Repeat on the candidate build with the same settings.</li>
+  <li>For each run, record: any collision (must be none); the exerciser's exit status and every job's result (must match the baseline); the makespan <span class="math">M</span>, the simulated time from the first request to the last end time in the CSV; and the median retrieve duration <span class="math">W</span>.</li>
+  <li>Compare the medians over runs. With <span class="math">\widetilde M</span> for the candidate and <span class="math">\widetilde M^{(0)}</span> for the baseline, the relative change is
+<div class="math">\Delta=\frac{\widetilde M-\widetilde M^{(0)}}{\widetilde M^{(0)}}.</div></li>
+</ol>
+<p><strong>Expected:</strong> for a change that should not alter behaviour, <span class="math">|\Delta|</span> stays within the spread of the baseline's own runs, and the same for <span class="math">W</span>. A larger change while the scheduler's scenario-file tests still pass points at timing rather than decisions: investigate before merging. For many layouts or AGV counts at once, run the same comparison as a cloud sweep (<a class="ref" href="#sm-batch-configurations">section 5.4</a>) and compare the extracted metrics.</p>
+
+<h3 data-num id="sm-when-to-run-what">Which check for which change</h3>
+<table>
+  <thead><tr><th>Change</th><th>Run beyond CI</th></tr></thead>
+  <tbody>
+    <tr><td>Rename, refactor that should change nothing, pure helper</td><td>Nothing: levels 1 and 2 run on the pull request</td></tr>
+    <tr><td>Tray or AGV assignment, job expansion, validation</td><td>A site fill and drain on <code>5675_pecos_combined</code> and on the site you care about (<a class="ref" href="#sm-run-a-site-fill-and-drain">section 9.2</a>)</td></tr>
+    <tr><td>Motion planning, cost model, action graph</td><td>Fill and drain on a VRC site (<code>38_gramercy</code>, <code>550_w21st</code>) as well, and a closed-loop comparison of durations (<a class="ref" href="#sm-closed-loop-runs">section 9.4</a>)</td></tr>
+    <tr><td>Bay handling, rebalancing, VRC access order</td><td>The <code>system_blift_*</code> and <code>system_vrc_sandbox_*</code> tests with <code>vis:=true</code> to watch them, and the <code>38_gramercy</code> fill and drain</td></tr>
+    <tr><td>A bug seen on site</td><td>Reproduce it in a start file (<a class="ref" href="#sm-a-scenario-for-the-running-example">section 7.5</a>) with recording on, then add a system test or a scheduler scenario-file test that fails before the fix</td></tr>
+  </tbody>
+</table>
+
+<h2 data-num id="sm-gaps-and-improvements">Proposed improvements</h2>
+<p>Found while checking the packages against the code. None is on <code>main</code>.</p>
+<ul>
+  <li><strong>Replay of recorded plan calls.</strong> A converter from a recorded <code>PlanRequest</code> (its <code>base_state</code> as an initial state, its job GUIDs, its planning time) to the scheduler's scenario-file format, so realistic calls become regression tests.</li>
+  <li><strong>A pass or fail for plain scenario runs.</strong> An optional <code>expect</code> block in the scenario file (jobs that must succeed, a time limit) checked by the Simulator, which then exits with a status.</li>
+  <li><strong>Tie the exerciser to the running simulation.</strong> Read the <code>layout</code> parameter from <code>/sim/sim_world</code> instead of <code>-l</code>; let events files declare a layout; check car GUIDs and ids before the first action; act on <code>_sim_event_failed</code> and give each action a time limit; stop only the launch it belongs to, not every <code>ros-args</code> process.</li>
+  <li><strong>Remove or repair stale files.</strong> The <code>vrc_map_*</code> and <code>exercise_415_east_grand_ave</code> scenarios name missing layouts; <code>events_insert_retrieve</code> and <code>tiny_lot_events_fill</code> use unknown action types. A test that loads every file in <code>scenarios/</code> would catch both.</li>
+  <li><strong>Battery from the scenario.</strong> Pass <code>agvs[].battery_fraction</code> to the simulated AGV and implement <code>set_agv_battery_fraction</code> by publishing on <code>/agv/a&lt;id&gt;/batteryfraction</code>; the scenario <code>5675_pecos_sandbox_eng_critical_agv_in_bay</code> and the disabled battery tests need it.</li>
+  <li><strong>The patron script.</strong> Send the bytes of the printed UUID and a realistic height.</li>
+  <li><strong>Declared launch arguments,</strong> so a misspelling fails and <code>--show-args</code> lists them.</li>
+  <li><strong>Collision evidence.</strong> Publish the colliding pair and the last snapshot before shutting down (<code>TODO(SW2-306)</code>), and publish the collision bodies on the <code>collision_bodies</code> topic the visualizer already names.</li>
+  <li>In <code>YamlToEvent</code>, the <code>set_auto_planner</code> case has no <code>break</code> and falls into the cases without fields. Harmless today.</li>
+</ul>
+
+<h2 data-num id="sm-open-questions">Open questions</h2>
+<ul>
+  <li><strong>Sensor box on layouts without installation parameters:</strong> <code>550_w21st</code>, <code>175_e82nd</code>, <code>275_sunrise_b</code> and the synthetic layouts run with the default 4.5 m × 2.0 m bay box. Whether the vehicle estimator rejects a longer simulated car there was not checked; the nightly fill on <code>550_w21st</code> and <code>175_e82nd</code> suggests the generated cars fit.</li>
+  <li><strong>Bay readiness after a retrieve:</strong> with <code>bay_readiness_ratio</code> 0.0, whether the empty tray a retrieve leaves in the bay makes the bay ready to insert depends on the bay state machine's transitions, which were not traced.</li>
+  <li><strong>Branch builds in the cloud:</strong> <code>submit-batch-job -i</code> takes an image tag or SHA; how a branch's sim image gets to the registry was not checked.</li>
+</ul>

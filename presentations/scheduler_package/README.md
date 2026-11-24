@@ -1,44 +1,67 @@
-# Scheduler Core Refactor — engineering study pack
+# Scheduler Engineering Guide
 
-A study pack for an engineer joining the scheduler team. It explains how the `scheduler` ROS 2 package turns a list of jobs into a timed, dependency-ordered schedule, and then what the Scheduler Core Refactor changes.
+A guide to the volley `scheduler` for an engineer who knows C++ and ROS 2, is new to the scheduler, and will change its code. It explains how one `Plan()` call turns a list of jobs into a timed, dependency-ordered schedule, how Dispatch uses that schedule, how to build, test, debug and simulate a change, and where the scheduler core refactor stands. Every tab describes volley `main` at `0c91dfda0` (2026-11-24) and says so in its opening box.
 
-| Tab | For | Time |
-|---|---|---|
-| [01 — Background](site/src/content/01-background.html) | The scheduler as a whole: the five-stage pipeline (event DAG, CHUGG, action DAG, Dispatch), where the code is, a map of the pack; the garage model, ROS messages, ownership, `Plan()` step by step, events, `ScheduleEventDag`, `PlanContext`; the package's files by pipeline stage; building, testing, C++ idioms and a call trace with file:line for every function | 3 h |
-| [02 — Layout file](site/src/content/02-layout-file.html) | The site layout YAML key by key: meaning, consumers, validation, VRC support status, improvements | 1 h |
-| [03 — Task planning](site/src/content/03-task-planning.html) | Stages 1–3, which build the event DAG: one job followed through all three, job expansion with a 2D example for every job type, the single-agent searches, tray assignment (`AssignTrays`), AGV assignment (`AssignAgvs`), `RemoveRedundantEdges()` and `ValidateEventSequence`, bays and VECS | 3 h, with the code open |
-| [04 — Motion planning](site/src/content/04-motion-planning.html) | Stage 4: where CHUGG sits between the two DAGs, CHUGG and SIPP, parameters and the trapezoid cost model, `ContinuousState` | 1 h |
-| [05 — Action graph](site/src/content/05-action-graph.html) | Stage 5: action dependency graphs from scratch (partial orders, Type 1/Type 2 construction, dispatch rule, critical path, related work), the action DAG the scheduler builds and sends, VRC commands, review questions and references; then design notes, known limitations and a checkpoint before the proposal | 1.5 h |
-| [06 — Dispatch](site/src/content/06-dispatch.html) | The `central` package in outline: jobs in Dispatch, what goes into a `PlanRequest`, what Dispatch does with the response, executing the schedule | 30 min |
-| [07 — Issue & proposal](site/src/content/07-issue-and-proposal.html) | Where the code is and how complex task planning needs to be; the module layout by stage (folders now, packages later); solver interfaces and the tray module; naming and the ROS boundary; invariants, the staged plan (scenario-file tests and renames already merged in PRs #1007 and #1018), decisions and risks; an evaluation of the event-graph strategy; and, as future work, swappable motion planners and the naming catalogue | 2 h |
-| [08 — Verification](site/src/content/08-verification.html) | What the scheduler's 99 tests cover (19 test binaries; the planning tests run from scenario files under `test/scenarios/`), gaps, the parity comparison against the recorded outputs and benchmark method | 30 min |
-| [09 — Simulation](site/src/content/09-simulation.html) | Simulation for readers new to it: on site versus in simulation, terms; from configuration files to running processes; where the layouts are, the Pecos sandboxes, bay and BLift sites; what runs; one scenario run; scenario and events files; launching, parameters, recording; recipes for parking, retrieving and steering a running simulation; testing; checking the refactor | 75 min |
+| Group | Tab | Type | What it covers |
+|---|---|---|---|
+| Start here | [01 Overview](site/src/content/01-overview.html) | explanation | What the scheduler does, the five stages in one picture, the node and its interfaces, one job followed end to end, the package map, the glossary, known limitations and a reading guide by goal |
+| Concepts and data | [02 Garage model](site/src/content/02-garage-model.html) | explanation | The physical garage and its frames; node, heading, pose, vertex; `Layout`, `PoseGraph`, `GarageGraph`, `CollisionTable`; `DiscreteGarageState` (check, then mutate); VRCs end to end |
+| | [03 Layout file](site/src/content/03-layout-file.html) | reference | The site layout YAML block by block: key, type, meaning, reader, parser check; validation; the layouts on `main`; known issues |
+| | [04 Plan call and data](site/src/content/04-plan-call.html) | explanation + reference | The `Plan` service and its messages, objects and ownership, `Plan()` step by step, the base-schedule reservation, how a failure travels back, events and `ApplyTo`, `EventDag`, `PlanContext` |
+| The pipeline | [05 Task planning](site/src/content/05-task-planning.html) | explanation | Stages 1–3: job expansion (one template per job type), tray assignment, AGV assignment, the checks before motion planning, bays, VECS and VRC access order |
+| | [06 Motion planning](site/src/content/06-motion-planning.html) | explanation | Stage 4: `PlanEventTrajectories`, `safe_interval_path_planning::AgvPlanner` and the safe-interval table, `GarageTimeline`, the cost model and its parameters, the static searches, failure reasons |
+| | [07 Action graph](site/src/content/07-action-graph.html) | explanation | Stage 5: why a timed plan is not enough, how `BuildActionGraph` builds the action DAG, VRC commands and their order, what goes over the wire, persistent planning |
+| | [08 Dispatch](site/src/content/08-dispatch.html) | explanation | The `central` package from the scheduler's side: job life cycle, when Dispatch plans, every response check, executing the schedule, VRC tracking and gate safety |
+| Working on the code | [09 Build, test and debug](site/src/content/09-build-test-debug.html) | how-to | Build the planner packages, run the tests and the scenario-file tests, the plan viewer, what the tests cover, debug a failed plan, compare before and after, codebase idioms, a reading route |
+| | [10 Simulation](site/src/content/10-simulation.html) | how-to + explanation | What runs in a simulation, the layouts it covers, scenario and events files, recipes, the system tests, checking a scheduler change in simulation |
+| Change and background | [11 Refactor](site/src/content/11-refactor.html) | status and decisions | The scheduler core refactor (SW2-482): what has landed, what is in progress, what is proposed, the invariants, open decisions and live risks, remaining renames |
+| | [12 Theory and design notes](site/src/content/12-theory.html) | optional reading | Graphs and partial orders, action dependency graphs from first principles, MAPF versus what the scheduler solves, an evaluation of the event-graph strategy, design notes |
 
-**Read it as a website.** The documents are HTML sources in `site/src/content/`, the single source of truth (there are no Markdown copies to keep in sync). `site/` builds them into one page: a tab per document, a sticky contents sidebar that follows your position, search across all nine (`Ctrl K`), figure pan/zoom, and links computed at build time for section and figure references and for keywords (`PlanContext`, `Vertex`, `first_event_by_tray`, CHUGG, ...). Section and figure numbers are computed too, so moving a section never leaves a stale reference. Build with `cd site && npm ci && npm run build`, then open `site/dist/index.html`; see [`site/README.md`](site/README.md) for editing conventions.
+**Read it as a website.** The tabs are HTML sources in `site/src/content/`, the single source of truth. `site/` builds them into one page: twelve tabs in five groups, a sticky contents sidebar that follows your position, search across all tabs (`Ctrl K`), figure pan and zoom, and links computed at build time for section and figure references and for keywords (`PlanContext`, `Vertex`, `first_event_by_tray`, ...), with hover cards that show the declaration from the snapshots. Section and figure numbers are computed too, so moving a section never leaves a stale reference. Build with `cd site && npm ci && npm run build`, then open `site/dist/index.html`; [`site/README.md`](site/README.md) has the editing conventions and the checks.
 
-**Present it as slides.** [`deck/`](deck/README.md) is a reveal.js deck for software stakeholders new to the scheduler: what it does, the issues the Jira ticket addresses, the proposed changes and future work. It uses the same palette, fonts and figures (animated figures step with the presenter's "next"). Build with `cd deck && npm ci && npm run build`, then open `deck/dist/index.html` (one self-contained file).
+**Present it as slides.** [`deck/`](deck/README.md) is a reveal.js deck for stakeholders new to the scheduler, built from the same palette, fonts and figures. Build with `cd deck && npm ci && npm run build`, then open `deck/dist/index.html`. It reads `figures/58_tray_dataflow.svg`, which no tab uses; that figure stays registered for the deck.
 
-The Background tab opens with a reading plan for the whole pack and a table of the names and types used in every code snippet. Each snippet says which class it is in and what `this` refers to.
+**Markdown copies.** `md/` holds Markdown copies of the nine tabs the site had before the 2026-11-24 rework. Nothing generates or updates them, and they contradict the site; see [`md/README.md`](md/README.md).
 
-Images in `figures/` are self-contained SVG files generated by `scripts/diagrams/build.py`, drawn in the dark palette; `scripts/diagrams/lightmode.py` derives the light theme from them (`figures/light/*.svg`, `figures/theme-map.json` and the page CSS `site/src/styles/figures-light.css`), so the site, the gallery viewer and the deck switch figures and animations with their light / dark toggle. Some are animated: elements drawn inside `with d.at(first, last):` are shown only for those steps, `d.step(caption)` adds a step, and the website inlines such figures with play / step / reset controls, zoom and pan in place (buttons, Ctrl/⌘ + wheel, drag, pinch) and a full-screen mode (the standalone SVG steps with the arrow keys; the gallery shows the last step). On the website every figure opens full screen with pan and zoom; [`figures/viewer.html`](figures/viewer.html) is the offline gallery of all of them.
+**How the site was reworked.** `docs_plan/PLAN.md` is the plan of the 2026-11 rework (twelve tabs, page pattern, level-of-detail rules); `docs_plan/handoff/` holds one note per stage and tab, ending with `13-integration.md`, which lists what is still unverified and the suspected code issues found while writing.
 
 ![Planning pipeline](figures/01_pipeline.svg)
 
-> **Evidence status:** Code and test observations come from these snapshots: `sources/repomix-scheduler.xml` (the `scheduler` package: headers, sources, tests with their scenario initial states and one plan scenario, CMake, `package.xml`), `sources/repomix-planner-core.xml` (`planner_core`: `event_dag.hpp/.cpp`, `schedule_events.hpp/.cpp`, CMake, `package.xml`; tests excluded), `sources/repomix-interfaces.xml` (every `.msg`/`.srv` of `interfaces`, `vrc_interfaces`, `bay_interfaces`, `agv_interfaces`), `sources/repomix-motion-planner.xml` (`motion_planner`: CHUGG, SIPP, safe-interval table, `ContinuousState`, the searches and static filters; tests excluded), `sources/repomix-cost-functions.xml` (`cost_functions`: trapezoid timing, `MotionCostModel` with parameter defaults, motion runs; tests excluded), `sources/repomix-sim.xml` and `sources/repomix-vis.xml` (the `sim` and `vis` packages; tests and scenario files excluded), `sources/repomix-launcher.xml` (launch files, `launcher/*.py`, parameter files) and `sources/repomix-scenario.xml` (the `scenario` package, filtered), `sources/repomix-common-ros.xml` (`common_ros`: `DiscreteGarageState`, `Layout`, `PoseGraph`, `GarageGraph`, `CollisionTable`, `GarageOccupancyChecker` and utilities; tests excluded). The `scheduler`, `planner_core` and `motion_planner` snapshots are `main` at `a468657f` (2026-11-05), after PR #1007 (scenario-file tests) and PR #1018 (renames, `scheduler.cpp` split by pipeline stage, bug fixes, Eccles exception removed); the others are from 2026-10-13. `task_planner`, `common`, the other recorded scenario files and the advanced tests are referenced but not included; statements about them are marked as needing confirmation. Ticket scope and Jira status come from the issue text supplied in conversation. Nothing here claims a solver has been implemented, a benchmark run, or a real-site layout validated. Maps use the Pecos layout geometry with hypothetical occupancy; other garage drawings are schematic.
+## Sources
+
+The site's statements were checked against an export of volley `main` at `0c91dfda0`. The hover cards and some figures read snapshots of that export in `sources/`, so rebuilding after a refresh updates them:
+
+| Snapshot | Package | Holds |
+|---|---|---|
+| `repomix-scheduler.xml` | `planner/scheduler` | headers, sources, tests, the scenario initial states, one plan scenario as a format example, CMake, `package.xml` |
+| `repomix-planner-core.xml` | `planner/planner_core` | events (`schedule_events`), `Dag` and `EventDag` |
+| `repomix-motion-planner.xml` | `planner/motion_planner` | `event_trajectory_planner`, `safe_interval_agv_planner`, `safe_interval_path_planning`, `garage_timeline`, `trajectory`, `best_first_search`, `tray_path_search`, `agv_arrangement_under_trays`, `static_path_planning`, `traversability_mask`, `planning_inputs` |
+| `repomix-cost-functions.xml` | `planner/cost_functions` | `Trapezoid`, `MotionCostModel`, motion runs (tests excluded) |
+| `repomix-common-ros.xml` | `common_ros` | `DiscreteGarageState`, `Layout`, `PoseGraph`, `GarageGraph`, `CollisionTable`, the occupancy and safety checkers (tests excluded) |
+| `repomix-central.xml` | `central` | Dispatch, the execution state, the garage tracker (tests excluded) |
+| `repomix-interfaces.xml` | `interfaces` (all interface packages) | every `.msg` and `.srv` |
+| `repomix-launcher.xml`, `repomix-sim.xml`, `repomix-vis.xml`, `repomix-scenario.xml` | `launcher`, `sim`, `vis`, `scenario` | launch and parameter files, the simulator, the visualiser, the scenario package (filtered) |
+| `5675_pecos_combined.yaml` | `config/site_config/layouts` | the layout the map figures draw (28 nodes, 37 edges; bay order `[7, 21]`) |
+
+Figures 34, 35, 37 and 38 are computed from `repomix-scheduler.xml`.
+
+**Refreshing the snapshots** after `main` moves (read-only on the volley clone; the export is a plain copy):
+
+```bash
+mkdir -p /tmp/volley-main
+git -C ~/volley archive origin/main src | tar -x -C /tmp/volley-main
+git -C ~/volley rev-parse origin/main > /tmp/volley-main/MAIN_SHA
+docs_plan/tools/refresh_snapshots.sh /tmp/volley-main          # rewrites sources/repomix-*.xml (needs repomix)
+cp /tmp/volley-main/src/config/site_config/layouts/5675_pecos_combined.yaml sources/
+python3 docs_plan/tools/check_definitions.py                    # every hover-card extract still found
+python3 scripts/diagrams/build.py 34 35 37 38                   # figures computed from the snapshot
+```
+
+The per-file include and ignore policy is in `docs_plan/handoff/00-foundation.md` ("Snapshot policy"). Then re-check the tabs against the new commit and update the "Checked against" line of each.
 
 ## Conventions
 
-Math is TeX inside `<span class="math">` (inline) or `<div class="math">` (display), rendered to MathML at build time; *italic lowercase* symbols are scalars, **bold lowercase** symbols are vectors, and **bold uppercase** symbols are matrices. Each new quantity is defined in the surrounding text or symbol table. A symbol is written immediately next to its descriptive noun, e.g., “the travel time $t_{ij}$”. Code identifiers are kept in code font because they are literal C++ names, not mathematical variables. Units are shown for geometry and time. All figure axes and scales are marked illustrative unless grounded in layout source data.
-
-## Sources
-
-- `sources/repomix-scheduler.xml` — the `scheduler` package snapshot, `main` at `a468657f` (2026-11-05): `include/scheduler/*.hpp` (8 headers: `scheduler`, `plan_context`, `job_failure`, `format`, `move_events`, `bay_rebalancing`, `utils`, `scheduler_ros`), `src/*.cpp` (11 files: `scheduler.cpp` with `Plan()`, one file per pipeline stage — `job_expansion`, `tray_assignment`, `agv_assignment`, `validation`, `action_graph` — and `move_events`, `bay_rebalancing`, `utils`, `scheduler_ros`, `scheduler_component`), the tests (`test/src/{jobs,stages,utils}/*_tests.cpp`, the scenario support library in `test/src/scenarios/` and `test/include/`), the scenario initial states (`test/scenarios/initial_states/`), one plan scenario (`test/scenarios/plan/retrieve_job/FromStall.yaml`) as an example of the format, `.clang-tidy`, `CMakeLists.txt`, `package.xml`. `scheduler_msgs.hpp` no longer exists (PR #1018). Figures 34, 35 and 37 are computed from it, so replacing it and rebuilding refreshes them.
-- `sources/repomix-planner-core.xml` — the `planner_core` snapshot, `main` at `a468657f` (2026-11-05): `include/planner_core/{event_dag,schedule_events,planner_core_msgs}.hpp`, `src/{event_dag,schedule_events}.cpp`, CMake and `package.xml` (tests excluded). Source for the Background sections on events and the event DAG.
-- `sources/repomix-motion-planner.xml` — the `motion_planner` snapshot, `main` at `a468657f` (2026-11-05; tests excluded): CHUGG, SIPP, safe-interval table, `ContinuousState`, `Trajectory`, the searches and static filters. Source for the Motion planning tab and the single-agent searches in Task planning.
-- `sources/repomix-cost-functions.xml` — the `cost_functions` snapshot (tests excluded): `Trapezoid`, `MotionCostModel` and its parameter defaults, motion runs. Source for the timing section of the Motion planning tab.
-- `sources/repomix-common-ros.xml` — the `common_ros` snapshot: headers and sources for `DiscreteGarageState`, `Layout`, `PoseGraph`, `GarageGraph`, `CollisionTable` (`collision_geometry`), `GarageOccupancyChecker`, `GarageSafetyChecker`, pose utilities, CMake and `package.xml` (tests excluded). Source for the Background section on the garage model.
-- `sources/repomix-interfaces.xml` — the ROS message and service definitions. Source for every message field, type and constant in the docs and figures (for example `GaragePose.heading` is `int16` in [-179, 180]).
-- `sources/5675_pecos_combined.yaml` — the layout used by the map figures (28 nodes, 37 edges).
+Math is TeX inside `<span class="math">` (inline) or `<div class="math">` (display), rendered to MathML at build time; *italic lowercase* symbols are scalars, **bold lowercase** symbols are vectors, and **bold uppercase** symbols are matrices. Each new quantity is defined in the surrounding text or symbol table. Code identifiers are kept in code font because they are literal C++ names. Code is cited by file and symbol, never by line number; an old name appears once, as "renamed from". Units are shown for geometry and time. Figure axes and scales are marked illustrative unless grounded in layout source data.
 
 ## Figures
 
@@ -46,41 +69,54 @@ All figures are generated by one script and share one visual system:
 
 ```bash
 pip install fonttools brotli pyyaml
-python3 scripts/diagrams/build.py          # every figure + figures/viewer.html
+python3 scripts/diagrams/build.py          # every figure, figures/light/, the theme map and CSS, figures/viewer.html
 python3 scripts/diagrams/build.py 13 15_   # only figures whose file name starts with these
 ```
 
 - **Hand-authored SVG, measured text.** Labels are measured with the real font metrics and the canvas is sized from what was drawn, so nothing is clipped or runs past the border. The build prints a warning if any two labels overlap.
 - **Fonts embedded.** The used glyphs of JetBrains Mono (code) and IBM Plex Sans (prose) are subset and embedded as WOFF2, so a figure looks the same everywhere. Licences: `scripts/diagrams/fonts/`.
-- **Pan / zoom.** The website opens any figure full screen with pan and zoom. `figures/viewer.html` is an offline gallery with scroll/pinch zoom, drag to pan and arrow-key navigation; any `.svg` opened directly in a browser also gets zoom controls.
+- **Light and dark.** Figures are drawn in the dark palette; `scripts/diagrams/lightmode.py` derives the light theme (`figures/light/*.svg`, `figures/theme-map.json` and the page CSS `site/src/styles/figures-light.css`), so the site, the gallery and the deck switch figures and animations with their theme toggle. A partial build rewrites the light copies of the figures it built and the shared map and CSS; only a full build rewrites `figures/viewer.html`.
+- **Animation.** Elements drawn inside `with d.at(first, last):` show only for those steps and `d.step(caption)` adds a step; the website inlines such figures with play / step / reset controls, zoom and pan in place and a full-screen mode (a standalone SVG steps with the arrow keys; the gallery shows the last step).
+- **Pan / zoom.** The website opens any figure full screen with pan and zoom. [`figures/viewer.html`](figures/viewer.html) is an offline gallery of every registered figure with scroll and pinch zoom, drag to pan and arrow-key navigation, grouped by the tab that shows it.
 - **Theme.** Palette from the ui-ux-pro-max-skill *Developer Tool / IDE* colour set (dark slate surfaces, green accent) with sky / violet / amber / teal / pink as categorical colours; typography from its *Developer Mono* pairing. Tokens live in `scripts/diagrams/theme.py`.
-- **Status badges.** Every figure says what it is: `AS-BUILT`, `PROPOSED · NOT IMPLEMENTED`, `ILLUSTRATIVE`, `SCHEMATIC`, `CONCEPTUAL · NOT IN PECOS YAML`, or `YAML GEOMETRY · HYPOTHETICAL OCCUPANCY`.
-- **Pecos maps** read `sources/5675_pecos_combined.yaml` directly (28 nodes, 37 edges). Stalls are drawn with the layout's XL parking window; AGVs, trays and payloads are always hypothetical.
+- **Status badges.** Every figure says what it is: `AS-BUILT`, `IN PROGRESS · ON A BRANCH, NOT ON MAIN`, `PROPOSED · NOT IMPLEMENTED`, `ILLUSTRATIVE`, `SCHEMATIC`, `CONCEPTUAL`, `ANALYSIS`, or one of the Pecos YAML badges (`components.BADGES`).
+- **Pecos maps** read `sources/5675_pecos_combined.yaml` directly. Stalls are drawn with the layout's XL parking window; AGVs, trays and payloads are always hypothetical.
+- **Only used figures are registered.** A figure no tab shows is either deleted (when it is stale) or kept as a function with its `@figure(...)` decorator commented out (when it is still true), so the gallery shows what the site uses. The unregistered ones are listed in `docs_plan/handoff/13-integration.md`.
 
-| Module | Draws |
-|---|---|
-| `fig_flow.py` | 01 pipeline (five stages, event DAG to action DAG), 02 proposed architecture, 04 dependency DAG |
-| `fig_uml.py` | 08 solver UML, 09 sequence, 11 core classes, 12 event hierarchy, 13 ROS messages |
-| `fig_facility.py` | 15 Pecos topology / scenario / approach / blocking, 16 DiscreteGarageState bridge |
-| `fig_misc.py` | 03 schematic garage, 14 VRC elevation |
-| `fig_code.py` | 20 system context, 21 runtime objects, 22 `Plan()` control flow, 24 job recipes |
-| `fig_code2.py` | 23 working-state replay, 25 dependency rules, 26 retrieve walkthrough |
-| `fig_code3.py` | 27 tray assignment flow, 28 occupancy history (freeing moves), 29 AGV matching, 30 AGV event expansion, 31 AGV path repair |
-| `fig_code4.py` | 32 motions to actions, 33 bay logic, 34 coupling matrix and 35 test map (both parsed from the snapshot) |
-| `fig_jobs.py` | 36 expansion loop, 37 job building blocks, 38 job-method data flow (parsed from the snapshot), 40–50 one 2D scenario per job type |
-| `fig_trace.py` | 39 call traces: start-up and one `Plan()` call; inside tray and AGV assignment (file:line for each call) |
-| `fig_concepts.py` | 51 Layout vs GarageGraph (vertex numbers from the PoseGraph rules), 52 CollisionTable, 53 topological ordering, 54 partial order and parallel execution |
-| `fig_garagemodel.py` | 75 the four garage-model classes, their containers and value types, 78 the heading convention, 79 node, pose, vertex, 80 asset types, 81 inside `BoostPoseGraph` (the seven `adjacency_list` template parameters and what Boost stores per vertex and edge), 76 what a `GarageGraph` `Vertex` is (storage and lookups on Pecos), 77 `CollisionTable` storage and build (Background, Task planning, Motion planning) |
-| `fig_trayassign.py` | 55 `AssignEmptyTrayToMove`, 56 `AssignDestinationAndUnblockingMoves` (tray-assignment helpers on a 2D garage) |
-| `fig_proposal.py` | 58 tray-assignment data flow today vs proposed, 59 tray call tree today (UML), 60 proposed `tray_assignment` module (UML), 83 naming and the ROS boundary (Issue & proposal) |
-| `fig_naming.py` | 82 one concept, many names today (Issue & proposal, naming catalogue) |
-| `fig_adg.py` | 84 why a timed plan needs an ADG, 85 building an ADG, 86 earliest start, critical path and slack, 87 the action DAG the scheduler builds, 88 executing an ADG: statuses over time, 89 where parallelism comes from, 90 topological orders and parallelism (Action graph) |
-| `fig_motion.py` | 91 event DAG, CHUGG and the action DAG in pipeline order, 92 a ContinuousState as a timeline, 93 SolveSequential step by step with a safe-interval table, 94 trapezoid timing and three ways to time a run, 97 prioritized planning with safe intervals (animated), 98 conflict-based search on the same example (animated) (Motion planning) |
-| `fig_context.py` | 61 `PlanContext` anatomy, 62 lifecycle across the `Plan()` stages, 69 `scheduled_jobs`, 70 `last_event_by_entity`, 71 `first_event_by_tray`, 72 CHUGG inputs and outputs, 73 `ScheduledJobData` UML, 74 `ScheduledJobData` on the Pecos map (Background, Task planning, Motion planning) |
-| `fig_eventdag.py` | 63 `Dag` / `ScheduleEventDag` classes, 64 storage and event identity, 65 the operations on one example, 66 the shallow copy as a work queue, 67 `TrayMove::ApplyTo` branch by branch, 68 the job-index topological sort (Background, Task planning, Motion planning) |
-| `svgkit.py`, `components.py`, `facility.py`, `theme.py` | SVG engine, shared components (UML boxes, event boxes, code panels, legends), YAML map renderer, colour tokens |
-| `registry.py`, `build.py`, `viewer.py` | Figure registry, build entry point, offline pan/zoom gallery (figure order and numbers are read from `site/src/content/*.html`) |
+| Module | Draws | Tabs |
+|---|---|---|
+| `fig_flow.py` | 01 `Scheduler::Plan` pipeline | 01 |
+| `fig_misc.py` | 03 schematic garage: sequential tray moves | 11 |
+| `fig_uml.py` | 12 `ScheduleEvent` hierarchy, 13 ROS service and message composition | 04 |
+| `fig_facility.py` | 15 Pecos facility graph, 15 blocking tray example, 16 `DiscreteGarageState` bridge | 02, 05 |
+| `fig_code.py` | 20 the scheduler node and its interfaces, 21 runtime objects and lifetimes, 22 `Plan()` control flow, 24 events per job type | 01, 04, 05 |
+| `fig_code2.py` | 23 `working_state` replay, 25 how job expansion adds DAG edges, 26 one RETRIEVE job through every stage | 01, 05 |
+| `fig_code3.py` | 27 `AssignTrays` decision flow, 28 occupancy becomes dependencies, 29 matching AGVs to tray moves, 30 what one AGV assignment adds, 31 `OrderAgvMovesAfterBlockingAgvs` | 05 |
+| `fig_code4.py` | 32 trajectories to `ActionNode[]`, 33 bay states and rebalancing, 34 coupling matrix and 35 test entry points (both parsed from the snapshot) | 05, 07, 09, 11 |
+| `fig_jobs.py` | 36 the expansion loop, 37 job building blocks and 38 job-method data flow (parsed from the snapshot), 40–50 one 2D scenario per job type | 05 |
+| `fig_concepts.py` | 51 `Layout` vs `GarageGraph`, 52 `CollisionTable`, 53 topological ordering | 02, 04 |
+| `fig_trayassign.py` | 55 `AssignEmptyTrayToMove`, 56 `AssignDestinationAndUnblockingMoves` | 05 |
+| `fig_proposal.py` | 58 tray-assignment data flow (deck only), 60 the SW2-1203 `tray_assignment` module (branch), 99 swappable motion planners | 11, deck |
+| `fig_context.py` | 61 `PlanContext` anatomy, 62 its life cycle, 69 `scheduled_jobs`, 70 `last_event_by_entity`, 71 `first_event_by_tray`, 73 `ScheduledJobData` UML, 74 `ScheduledJobData` on a 2D example | 04 |
+| `fig_eventdag.py` | 63 `EventDag` and the `Dag` family, 64 storage and event identity, 65 operations, 66 the work queue, 67 `TrayMove::ApplyTo`, 68 how `EventDag` orders events | 04 |
+| `fig_garagemodel.py` | 75 the four garage-model classes, 76 a `GarageGraph` `Vertex`, 77 `CollisionTable` storage, 78 headings, 79 node, pose, vertex, 80 asset types | 02 |
+| `fig_posegraph.py` | 148 how vertices and edges are built from the layout | 02 |
+| `fig_frames.py` | 115 AGV and garage coordinate systems | 02 |
+| `fig_layout.py`, `fig_layout2.py` | 105 who reads the layout file, 106 the Pecos YAML and its map; 109 resource windows, 110 edge classification, 111 layout validation | 03 |
+| `fig_reserve.py` | 116 reserving what the running schedule uses, 117 replaying one `AgvMove` to `ApplyEvent`, 122 what closing a node does | 04 |
+| `fig_messages.py` | 118 a `PlanRequest` on the time line, 119 `base_state` records, 120 `SchedulerJob` fields by writer, 121 `ActionNode` and `AgvCommand` | 04 |
+| `fig_motion.py` | 91 the pipeline order, 92 a `GarageTimeline`, 93 `PlanEventTrajectories` step by step, 94 trapezoid timing, 97 prioritized planning with safe intervals, 98 conflict-based search on the same example (theory) | 06, 12 |
+| `fig_mpcode.py` | 100 the event trajectory planner and its collaborators, 101 `BestFirstSearch` and its environments, 102 `GarageTimeline`, `Trajectory` and `Motion` (UML) | 06 |
+| `fig_searches.py` | 142 `BuildTraversabilityMask`, 143 `tray_path_search`, 144 `FindAgvArrangementUnderTrays` | 06 |
+| `fig_adg.py` | 84 why a timed plan needs an ADG, 85–86 and 88–90 ADG theory, 87 the action DAG the scheduler builds, 187 VRC commands in the action DAG | 07, 12 |
+| `fig_actiondag.py` | 126 building the action DAG, motion by motion | 07 |
+| `fig_dispatch.py` | 123 central components, 124 one plan call seen from Dispatch, 175 dispatcher status, 176 a job's life cycle, 177 response checks, 178 from a ready node to a command | 08 |
+| `fig_sim.py`, `fig_sim2.py`, `fig_sim3.py` | 127–129, 131 and 133–139: on site and in simulation, one scenario run, collision volumes, files to processes, the Pecos sandboxes, site kinds, event feeds, scenario families, the workflow, parking a car | 10 |
+| `fig_formulation.py` | 125 four kinds of edge in the event DAG | 12 |
+| `fig_deck.py` | the deck's own figures (`deck/figures/`), not registered for the site | deck |
+| `svgkit.py`, `components.py`, `facility.py`, `theme.py`, `icons.py`, `snapshot.py` | SVG engine, shared components (UML boxes, event boxes, code panels, legends, badges), YAML map renderer, colour tokens, icons, snapshot parser | |
+| `registry.py`, `build.py`, `viewer.py`, `lightmode.py` | figure registry, build entry point, offline gallery (figure order and numbers are read from `site/src/content/*.html`), light theme | |
 
-All modules are in `scripts/diagrams/`. File-name numbers are stable IDs, not the figure numbers in the documents; each document numbers its own figures in reading order.
+All modules are in `scripts/diagrams/`. File-name numbers are stable ids, not the figure numbers in the tabs; each tab numbers its own figures in reading order.
 
-The Matplotlib scripts from earlier versions are kept in `scripts/legacy/` for reference only; they are superseded and refer to the Markdown documents that no longer exist, so do not run them.
+The Matplotlib scripts from earlier versions are kept in `scripts/legacy/` for reference only; they are superseded and refer to Markdown documents that no longer exist, so do not run them.

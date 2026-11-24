@@ -1,4 +1,4 @@
-"""fig_layout2: figures for the Layout file tab (02-layout-file.html).
+"""fig_layout2: figures for the Layout file tab (03-layout-file.html).
 
 109 resource windows (static): the size classes, their indices, the unused buffer, Pecos stall spacing,
     which node allows which size, height_m.
@@ -6,8 +6,8 @@
 111 layout validation (animated): what Layout::Layout checks and what it silently accepts.
 
 Sources: sources/5675_pecos_combined.yaml and sources/repomix-common-ros.xml (src/layout.cpp,
-src/pose_graph.cpp, src/pose_utils.cpp, src/polygon_utils.cpp, src/agv_motion_type.cpp,
-include/common_ros/collision_geometry.hpp). Line numbers are lines of each file inside the snapshot.
+src/pose_graph.cpp, src/pose_utils.cpp, src/agv_motion_type.cpp, include/common_ros/collision_geometry.hpp),
+checked against main at 0c91dfda0. Code is cited by file and function, not by line.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from registry import figure
 from svgkit import BBox, Doc, text_width, wrap
 from theme import T, S
 
-DOC = "02-layout-file.html"
+DOC = "03-layout-file.html"
 CODE_BG = "#0B1222"
 
 BUF_L = 0.1524     # parking_window_buffer.length_m (Pecos YAML)
@@ -28,8 +28,8 @@ WIN = [("COMPACT", 4.2672, 2.21), ("STANDARD", 5.182, 2.21), ("LARGE", 5.486, 2.
 for _n, _l, _w in WIN:      # keep the numbers honest against the YAML
     assert abs(WINDOWS[_n]["length_m"] - _l) < 1e-9 and abs(WINDOWS[_n]["width_m"] - _w) < 1e-9, _n
 WCOL = {"TRAY": T.amber, "COMPACT": T.teal, "STANDARD": T.sky, "LARGE": T.violet, "XL": T.green}
-# TRAY is drawn at a NOMINAL size: kTrayLength / kTrayWidth / kTrayHeight are not in the snapshots.
-TRAY_NOMINAL = (3.75, 1.85)
+# TRAY window: kTrayLength x kTrayWidth (14 ft x 7 ft) from common/constants.hpp on main.
+TRAY_NOMINAL = (4.2672, 2.1336)
 
 
 def _title(d, x, y, n, s, *, color=T.fg):
@@ -67,7 +67,7 @@ def _box(d, x, y, w, h, title, lines, color, *, size=11.5, mono_title=True, dash
 def resource_windows():
     d = Doc("109_resource_windows", "Resource windows: the size classes a node can hold",
             "The four Pecos parking windows plus the TRAY window the parser adds, drawn to scale and nested; their "
-            "area-sorted indices 0 to 4 and collision entity ids 4 to 8; the buffer that is added but never used; "
+            "area-sorted indices 0 to 4 and collision entity ids 4 to 8; the buffer, which only the visualizer uses; "
             "Pecos stall spacing against the XL and buffered windows; which nodes allow which size; height_m.")
     K = 112.0
     # ---------------- 1: nested windows to scale ----------------
@@ -87,8 +87,8 @@ def resource_windows():
            stroke=WCOL["TRAY"], sw=1.6, dash="5 4")
     d.text(cx, cy - 36, "TRAY  (kTrayLength x kTrayWidth)", size=11.5, family="mono", weight=600,
            fill=WCOL["TRAY"], anchor="middle")
-    d.text(cx, cy - 18, "drawn at a nominal size:", size=11, fill=T.muted, anchor="middle")
-    d.text(cx, cy - 3, "the constants are not in the snapshots", size=11, fill=T.muted, anchor="middle")
+    d.text(cx, cy - 18, "4.2672 x 2.1336 m (14 ft x 7 ft)", size=11, fill=T.muted, anchor="middle")
+    d.text(cx, cy - 3, "kTrayHeight 0.5017 m", size=11, fill=T.muted, anchor="middle")
     d.circle(cx, cy + 22, 4, fill=T.fg)
     d.text(cx, cy + 40, "node (x, y)", size=11, family="mono", fill=T.fg2, anchor="middle")
     # buffered XL
@@ -100,7 +100,7 @@ def resource_windows():
     rows = [("buffered XL  5.9434 m  (5.791 + 0.1524)", bl, T.fg2, "6 4"), ("XL  5.791 m", 5.791, WCOL["XL"], None),
             ("LARGE  5.486 m", 5.486, WCOL["LARGE"], None), ("STANDARD  5.182 m", 5.182, WCOL["STANDARD"], None),
             ("COMPACT  4.2672 m", 4.2672, WCOL["COMPACT"], None),
-            ("TRAY  kTrayLength (nominal here)", tl, WCOL["TRAY"], "4 3")]
+            ("TRAY  4.2672 m (kTrayLength)", tl, WCOL["TRAY"], "4 3")]
     ry = cy + bw * K / 2 + 22
     for i, (lab, L, col, dash) in enumerate(rows):
         y = ry + i * 19
@@ -127,7 +127,7 @@ def resource_windows():
 
     # ---------------- 2: parser result table ----------------
     tx = PW + 40
-    _title(d, tx, 0, "2", "What the parser makes of them (layout.cpp L97-151)")
+    _title(d, tx, 0, "2", "What the parser makes of them (Layout(YAML::Node))")
     cols = [("idx", 0), ("name", 38), ("length x width [m]", 128), ("area [m2]", 300), ("nesting check vs next", 380),
             ("entity id", 590)]
     TW = 720
@@ -135,7 +135,7 @@ def resource_windows():
     for lab, off in cols:
         d.text(tx + off + 8, hy, lab, size=10.5, family="mono", weight=600, fill=T.muted)
     d.line(tx, hy + 12, tx + TW, hy + 12, stroke=T.border_soft, sw=1)
-    trow = [(0, "TRAY", "kTray* (values unknown)", "-", "<= COMPACT (must hold)", "4 = PAYLOAD + 0"),
+    trow = [(0, "TRAY", "4.2672 x 2.1336", "9.1045", "<= COMPACT (2.1336 <= 2.21)", "4 = PAYLOAD + 0"),
             (1, "COMPACT", "4.2672 x 2.21", "9.4305", "4.2672 <= 5.182, 2.21 <= 2.21", "5"),
             (2, "STANDARD", "5.182 x 2.21", "11.4522", "5.182 <= 5.486, 2.21 <= 2.21", "6"),
             (3, "LARGE", "5.486 x 2.21", "12.1241", "5.486 <= 5.791, 2.21 <= 2.21", "7"),
@@ -167,25 +167,25 @@ def resource_windows():
         "    throw std::runtime_error(\"Parking windows do not nest within one another!\");",
         "  }  else if(a.length_m == b.length_m && a.width_m == b.width_m) {",
         "    throw std::runtime_error(\"Parking windows of equal size found!\");"],
-        title="layout.cpp L132-145 (indentation trimmed, L138-139 elided)", size=11)
+        title="layout.cpp, Layout(YAML::Node) (indentation trimmed, two lines elided)", size=11)
 
     # ---------------- 3: the buffer ----------------
     by = max(22 + PH, cp.y1) + 46
-    _title(d, 0, by, "3", "The buffer: added to every window on request, and requested only by unused code")
+    _title(d, 0, by, "3", "The buffer: added to a window on request, and requested only by the visualizer")
     bw_, gap = 360, 60
     lane = [
         ("parking_window_buffer", ["YAML: length_m 0.1524 (6 in),", "width_m 0.0762 (3 in); no height"], T.fg2),
         ("Layout::GetBufferedResourceWindow(i)", ["length + 0.1524, width + 0.0762;", "height_m dropped (left 0)"],
          T.fg2),
-        ("CalcOverlappingSizedPoses", ["called once in the PoseGraph constructor;", "result kept in overlapping_sized_poses_"],
+        ("vis: LayoutVisualizer, VrcVisualizer", ["stall and VRC outlines", "drawn with the buffer added"],
          T.fg2),
-        ("PoseGraph::GetOverlappingSizedPoses", ["the only reader of that result:", "no caller in any snapshot"], T.red),
+        ("no planner reads it", ["PoseGraph's sized-pose overlaps,", "its last user, removed 2026-11-13"], T.red),
     ]
     lane2 = [
         ("parking_windows + TRAY", ["the five unbuffered windows,", "sorted and indexed as in 2"], T.green),
         ("Layout::GetResourceWindow(i)", ["returns the window as written", "(no buffer)"], T.green),
         ("CollisionTable::BuildEntityTable", ["PayloadEntity(i, window):", "id = PAYLOAD (4) + i"], T.green),
-        ("conflict sets (CollisionTable)", ["what SIPP, CHUGG and the scheduler", "query: unbuffered footprints"], T.green),
+        ("conflict sets (CollisionTable)", ["what the motion planner and the", "scheduler query: unbuffered footprints"], T.green),
     ]
     for li, items in enumerate((lane, lane2)):
         y = by + 26 + li * 96
@@ -200,8 +200,8 @@ def resource_windows():
             d.line(prev.x1 - 30, y + 10, prev.x1 - 12, y + 28, stroke=T.red, sw=2.4)
             d.line(prev.x1 - 12, y + 10, prev.x1 - 30, y + 28, stroke=T.red, sw=2.4)
     b3y = by + 26 + 2 * 96 - 6
-    d.text(0, b3y, "So in these packages the buffer changes nothing that is checked. GarageLayoutMsg.buffer also carries "
-                   "a copy for whoever reads that message (no reader in the snapshots).", size=11.5, fill=T.muted)
+    d.text(0, b3y, "So the buffer changes no plan and no check. GetGarageLayout also copies it into "
+                   "GarageLayoutMsg.buffer.", size=11.5, fill=T.muted)
 
     # ---------------- 4: Pecos stall spacing ----------------
     sy = b3y + 44
@@ -301,12 +301,12 @@ def resource_windows():
             d.text(mx0 + j * cw_ + cw_ / 2, y + 12, "allowed" if ok else "no", size=10.5, family="mono",
                    fill=T.green if ok else T.tint(T.red, 0.8, T.bg), anchor="middle")
     uy = my_ + 52 + 2 * 30 + 16
-    uses = [("SIPP GetTraversableEdges", "skips a target pose if collision id > PAYLOAD + index;"),
-            ("", "on an AgvCharge node it also refuses every entity but the AGV"),
-            ("BuildStaticObstacleFilter", "disables poses (and their edges) whose index < the payload's window"),
-            ("CalcOverlappingSizedPoses", "builds footprints for sizes 0..index only (buffered, see 3)"),
+    uses = [("SafeIntervalEnvironment", "IsTraversable: refuses a target pose if collision id > PAYLOAD + index;"),
+            ("", "on an AgvCharge node it also refuses every entity but the bare AGV"),
+            ("BuildTraversabilityMask", "blocks poses (and their edges) whose index < the payload's window"),
+            ("tray_path_search", "HasHeadroomForPayload: payload height vs height_m of the node's window"),
             ("IsPayloadWithinBaySizeLimits", "bay fit for a retrieve: payload length, width (and height) vs the bay's window"),
-            ("OpenSpaceSearch::OnExpansion", "payload height vs height_m of the node's window")]
+            ("vis", "draws the node's window with the buffer added (see 3)")]
     for i, (a_, b_) in enumerate(uses):
         y = uy + i * 18
         d.text(rx0, y, a_, size=11, family="mono", fill=T.sky)
@@ -317,11 +317,10 @@ def resource_windows():
     _title(d, 0, hy6, "6", "height_m: optional, and unset in Pecos")
     hl6 = [
         "Absent: height_m stays 0, which every reader treats as \"unconstrained\" "
-        "(GetSmallestEnclosingResourceSizeIndex, IsPayloadWithinBaySizeLimits, OpenSpaceSearchEnvironment::OnExpansion).",
+        "(GetSmallestEnclosingResourceSizeIndex, IsPayloadWithinBaySizeLimits, tray_path_search's HasHeadroomForPayload).",
         "Present: it must be <= kBayHeight, or the parser throws \"Parking window '<name>' has height_m=<h> which "
-        "exceeds the physical bay clearance kBayHeight=<k>\" (layout.cpp L102-108). kBayHeight's value is not in the "
-        "snapshots.",
-        "TRAY gets kTrayHeight. The buffer drops height (GetBufferedResourceWindowHelper sets only length and width). "
+        "exceeds the physical bay clearance kBayHeight=<k>\". kBayHeight is 3 m (common/constants.hpp).",
+        "TRAY gets kTrayHeight (0.5017 m), so TRAY is height-limited. The buffer drops height (GetBufferedResourceWindowHelper sets only length and width). "
         "Pecos sets no height_m, so its four windows are height-unconstrained."]
     yy = hy6 + 24
     for p in hl6:
@@ -333,17 +332,17 @@ def resource_windows():
     frame(d, title="Resource windows: the size classes a node can hold",
           subtitle="parking_windows defines discrete payload sizes. The parser adds TRAY, sorts all five by area, "
                    "insists that each fits inside the next, and numbers them 0 to 4; a node's max_resource_size "
-                   "admits sizes 0 up to its own. The buffer is added only in code that nothing calls.",
+                   "admits sizes 0 up to its own. The buffer reaches only the visualizer.",
           badge_key="yaml",
-          legend=[("box", WCOL["TRAY"], "TRAY (nominal)"), ("box", WCOL["COMPACT"], "COMPACT"),
+          legend=[("box", WCOL["TRAY"], "TRAY"), ("box", WCOL["COMPACT"], "COMPACT"),
                   ("box", WCOL["STANDARD"], "STANDARD"), ("box", WCOL["LARGE"], "LARGE"), ("box", WCOL["XL"], "XL"),
                   ("dashbox", T.fg2, "XL + buffer"), ("fill", T.tint(T.red, 0.45, T.bg_deep), "buffered overlap")],
           footnote="Windows, buffer, node coordinates and max_resource_size from 5675_pecos_combined.yaml; parsing, "
-                   "sorting and checks from layout.cpp L86-151; buffer from layout.cpp GetBufferedResourceWindowHelper; "
-                   "consumers from polygon_utils.cpp, pose_graph.cpp, collision_geometry.hpp/.cpp, the motion planner "
-                   "(SIPP, static filtering, open-space search) and the scheduler (IsPayloadWithinBaySizeLimits, job_expansion.cpp). 'No caller' is "
-                   "from a search of all six snapshots; other packages may call it. Clearances are computed from the "
-                   "YAML numbers (float32 storage changes them by micrometres).")
+                   "sorting and checks from layout.cpp Layout(YAML::Node); buffer from GetBufferedResourceWindowHelper; "
+                   "consumers from collision_geometry.hpp/.cpp, the motion planner (traversability_mask.cpp, "
+                   "safe_interval_path_planning.cpp, tray_path_search.cpp), the scheduler (IsPayloadWithinBaySizeLimits) "
+                   "and vis; main at 0c91dfda0. Clearances are computed from the YAML numbers (float32 storage changes "
+                   "them by micrometres).")
     return d
 
 
@@ -592,7 +591,7 @@ def edge_classification():
             "      std::to_string(node_dest.id) + \" with invalid translation connection!\");",
             "}"]
     cp = code_panel(d, tx, cy0, TW, code, size=11,
-                    title="pose_graph.cpp L19, L97-138 (per pose, per neighbour; slot assignments and logging elided)")
+                    title="pose_graph.cpp (per pose, per neighbour; slot assignments and logging elided)")
     _hl(d, cp, [6, 7], T.pink, k=k1, k_last=k4)
     _hl(d, cp, [9], SLOT_COL["LEFT"], k=k1, k_last=k1)
     _hl(d, cp, [11], SLOT_COL["RIGHT"], k=k2, k_last=k2)
@@ -610,9 +609,9 @@ def edge_classification():
             "const double edge_heading = atan2(dst_node.y - src_node.y, dst_node.x - src_node.x);",
             "const bool locomote = volley::IsNearToAngleOrReciprocal(edge_heading, heading + M_PI_2, 1e-3);",
             "const bool strafe = volley::IsNearToAngleOrReciprocal(edge_heading, heading, 1e-3);",
-            "// GetMotionType, L84, when neither (or both) is true:",
+            "// GetMotionType, when neither (or both) is true:",
             "throw std::invalid_argument {\"GetMotionType() Edge traversal is not perpendicular to where we are.\"};"],
-            title="agv_motion_type.cpp L19-21, L84 (IsLocomoteOrStrafe / GetMotionType)", size=11)
+            title="agv_motion_type.cpp (IsLocomoteOrStrafe / GetMotionType)", size=11)
         yy = cp2.y1 + 24
         hdr = [("edge", 0), ("length", 120), ("PoseGraph accepts an offset up to", 230),
                ("GetMotionType up to", 520)]
@@ -658,9 +657,9 @@ def edge_classification():
                   ("box", SLOT_COL["BACK"], "BACK 2 (strafe, AGV left)"), ("box", SLOT_COL["LEFT"], "LEFT 3 (locomote, AGV forward)"),
                   ("line", T.pink, "yaw reference"), ("dash", T.red, "hypothetical edit")],
           footnote="Coordinates and edges from 5675_pecos_combined.yaml; the edge W8–W5, the orientation on W8–W13 and "
-                   "the moved W31 are hypothetical. Rules from pose_graph.cpp L58-165 and agv_motion_type.cpp. The "
-                   "sign convention SignedAngleDist(a, b) = b - a is inferred (volley::SignedAngleDist is not in the "
-                   "snapshots); it is the one under which GetBayOutboundPose's documented 'always LEFT' holds for bays "
+                   "the moved W31 are hypothetical. Rules from pose_graph.cpp (PoseGraph::PoseGraph) and agv_motion_type.cpp, "
+                   "main at 0c91dfda0. SignedAngleDist(a, b) = b - a (common/math_utils.hpp), the convention under "
+                   "which GetBayOutboundPose's documented 'always LEFT' holds for bays "
                    "7 and 21. The enum order is FORWARD 0, RIGHT 1, BACK 2, LEFT 3 (pose_graph.hpp); the code tests "
                    "FORWARD, LEFT, BACK, RIGHT, which cannot matter because the wedges do not overlap.")
     return d
@@ -979,7 +978,7 @@ def layout_validation():
                   "    auto b = std::max(src, dst);",
                   "    boost::add_edge(node_id_to_index_[a], node_id_to_index_[b], graph_);"]
     with d.at(k0, k2):
-        cpe = code_panel(d, 0, RY, WCODE, edges_code, title="layout.cpp L284-300", size=11)
+        cpe = code_panel(d, 0, RY, WCODE, edges_code, title="layout.cpp", size=11)
     _hl(d, cpe, [1, 2, 6, 7, 16], T.sky, k=k0, k_last=k0)
     _hl(d, cpe, [16], BAD, k=k1, k_last=k1)
     _hl(d, cpe, [1, 2, 6, 7], BAD, k=k2, k_last=k2)
@@ -987,31 +986,31 @@ def layout_validation():
         code_panel(d, 0, cpe.y1 + 12, WCODE, [
             "bool Layout::HasNode(uint32_t node_id) const {",
             "  return node_id_to_index_.find(node_id) != node_id_to_index_.end();",
-            "}"], title="layout.cpp L351-353 (true for 99 once operator[] has inserted it)", size=11)
+            "}"], title="layout.cpp (true for 99 once operator[] has inserted it)", size=11)
     with d.only(k3):
         cpc = code_panel(d, 0, RY, WCODE, [
             "    if(yaml_node[\"faces_reciprocal\"]) {",
             "      node.faces_reciprocal = yaml_node[\"faces_reciprocal\"].as<bool>();",
             "    }",
-            "// ... and the consumer (layout.cpp L34-36):",
+            "// ... and the consumer (layout.cpp):",
             "int GetInboundHeading(const GarageNodeMsg& node) {",
             "  return node.headings.at(0) + node.faces_reciprocal * 180;",
-            "}"], title="layout.cpp L277-279: an absent key keeps the default; unknown keys are never visited",
+            "}"], title="layout.cpp: an absent key keeps the default; unknown keys are never visited",
             size=11)
     _hl(d, cpc, [0, 1, 2], BAD, k=k3, k_last=k3)
     with d.only(k4):
         cpd = code_panel(d, 0, RY, WCODE, [
-            "// layout.cpp L270-275",
+            "// layout.cpp",
             "    for(const auto& yaml_heading : yaml_node[\"headings\"]) {",
             "      node.headings.emplace_back(yaml_heading.as<uint16_t>());",
             "    }",
             "    std::sort(node.headings.begin(), node.headings.end());",
-            "// pose_utils.cpp L111-114 (GetAllowedHeadings)",
+            "// pose_utils.cpp (GetAllowedHeadings)",
             "  for(uint16_t heading : node.headings) {",
             "    headings.emplace_back(volley::Wrap(heading));",
             "    headings.emplace_back(volley::Wrap(heading + 180));",
             "  }",
-            "// pose_graph.cpp L36-39",
+            "// pose_graph.cpp",
             "    for(int16_t heading : headings) {",
             "      Pose pose = ConstructGaragePose(node.id, heading);",
             "      pose_indices_.emplace(pose, poses_.size());",
@@ -1034,23 +1033,23 @@ def layout_validation():
             "        const auto a = std::min(vrc.nodes[i].id, vrc.nodes[i + 1].id);",
             "        const auto b = std::max(vrc.nodes[i].id, vrc.nodes[i + 1].id);",
             "        boost::add_edge(node_id_to_index_[a], node_id_to_index_[b], graph_);",
-            "      }"], title="layout.cpp L321-339 (L329-333, the sort by floor, elided)", size=11)
+            "      }"], title="layout.cpp, the VRC block of Layout(YAML::Node) (the sort by floor elided)", size=11)
     _hl(d, cpv, [10, 11, 12], BAD, k=k5, k_last=k5)
     _hl(d, cpv, [0], WARN, k=k5, k_last=k5)
     with d.only(k6):
         cpk = code_panel(d, 0, RY, WCODE, [
-            "// layout.cpp L247-249",
+            "// layout.cpp",
             "      ERRORF(rclcpp::get_logger(\"\"), \"UNKNOWN  node type: %s\", node_type.c_str());",
             "      throw std::runtime_error(\"Invalid node_type found in the layout file!\");",
-            "// layout.cpp L261-263",
+            "// layout.cpp",
             "      if(it == resource_name_to_index_.end()) {",
             "        throw std::runtime_error(",
             "            \"Node \" + std::to_string(node.id) + \" has unknown resource size \" + node.max_resource_size);",
-            "// layout.cpp L132-145: TRAY smallest, nesting, equal sizes; L104-107: height_m > kBayHeight",
-            "// layout.cpp L324-325",
+            "// layout.cpp: TRAY smallest, nesting, equal sizes; height_m > kBayHeight",
+            "// layout.cpp",
             "        if(!node.has_value()) {",
             "          throw std::runtime_error(\"Unknown node ID specified for VRC with id=\" + std::to_string(vrc.id));",
-            "// pose_graph.cpp L32-34",
+            "// pose_graph.cpp",
             "    if(headings.size() == 0) {",
             "      // All nodes must support at least one heading",
             "      throw std::runtime_error(\"Node \" + std::to_string(node.id) + \"does not have any headings!\");"],
@@ -1058,16 +1057,16 @@ def layout_validation():
     _hl(d, cpk, [2, 6, 10, 14], OK, k=k6, k_last=k6)
     with d.only(k7):
         cps = code_panel(d, 0, RY, WCODE, [
-            "// (a) layout.cpp L300: operator[] inserts unknown ids with index 0",
+            "// (a) layout.cpp: operator[] inserts unknown ids with index 0",
             "    boost::add_edge(node_id_to_index_[a], node_id_to_index_[b], graph_);",
-            "// (b) layout.cpp L291: last wins for a duplicate id",
+            "// (b) layout.cpp: last wins for a duplicate id",
             "    node_id_to_index_[nodes_.at(i).id] = i;",
-            "// (c) layout.cpp L277: only known keys are looked up",
+            "// (c) layout.cpp: only known keys are looked up",
             "    if(yaml_node[\"faces_reciprocal\"]) {",
-            "// (d) pose_utils.cpp L112-113: a reciprocal pair yields duplicates",
+            "// (d) pose_utils.cpp: a reciprocal pair yields duplicates",
             "    headings.emplace_back(volley::Wrap(heading));",
             "    headings.emplace_back(volley::Wrap(heading + 180));",
-            "// (e) layout.cpp L335: unsigned underflow for an empty list",
+            "// (e) layout.cpp: unsigned underflow for an empty list",
             "      for(std::size_t i = 0; i < vrc.nodes.size() - 1; i++) {"],
             title="The five lines behind (a) to (e)", size=11)
     _hl(d, cps, [1, 3, 5, 7, 8, 10], BAD, k=k7, k_last=k7)
@@ -1122,7 +1121,7 @@ def layout_validation():
           legend=[("box", OK, "checked: throws"), ("box", BAD, "not checked"), ("box", WARN, "warning or unvalidated"),
                   ("box", T.blue, "Bay"), ("box", T.sky, "Parking"), ("box", T.fg2, "Waypoint")],
           footnote="The four-node layout is illustrative; parser behaviour and the quoted lines are from layout.cpp, "
-                   "pose_utils.cpp and pose_graph.cpp in the common_ros snapshot (line numbers are lines of each file). "
+                   "pose_utils.cpp and pose_graph.cpp on main at 0c91dfda0. "
                    "Node 12 and the values in the step-7 messages are examples. The consequence of (e) beyond 'undefined "
                    "behaviour' is inferred, as is the yaml-cpp behaviour for a missing key.")
     return d

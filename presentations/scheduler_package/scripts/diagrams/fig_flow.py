@@ -42,8 +42,8 @@ def _mini_dag(doc: Doc, x0, y0, w, h, nodes, edges, *, square=False):
 def pipeline():
     d = Doc("01_pipeline", "Scheduler::Plan: from jobs to an action DAG",
             "PlanRequest flows through job expansion, tray assignment and AGV assignment, which build the event DAG "
-            "(task level); CHUGG plans timed motions from it (MAPF); the response builds a new graph, the action "
-            "DAG (an action dependency graph), which Dispatch executes.")
+            "(task level); the event trajectory planner plans timed motions from it (MAPF); the response builds a new "
+            "graph, the action DAG (an action dependency graph), which Dispatch executes.")
     cw, gap, ch = 210, 38, 178
     stages = [
         ("Job expansion", "Validate the base state, create PlanContext, expand each pending job into events.",
@@ -52,8 +52,8 @@ def pipeline():
          ["AssignTrays(ctx)", "+ occupancy edges"], TRAY),
         ("AGV assignment", "Match AGVs to tray moves; add approach, lift and lower events; prune edges + check.",
          ["AssignAgvs(ctx)", "RemoveRedundantEdges,", "ValidateEventSequence"], AGV),
-        ("Motion planning", "CHUGG: plan every event in topological order with SIPP, collision-free in time.",
-         ["PlanMotions(ctx)", "-> ContinuousState"], BAY),
+        ("Motion planning", "Plan every event in topological order with the safe-interval AGV planner.",
+         ["PlanMotions(ctx)", "PlanEventTrajectories", "-> GarageTimeline"], BAY),
         ("Action DAG", "One action per motion that changes something; order shared space; copy event edges.",
          ["BuildActionGraph", "-> Schedule.nodes"], T.green),
     ]
@@ -125,7 +125,7 @@ def pipeline():
             bw = (f1 - f0) * (cw - 28) - 3
             d.rect(bx0, y, bw, 15, rx=3, fill=T.bg_deep if wait else T.tint(col, 0.35, T.bg), stroke=col, sw=1,
                    dash="3 2" if wait else None)
-    for j, ln in enumerate(wrap("ContinuousState: a timed trajectory per entity", cw - 24, S.small, "sans")):
+    for j, ln in enumerate(wrap("GarageTimeline: a timed trajectory per entity", cw - 24, S.small, "sans")):
         d.text(x + cw / 2, sy + 96 + j * 16, ln, size=S.small, fill=T.muted, anchor="middle")
     # stage 5: action DAG
     x = boxes[4].x0
@@ -136,8 +136,9 @@ def pipeline():
     for j, ln in enumerate(wrap("a NEW graph: ActionNode[] with parent indices", cw - 24, S.small, "sans")):
         d.text(x + cw / 2, sy + 96 + j * 16, ln, size=S.small, fill=T.muted, anchor="middle")
     frame(d, title="Scheduler::Plan: from jobs to an action DAG",
-          subtitle="Stages 1-3 build one event DAG; CHUGG turns it into timed trajectories; the response builds a second "
-                   "DAG, of actions, from those trajectories. Simplified: checks and failure paths are omitted.",
+          subtitle="Stages 1-3 build one event DAG; PlanEventTrajectories turns it into timed trajectories; the response "
+                   "builds a second DAG, of actions, from those trajectories. Simplified: checks and failure paths are "
+                   "omitted. main at 0c91dfda0.",
           badge_key="as-built",
           legend=[("dot", BAY, "BayTransition"), ("dot", TRAY, "TrayMove"), ("dot", AGV, "AgvMove"),
                   ("hollow", TRAY, "incomplete TrayMove"), ("ring", T.muted, "added in this stage"),
@@ -146,76 +147,9 @@ def pipeline():
     return d
 
 
-@figure("02_target_architecture", "Proposed solver boundary", "02-issue-and-proposal.html")
-def target_architecture():
-    d = Doc("02_target_architecture", "Proposed solver interface boundary",
-            "Scheduler delegates tray and AGV assignment to swappable solver interfaces; default "
-            "implementations reproduce current behaviour.")
-    W = 960
-    EX, NEW, CORE = T.sky, T.amber, T.violet
-    sched = uml_class(d, W / 2, 0, "Scheduler", accent=EX, stereo="orchestrator · existing",
-                      attrs=["- tray_solver_: tray_assignment::Solver", "- agv_solver_: agv_assignment::Solver",
-                             "- motion_graph_, collision_table_,", "  cost_model_, layout_  (owned)", "- services_: GarageServices"],
-                      methods=["+ Plan(request): PlanResponse", "  keeps validation, job expansion,", "  ApplyTrayAssignment(),",
-                               "  RemoveRedundantEdges(), validation,", "  PlanMotions"], center_x=True)
-    iy = sched.y1 + 70
-    iw = 330
-    lx, rx = 40, W - 40 - iw
-    ti = uml_class(d, lx, iy, "tray_assignment::Solver", accent=NEW, stereo="interface", abstract=True, w=iw,
-                   methods=["+ Solve(const Input&) const", "    : stdx::Expected<Result>  = 0"])
-    ai = uml_class(d, rx, iy, "agv_assignment::Solver", accent=NEW, stereo="interface", abstract=True, w=iw,
-                   methods=["+ SolveInPlace(const Input&,", "    ScheduleEventDag&) const", "    : stdx::Result  = 0"])
-    dy = ti.y1 + 70
-    td = uml_class(d, lx, dy, "tray_assignment::DefaultSolver", accent=NEW, stereo="default implementation", w=iw,
-                   attrs=["- services_: const GarageServices&"],
-                   methods=["+ Solve(input) const  // today:", "    AssignTrays + helpers"])
-    ad = uml_class(d, rx, dy, "agv_assignment::DefaultSolver", accent=NEW, stereo="default implementation", w=iw,
-                   attrs=["- services_: const GarageServices&"],
-                   methods=["+ SolveInPlace(input, events) const", "    // today: AssignAgvs + helpers"])
-    # planner_core package
-    py = max(td.y1, ad.y1) + 64
-    ph = 96
-    d.rect(0, py, W, ph, rx=10, fill=T.tint(CORE, 0.07, T.bg), stroke=CORE, sw=1.4)
-    d.rect(0, py, 150, 26, rx=10, fill=T.tint(CORE, 0.25, T.bg))
-    d.text(14, py + 13, "planner_core", size=12.5, family="mono", weight=700, fill=CORE)
-    items = ["ScheduleEventDag", "ScheduleEvent", "TrayMove", "AgvMove", "DiscreteGarageState"]
-    cx = 40
-    for it in items:
-        b = chip(d, cx, py + 58, it, CORE, size=12.5)
-        cx = b.x1 + 18
-    d.text(W - 16, py + 13, "unchanged in the first refactor", size=S.small, fill=T.muted, anchor="end")
-
-    # relations
-    connect(d, [(sched.x0 + 40, sched.y1), (sched.x0 + 40, sched.y1 + 30), (ti.cx, sched.y1 + 30), (ti.cx, ti.y0)],
-            kind="assoc", color=T.fg2, label="Solve(input)", label_at=((sched.x0 + 40 + ti.cx) / 2, sched.y1 + 30))
-    connect(d, [(sched.x1 - 40, sched.y1), (sched.x1 - 40, sched.y1 + 30), (ai.cx, sched.y1 + 30), (ai.cx, ai.y0)],
-            kind="assoc", color=T.fg2, label="SolveInPlace(...)", label_at=((sched.x1 - 40 + ai.cx) / 2, sched.y1 + 30))
-    connect(d, [(td.cx, td.y0), (ti.cx, ti.y1)], kind="real", color=NEW, label="implements",
-            label_at=(td.cx, (td.y0 + ti.y1) / 2))
-    connect(d, [(ad.cx, ad.y0), (ai.cx, ai.y1)], kind="real", color=NEW, label="implements",
-            label_at=(ad.cx, (ad.y0 + ai.y1) / 2))
-    connect(d, [(td.cx, td.y1), (td.cx, py)], kind="dep", color=CORE,
-            label="reads events; returns Result", label_at=(td.cx, (td.y1 + py) / 2))
-    connect(d, [(ad.cx, ad.y1), (ad.cx, py)], kind="dep", color=CORE,
-            label="edits events (first pass)", label_at=(ad.cx, (ad.y1 + py) / 2))
-    # middle notes
-    nx = ti.x1 + 26
-    nw = ai.x0 - 26 - nx
-    note(d, nx, iy + 6, nw, "A test fake or a future optimal solver implements the same interface.",
-         title="Strategy pattern")
-    note(d, nx, dy + 30, nw, "Benchmarks (SW2-487) can drive a solver directly — no full Scheduler needed.",
-         title="Benchmarkable")
-    frame(d, title="Proposed solver interface boundary",
-          subtitle="Solver contracts separate assignment policy from orchestration. Both default solvers get graph, "
-                   "collision, cost and layout services through one const GarageServices&. The tray solver returns its "
-                   "edits; the AGV solver edits the DAG in place until benchmarks allow the same change.",
-          badge_key="proposed",
-          legend=[("box", EX, "existing class"), ("box", NEW, "proposed type"), ("box", CORE, "existing package"),
-                  ("assoc", T.fg2, "calls"), ("real", NEW, "realizes interface"), ("dep", CORE, "reads / edits")])
-    return d
-
-
-@figure("04_dependencies", "Dependency ordering", "01-software-background.html")
+# Not used by any tab since the 2026-11-24 rework; unregistered so the gallery shows only used
+# figures. To restore, uncomment the decorator and rebuild:
+# @figure("04_dependencies", "Dependency ordering", "01-software-background.html")
 def dependencies():
     d = Doc("04_dependencies", "Dependency ordering, not geometric adjacency",
             "Example event DAG: an AGV must lift a blocking tray and repark it before the root tray can be "
@@ -297,61 +231,3 @@ CODE_BY_STAGE = [
     ("Shared", "all stages", [("planner_core", 1129, "core", None), ("cost_functions", 501, "core", None)]),
 ]
 
-
-@figure("96_code_by_stage", "Where the code is, by pipeline stage", "01-software-background.html")
-def code_by_stage():
-    d = Doc("96_code_by_stage", "Where the code is, by pipeline stage",
-            "Lines of C++ per stage. Inside the scheduler package almost everything is task planning; the motion "
-            "planner's size is in the motion_planner package, most of which the scheduler uses; the action graph is small.")
-    col = {"tp": T.violet, "mp": T.sky, "ag": T.green, "orc": T.amber, "core": T.teal}
-    LW, X0, K, H, GAP = 250, 270, 0.215, 36, 34
-    y = 20
-    d.text(X0, y - 4, "solid: scheduler package    pale, dashed outline: library package", size=S.small, fill=T.muted)
-    y += 22
-    for label, sub, segs in CODE_BY_STAGE:
-        d.text(0, y + H / 2 - 7, label, size=13.5, weight=600, fill=T.fg)
-        d.text(0, y + H / 2 + 10, sub, size=S.small, fill=T.muted)
-        x = X0
-        below = []
-        for name, n, c, a in segs:
-            w = max(n * K, 3)
-            base = col[c]
-            if a == -1:
-                d.rect(x, y, w, H, rx=4, fill="none", stroke=T.faint, sw=1.2, dash="2 3")
-                tcol = T.muted
-            elif a is None:
-                d.rect(x, y, w, H, rx=4, fill=T.tint(base, 0.16, T.bg), stroke=base, sw=1.2, dash="5 3")
-                tcol = T.fg
-            else:
-                d.rect(x, y, w, H, rx=4, fill=T.tint(base, 0.25 + 0.6 * a, T.bg))
-                tcol = T.bg if a >= 0.5 else T.fg
-            txt = name if len(segs) == 1 else f"{name}  {n:,}"
-            if text_width(txt, S.small, "sans", 600) + 16 < w:
-                d.text(x + 8, y + H / 2, txt, size=S.small, weight=600 if a != -1 else 400, fill=tcol)
-            else:
-                below.append((x + w / 2, txt))
-            x += w + 2
-        total = sum(s[1] for s in segs if s[3] != -1)
-        d.text(x + 8, y + H / 2, f"{total:,}", size=13, weight=700, family="mono", fill=T.fg2)
-        for i, (cx, txt) in enumerate(below):
-            d.line(cx, y + H, cx, y + H + 8, stroke=T.faint, sw=1)
-            d.text(cx, y + H + 16, txt, size=S.small, fill=T.fg2, anchor="start" if cx < X0 + 600 else "end")
-        y += H + GAP + (14 if below else 0)
-    frame(d, title="Where the code is, by pipeline stage",
-          subtitle="Lines of C++ (sources, without tests). In the scheduler package, task planning is "
-                   "about 2,770 of 3,800 lines (73%), the motion-planning adapter 45, the action graph about 570. "
-                   "Counting the library code the scheduler actually calls, task planning is about 4,160 lines and motion "
-                   "planning about 3,900; about 660 lines of motion_planner are never called. The action graph stays small.",
-          badge_key="as-built",
-          legend=[("box", T.violet, "task planning"), ("box", T.sky, "motion planning"), ("box", T.green, "action graph"),
-                  ("box", T.amber, "orchestrator"), ("box", T.teal, "shared libraries"),
-                  ("dashbox", T.fg2, "in a library package"), ("dashbox", T.faint, "in motion_planner, never called")],
-          footnote="Scheduler (main at a468657f): src/*.cpp without the ROS node (3,799 lines), counted by stage file: "
-                   "job expansion = job_expansion.cpp with bay_rebalancing.cpp and move_events.cpp; PlanMotions and its "
-                   "cost-audit log are counted out of scheduler.cpp, whose rest, with utils.cpp, is the orchestrator. "
-                   "Libraries: every .hpp and .cpp in the motion_planner, planner_core and cost_functions snapshots; "
-                   "'never called' = no call path from the scheduler's code (found by tracing calls from its sources). "
-                   "Not counted: headers, task_planner (BottleneckAssignment, not in the snapshots), common_ros (the garage "
-                   "model, about 9,800 lines, used by every stage) and tests (about 3,660 lines of C++ in scheduler plus "
-                   "130 scenario and initial-state YAML files).")
-    return d

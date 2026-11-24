@@ -1,0 +1,779 @@
+<!--
+  12 — source of truth for the "Theory and design notes" tab. Edit this file; the site build (site/) renders it.
+  Plan and rules for the rework: docs_plan/PLAN.md. Build check: see PLAN.md section 10.
+
+  Conventions (shared by all twelve tabs)
+  - <h2 data-num> / <h3 data-num> / <h4 data-num>: numbered at build time ("<h2>.<k>", "<h2>.<k>.<j>").
+    No number in the text.
+  - Every heading and figure has a stable id. Ids keep the prefix of the tab they were first written in
+    ("bg-", "ad-", "ly-", "nm-", ...), so links survive moves between tabs. New ids in this tab use "th-".
+  - <a class="ref" href="#id">section 7</a> / <a class="ref" href="#…-fig-…">Figure 3</a>: the build
+    replaces the number with the current one; a reference into another tab also names that tab.
+  - <figure id="…-fig-NAME"><img src="figures/NAME.svg" alt="…"><figcaption>…</figcaption></figure>:
+    numbered at build time; NAME is the SVG from scripts/diagrams.
+  - <span class="math">TeX</span>, <div class="math">TeX</div>: rendered to MathML at build time.
+  - Links to another tab: <a href="#doc-KEY">Tab name</a> (keys in site/src/data/docs.ts). Keyword links
+    (glossary.yaml) and code highlighting are added at build time.
+  - The tab opens with <blockquote class="scope"> (PLAN.md section 6). Detail that is correct but not needed
+    by every reader goes in <details class="deep-dive"><summary>Deep dive: …</summary> … </details>.
+-->
+<h1>12 — Theory and design notes</h1>
+<p><em>The theory behind stages 4 and 5 (multi-agent path finding and action dependency graphs) and an evaluation of the scheduler's design against the literature. Optional reading for engineers who change the motion planner or the action graph, or who weigh a different solver.</em></p>
+<blockquote class="scope">
+  <p><strong>You will learn:</strong> what a partial order, a topological order and a transitive reduction are, and why a topological order does not serialise execution; how an action dependency graph (ADG) is built from a timed plan, why executing it is safe and always finishes, and how timing and parallelism follow from its shape; how the scheduler's motion-planning problem relates to standard multi-agent path finding (MAPF) and its solvers; where the event-graph strategy is strong and where it gives work away.</p>
+  <p><strong>Read first:</strong> <a href="#doc-overview">Overview</a>; for the as-built side, <a href="#doc-motion-planning">Motion planning</a> and <a href="#doc-action-graph">Action graph</a>. <strong>Not covered here:</strong> how the code builds the action DAG (<a href="#doc-action-graph">Action graph</a>), the motion planner's classes and cost model (<a href="#doc-motion-planning">Motion planning</a>), refactor status and proposed interfaces (<a href="#doc-refactor">Refactor</a>).</p>
+  <p><strong>Checked against:</strong> <code>main</code> at <code>0c91dfda0</code> (2026-11-24) for every sentence about this codebase; the theory is from the papers in the references (<a class="ref" href="#ad-references">section 0</a>).</p>
+</blockquote>
+
+<h2 data-num id="th-reading-guide">Who should read which section</h2>
+<p>Each section answers one question and can be read alone. Sections 2 to 5 are the theory of stage 5, section 6 is the theory of stage 4, and sections 7 and 8 judge the design. Pick by what you are about to do.</p>
+<table>
+  <thead>
+    <tr><th>Section</th><th>Question it answers</th><th>Read it if</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><a class="ref title" href="#ad-graphs-and-orders">Graphs and orders</a></td><td>What do "before", "topological order" and "redundant edge" mean for a DAG?</td><td>You will read <code>Dag</code>, <code>EventDag</code> or <code>RemoveRedundantEdges()</code>, or compare two schedules</td></tr>
+    <tr><td><a class="ref title" href="#ad-from-a-timed-plan-to-an-adg">From a timed plan to an ADG</a></td><td>How does a timed multi-robot plan become a graph of "finish before start" dependencies?</td><td>You will change stage 5 (<code>BuildActionGraph</code>)</td></tr>
+    <tr><td><a class="ref title" href="#ad-executing-an-adg">Executing an ADG</a></td><td>Why is it safe to release actions by dependencies, and what does the shape of the graph say about timing and parallelism?</td><td>You will change stage 5 or Dispatch's executor, or want to know why a plan runs serially</td></tr>
+    <tr><td><a class="ref title" href="#ad-beyond-the-basic-adg">Beyond the basic ADG</a></td><td>What has the literature added since?</td><td>You are looking for ways to reorder or replan at execution time</td></tr>
+    <tr><td><a class="ref title" href="#mp-solver-inputs-and-outputs">Multi-agent path finding</a></td><td>What problem does stage 4 solve, in standard terms, and which solvers could replace or improve it?</td><td>You will change stage 4, or evaluate a different solver</td></tr>
+    <tr><td><a class="ref title" href="#pr-evaluating-the-event-graph-strategy">Evaluating the event-graph strategy</a></td><td>Does "event DAG, then motions, then action DAG" fit the problem, and what are the alternatives?</td><td>You are planning larger changes to the pipeline</td></tr>
+    <tr><td><a class="ref title" href="#bg-faq-design-questions">Design notes</a></td><td>How does this compare with Open-RMF, and where does the complexity of task planning come from?</td><td>You want the design in context</td></tr>
+    <tr><td><a class="ref title" href="#ad-check-your-understanding">Review questions</a></td><td>Did the ADG material land?</td><td>You read sections 2 to 4</td></tr>
+  </tbody>
+</table>
+<p>One notation is used throughout. The mathematics is light: sets, relations and one recurrence.</p>
+<table>
+  <thead>
+    <tr><th>Symbol</th><th>Meaning</th><th>Introduced in</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><span class="math">G = (V, E)</span>, <span class="math">u \to v</span></td><td>A directed graph and one of its edges</td><td><a class="ref title" href="#ad-directed-graphs-and-paths">Directed graphs</a></td></tr>
+    <tr><td><span class="math">u \prec v</span>, <span class="math">u \parallel v</span></td><td><span class="math">u</span> before <span class="math">v</span>; <span class="math">u</span> and <span class="math">v</span> unordered</td><td><a class="ref title" href="#ad-dags-are-partial-orders">Partial orders</a></td></tr>
+    <tr><td><span class="math">a^i_k</span>, <span class="math">s^i_k</span>, <span class="math">g^i_k</span>, <span class="math">t^i_k</span></td><td>Robot <span class="math">i</span>'s <span class="math">k</span>-th action, its start and goal location, its planned start time</td><td><a class="ref title" href="#ad-plans-and-actions">Plans and actions</a></td></tr>
+    <tr><td><span class="math">d(v)</span>, <span class="math">S(v)</span>, <span class="math">C(v)</span>, <span class="math">\mathrm{LF}(v)</span></td><td>Duration, earliest start, completion, latest finish of action <span class="math">v</span></td><td><a class="ref title" href="#ad-timing-critical-path-and-slack">Timing</a></td></tr>
+    <tr><td><span class="math">W</span>, <span class="math">L</span>, <span class="math">\omega</span></td><td>Work, span (critical-path length) and width of an ADG</td><td><a class="ref title" href="#ad-where-parallelism-comes-from">Parallelism</a></td></tr>
+    <tr><td><span class="math">s_i</span>, <span class="math">g_i</span>, <span class="math">\pi_i</span>, <span class="math">T_i</span></td><td>An agent's start, goal, path and arrival step in classic MAPF</td><td><a class="ref title" href="#mp-the-standard-mapf-problem">Standard MAPF</a></td></tr>
+    <tr><td><span class="math">\tau(e)</span>, <span class="math">\mathcal{C}(e, f)</span></td><td>Duration of transition <span class="math">e</span>; the locations that conflict with footprint <span class="math">f</span> on <span class="math">e</span></td><td><a class="ref title" href="#mp-chuggs-problem-in-symbols">The scheduler's problem</a></td></tr>
+    <tr><td><span class="math">\mathcal{E}</span>, <span class="math">\varepsilon</span>, <span class="math">\alpha(\varepsilon)</span>, <span class="math">\sigma</span></td><td>The events, one event, the entity that carries it out, the order they are planned in</td><td><a class="ref title" href="#mp-chuggs-problem-in-symbols">The scheduler's problem</a></td></tr>
+  </tbody>
+</table>
+
+<h2 data-num id="ad-graphs-and-orders">Graphs and orders</h2>
+<p>A DAG is a partial order: it fixes some "before" relations and leaves the rest free. A topological order is one way to list it, not a way to run it, and the transitive reduction is the smallest set of edges that keeps the same order. The rest of this tab uses these three facts. <a href="#doc-plan-call">Plan call and data</a> describes the scheduler's event DAG class.</p>
+
+<h3 data-num id="ad-directed-graphs-and-paths">Directed graphs and paths</h3>
+<p>A <strong>directed graph</strong> is a pair <span class="math">G = (V, E)</span>: a finite set of vertices <span class="math">V</span> and a set of edges <span class="math">E \subseteq V \times V</span>. An edge <span class="math">(u, v)</span>, written <span class="math">u \to v</span>, points from <span class="math">u</span> to <span class="math">v</span>. In an ADG, <span class="math">u \to v</span> means "<span class="math">u</span> must finish before <span class="math">v</span> may start".</p>
+<ul>
+  <li>The <strong>predecessors</strong> of <span class="math">v</span> are <span class="math">\mathrm{pred}(v) = \{u : u \to v\}</span>, and its <strong>successors</strong> are <span class="math">\mathrm{succ}(v) = \{w : v \to w\}</span>.</li>
+  <li>A <strong>path</strong> from <span class="math">u</span> to <span class="math">v</span> is a sequence <span class="math">u = x_0 \to x_1 \to \dots \to x_n = v</span> with <span class="math">n \ge 1</span>. Write <span class="math">u \rightsquigarrow v</span> if one exists: <span class="math">v</span> is <strong>reachable</strong> from <span class="math">u</span>.</li>
+  <li>A <strong>cycle</strong> is a path from a vertex back to itself.</li>
+</ul>
+
+<h3 data-num id="ad-dags-are-partial-orders">DAGs are partial orders</h3>
+<p>A <strong>directed acyclic graph</strong> (DAG) has no cycle. Read <span class="math">u \rightsquigarrow v</span> as "<span class="math">u</span> happens before <span class="math">v</span>" and write it <span class="math">u \prec v</span>. In a DAG this relation is <strong>irreflexive</strong> (no <span class="math">v \prec v</span>, because that would be a cycle) and <strong>transitive</strong> (<span class="math">u \prec v</span> and <span class="math">v \prec w</span> give <span class="math">u \prec w</span>, by joining the paths). Such a relation is a <strong>strict partial order</strong>.</p>
+<p>"Partial" is the important word: two vertices can be <strong>unordered</strong>, neither <span class="math">u \prec v</span> nor <span class="math">v \prec u</span>. Write that <span class="math">u \parallel v</span>. Unordered actions may run in any order, or at the same time. That freedom is what an ADG gives a fleet: it fixes only the orders that safety needs and leaves everything else concurrent. A graph with a cycle cannot be read as "before" at all: the cycle would say that something happens before itself.</p>
+
+<h3 data-num id="ad-topological-orders">Topological orders</h3>
+<p>A <strong>topological order</strong> lists the vertices as <span class="math">v_1, v_2, \dots, v_n</span> so that every edge points forward: <span class="math">v_i \to v_j \implies i \lt j</span>. It is one way to serialise the partial order.</p>
+<ul>
+  <li><strong>A topological order exists if and only if the graph is a DAG.</strong> If there is a cycle, its vertices cannot all point forward. If there is none, Kahn's algorithm builds one: repeatedly output a vertex with no remaining predecessors and delete it. A finite DAG always has such a vertex (otherwise you could walk backwards forever, and with finitely many vertices you would revisit one: a cycle).</li>
+  <li><strong>There are usually many.</strong> Any two unordered vertices can be listed either way round. Which one an algorithm returns depends on its tie-breaking.</li>
+  <li><strong>In the code.</strong> <code>Dag::GetTopologicalOrdering</code> (in <code>planner_core/event_dag.hpp</code>) uses <code>boost::topological_sort</code>, a depth-first search, and returns <code>std::nullopt</code> if the graph has a cycle; that is how the scheduler detects one. <code>EventDag</code> overrides it with Kahn's algorithm, taking the ready event with the lowest job index first (then the lowest vertex). That override fixes the order in which tray assignment, AGV assignment and motion planning visit events.</li>
+</ul>
+
+<h3 data-num id="ad-topological-orders-and-parallelism">Topological orders and parallelism</h3>
+
+<p>Using a topological order does not turn parallel work into serial work, because a topological order is a way to <strong>list</strong> a DAG, not a way to <strong>run</strong> it. Execution never follows the list; it follows the edges.</p>
+<ul>
+  <li><strong>The list keeps every edge.</strong> When a DAG is written out in topological order, each vertex can carry its predecessors, and the graph can be rebuilt exactly from the list. The scheduler's response does this: each entry of <code>Schedule.nodes</code> lists its <code>parents</code> by index (<a href="#doc-action-graph">Action graph</a> describes the format).</li>
+  <li><strong>Unordered actions can appear in either order.</strong> In <a class="ref" href="#ad-fig-90_adg_topo_vs_parallel">Figure 1</a> the example ADG has two topological orders, and <span class="math">a^1_1</span> and <span class="math">a^3_1</span> swap places between them because neither constrains the other. In general, <span class="math">u \parallel v</span> exactly when some topological order puts <span class="math">u</span> first and another puts <span class="math">v</span> first: a partial order is the intersection of all its topological orders (a consequence of Szpilrajn's extension theorem, 1930). So any one order is an arbitrary tie-break.</li>
+  <li><strong>Execution is driven by readiness, not position.</strong> A dispatcher starts every action whose predecessors are done, whatever its index. That is Kahn's algorithm run live: "remove a vertex" happens when a robot reports completion, and every vertex whose last predecessor has gone joins the <em>ready set</em>. The size of the ready set is the parallelism available at that moment.</li>
+  <li><strong>Running the array in index order would be wrong.</strong> A consumer that ignored the parent lists and executed the array one entry at a time would turn the example's makespan of 10 into 12 (the lower chart of <a class="ref" href="#ad-fig-90_adg_topo_vs_parallel">Figure 1</a>): safe, but needlessly slow.</li>
+</ul>
+<figure id="ad-fig-90_adg_topo_vs_parallel">
+  <img src="figures/90_adg_topo_vs_parallel.svg" alt="Topological orders and parallelism">
+  <figcaption><strong>Listing versus running.</strong> (1) The example ADG; <span class="math">a^1_1</span> and <span class="math">a^3_1</span> are unordered. (2) Its two topological orders as arrays. Every edge runs parent to child, so in a topological order the arrows point forward. Each entry also stores <code>p</code>, the indices of its parents, which are always smaller than its own. (3) Running by dependencies finishes at 10 with two robots moving at the start; running the array one entry at a time finishes at 12. (4) The ready set after each completion, which is what a dispatcher acts on.</figcaption>
+</figure>
+<p>Storing each edge at its child end (a parent list) is a representation choice, not a different kind of edge, and it suits a wire format: readiness is a question about parents; a writer that emits vertices in topological order already knows every parent's index; and if every parent index is smaller than the vertex's own, the receiver knows the graph is acyclic. A dispatcher that wants the other direction inverts the parent lists once, in <span class="math">O(|V| + |E|)</span>.</p>
+<p>A single topological order is for <em>processing</em> the graph, never for executing it: checking for cycles (no order exists); one-pass computations of anything that depends only on predecessors (earliest start, reachability, depth); serialising; and deciding in a fixed order. The scheduler's assignment stages and its motion planner walk the event DAG in topological order because that is the order they make decisions in, one event at a time. The motion planner still gives events times that overlap whenever the footprints allow, and the action DAG built from those times keeps the overlap.</p>
+<p>A serialisation that does show the parallelism is the <strong>depth level</strong>. Let <span class="math">\mathrm{depth}(v)</span> be the number of edges on the longest path ending at <span class="math">v</span>. An edge <span class="math">u \to v</span> forces <span class="math">\mathrm{depth}(v) \gt \mathrm{depth}(u)</span>, so vertices of equal depth are pairwise unordered and can run together. Listing level by level gives a topological order grouped into parallel batches; the example program of <a class="ref" href="#ad-from-a-space-time-table-to-an-adg">section 3.5</a> prints them.</p>
+
+<h3 data-num id="ad-transitive-reduction">Transitive reduction</h3>
+<p>Many edge sets give the same order. If <span class="math">u \to v \to w</span>, adding <span class="math">u \to w</span> changes nothing: it is <strong>implied</strong>. The <strong>transitive reduction</strong> of a DAG is the graph with the same reachability and as few edges as possible. For a finite DAG it is <strong>unique</strong>: it is exactly the set of edges <span class="math">u \to v</span> for which no other path from <span class="math">u</span> to <span class="math">v</span> exists (Aho, Garey and Ullman, 1972).</p>
+<div class="math">E^- = \{(u, v) \in E : \text{there is no path } u \rightsquigarrow v \text{ that avoids the edge } (u, v)\}</div>
+<p>Two consequences matter here:</p>
+<ul>
+  <li><strong>A builder may add implied edges freely</strong> and reduce at the end; the order is the same. The scheduler's action DAG builder does exactly this.</li>
+  <li><strong>Two DAGs on the same vertices have the same order if and only if their reductions are equal.</strong> That makes the reduced graph the thing to compare when checking that a change kept a schedule's order.</li>
+</ul>
+<p><code>Dag::RemoveRedundantEdges()</code> computes the reduction in three passes and returns a <code>stdx::Result</code> with “The graph must be a DAG.” if there is a cycle. It takes a topological order; builds a reachability matrix by walking that order backwards, giving each vertex the union of its successors' reachable sets; then drops an edge <span class="math">u \to v</span> when another successor of <span class="math">u</span> already reaches <span class="math">v</span>. The cost is <span class="math">O(|V| \cdot |E|)</span> time and <span class="math">|V|^2</span> bits of memory: small for a few hundred actions, but it grows with every redundant edge a builder adds.</p>
+
+<h2 data-num id="ad-from-a-timed-plan-to-an-adg">From a timed plan to an ADG</h2>
+<p>An <strong>action dependency graph</strong> (ADG) keeps the order in which robots use shared space and drops the planned times, so a fleet can execute a plan correctly while every robot runs early or late. It has one vertex per action and two kinds of edge: each robot's own sequence (Type 1) and the hand-over of a location from one robot to the next (Type 2). The construction is the one in Hönig, Kiesel, Tinka, Durham and Ayanian (IEEE RA-L, 2019), which introduced the name; the idea goes back to the <em>temporal plan graph</em> of Hönig et al. (ICAPS 2016). <a href="#doc-action-graph">Action graph</a> explains why the scheduler needs one and how it builds it.</p>
+
+<h3 data-num id="ad-plans-and-actions">Plans and actions</h3>
+<p>Each robot <span class="math">i</span> has a plan, a sequence of timed actions:</p>
+<div class="math">p^i = \big( (t^i_1, a^i_1, s^i_1, g^i_1), \; (t^i_2, a^i_2, s^i_2, g^i_2), \; \dots, \; (t^i_{n_i}, a^i_{n_i}, s^i_{n_i}, g^i_{n_i}) \big)</div>
+<table>
+  <thead>
+    <tr><th>Symbol</th><th>Meaning</th><th>In the example of <a class="ref" href="#ad-fig-85_adg_construction">Figure 2</a></th></tr>
+  </thead>
+  <tbody>
+    <tr><td><span class="math">i</span>, <span class="math">j</span></td><td>Which robot</td><td>AGV-1, AGV-2, AGV-3</td></tr>
+    <tr><td><span class="math">k</span>, <span class="math">l</span></td><td>Which of that robot's actions, counting from 1 in plan order</td><td>AGV-1 has two actions, so <span class="math">k \in \{1, 2\}</span></td></tr>
+    <tr><td><span class="math">a^i_k</span></td><td>The <span class="math">k</span>-th action of robot <span class="math">i</span>. Superscript = robot, subscript = position in its plan. It is a name, not a power</td><td><span class="math">a^1_2</span> is AGV-1's second action</td></tr>
+    <tr><td><span class="math">s^i_k</span>, <span class="math">g^i_k</span></td><td>The action's start location and goal location (cells of the map)</td><td><span class="math">s^1_2 = \mathrm{B}</span>, <span class="math">g^1_2 = \mathrm{C}</span></td></tr>
+    <tr><td><span class="math">t^i_k</span></td><td>The action's planned start time</td><td><span class="math">t^1_2 = 1</span></td></tr>
+    <tr><td><span class="math">p^i</span>, <span class="math">n_i</span></td><td>Robot <span class="math">i</span>'s whole plan, and the number of actions in it</td><td><span class="math">n_1 = 2</span>, <span class="math">n_3 = 1</span></td></tr>
+  </tbody>
+</table>
+<p>So the vertex drawn as <span class="math">a^1_2</span> with "B -&gt; C, t = 1" underneath means: <em>AGV-1's second action moves it from cell B to cell C, and the plan starts it at time 1</em>. Consecutive actions connect, <span class="math">g^i_k = s^i_{k+1}</span>. Map cells are capital letters (A to F) so they cannot be confused with the action symbol <span class="math">a</span>. The ADG has one vertex per action, <span class="math">V = \{a^i_k\}</span>.</p>
+
+<h3 data-num id="ad-type-1-edges">Type 1 edges: each robot's own order</h3>
+<p>A robot does its actions in order, so each robot's actions form one chain:</p>
+<div class="math">E_1 = \{ (a^i_k, \, a^i_{k+1}) : 1 \le k \lt n_i \}</div>
+
+<h3 data-num id="ad-type-2-edges">Type 2 edges: handing a location over</h3>
+<p>The second kind of edge coordinates robots: it orders two actions of different robots that use the same location.</p>
+<div class="math">E_2 = \{ (a^i_k, \, a^j_l) : i \ne j, \;\; s^i_k = g^j_l, \;\; t^i_k \le t^j_l \}</div>
+<p>Robot <span class="math">i</span>'s action <span class="math">a^i_k</span> <em>leaves</em> location <span class="math">s^i_k</span>. Robot <span class="math">j</span>'s action <span class="math">a^j_l</span> <em>enters</em> the same location, later in the plan. The edge says that the leaving action must finish before the entering action may start: a robot moves into a location only after the previous robot has completely moved out.</p>
+<figure id="ad-fig-85_adg_construction">
+  <img src="figures/85_adg_construction.svg" alt="Building an action dependency graph">
+  <figcaption><strong>Construction on a small example.</strong> (1) A map of six cells A to F and three AGVs' timed plans: AGV-1 drives A → B → C, AGV-2 drives D → B → E, AGV-3 drives C → F. (2) How to read one vertex: <span class="math">a^1_2</span> is AGV-1's second action, from start cell B to goal cell C, planned to start at time 1. (3) Step through the construction: one vertex per action, then the Type 1 chains, then the two pairs that satisfy the Type 2 rule. (4) Three robots rotating around a triangle at the same instant: the rule then gives a cycle.</figcaption>
+</figure>
+<p>Checking the rule on <a class="ref" href="#ad-fig-85_adg_construction">Figure 2</a> by hand, comparing each action that leaves a location with every other AGV's action that enters it:</p>
+<table>
+  <thead>
+    <tr><th>Leaves</th><th>Enters the same location</th><th><span class="math">t</span> condition</th><th>Edge?</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><span class="math">a^3_1</span>: leaves <code>C</code> at 0</td><td><span class="math">a^1_2</span>: enters <code>C</code> at 1</td><td><span class="math">0 \le 1</span></td><td>yes: <span class="math">a^3_1 \to a^1_2</span></td></tr>
+    <tr><td><span class="math">a^1_2</span>: leaves <code>B</code> at 1</td><td><span class="math">a^2_1</span>: enters <code>B</code> at 2</td><td><span class="math">1 \le 2</span></td><td>yes: <span class="math">a^1_2 \to a^2_1</span></td></tr>
+    <tr><td><span class="math">a^2_2</span>: leaves <code>B</code> at 3</td><td><span class="math">a^1_1</span>: enters <code>B</code> at 0</td><td><span class="math">3 \le 0</span> is false</td><td>no: AGV-1 was in <code>B</code> first, and that order is the edge above</td></tr>
+    <tr><td><span class="math">a^1_1</span> leaves <code>A</code>; <span class="math">a^2_1</span> leaves <code>D</code></td><td>nobody enters <code>A</code> or <code>D</code></td><td>—</td><td>no</td></tr>
+  </tbody>
+</table>
+<p>The rule compares every pair of actions, so it takes <span class="math">O(|V|^2)</span> time. Faster constructions skip pairs that cannot give a non-redundant edge (<a class="ref" href="#ad-beyond-the-basic-adg">section 5</a>).</p>
+
+<h3 data-num id="ad-from-a-space-time-table-to-an-adg">From a space-time table to an ADG: the algorithm</h3>
+<p>Classic multi-agent planners return a <strong>space-time table</strong>: one row per robot, one column per time step, and in each cell the location the robot occupies at that moment. A robot that changes cell between columns <span class="math">t</span> and <span class="math">t + 1</span> makes one move starting at <span class="math">t</span>; a robot that stays put is waiting. The example of <a class="ref" href="#ad-fig-85_adg_construction">Figure 2</a> as a table:</p>
+<table>
+  <thead>
+    <tr><th>Robot</th><th><span class="math">t = 0</span></th><th><span class="math">t = 1</span></th><th><span class="math">t = 2</span></th><th><span class="math">t = 3</span></th><th><span class="math">t = 4</span></th><th>Actions extracted</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>AGV-1</td><td>A</td><td>B</td><td>C</td><td>C</td><td>C</td><td><span class="math">a^1_1</span>: A → B at 0; <span class="math">a^1_2</span>: B → C at 1</td></tr>
+    <tr><td>AGV-2</td><td>D</td><td>D</td><td>D</td><td>B</td><td>E</td><td><span class="math">a^2_1</span>: D → B at 2; <span class="math">a^2_2</span>: B → E at 3</td></tr>
+    <tr><td>AGV-3</td><td>C</td><td>F</td><td>F</td><td>F</td><td>F</td><td><span class="math">a^3_1</span>: C → F at 0</td></tr>
+  </tbody>
+</table>
+<p>The algorithm has five steps. Waits are not turned into actions: they never need to be dispatched, and the dependencies already make every real wait happen. Step 4 has two versions. The <strong>pairwise</strong> version is the rule of <a class="ref" href="#ad-type-2-edges">section 3.3</a> as written. The <strong>sweep</strong> version links only consecutive visitors of each cell and gives the same order with fewer edges.</p>
+<pre><code class="language-text">input:  table[i][t] = cell occupied by robot i at time t,   t = 0 .. T
+output: ADG G = (V, E), or "cycle" if the plan needs synchronous moves
+
+1. Extract actions
+   for each robot i:
+     k = 0
+     for t = 0 .. T-1:
+       if table[i][t] != table[i][t+1]:            # a move; equal cells are a wait
+         k = k + 1
+         a[i][k] = (t, from = table[i][t], to = table[i][t+1])
+
+2. Vertices: one per action                        V = { a[i][k] }
+
+3. Type 1 edges
+   for each robot i, for k = 1 .. n_i - 1:   add a[i][k] -> a[i][k+1]
+
+4a. Type 2 edges, pairwise (Hönig et al.)          O(|V|^2)
+   for each pair of actions (u of robot i, v of robot j), i != j:
+     if u.from == v.to and u.t <= v.t:   add u -> v   # u leaves the cell v enters, no later than v starts
+
+4b. Type 2 edges, sweep per cell                   O(|V| log |V|)
+   for each robot, split its timeline into visits:
+     visit = (cell, arrival time, entering action or none, leaving action or none)
+   for each cell:
+     sort its visits by arrival time
+     for each consecutive pair (prev, next) of different robots:
+       if prev never leaves or next never enters:  error "two robots stay in the cell"
+       if prev.leave.t > next.enter.t:              error "robots overlap in the cell"
+       add prev.leave -> next.enter
+
+5. Topological sort; if it fails, the plan contains a cycle (synchronous moves)
+</code></pre>
+<p><strong>Why the sweep gives the same order.</strong> Take three robots that pass through cell B in turn: visits <span class="math">v_1, v_2, v_3</span>. The pairwise rule adds <span class="math">\mathrm{leave}(v_1) \to \mathrm{enter}(v_2)</span>, <span class="math">\mathrm{leave}(v_2) \to \mathrm{enter}(v_3)</span> and <span class="math">\mathrm{leave}(v_1) \to \mathrm{enter}(v_3)</span>. The sweep adds only the first two. The third is implied:</p>
+<div class="math">\mathrm{leave}(v_1) \to \mathrm{enter}(v_2) \to \dots \to \mathrm{leave}(v_2) \to \mathrm{enter}(v_3)</div>
+<p>The middle part is robot 2's own Type 1 chain, since it must enter B before it can leave. By induction every pairwise edge is implied by consecutive hand-overs, so both versions have the same reachability. The two error checks also validate the plan: a correct space-time table never has two robots in one cell at once.</p>
+<details class="deep-dive" id="th-deep-dive-adg-cpp">
+  <summary>Deep dive: the algorithm in C++, with its output</summary>
+  <p>The runnable version is <code>examples/adg/space_time_to_adg.cpp</code> in this repository, with its expected output in <code>examples/adg/expected_output.txt</code>. It needs only C++20 (for designated initializers) and header-only Boost.Graph:</p>
+<pre><code class="language-bash">g++ -std=c++20 -O2 -Wall -Wextra -o space_time_to_adg examples/adg/space_time_to_adg.cpp &amp;&amp; ./space_time_to_adg
+</code></pre>
+  <p>The graph type has the same shape as the scheduler's <code>Dag</code>: an <code>Action</code> bundle on each vertex and a <code>Dependency</code> bundle on each edge (<a href="#doc-garage-model">Garage model</a> explains the Boost graph types). The excerpt below leaves out <code>AddVertices</code>, the printing helpers and <code>main</code>.</p>
+<pre><code class="language-cpp">// examples/adg/space_time_to_adg.cpp (excerpt; the file also has Step 2, AddVertices, and a demo main)
+using Cell = std::string;
+using SpaceTimeTable = std::vector&lt;std::vector&lt;Cell&gt;&gt;;  // [robot][t] -&gt; cell
+
+struct Action {                 // vertex payload: a^i_k in the text
+  int robot = 0;                // i
+  int index = 0;                // k, counting from 1 in the robot's plan
+  int start_time = 0;           // t^i_k: the move starts at t and arrives at t + 1
+  Cell from;                    // s^i_k
+  Cell to;                      // g^i_k
+};
+
+enum class EdgeType { kType1, kType2 };
+struct Dependency {             // edge payload
+  EdgeType type = EdgeType::kType1;
+};
+
+// vecS/vecS: vertices and out-edge lists in std::vector, so a Vertex is a std::size_t index.
+// bidirectionalS: keep in-edges too, so in_degree()/in_edges() are cheap (predecessors = parents).
+using Adg = boost::adjacency_list&lt;boost::vecS, boost::vecS, boost::bidirectionalS, Action, Dependency&gt;;
+using Vertex = Adg::vertex_descriptor;
+
+std::vector&lt;std::vector&lt;Action&gt;&gt; ExtractActions(const SpaceTimeTable&amp; table) {
+  std::vector&lt;std::vector&lt;Action&gt;&gt; actions(table.size());
+  for(int i = 0; i &lt; static_cast&lt;int&gt;(table.size()); ++i) {
+    const auto&amp; row = table[i];
+    for(int t = 0; t + 1 &lt; static_cast&lt;int&gt;(row.size()); ++t) {
+      if(row[t] != row[t + 1]) {
+        actions[i].push_back(Action {
+            .robot = i,
+            .index = static_cast&lt;int&gt;(actions[i].size()) + 1,
+            .start_time = t,
+            .from = row[t],
+            .to = row[t + 1],
+        });
+      }
+    }
+  }
+  return actions;
+}
+
+// Step 3: Type 1 edges, a^i_k -&gt; a^i_{k+1}.
+void AddType1Edges(Adg&amp; g, const std::vector&lt;std::vector&lt;Vertex&gt;&gt;&amp; ids) {
+  for(const auto&amp; chain : ids) {
+    for(std::size_t k = 0; k + 1 &lt; chain.size(); ++k) {
+      boost::add_edge(chain[k], chain[k + 1], Dependency {.type = EdgeType::kType1}, g);
+    }
+  }
+}
+
+// Step 4a: Type 2 edges by the pairwise rule:
+//   a^i_k -&gt; a^j_l  if  i != j,  s^i_k == g^j_l,  t^i_k &lt;= t^j_l
+void AddType2EdgesPairwise(Adg&amp; g) {
+  const auto [first, last] = boost::vertices(g);
+  for(auto u = first; u != last; ++u) {
+    for(auto v = first; v != last; ++v) {
+      const Action&amp; leave = g[*u];
+      const Action&amp; enter = g[*v];
+      if(leave.robot != enter.robot &amp;&amp; leave.from == enter.to &amp;&amp; leave.start_time &lt;= enter.start_time) {
+        boost::add_edge(*u, *v, Dependency {.type = EdgeType::kType2}, g);
+      }
+    }
+  }
+}
+
+// Step 4b: Type 2 edges by a sweep per cell. A "visit" is one stay of one robot in one cell: it begins with
+// the action that enters the cell (none for the robot's start cell) and ends with the action that leaves it
+// (none if the robot never leaves). Sorted by arrival time, each visit must end before the next one by a
+// different robot begins; that hand-over is exactly one Type 2 edge. Edges to later visitors are implied
+// through the next visitor's own Type 1 chain, so they are not needed.
+struct Visit {
+  int arrival = -1;                   // -1: the robot starts here
+  int robot = 0;
+  std::optional&lt;Vertex&gt; enter;        // the action whose goal is this cell
+  std::optional&lt;Vertex&gt; leave;        // the action whose start is this cell
+};
+
+void AddType2EdgesSweep(Adg&amp; g, const SpaceTimeTable&amp; table, const std::vector&lt;std::vector&lt;Vertex&gt;&gt;&amp; ids) {
+  std::map&lt;Cell, std::vector&lt;Visit&gt;&gt; visits;
+  for(int i = 0; i &lt; static_cast&lt;int&gt;(ids.size()); ++i) {
+    Visit current {.arrival = -1, .robot = i, .enter = std::nullopt, .leave = std::nullopt};
+    Cell here = table[i].front();
+    for(Vertex v : ids[i]) {
+      current.leave = v;                                   // this action leaves `here`
+      visits[here].push_back(current);
+      here = g[v].to;
+      current = Visit {.arrival = g[v].start_time + 1, .robot = i, .enter = v, .leave = std::nullopt};  // goal at t+1
+    }
+    visits[here].push_back(current);                       // the last stay never ends
+  }
+  for(auto&amp; [cell, list] : visits) {
+    std::sort(list.begin(), list.end(), [](const Visit&amp; a, const Visit&amp; b) {
+      return std::tie(a.arrival, a.robot) &lt; std::tie(b.arrival, b.robot);
+    });
+    for(std::size_t n = 0; n + 1 &lt; list.size(); ++n) {
+      const Visit&amp; prev = list[n];
+      const Visit&amp; next = list[n + 1];
+      if(prev.robot == next.robot) {
+        continue;                                          // ordered by that robot's Type 1 chain
+      }
+      if(!prev.leave || !next.enter) {
+        throw std::runtime_error("invalid plan: two robots occupy cell " + cell + " for good");
+      }
+      if(g[*prev.leave].start_time &gt; g[*next.enter].start_time) {
+        throw std::runtime_error("invalid plan: robots overlap in cell " + cell);
+      }
+      boost::add_edge(*prev.leave, *next.enter, Dependency {.type = EdgeType::kType2}, g);
+    }
+  }
+}
+
+// Step 5: an ADG must be acyclic. boost::topological_sort throws boost::not_a_dag on a cycle; it writes
+// vertices in reverse topological order, so reverse the result.
+std::vector&lt;Vertex&gt; TopologicalOrder(const Adg&amp; g) {
+  std::vector&lt;Vertex&gt; order;
+  boost::topological_sort(g, std::back_inserter(order));
+  std::reverse(order.begin(), order.end());
+  return order;
+}
+</code></pre>
+  <p>Its output for the example, a corridor that three robots cross in turn, and the three-robot rotation:</p>
+<pre><code class="language-text">Pairwise rule: 5 vertices, 4 edges
+  Type 1  a1.1 (A-&gt;B @0)  -&gt;  a1.2 (B-&gt;C @1)
+  Type 1  a2.1 (D-&gt;B @2)  -&gt;  a2.2 (B-&gt;E @3)
+  Type 2  a1.2 (B-&gt;C @1)  -&gt;  a2.1 (D-&gt;B @2)
+  Type 2  a3.1 (C-&gt;F @0)  -&gt;  a1.2 (B-&gt;C @1)
+Sweep: 5 vertices, 4 edges
+  Type 1  a1.1 (A-&gt;B @0)  -&gt;  a1.2 (B-&gt;C @1)
+  Type 1  a2.1 (D-&gt;B @2)  -&gt;  a2.2 (B-&gt;E @3)
+  Type 2  a1.2 (B-&gt;C @1)  -&gt;  a2.1 (D-&gt;B @2)
+  Type 2  a3.1 (C-&gt;F @0)  -&gt;  a1.2 (B-&gt;C @1)
+Same order (same reachability): true
+One topological order:  a3.1 (C-&gt;F @0)  a1.1 (A-&gt;B @0)  a1.2 (B-&gt;C @1)  a2.1 (D-&gt;B @2)  a2.2 (B-&gt;E @3)
+Depth levels (each level can run in parallel):
+  level 0:  a1.1 (A-&gt;B @0)  a3.1 (C-&gt;F @0)
+  level 1:  a1.2 (B-&gt;C @1)
+  level 2:  a2.1 (D-&gt;B @2)
+  level 3:  a2.2 (B-&gt;E @3)
+Corridor, pairwise rule: 6 vertices, 6 edges
+  Type 1  a1.1 (A-&gt;B @0)  -&gt;  a1.2 (B-&gt;C @1)
+  Type 1  a2.1 (D-&gt;B @1)  -&gt;  a2.2 (B-&gt;E @2)
+  Type 1  a3.1 (F-&gt;B @2)  -&gt;  a3.2 (B-&gt;G @3)
+  Type 2  a1.2 (B-&gt;C @1)  -&gt;  a2.1 (D-&gt;B @1)
+  Type 2  a1.2 (B-&gt;C @1)  -&gt;  a3.1 (F-&gt;B @2)
+  Type 2  a2.2 (B-&gt;E @2)  -&gt;  a3.1 (F-&gt;B @2)
+Corridor, sweep: 6 vertices, 5 edges
+  Type 1  a1.1 (A-&gt;B @0)  -&gt;  a1.2 (B-&gt;C @1)
+  Type 1  a2.1 (D-&gt;B @1)  -&gt;  a2.2 (B-&gt;E @2)
+  Type 1  a3.1 (F-&gt;B @2)  -&gt;  a3.2 (B-&gt;G @3)
+  Type 2  a1.2 (B-&gt;C @1)  -&gt;  a2.1 (D-&gt;B @1)
+  Type 2  a2.2 (B-&gt;E @2)  -&gt;  a3.1 (F-&gt;B @2)
+Same order (same reachability): true
+Rotation: not a DAG (the plan needs synchronous moves)
+</code></pre>
+  <p>For the example both rules give the same four edges, because each cell has at most two visitors. For the corridor the pairwise rule adds <span class="math">a^1_2 \to a^3_1</span>, which the sweep omits, and the reachability check confirms the orders are identical. The depth levels show the parallelism directly (level 0 holds <span class="math">a^1_1</span> and <span class="math">a^3_1</span>), and the rotation fails the topological sort.</p>
+</details>
+<p><strong>How the scheduler's action DAG maps onto the two edge types.</strong> <code>BuildActionGraph</code> (<code>action_graph.cpp</code>) works on the motion planner's continuous-time motions instead of a table, and the mapping is close but not exact. <a class="ref title" href="#ad-how-the-action-dag-is-built">How the action DAG is built</a> and <a class="ref title" href="#ad-our-edges-versus-type-1-and-type-2">Our edges versus Type 1 and Type 2</a> give the details.</p>
+<table>
+  <thead>
+    <tr><th>Theory</th><th>In <code>action_graph.cpp</code></th></tr>
+  </thead>
+  <tbody>
+    <tr><td>One vertex per action; waits are not actions</td><td><code>CollectAndCollapseTrajectoryMotions</code> skips idle motions and merges a VRC ride's floor-to-floor motions into one; <code>BuildActionDagFromMotions</code> adds one <code>ActionNode</code> per remaining motion, in start-time order</td></tr>
+    <tr><td>Type 1: each robot's chain</td><td>Each action depends on the previous action of the same entity (<code>last_entity_action</code>). <code>BuildScheduledActionsArray</code> adds the previous action of the same AGV, bay or VRC to <code>parents</code> once more; VECS commands all fall into one shared chain there</td></tr>
+    <tr><td>Type 2: pairwise hand-over</td><td><code>GarageOccupancyChecker::GetBlockers</code>: every earlier action whose footprint conflicts with the location (a pose or an edge, by the collision table) becomes a parent, as in step 4a, and <code>RemoveRedundantEdges()</code> removes the implied ones. Bay and VECS motions are not ordered by occupancy</td></tr>
+    <tr><td>No counterpart</td><td>Event-DAG edges are copied in (<code>TransferEventDagDepsToActionDag</code>: the last action of an event before the first action of each dependent event), and VRC commands are inserted (<code>InsertVrcActionsIntoDag</code>). These carry task logic that has no shared space, such as "the tray has arrived before the bay processes the retrieve"</td></tr>
+  </tbody>
+</table>
+<p>A sweep version would add fewer edges and make <code>RemoveRedundantEdges()</code> cheaper. It is harder there, because a footprint conflicts with a <em>set</em> of locations, so "the previous visitor" would have to be tracked per conflict set rather than per cell.</p>
+
+<h3 data-num id="ad-cycles">Cycles mean "only with perfect timing"</h3>
+<p>Suppose three robots rotate around a triangle at the same instant: <span class="math">\mathrm{X} \to \mathrm{Y}</span>, <span class="math">\mathrm{Y} \to \mathrm{Z}</span>, <span class="math">\mathrm{Z} \to \mathrm{X}</span>, all at <span class="math">t = 0</span>. Each action leaves a location another one enters at the same time, and <span class="math">t \le t</span> holds, so the rule adds three edges that form a cycle. Each robot waits for another to leave. The plan is only safe if all three move in perfect lockstep, which real robots cannot guarantee. Hönig et al. call such transitions unsafe and note that they show up as cycles in the ADG, so a planner whose output runs on an ADG must avoid them. In the scheduler, a cycle in the action DAG makes the next <code>RemoveRedundantEdges()</code> fail with “The graph must be a DAG.”, and every job of the plan call fails with “Failed to build the action graph: ” followed by that message.</p>
+
+<h2 data-num id="ad-executing-an-adg">Executing an ADG</h2>
+<p>A dispatcher releases an action when its own robot's previous action has been sent and every other robot's action it depends on has finished. This rule keeps robots apart whatever their delays, always finishes if the graph is acyclic, and lets timing (earliest start, critical path, slack) and parallelism be computed from the graph alone. How Dispatch executes the scheduler's schedule is in <a href="#doc-dispatch">Dispatch</a>.</p>
+
+<h3 data-num id="ad-statuses-and-the-dispatch-rule">Statuses and the dispatch rule</h3>
+<p>Each vertex has a status: <strong>staged</strong> (not yet sent), <strong>enqueued</strong> (sent to the robot's command queue) or <strong>finished</strong> (the robot reported completion). Hönig et al. enqueue an action <span class="math">a^j_l</span> when two conditions hold:</p>
+<div class="math">\underbrace{\mathrm{status}(a^j_{l-1}) \in \{\text{enqueued}, \text{finished}\}}_{\text{Type 1 predecessor}} \;\;\wedge\;\; \underbrace{\forall\, u \in \mathrm{pred}_2(a^j_l):\; \mathrm{status}(u) = \text{finished}}_{\text{Type 2 predecessors}}</div>
+<p>Here <span class="math">a^j_{l-1}</span> is the same robot's previous action and <span class="math">\mathrm{pred}_2(a^j_l)</span> is the set of actions with a Type 2 edge into <span class="math">a^j_l</span>. The Type 1 predecessor only needs to be <em>enqueued</em>, because the robot executes its own queue in order; sending the next action early lets it start without a round trip to the dispatcher. Type 2 predecessors belong to other robots, so only their completion report proves the location is clear.</p>
+<figure id="ad-fig-88_adg_statuses">
+  <img src="figures/88_adg_statuses.svg" alt="Executing an ADG: statuses over time">
+  <figcaption><strong>Executing the example ADG.</strong> Top: the three statuses and who moves an action between them. The dispatcher sends a staged action when the enqueue rule holds, and the robot marks it finished when it reports completion. The closest <code>ActionNode</code> status values are shown under each. Below: five moments while the example of <a class="ref" href="#ad-fig-85_adg_construction">Figure 2</a> runs, with the colour of every vertex and each robot's command queue.</figcaption>
+</figure>
+<p>Walking through <a class="ref" href="#ad-fig-88_adg_statuses">Figure 3</a> shows why the rule has two parts:</p>
+<ul>
+  <li><strong>Type 2 waits for <em>finished</em>.</strong> At the start, <span class="math">a^1_2</span> (AGV-1 drives into C) is held back because AGV-3, which must first leave C, has not reported.</li>
+  <li><strong>Type 1 only waits for <em>enqueued</em>.</strong> As soon as <span class="math">a^3_1</span> is reported, <span class="math">a^1_2</span> is sent even though AGV-1 is still busy with <span class="math">a^1_1</span>. The robot holds it in its queue and starts it the moment the first move ends.</li>
+  <li><strong>Each report can release several actions.</strong> When AGV-1 reports <span class="math">a^1_2</span>, both of AGV-2's actions are released: <span class="math">a^2_1</span> because its Type 2 predecessor is finished, and <span class="math">a^2_2</span> because its only predecessor is now enqueued.</li>
+</ul>
+<p>Later work uses a single rule instead: an action may start once all its predecessors are finished (Berndt et al., 2020, with the statuses <em>staged</em>, <em>in progress</em> and <em>completed</em>). The two rules give the same safety guarantee. The scheduler's <code>ActionNode</code> carries no edge type, so a consumer of <code>Schedule.nodes</code> can only apply the single rule, or recognise same-entity parents itself.</p>
+
+<h3 data-num id="ad-why-it-is-safe">Why it is safe</h3>
+<p>The argument needs four assumptions, all from Hönig et al.: robots stay on their planned paths, every started action eventually finishes, robots report completion promptly, and the plan itself was collision-free.</p>
+<p><strong>Claim.</strong> Two robots are never in the same location at the same time during execution.</p>
+<p><strong>Sketch.</strong> Take a location <span class="math">x</span> and list, in the plan's time order, the actions that enter it. For consecutive visitors <span class="math">i</span> then <span class="math">j</span>, robot <span class="math">i</span> leaves <span class="math">x</span> with some action <span class="math">a^i_k</span>, and robot <span class="math">j</span> enters it with <span class="math">a^j_l</span> where <span class="math">t^i_k \le t^j_l</span>, because the plan was collision-free. So <span class="math">(a^i_k, a^j_l) \in E_2</span>, and robot <span class="math">j</span> cannot start entering until robot <span class="math">i</span> has finished leaving, whatever the delays. The pairwise rule also adds edges from earlier visitors to later ones, but those are implied by chains of consecutive hand-overs and Type 1 edges.</p>
+
+<h3 data-num id="ad-why-it-finishes">Why it finishes</h3>
+<p><strong>Claim.</strong> If the ADG is acyclic and every enqueued action eventually finishes, every action eventually finishes.</p>
+<p><strong>Proof.</strong> Suppose some actions never finish, and let <span class="math">U</span> be the set of them. <span class="math">U</span> is a finite set of vertices of a DAG, so it has a minimal element <span class="math">v</span>, one with no predecessor in <span class="math">U</span> (walking predecessors backwards inside <span class="math">U</span> must stop, otherwise it would repeat a vertex and form a cycle). Every predecessor of <span class="math">v</span> is therefore finished, so <span class="math">v</span>'s enqueue condition holds, <span class="math">v</span> is enqueued, and by assumption it finishes. That contradicts <span class="math">v \in U</span>, so <span class="math">U</span> is empty. <span class="math">\blacksquare</span></p>
+<p>With a cycle the minimal element need not exist, and the robots on the cycle wait for each other forever: a deadlock.</p>
+
+<h3 data-num id="ad-timing-critical-path-and-slack">Timing: earliest start, critical path and slack</h3>
+<p>The ADG drops the planned times, but timing can be recomputed from it. Give each action a duration <span class="math">d(v)</span>. If the dispatcher starts every action as soon as it is allowed, then</p>
+<div class="math">S(v) = \max_{u \in \mathrm{pred}(v)} C(u) \quad (\text{or } 0 \text{ if } v \text{ has no predecessor}), \qquad C(v) = S(v) + d(v)</div>
+<p>where <span class="math">S(v)</span> is the start time and <span class="math">C(v)</span> the completion time. Evaluating the recurrence in any topological order gives every value in <span class="math">O(|V| + |E|)</span>. The <strong>makespan</strong>, <span class="math">\max_v C(v)</span>, equals the weight of the longest path, counting each vertex's duration. That path is the <strong>critical path</strong>. Running the recurrence backwards from the makespan gives the latest finish <span class="math">\mathrm{LF}(v)</span> that does not delay the end:</p>
+<div class="math">\mathrm{LF}(v) = \min_{w \in \mathrm{succ}(v)} \big( \mathrm{LF}(w) - d(w) \big) \quad (\text{or the makespan if } v \text{ has no successor}), \qquad \mathrm{slack}(v) = \mathrm{LF}(v) - C(v)</div>
+<figure id="ad-fig-86_adg_critical_path">
+  <img src="figures/86_adg_critical_path.svg" alt="Earliest start, critical path and slack">
+  <figcaption><strong>Timing on the example ADG.</strong> The durations are invented. The recurrence gives <span class="math">S</span> and <span class="math">C</span> for every action and a makespan of 10. The critical path <span class="math">a^1_1 \to a^1_2 \to a^2_1 \to a^2_2</span> has no slack. <span class="math">a^3_1</span> has a slack of 1: it can run up to 1 s late without moving the end.</figcaption>
+</figure>
+<p>A delay of <span class="math">\delta</span> on action <span class="math">u</span> can only affect actions reachable from it, delays each of them by at most <span class="math">\delta</span>, and grows the makespan by <span class="math">\max(0, \delta - \mathrm{slack}(u))</span>. Delays on critical actions hurt one for one; delays on actions with slack are absorbed up to the slack; unordered actions never affect each other.</p>
+<p><strong>Two things the ADG cannot do.</strong> It cannot make a schedule faster than its order allows: if the planner chose a poor order, the ADG keeps it. That is what switchable ADGs address (<a class="ref" href="#ad-beyond-the-basic-adg">section 5</a>). And it does not recover from a robot leaving its path or failing outright; that needs a replan.</p>
+
+<h3 data-num id="ad-where-parallelism-comes-from">Where the parallelism comes from</h3>
+<p>Two actions can be in progress at the same time only if they are unordered (<span class="math">u \parallel v</span>). If <span class="math">u \prec v</span>, every edge on the path from <span class="math">u</span> to <span class="math">v</span> forces "finish before start" (a Type 1 edge lets the next action be queued early, but the robot still runs its queue one action at a time), so <span class="math">v</span> starts after <span class="math">u</span> has finished whatever the delays. Unordered actions <em>may</em> overlap; whether they do depends on durations and delays. Two refinements turn this into a test on the graph's shape.</p>
+<ul>
+  <li><strong>Judge the reduced graph, not the edges as built.</strong> All actions are mutually ordered (a total order) exactly when the transitive reduction is a single path. A vertex with two children gives no parallelism if one child reaches the other: in panel 4 of <a class="ref" href="#ad-fig-89_adg_parallelism">Figure 5</a>, <span class="math">a \to c</span> is implied by <span class="math">a \to b \to c</span>. The scheduler's builder adds many implied edges on purpose, so look at the schedule after <code>RemoveRedundantEdges()</code>.</li>
+  <li><strong>Branches can start anywhere.</strong> Several roots start parallel work at time 0; a fork at any vertex (out-degree 2 or more in the reduced graph) starts parallel branches later, and a join ends them. The reduced ADG allows parallelism exactly when it is not a single path.</li>
+</ul>
+<figure id="ad-fig-89_adg_parallelism">
+  <img src="figures/89_adg_parallelism.svg" alt="Where parallelism comes from">
+  <figcaption><strong>Shape decides parallelism.</strong> (1) One chain over two AGVs: they take turns, the span equals the total work, width 1. (2) One root and one leaf, but a fork and a join: <span class="math">p</span> and <span class="math">q</span> run at the same time. (3) Two independent chains: the AGVs never wait for each other. (4) <span class="math">a</span> appears to have two children, but the extra edge is implied, so the graph is a chain. Each panel shows the earliest-start schedule, the work <span class="math">W</span>, the span <span class="math">L</span>, their ratio and the width.</figcaption>
+</figure>
+<p><strong>How much parallelism.</strong> Three numbers describe it:</p>
+<ul>
+  <li><strong>Work</strong> <span class="math">W = \sum_v d(v)</span>: the total time of all actions.</li>
+  <li><strong>Span</strong> <span class="math">L</span>: the length of the critical path, the earliest-start makespan. Always <span class="math">L \le W</span>, with equality exactly for a chain.</li>
+  <li><strong>Width</strong> <span class="math">\omega</span>: the largest number of pairwise unordered actions, an upper bound on how many can be in progress at once. By Dilworth's theorem it is also the smallest number of chains that cover all the vertices, and it can be computed as <span class="math">\omega = |V| - |M|</span>, where <span class="math">M</span> is a maximum matching in the bipartite graph with an edge <span class="math">(u, v)</span> for every <span class="math">u \prec v</span>.</li>
+</ul>
+<p>The ratio <span class="math">W / L</span> is the average parallelism: 1 for a chain, larger when actions genuinely overlap. Each robot's actions form a Type 1 chain, so those chains cover the graph and <span class="math">\omega</span> is at most the number of robots. For the example of <a class="ref" href="#ad-fig-86_adg_critical_path">Figure 4</a>, <span class="math">W = 12</span>, <span class="math">L = 10</span> and <span class="math">\omega = 2</span>; the only overlap is at the start.</p>
+<p>A long chain across several robots usually means the plan itself is sequential, for example because every route passes one narrow aisle, one VRC or one bay. The ADG adds no parallelism the plan does not have; it only stops the clock from destroying the parallelism that is there. In the scheduler, what serialises actions is shared space (required for safety), event-DAG edges copied into the action DAG (each orders all of one event's actions before all of the next one's), the single chain of VECS commands, and, once overlapping planning is turned on, the resources excluded because <code>base_schedule</code> still uses them (today Dispatch sends an empty one) (<a href="#doc-action-graph">Action graph</a>). All three numbers are cheap to compute from a <code>PlanResponse</code>: <span class="math">W</span> from <code>duration</code>, <span class="math">L</span> from the recurrence over <code>parents</code> in array order, <span class="math">\omega</span> from the matching. A change that leaves assignments unchanged should leave them unchanged; a solver change that raises <span class="math">W / L</span> genuinely lets more robots move at once.</p>
+
+<h2 data-num id="ad-beyond-the-basic-adg">Beyond the basic ADG</h2>
+<p>The ADG has been extended to append plans while robots move, to reorder dependencies at run time, to build it faster, and to plan in order space directly. The scheduler uses none of these, but its <code>base_schedule</code> plays a role similar to persistent execution.</p>
+<ul>
+  <li><strong>Temporal plan graph</strong> (Hönig, Kumar, Cohen, Ma, Xu, Ayanian and Koenig, ICAPS 2016). The same two edge types, used to post-process a MAPF plan into one that respects velocity limits and safety distances. The ADG is its execution-time use.</li>
+  <li><strong>Persistent execution</strong> (Hönig et al., 2019). New plans are appended to a running ADG, so a warehouse can keep planning while robots move. The scheduler instead receives the actions still running as <code>base_schedule</code> and plans around the resources they use (<a class="ref" href="#ad-persistent-planning-base-schedule-and-the-split">section 0</a>).</li>
+  <li><strong>Switchable ADG</strong> (Berndt, van Duijkeren, Palmieri and Keviczky, 2020; a receding-horizon version by Berndt, van Duijkeren, Palmieri, Kleiner and Keviczky, 2023). A Type 2 dependency between two robots that have not yet started either action may be <em>reversed</em>, letting the other robot go first. A mixed-integer linear program chooses the direction of every switchable pair, given the delays observed so far.</li>
+  <li><strong>Streamlined construction</strong> (Dunkel, 2024). Wait actions can be dropped from the ADG without affecting correctness, which the scheduler already does, and Type 2 edges can be built faster by skipping pairs that cannot produce a non-redundant edge.</li>
+  <li><strong>Planning in order space</strong> (Wu, Veerapaneni, Li and Likhachev, 2024). A variant of conflict-based search that outputs a temporal plan graph directly instead of a timed plan.</li>
+</ul>
+
+<h2 data-num id="mp-solver-inputs-and-outputs">Multi-agent path finding, and what the scheduler solves instead</h2>
+<p>Stage 4 solves a multi-agent path finding (MAPF) problem extended with goal sequences, precedence between goals, large footprints, continuous time and non-AGV devices. The code solves it with <strong>prioritized planning</strong>: <code>PlanEventTrajectories</code> plans one event at a time, in one fixed topological order of the event DAG, each against everything already planned, with a safe-interval search (<code>safe_interval_path_planning::AgvPlanner</code>) for each AGV move. <strong>The code has no conflict-based search (CBS).</strong> This section states the standard problem and its main solvers, writes the scheduler's problem in the same notation, and lists which solvers could replace or improve the current one; CBS appears here as theory and as a possible direction only. The planner's classes, cost model and failure reasons are in <a href="#doc-motion-planning">Motion planning</a>; proposed interfaces for swappable planners are in <a href="#doc-refactor">Refactor</a>.</p>
+<p>Names: the code's motion planner was called CHUGG (now <code>EventTrajectoryPlanner</code> behind <code>PlanEventTrajectories</code>), its single-AGV search SIPP (<code>SippAgv</code>, now <code>safe_interval_path_planning::AgvPlanner</code> in <code>safe_interval_agv_planner.hpp</code>) and its timeline <code>ContinuousState</code> (now <code>GarageTimeline</code>). "SIPP" below means the published algorithm.</p>
+
+<h3 data-num id="mp-the-standard-mapf-problem">The standard MAPF problem, prioritized planning and CBS</h3>
+<p>A classic MAPF instance (Stern et al., SoCS 2019) is a graph <span class="math">G = (V, E)</span> and agents <span class="math">1, \ldots, k</span>, each with a start <span class="math">s_i \in V</span> and a goal <span class="math">g_i \in V</span>. Time advances in unit steps; at each step an agent moves along one edge or waits. A solution assigns each agent a path <span class="math">\pi_i</span> that starts at <span class="math">s_i</span>, ends at <span class="math">g_i</span> and moves along at most one edge per step:</p>
+<div class="math">\pi_i : \{0, 1, \ldots, T_i\} \to V, \qquad \pi_i(0) = s_i, \quad \pi_i(T_i) = g_i, \quad \pi_i(t+1) \in \{\pi_i(t)\} \cup N\big(\pi_i(t)\big),</div>
+<p>where <span class="math">N(v)</span> is the set of neighbours of <span class="math">v</span> and an agent waits at its goal after <span class="math">T_i</span>. Two agents <span class="math">i \ne j</span> are in conflict at step <span class="math">t</span> if</p>
+<div class="math">\underbrace{\pi_i(t) = \pi_j(t)}_{\text{vertex conflict}} \qquad \text{or} \qquad \underbrace{\pi_i(t) = \pi_j(t+1) \;\wedge\; \pi_i(t+1) = \pi_j(t)}_{\text{edge (swap) conflict}},</div>
+<p>and a solution has no conflicts. The two usual objectives are the sum of costs and the makespan:</p>
+<div class="math">\mathrm{SOC} = \sum_{i=1}^{k} T_i, \qquad \mathrm{MS} = \max_{i} T_i.</div>
+<p>Solvers differ in how they search. All of them use a single-agent planner underneath; <strong>SIPP</strong>, safe interval path planning (Phillips and Likhachev, ICRA 2011), is a common choice: it searches over (location, safe interval) pairs instead of (location, time step) pairs, so waiting is cheap to represent.</p>
+<ul>
+  <li><strong>Prioritized planning</strong> plans agents one at a time in a fixed order, each avoiding the paths of the ones before it. It is fast, but neither complete nor optimal: a bad order can make a solvable instance fail. <a href="#doc-motion-planning">Motion planning</a> animates it on a small example.</li>
+  <li><strong>Conflict-based search</strong> (Sharon, Stern, Felner and Sturtevant, Artificial Intelligence 2015) plans every agent alone, finds the first conflict, and branches: in one child the first agent may not use the contested place at that time, in the other the second agent may not. Each child replans only the constrained agent. Expanding the cheapest node first makes it optimal for the sum of costs (<a class="ref" href="#mp-fig-98_cbs_example">Figure 6</a>).</li>
+</ul>
+<figure id="mp-fig-98_cbs_example">
+  <img src="figures/98_cbs_example.svg" alt="Conflict-based search on the same example">
+  <figcaption><strong>CBS on the prioritized-planning example of <a class="ref" href="#mp-fig-97_prioritized_planning">Figure 0</a> (theory, not this code).</strong> Step through the constraint tree: the root plans each AGV alone and finds the conflict at vertex 3; each branch forbids one AGV from vertex 3 while the other is there and replans only that AGV; the cheaper conflict-free node is the solution. CBS finds a total of 12 s where prioritized planning, committed to e1 first, needed 16 s.</figcaption>
+</figure>
+<p>The literature has extended this core in the directions the garage needs: goal <em>sequences</em> per agent, precedence between goals of different agents (MAPF-PC, Zhang, Chen, Li, Williams and Koenig, AAMAS 2022), large agents whose footprint covers several places (Li et al., AAAI 2019), and continuous time with real durations (CCBS, Andreychuk et al., Artificial Intelligence 2022). Each extension changes the input, not the idea.</p>
+
+<h3 data-num id="mp-what-chugg-receives">What the scheduler's motion planner receives</h3>
+<p><code>PlanEventTrajectories(inputs, event_dag, initial_timeline, ...)</code> (<code>event_trajectory_planner.hpp</code>) covers the same parts as a classic instance, each in a richer form. <code>PlanningInputs</code> (<code>planning_inputs.hpp</code>) carries the site: the motion graph, the collision table, per-edge durations, all-pairs shortest durations and the cost parameters.</p>
+<table>
+  <thead>
+    <tr><th>Part</th><th>Classic MAPF</th><th>The scheduler on <code>main</code></th><th>Why it is richer</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Graph</td><td><span class="math">G = (V, E)</span></td><td><code>GarageGraph</code>: vertices are poses (node and heading), edges carry a transition type (locomote, strafe, rotate, VRC ride) and a length</td><td>Heading matters, and turning in place is a move of its own</td></tr>
+    <tr><td>Time</td><td>Unit steps</td><td>Continuous: <code>EdgeDurations</code> and the cost model (trapezoid profiles, per-edge speed limits, wheel-turn time, lift and device times)</td><td>Moves take very different times</td></tr>
+    <tr><td>Conflicts</td><td>Same vertex, or swapped edge, at the same step</td><td><code>CollisionTable</code>: which footprint at which pose or edge overlaps which other; the footprint depends on what the AGV carries</td><td>Bodies are rectangles of different sizes, and a move sweeps an area</td></tr>
+    <tr><td>Starts</td><td><span class="math">s_i</span> per agent</td><td><code>initial_timeline</code> (<code>GarageTimeline</code>): every AGV, tray, bay and VECS from where it is now, including motions still running; entities that do not move become obstacles in a <code>TraversabilityMask</code></td><td>Trays are carried, not driven; bays and VECS change state but never move</td></tr>
+    <tr><td>Goals</td><td>One <span class="math">g_i</span> per agent</td><td>The event DAG: per AGV a <em>sequence</em> of goals (drive to a pose, lift, carry a tray, lower), plus timed state changes for bays and VECS</td><td>One plan call moves many trays with few AGVs</td></tr>
+    <tr><td>Order between goals</td><td>None</td><td>The event DAG's edges, across entities</td><td>Bays, VECS and trays depend on each other</td></tr>
+    <tr><td>Objective</td><td>SOC or makespan</td><td>None across agents: the first feasible plan in the fixed order; each single-AGV search minimises its own cost</td><td>A design choice: one fast pass</td></tr>
+    <tr><td>Output</td><td>One path per agent</td><td>A <code>GarageTimeline</code>: timed motions per entity, each tagged with the event it implements</td><td>The action DAG needs to know which motion belongs to which event</td></tr>
+  </tbody>
+</table>
+<p>The form of the input matters as much as its content. The goals arrive as <code>planner_core</code> event objects (<code>AgvMove</code>, <code>TrayMove</code>, <code>BayTransition</code>, <code>VecsTransition</code>), and the planner has one routine per event class (<code>PlanAgvMove</code>, <code>PlanTrayMove</code>, ...), so <code>motion_planner</code> depends on the scheduler's task vocabulary. Some rules live inside the planner rather than in its input: what a <code>TrayMove</code> means as goals and footprints is decided in <code>AgvPlanner::AddEventGoal</code>, and <code>VrcTransition</code> events are not supported by the motion planner at all (VRC commands are added in stage 5).</p>
+
+<h3 data-num id="mp-chuggs-problem-in-symbols">The scheduler's problem in the same notation</h3>
+<p>In the notation of the standard problem, the scheduler's instance is MAPF with precedence constraints (MAPF-PC), with large agents and continuous time, and the code solves it by prioritized planning with a safe-interval search. Each item maps to a part of the code.</p>
+<ul>
+  <li><strong>Graph.</strong> The vertices are poses <span class="math">P = \{(v, \theta)\}</span> and the edges are typed transitions <span class="math">E_P \subseteq P \times P</span>, each with a duration <span class="math">\tau(e) > 0</span> from the cost model.</li>
+  <li><strong>Motions instead of steps.</strong> An agent's plan is a sequence of motions <span class="math">m = (e, [a, b), f)</span>: a transition or a wait <span class="math">e</span>, a time interval with <span class="math">b - a \ge \tau(e)</span>, and a footprint <span class="math">f</span> (bare AGV, or AGV with a tray of some size). Consecutive motions abut: <span class="math">b_k = a_{k+1}</span>. This is a <code>Trajectory</code> of <code>Motion</code>s.</li>
+  <li><strong>Conflicts by footprint overlap.</strong> With <span class="math">\mathcal{C}(e, f)</span> the set of (location, footprint) pairs that the collision table says overlap footprint <span class="math">f</span> on <span class="math">e</span>, two motions of different agents conflict when
+    <div class="math">[a, b) \cap [a', b') \ne \varnothing \quad \wedge \quad (e', f') \in \mathcal{C}(e, f).</div>
+    With unit footprints and <span class="math">\mathcal{C}(e)</span> = “the same vertex, or the same edge reversed” this reduces to the vertex and swap conflicts above; with real footprints it is the large-agent conflict of Li et al.</li>
+  <li><strong>Goals with precedence.</strong> The events <span class="math">\mathcal{E}</span> of the event DAG, partially ordered by its edges <span class="math">\prec</span>. Each event <span class="math">\varepsilon</span> belongs to one entity <span class="math">\alpha(\varepsilon)</span> and has a goal: a pose to reach, a lift to perform, or a fixed-duration state change. A plan is feasible only if
+    <div class="math">\mathrm{start}(\varepsilon') \;\ge\; \mathrm{end}(\varepsilon) \qquad \forall\, \varepsilon \prec \varepsilon'.</div></li>
+  <li><strong>Arrival is “stay forever”.</strong> A pose goal is met at time <span class="math">t</span> only if the pose is safe on <span class="math">[t, \infty)</span> given everything planned so far (<code>SafeIntervalEnvironment::IsGoal</code>), the usual rule in prioritized planning.</li>
+  <li><strong>No objective across agents.</strong> Nothing is minimised over the whole plan.</li>
+</ul>
+<p><strong>How <code>PlanEventTrajectories</code> solves it.</strong> It fixes one topological order <span class="math">\sigma</span> of <span class="math">(\mathcal{E}, \prec)</span>, the one <code>EventDag::GetTopologicalOrdering</code> returns (lowest job index first), and plans one event at a time. Event <span class="math">\sigma_k</span> may start once its entity is free and its predecessors have finished (<code>WaitForDependencies</code>):</p>
+<div class="math">t_0(\sigma_k) = \max\Big(\, \mathrm{end}\big(\text{last motion of } \alpha(\sigma_k)\big),\; \max_{\varepsilon \prec \sigma_k} \mathrm{end}(\varepsilon) \Big).</div>
+<p>An AGV event is then searched against a set of reservations <span class="math">\mathcal{R}_k</span>: the motions already planned for other entities, plus each of them resting at its last pose from the end of its last motion onwards (<code>BuildEventReservations</code>, <code>AgvPlanner::AvoidMotion</code>). For a location <span class="math">\ell</span> (a pose or an edge) and the footprint <span class="math">f</span> the AGV will have there, the safe set is what the reservations leave free,</p>
+<div class="math">S_f(\ell) = [t_0, \infty) \setminus \bigcup_{\substack{m \in \mathcal{R}_k \\ (\ell, f) \in \mathcal{C}(m)}} [a_m, b_m),</div>
+<p>split into maximal intervals; that is a <code>SafeIntervalTable</code> entry. The search is best-first with a heuristic <span class="math">h</span> equal to the shortest unobstructed duration to the event's target pose (<code>ComputeShortestDurations</code>, Floyd–Warshall over <span class="math">\tau</span>). A move out of a state that has <span class="math">n</span> steps behind it costs its run-aware duration, plus any wheel-turn time, plus <span class="math">3n</span> seconds (<code>kStepCost</code> in <code>safe_interval_path_planning.cpp</code>; a wait costs half its length plus the same penalty), which favours paths with fewer steps. Bay and VECS events get no search: they are timed after their dependencies, and a closing bay waits until nothing is in its way. When every event is planned, <code>FindCollisions</code> checks the whole result once more.</p>
+<p>In the literature's terms this is <strong>prioritized planning with SIPP</strong> on a <strong>MAPF-PC instance with large agents and continuous time</strong>, with the priority order fixed by the event DAG. It is fast and incomplete: if the search fails for some <span class="math">\sigma_k</span>, nothing earlier is replanned, and the plan call fails with a reason that names the event.</p>
+
+<h3 data-num id="mp-can-chugg-take-a-cbs-style-input">Can either side take the other's input?</h3>
+<p>The answer differs by direction, and it decides what a common solver input must express.</p>
+<ul>
+  <li><strong>A classic instance into the scheduler's planner: yes, through an adapter.</strong> One <code>AgvMove</code> per agent to its goal pose, no edges in the event DAG, nothing else in the garage. The planner would run prioritized planning over the agents in job-index order, with two differences from classic MAPF: a goal counts only if the AGV can stay there forever, and moves are timed by the cost model.</li>
+  <li><strong>The scheduler's input into a textbook CBS: not without extensions.</strong> A textbook CBS has no goal sequences, no precedence across agents, no load-dependent footprints and no fixed-duration device actions. Each gap has a published extension (multi-goal CBS, CBS-PC, a conflict test that asks the <code>CollisionTable</code>, CCBS).</li>
+</ul>
+<p>So a common input should be the richer problem: a classic instance is then the case with one goal per agent and no edges, and a solver that cannot handle the full problem can say so, or be given a sub-problem it can handle.</p>
+
+<h3 data-num id="mp-from-chugg-to-standard-solvers">Directions towards the standard solvers</h3>
+<p>Each family of MAPF solvers relaxes one of the current planner's simplifications. None of them is in the code; the last column says what on <code>main</code> a change could build on.</p>
+<table>
+  <thead>
+    <tr><th>Direction</th><th>What changes in the formulation</th><th>What it buys</th><th>What on <code>main</code> it could build on</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>Search over priorities</strong> (PBS: Ma, Harabor, Stuckey, Li and Koenig, AAAI 2019)</td><td>Replace the fixed order <span class="math">\sigma</span> by a priority relation <span class="math">\prec_P \supseteq \prec</span> grown lazily: when <span class="math">i</span> and <span class="math">j</span> conflict, branch on <span class="math">i \prec_P j</span> or <span class="math">j \prec_P i</span></td><td>Recovers from a bad order; the event DAG stays a hard part of <span class="math">\prec_P</span>, only the job-index tie-break is searched</td><td>The event-by-event loop of <code>PlanEventTrajectories</code> is PBS's low-level step</td></tr>
+    <tr><td><strong>Conflict-based search</strong> with continuous time (CBS; CCBS: Andreychuk, Yakovlev, Surynek, Atzmon and Stern, Artificial Intelligence 2022)</td><td>Plan every agent alone, then resolve a conflict by branching on constraints <span class="math">\langle i, \ell, [a, b) \rangle</span> (“<span class="math">i</span> may not use <span class="math">\ell</span> during <span class="math">[a, b)</span>”) for one agent or the other</td><td>Optimal for SOC; the bounded-suboptimal ECBS (Barer, Sharon, Stern and Felner, SoCS 2014) trades a factor <span class="math">w \ge 1</span> for speed</td><td>No CBS code exists. The single-AGV search already takes motions to avoid (<code>also_avoid</code>), which could express such constraints</td></tr>
+    <tr><td><strong>Precedence-aware search</strong> (CBS-PC and PBS-PC: Zhang et al., AAMAS 2022)</td><td>Keep <span class="math">\mathrm{start}(\varepsilon') \ge \mathrm{end}(\varepsilon)</span> as constraints inside the search instead of baking them into one order</td><td>CBS-PC is complete and optimal for the problem the scheduler has</td><td>The event DAG is already the precedence input</td></tr>
+    <tr><td><strong>Large agents</strong> (Li, Surynek, Felner, Ma, Kumar and Koenig, AAAI 2019)</td><td>Conflicts are footprint overlaps <span class="math">\mathcal{C}(e, f)</span>, not equal vertices</td><td>Correct conflicts for rectangles of different sizes</td><td>The <code>CollisionTable</code> is <span class="math">\mathcal{C}</span></td></tr>
+    <tr><td><strong>Large neighbourhood search</strong> (MAPF-LNS2: Li, Chen, Harabor, Stuckey and Koenig, AAAI 2022)</td><td>Start from a plan, then repeatedly remove a subset of agents or events and replan it against the rest, keeping the result if it improves</td><td>Anytime improvement within a time budget, and repair when prioritized planning fails</td><td>The current planner as the initial solver; <code>BuildEventReservations</code> already plans one event against all others</td></tr>
+  </tbody>
+</table>
+<p>All of these need an objective <span class="math">J</span>, which the current planner does not have. Natural candidates are the SOC over event completion times, the makespan, or the length of the action DAG's critical path (<a class="ref" href="#ad-timing-critical-path-and-slack">section 4.4</a>), which is what execution actually waits for. A sensible order of work: an explicit <span class="math">J</span> and a validator, so that solvers can be compared; then PBS over the job-index tie-break, the smallest change, which keeps every DAG edge; then LNS for anytime improvement; and CBS-PC only if completeness matters more than speed.</p>
+
+<h3 data-num id="mp-a-solver-neutral-problem">A solver-neutral description of the problem</h3>
+<p>Everything a motion planner needs here falls into four parts, none of which has to be a scheduler type:</p>
+<ol>
+  <li><strong>World</strong>, fixed per site: the motion graph, the conflict model and the timing model (edge, turn, lift and device durations). <code>PlanningInputs</code> already gathers most of this.</li>
+  <li><strong>Start</strong>, per plan call: the start time; each agent's pose, footprint and load; the places blocked for this call (parked trays, disabled AGVs and nodes); devices and their states.</li>
+  <li><strong>Tasks</strong>, per plan call: goals, each for one entity, and precedence edges between them. This is the event DAG without the scheduler's classes.</li>
+  <li><strong>Settings</strong>: the objective, a time budget, and whether a partial or suboptimal answer is acceptable.</li>
+</ol>
+<p>The output is a timeline per entity in which every motion names the goal it serves, so that the action DAG can be built the same way whichever solver produced it. Any output can be checked by one solver-independent validator: every goal reached, every precedence edge respected, no two motions in conflict. The current planner already ends with such a check (<code>FindCollisions</code>); a validator would make it a shared contract. <a href="#doc-refactor">Refactor</a> turns this description into a proposed interface.</p>
+
+<h2 data-num id="pr-evaluating-the-event-graph-strategy">Evaluating the event-graph strategy</h2>
+<p>The scheduler builds an event DAG, plans motions for it, then turns the motions into an action DAG. The strategy fits the problem and is a sound intermediate representation, but it fixes every order before timing and geometry are known, so the motion planner cannot recover parallelism the task layer gave away. This section states the problem without reference to the code, says what the event DAG is in the literature's terms, classifies its edges, and compares alternatives. It is analysis to inform future work, not a description of planned tickets.</p>
+
+<h3 data-num id="pr-the-problem-the-scheduler-solves">The problem the scheduler solves</h3>
+<p>Stated without reference to the code, one <code>Plan()</code> call solves this:</p>
+<blockquote><p>Given the garage now (where every AGV, tray and car is, and the state of every bay, VECS and VRC), the work already running, and a list of jobs, each a desired outcome such as “this car is handed over in some bay” or “this tray is parked”, choose the physical actions that achieve as many jobs as possible, decide which machine does each one, and order them so that the fleet can execute them without collision, whatever the actual speeds turn out to be. Do it within about a second, again and again as jobs arrive.</p></blockquote>
+<p>A job is a <strong>goal condition</strong>, not a sequence of moves. A retrieve does not say “move T21 out of B21, then move T17 in”; it says “the car is in a bay that is processing a retrieve”. Everything between the condition and the moves is the planner's choice, shaped by these requirements:</p>
+<table>
+  <thead>
+    <tr><th>Requirement</th><th>In this garage</th><th>Consequence for any formulation</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Goals are conditions with open choices</td><td>Which bay, which empty tray, which parking spot, which AGV, which charger are all free</td><td>Task allocation and goal selection are part of the problem</td></tr>
+    <tr><td>Dense storage with passive obstacles</td><td>Trays stand on parking nodes and block each other; reaching one may require moving others</td><td>A rearrangement problem: blockers create extra tasks, and the set of tasks depends on routes</td></tr>
+    <tr><td>Carry by lifting</td><td>An AGV drives under a tray, lifts, carries and lowers it; with the lift down it can pass under trays</td><td>Agents change footprint during a plan; pickup and delivery are separate goals of one agent</td></tr>
+    <tr><td>Large agents, headings, motion types</td><td>Footprints overlap several nodes; locomote, strafe and rotate take different times; rotation only on some nodes</td><td>Large-agent conflicts, poses as states, continuous time</td></tr>
+    <tr><td>Stateful non-AGV resources</td><td>Bays switch modes and process cars, VECS charge, VRCs carry AGVs between floors</td><td>Resources with state machines and durations, some unbounded (a patron's insert), some that change the map</td></tr>
+    <tr><td>Hard precedence from the domain</td><td>A bay must be in retrieve mode before a tray enters; a tray cannot enter an occupied node</td><td>Some orderings must be kept in every plan</td></tr>
+    <tr><td>Execution is uncertain</td><td>Speeds, patron behaviour and reports vary; Dispatch releases actions when their parents finish</td><td>The output must be an order that is safe at any speed (an ADG), not a timetable</td></tr>
+    <tr><td>Online and persistent</td><td>Jobs arrive continuously; Dispatch's planning loop runs every 850 ms (<code>kPlannerPeriod</code>)</td><td>New plans must fit around running ones, and planning time is bounded</td></tr>
+    <tr><td>Objectives are about people and throughput</td><td>A patron waits for a retrieve; bays must be ready for inserts; trays and AGVs must be balanced and charged</td><td>The main cost is retrieve waiting time and bay readiness, not makespan or SOC alone</td></tr>
+    <tr><td>Safety, determinism, explainability</td><td>No collision is acceptable; failures are reported per job; engineers must see why a plan looks the way it does</td><td>Sound beats optimal; inspectable intermediate results are valuable</td></tr>
+  </tbody>
+</table>
+
+<h3 data-num id="pr-what-the-event-dag-is">What the event DAG is</h3>
+<p>Seen from the motion planner, the event DAG is a MAPF-PC instance (<a class="ref" href="#mp-chuggs-problem-in-symbols">section 6.3</a>). MAPF-PC is a problem statement, not an algorithm: Zhang et al. give two algorithms for it, CBS-PC and PBS-PC, and the scheduler uses neither; it uses prioritized planning. But the goal sequences and the precedence set are the <em>end</em> of the task-planning layer, not its purpose. Before anything reaches the motion planner, the event DAG has been used to make every discrete decision: which bay, which tray, which parking spot, which blockers to move, which AGV. A fuller description:</p>
+<ul>
+  <li><strong>It is a partial-order plan.</strong> Each event is an action with a precondition and an effect on the discrete garage state (checked, then applied, by <code>ApplyTo</code>), and the edges are a partial order on the events. The intended invariant is that every linear extension replays without a failed precondition and ends in a state where every planned job's goal holds. This is the partial-order causal-link (POCL) plan of AI planning (Ghallab, Nau and Traverso, <em>Automated Planning: Theory and Practice</em>, 2004), built by hand-written rules instead of a generic planner.</li>
+  <li><strong>It is the common workspace of three decision stages.</strong> Job expansion writes intent with open slots, like the methods of hierarchical task network (HTN) planning. Tray assignment fills the slots and adds blocker moves (a rearrangement subproblem). AGV assignment binds events to agents and adds approach, lift and lower events (a task-allocation subproblem).</li>
+  <li><strong>It is the interface to the motion planner.</strong> Only at the end is it read as goal sequences plus precedence.</li>
+</ul>
+<p>So the strategy's goal is: <strong>decide what must happen and who does it, and fix enough ordering that the discrete plan is causally valid, before any timing or geometry is planned</strong>. The weak point is the last clause: the edges do not only record the orders the problem requires.</p>
+
+<h3 data-num id="pr-four-kinds-of-edge">Four kinds of edge</h3>
+<p>Every edge of the event DAG becomes a hard precedence constraint in motion planning, but the edges exist for different reasons. Classifying them by reason shows what the strategy gives away.</p>
+<figure id="pr-fig-125_event_dag_edge_kinds">
+  <img src="figures/125_event_dag_edge_kinds.svg" alt="Four kinds of edge in the event DAG">
+  <figcaption><strong>Four kinds of edge in the event DAG.</strong> Step through one small, illustrative example. Causal edges are needed in every valid plan. A path-dependent edge exists only because a route was chosen before motion planning. A resource-order edge needs some order, but its direction is free. A conservative edge is not needed at all. Today all four reach motion planning as hard precedence.</figcaption>
+</figure>
+<table>
+  <thead>
+    <tr><th>Kind</th><th>Meaning</th><th>Created by (on <code>main</code>)</th><th>Where it belongs</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Causal</td><td>An effect of one event is a precondition of the other (a POCL causal link)</td><td>Job recipes (bay mode before a tray enters: <code>OrderAfterBayAndChargerEvents</code>); destination occupancy in tray assignment</td><td>Hard precedence in every formulation</td></tr>
+    <tr><td>Path-dependent</td><td>Needed only for the route fixed during task planning</td><td>Occupancy edges of tray assignment (<code>OrderAfterPriorOccupants</code>), blocking-path edges of AGV assignment (<code>OrderAfterTraysOnPath</code>, <code>OrderAgvMoveAfterBlockerDeparture</code>)</td><td>Space-time conflicts for the path planner, or soft hints</td></tr>
+    <tr><td>Resource order</td><td>Two events need the same AGV, tray, bay or VECS, so one goes first; either direction is valid (a disjunctive constraint)</td><td><code>PlanContext::ChainAfterLastEntityEvent</code> (same entity, in request order), AGV chains from assignment</td><td>A choice for the solver: <span class="math">\mathrm{end}(\varepsilon) \le \mathrm{start}(\varepsilon') \,\vee\, \mathrm{end}(\varepsilon') \le \mathrm{start}(\varepsilon)</span></td></tr>
+    <tr><td>Conservative</td><td>Not required by the domain</td><td><code>PlanContext::OrderAfterJobLeafEvents</code> (a new event waits for all current leaves of its job)</td><td>Dropped, or kept only as a tie-break</td></tr>
+  </tbody>
+</table>
+<p>Because ordering is fixed before timing and geometry exist, the motion planner cannot recover parallelism that the task layer gave away, and a bad order cannot be undone: the planner either finds a plan in that order or fails. In POCL terms, the code resolves every <em>threat</em> (two actions that could interfere) by committing to one order at once, using request order and greedy assignment, instead of leaving the choice open.</p>
+
+<h3 data-num id="pr-strengths-and-costs">Strengths and costs of the current strategy</h3>
+<p>Most of the costs follow from that early commitment.</p>
+<table>
+  <thead>
+    <tr><th>Strengths</th><th>Costs</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>Standard layering.</strong> Task planning, path planning and execution are separated the way most warehouse systems separate them; each layer can be tested alone</td><td><strong>Early commitment.</strong> Orders, routes and assignments are fixed before their cost is known; later stages can only fail, not revise</td></tr>
+    <tr><td><strong>The right interfaces.</strong> Goal sequences plus precedence (MAPF-PC) and an ADG are well-studied representations with solvers and execution guarantees</td><td><strong>Over-constraint.</strong> Path-dependent, resource-order and conservative edges all become hard constraints, which serialises work and lengthens retrieve times</td></tr>
+    <tr><td><strong>Cheap validation.</strong> Discrete replay through <code>ApplyTo</code> catches most inconsistencies quickly and with readable messages</td><td><strong>Geometry is approximated twice.</strong> Task planning uses traversability masks and discrete moves; real conflicts appear only in motion planning, which can then fail</td></tr>
+    <tr><td><strong>Explainable.</strong> Every event and edge can be printed and traced to a rule; per-job failures are natural</td><td><strong>No objective.</strong> Only AGV assignment minimises something (a bottleneck cost); nothing optimises retrieve waiting time, and the motion planner returns its first plan</td></tr>
+    <tr><td><strong>Fast enough</strong> for Dispatch's 850 ms planning loop on the garages it runs on</td><td><strong>Not lifelong yet.</strong> Each call plans from scratch around the resources the running schedule uses, and by default Dispatch does not plan while jobs are executing (overlapping planning is off; see <a href="#doc-dispatch">Dispatch</a>)</td></tr>
+  </tbody>
+</table>
+
+<details class="deep-dive" id="th-deep-dive-related-formulations">
+  <summary>Deep dive: the formulations each part of the problem matches, with sources</summary>
+<h3 data-num id="pr-related-formulations">Related formulations</h3>
+<p>Each part of the problem has a well-studied formulation. None covers all of it, which is why real systems combine several.</p>
+<table>
+  <thead>
+    <tr><th>Formulation</th><th>What it models</th><th>Fit to this garage</th><th>What it leaves out</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>MAPF-PC</strong> (Zhang et al., AAMAS 2022), solved by CBS-PC and PBS-PC</td><td>Goal sequences per agent and precedence between goals of different agents</td><td>The motion planner's input; PBS-PC searches over the priority order that the code fixes once</td><td>Assignment, goal selection, blockers, non-AGV resources</td></tr>
+    <tr><td><strong>Large-agent and continuous-time MAPF</strong> (Li et al., AAAI 2019; CCBS, Andreychuk et al., 2022)</td><td>Footprints that cover several places; real durations</td><td>Matches the collision table and the cost model</td><td>The task layer</td></tr>
+    <tr><td><strong>TAPF and CBS-TA</strong>: target assignment and path finding (Ma and Koenig, AAMAS 2016); conflict-based search with task assignment (Hönig, Kiesel, Tinka, Durham and Ayanian, AAMAS 2018)</td><td>Assignment of goals to agents inside the path search</td><td>Replaces greedy AGV matching with assignment that sees conflicts</td><td>Precedence, goal sequences, rearrangement</td></tr>
+    <tr><td><strong>MAPD and lifelong MAPF</strong>: multi-agent pickup and delivery (Ma, Li, Kumar and Koenig, AAMAS 2017: token passing); rolling-horizon collision resolution (Li et al., AAAI 2021)</td><td>A stream of pickup-and-delivery tasks, planned continuously over a window</td><td>Matches Dispatch's online loop and the base-schedule problem</td><td>Precedence between tasks, stateful resources, blockers</td></tr>
+    <tr><td><strong>Puzzle-based storage and NAMO</strong>, navigation among movable obstacles (Gue and Kim, Naval Research Logistics 2007; Stilman and Kuffner, 2005)</td><td>Retrieving items from dense grids by moving the items in the way</td><td>Automated parking is a textbook case of puzzle-based storage: the blocking-tray problem</td><td>Multi-agent timing; usually one retrieval at a time</td></tr>
+    <tr><td><strong>POCL and temporal planning</strong>: PDDL 2.1 durative actions; simple temporal networks, STNs (Dechter, Meiri and Pearl, Artificial Intelligence 1991)</td><td>Actions with preconditions and effects; minimal causal ordering; flexible timing</td><td>Events already have preconditions and effects; a POCL view keeps only causal edges and leaves threats open</td><td>Geometry and paths; general planners are slow at this scale</td></tr>
+    <tr><td><strong>HTN planning</strong> (hierarchical task networks)</td><td>Goals decomposed by methods into subtasks</td><td>Job methods are HTN methods written in C++</td><td>Search over method choices (the code takes the first that applies)</td></tr>
+    <tr><td><strong>Scheduling</strong>: RCPSP (resource-constrained project scheduling), flexible job shop with transport robots, solved by constraint programming (CP, for example OR-Tools CP-SAT)</td><td>Tasks with durations, precedence, disjunctive resources and objectives such as weighted completion time</td><td>Natural for bays, VECS, VRCs, AGV sequencing and patron waiting time; disjunctive constraints are the resource-order edges</td><td>Collision-free paths (needs travel-time estimates and a MAPF stage after it)</td></tr>
+  </tbody>
+</table>
+
+</details>
+
+<h3 data-num id="pr-alternative-architectures">Alternative architectures</h3>
+<p>The alternatives differ mainly in <strong>which layer owns which decision</strong>. Today every decision except paths and times is owned by task planning.</p>
+<table>
+  <thead>
+    <tr><th>Approach</th><th>Goals and blockers</th><th>Assignment</th><th>Order</th><th>Paths and times</th><th>Main trade-off</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>Today</strong>: event DAG, then prioritized MAPF-PC</td><td>task planning (greedy)</td><td>task planning (bottleneck matching)</td><td>task planning (all edges hard)</td><td>motion planner (fixed priority)</td><td>Fast and explainable; over-constrained, no recovery from early choices</td></tr>
+    <tr><td><strong>A. Typed event DAG + PBS-PC</strong></td><td>task planning</td><td>task planning</td><td>causal edges in task planning; resource and path orders chosen by the solver</td><td>priority-based search over the remaining orders</td><td>Smallest change; keeps the event DAG and the refactor's interfaces; recovers parallelism; still greedy above</td></tr>
+    <tr><td><strong>B. Assignment inside the search</strong> (CBS-TA style)</td><td>task planning</td><td>MAPF solver</td><td>solver</td><td>solver</td><td>Better AGV choices; search cost grows with candidates; research-grade with precedence</td></tr>
+    <tr><td><strong>C. Schedule first</strong> (CP model of jobs, bays, VECS, AGVs; then MAPF)</td><td>task planning or CP</td><td>CP</td><td>CP, with an explicit objective</td><td>MAPF-PC on the chosen order</td><td>Optimises what matters to patrons; needs travel-time estimates, and a path stage that can still fail</td></tr>
+    <tr><td><strong>D. Lifelong rolling horizon</strong> (MAPD, windowed planning)</td><td>per task as it arrives</td><td>online</td><td>within a window</td><td>windowed MAPF, replanned continuously</td><td>Natural fit for Dispatch; plans only a short horizon, so long rearrangements need care</td></tr>
+    <tr><td><strong>E. Integrated search over discrete states</strong></td><td>search over <code>DiscreteGarageState</code> (already hashable)</td><td>search</td><td>search</td><td>MAPF-PC afterwards</td><td>Finds blocker sequences greedy rules miss; tractable only for small subproblems (the tray path search already does this locally)</td></tr>
+  </tbody>
+</table>
+<p>The approaches combine. A realistic end state is A plus D, with C for the bay and charging decisions that matter most to patrons.</p>
+
+<h3 data-num id="pr-recommendation-formulation">Recommendation</h3>
+<p>The event DAG should stay; the problem is how much is decided before it reaches the solver. In order of cost (opinion, for discussion):</p>
+<ol>
+  <li><strong>Make the representation explicit.</strong> Store each edge with its kind (causal, path, resource, conservative) and the rule that created it. Nothing else changes, and a motion-solver interface (<a href="#doc-refactor">Refactor</a>) can carry the kinds to any solver.</li>
+  <li><strong>Measure the cost of over-constraint.</strong> On a fixed set of scenarios (<a href="#doc-build-test-debug">Build, test and debug</a>), compare makespan and retrieve arrival times with all edges against causal edges only plus a conflict check. If the gap is small, stop here.</li>
+  <li><strong>Let the solver choose the free orders</strong> (approach A). Pass resource-order edges as disjunctions and path-dependent edges as hints to a priority-based search that keeps the causal edges hard.</li>
+  <li><strong>Make planning lifelong</strong> (approach D, with Dispatch). Seed the motion planner with the running schedule as fixed motions and return edges from it into the new plan, so that overlapping planning can be turned on (<a href="#doc-plan-call">Plan call and data</a> describes the base schedule today).</li>
+  <li><strong>Give the planner an objective</strong> (approach C for the decisions that matter). Start with bay choice and job ordering, scored by predicted retrieve waiting time.</li>
+</ol>
+<p>Questions to settle before step 3: what the primary objective is (retrieve waiting time, throughput, or a weighted mix); how long a planning call may take; whether bay and patron durations can be bounded; and how far ahead Dispatch should plan once overlapping planning is on.</p>
+
+<h2 data-num id="bg-faq-design-questions">Design notes</h2>
+<p>Three short notes put the design in context: how the scheduler compares with Open-RMF's traffic schedule, where the complexity of task planning comes from (collapsed: the <a href="#doc-refactor">Refactor</a> tab sorts the same sources by remedy), and why events are a class hierarchy. Each separates what the code does from opinion, which is marked.</p>
+<h3 data-num id="bg-is-events-plus-a-dag-a-common-way-to-model-this-problem">Events plus a DAG: two established models combined</h3>
+<p>The scheduler combines two standard models, as two separate graphs. The <strong>event DAG</strong> is a precedence-constrained schedule, the model of project scheduling (critical-path networks) and shop scheduling: “the bay must open before the tray goes in”. It exists before any motion is planned and is the motion planner's input. The <strong>action DAG</strong> is an ADG (<a class="ref" href="#ad-from-a-timed-plan-to-an-adg">section 3</a>), built from the planned motions; it inherits the event DAG's edges, so the task logic reaches the execution policy without the event DAG becoming it (<a class="ref" href="#ad-two-dags-two-jobs">section 0</a>).</p>
+<h3 data-num id="bg-open-rmfs-rmf_traffic-has-no-dag-it-is-a-database-updated-by-events-why-is-this-different">Comparison with Open-RMF's <code>rmf_traffic</code></h3>
+<p>Open-RMF's <code>rmf_traffic</code> has no DAG; it is a schedule database updated by events. The two systems solve different problems.</p>
+<table>
+  <thead>
+    <tr><th></th><th>Open-RMF <code>rmf_traffic</code></th><th>This scheduler</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Who plans robot paths</td><td>Each fleet or participant plans its own robots</td><td>One central planner plans every AGV</td></tr>
+    <tr><td>Shared object</td><td>A traffic <strong>schedule database</strong> of timed itineraries. Participants write through <code>schedule::Writer</code>: <code>set</code>, <code>extend</code>, <code>delay</code>, <code>reached</code>, <code>clear</code> (<a href="https://openrmf.readthedocs.io/projects/rmf-traffic/en/latest/api/classrmf__traffic_1_1schedule_1_1Writer.html">API</a>)</td><td>A <code>PlanRequest</code> holding the current garage state and the running schedule, answered with a full schedule</td></tr>
+    <tr><td>Conflicts</td><td>Detected between itineraries and resolved by negotiation (for example <code>rmf_traffic::agv::CentralizedNegotiation</code>, <a href="https://openrmf.readthedocs.io/projects/rmf-traffic/en/latest/api/classrmf__traffic_1_1agv_1_1CentralizedNegotiation.html">API</a>)</td><td>Avoided at planning time: precedence edges plus collision-aware motion planning</td></tr>
+    <tr><td>Coupling between tasks</td><td>Mostly spatial: robots share corridors</td><td>Strong and logical: moving one car can require moving several other trays first, an AGV must lift a tray, bays have modes</td></tr>
+    <tr><td>Built for</td><td>Many heterogeneous fleets from different vendors in one building</td><td>One tightly coupled automated garage</td></tr>
+  </tbody>
+</table>
+<p>Two nuances. <strong>Open-RMF is not free of dependencies</strong>: its routes can declare them, through <code>DependsOnCheckpoint</code>, a map in which “the checkpoint in the value waits for the checkpoint in the key” (<a href="https://openrmf.readthedocs.io/projects/rmf-traffic/en/latest/api/typedef_Route_8hpp_1a9125a240740855280a6356bbf1591153.html">API</a>), which is a precedence edge between plans. And <strong>this scheduler is event-driven too, one level up</strong>: <code>Scheduler::Plan()</code> keeps no state between calls, since everything lives in a fresh <code>PlanContext</code>. Dispatch holds the live state and the job queue, and sends <code>base_state</code> (the garage now) and <code>base_schedule</code> (actions already executing, whose resources <code>Plan()</code> excludes) with every request. “A robot went down” or “a new car arrived” therefore means a new <code>PlanRequest</code>, not an edit to an old DAG.</p>
+<p>Why a DAG fits better here (opinion): the hard part of this garage is not two robots meeting in a corridor but chains like “to retrieve T17, first move T15 out of its way, which needs a free spot, which needs the bay to switch mode”. Those are precedence constraints, and a DAG states them directly. A traffic database would still need something like it.</p>
+<details class="deep-dive" id="th-deep-dive-complexity">
+  <summary>Deep dive: where the complexity of task planning comes from</summary>
+<h3 data-num id="bg-the-logic-feels-convoluted-is-it">Where the complexity comes from</h3>
+<p>Some of the complexity of task planning is forced by the problem and some is added by the code.</p>
+<p><strong>What the problem forces.</strong> Trays block each other, an AGV must fetch a tray before carrying it, bays and VECS have modes, and every job's plan depends on where earlier jobs leave things. Some precedence structure is unavoidable, and separating <em>what must happen in which order</em> (the event DAG) from <em>how and when robots move</em> (motion planning) and from <em>in which order robots may use shared space</em> (the action DAG) is a sound and common split.</p>
+<p><strong>What the code adds</strong> (from <code>job_expansion.cpp</code>, <code>tray_assignment.cpp</code>, <code>agv_assignment.cpp</code> and <code>plan_context.hpp</code>):</p>
+<ul>
+  <li><strong>One mutable DAG, edited by three passes.</strong> Job expansion leaves tray moves without a destination, tray assignment fills them and adds blocker moves, AGV assignment adds approach, lift and lower events. To know what an event looks like you need to know which pass you are in.</li>
+  <li><strong>Edges come from many places.</strong> <code>AddDependency</code> on the event DAG is called from named helpers in all three stage files (<code>OrderAfterBayAndChargerEvents</code>; <code>AssignTrays</code>, <code>AssignDestinationAndUnblockingMoves</code>, <code>OrderAfterPriorOccupants</code>, <code>ChainTrayEvent</code>; <code>ChainAgvEvent</code>, <code>OrderArrivalAfterPriorOccupant</code>, <code>OrderTransitionAroundAgvLifts</code>, <code>ScheduleAgvMoveToPickup</code>, <code>OrderAfterTraysOnPath</code>, <code>OrderAgvMoveAfterBlockerDeparture</code>) and from the two <code>PlanContext</code> helpers (<code>ChainAfterLastEntityEvent</code>, <code>OrderAfterJobLeafEvents</code>). Each name says what kind of edge it adds, but the edge does not record why it exists, and <code>RemoveRedundantEdges()</code> later removes the redundant ones, so the final DAG does not show where its edges came from.</li>
+  <li><strong>Repeated replay.</strong> Job expansion calls <code>ComputeStateAfterPlannedEvents</code>, which copies <code>initial_state</code> and replays the whole DAG (<code>ApplyEventsTo</code>); the later stages and the motion planner replay it again.</li>
+  <li><strong>Implicit conventions.</strong> <code>job_index</code> is a position in a list that only successful jobs enter; <code>Plan()</code> restores the plan context when an expansion fails, so a failed job leaves no events behind.</li>
+</ul>
+<p><strong>What would make it easier to follow</strong> (suggestions): record a reason or kind on every edge; keep each kind of constraint in one function; check invariants after each pass (acyclic, every <code>TrayMove</code> complete, no leftover events); give each pass a narrow input and output, which is what the solver interfaces in <a href="#doc-refactor">Refactor</a> start to do. Until then, the <code>debug/printdags</code> service, which logs the DAGs after each pass (<a href="#doc-build-test-debug">Build, test and debug</a>), is the best way to see what the code built.</p>
+</details>
+<h3 data-num id="th-why-events-are-a-class-hierarchy">Why events are a class hierarchy</h3>
+<p>Applying one event to a <code>DiscreteGarageState</code> passes through three choices, each answering a different question (the Plan call and data tab shows the call chain). Which kind of event is this? The virtual <code>ScheduleEvent::ApplyTo</code> decides at run time from the object's class (<code>planner_core</code>). Which change did an <code>AgvMove</code> record? <code>std::visit</code> over its <code>state_change_</code> variant decides at run time. Which rule updates the garage for that change? Overload resolution among the <code>DiscreteGarageState::ApplyEvent</code> overloads decides at compile time (<code>common_ros</code>).</p>
+<p>The split has three benefits. The rules live in one place: how a lift attaches a tray, or what makes a move invalid, is written once in <code>DiscreteGarageState</code>, and every user of a state gets the same answer. Planned and reported changes use one vocabulary: a planner event is translated into the same messages that report changes in the garage, so a replayed plan and a state fed with real events are updated by the same code. Events stay data: an <code>AgvMove</code> is one class for drives and lifts, so a <code>GetType()</code> switch has one case for it, not two.</p>
+<p>The cost is indirection: three hops for a one-line change. The other old cost, a result that callers ignored, is gone on <code>main</code>: <code>ApplyTo</code> returns <code>[[nodiscard]] stdx::Result</code> and each <code>ApplyEvent</code> checks before it changes anything (PRs #1056 and #1079).</p>
+
+<h2 data-num id="ad-check-your-understanding">Review questions</h2>
+<p>The questions test the ADG material; expand each one to see the answer.</p>
+<details>
+  <summary>1. Why does a Type 1 predecessor only need to be enqueued, while a Type 2 predecessor must be finished?</summary>
+  <p>The Type 1 predecessor is on the same robot, which runs its queue in order, so it cannot start the next action before finishing the previous one. A Type 2 predecessor is on another robot; only its completion report proves the location is clear.</p>
+</details>
+<details>
+  <summary>2. In the timing example, <span class="math">a^3_1</span> is delayed by 2.5 s. What is the new makespan?</summary>
+  <p><span class="math">a^3_1</span> now finishes at 4.5 instead of 2. Its slack is 1, so the end moves by <span class="math">2.5 - 1 = 1.5</span>: <span class="math">a^1_2</span> starts at 4.5 and the makespan becomes 11.5.</p>
+</details>
+<details>
+  <summary>3. The action DAG builder adds an edge from every earlier occupant, not only the last one. Why is that still correct, and what does it cost?</summary>
+  <p>Every extra edge points from an earlier action to a later one in a plan that was collision-free, so it never creates a cycle and only restates an order the plan already has. The cost is construction time and memory before <code>RemoveRedundantEdges()</code>, which is <span class="math">O(|V| \cdot |E|)</span>, so many redundant edges make it slower.</p>
+</details>
+<details>
+  <summary>4. Why can't the occupancy rule alone replace the event-level edges?</summary>
+  <p>Some dependencies involve no shared space. A bay's <code>PROCESS_RETRIEVE</code> must wait until the tray has arrived, but the bay command and the tray's last move need not have conflicting footprints. Only the event DAG knows that order.</p>
+</details>
+<details>
+  <summary>5. Two arrays <code>Schedule.nodes</code> from the same input list the actions in different orders. Are the schedules different?</summary>
+  <p>Not necessarily. Both may be topological orders of the same DAG. Map actions between the two by content, then compare the reduced edge sets (or the reachability relations). If they are equal, the dispatcher will enforce the same orders.</p>
+</details>
+<details>
+  <summary>6. <code>Schedule.nodes</code> is written in one topological order. Does that make the robots move one at a time?</summary>
+  <p>No. The order is only how the graph is listed; each node keeps its <code>parents</code>, and execution starts a node as soon as its parents are done, whatever its index. Only a consumer that ignored <code>parents</code> and walked the array would serialise them.</p>
+</details>
+<details>
+  <summary>7. The motion planner fails to plan an event late in the order, although a plan exists. Why can that happen, and which solver families address it?</summary>
+  <p>Prioritized planning fixes one order and never replans earlier events, so earlier choices can block a later event: it is incomplete. Priority-based search (PBS, PBS-PC) searches over the order, large neighbourhood search repairs a subset of events, and CBS-PC is complete for the problem with precedence.</p>
+</details>
+
+<h2 data-num id="ad-references">References</h2>
+<p>Sources cited in this tab, grouped by topic.</p>
+<p><strong>Graphs and orders.</strong></p>
+<ul>
+  <li>A. V. Aho, M. R. Garey, J. D. Ullman. "The Transitive Reduction of a Directed Graph." <em>SIAM Journal on Computing</em> 1(2), 1972.</li>
+  <li>A. B. Kahn. "Topological Sorting of Large Networks." <em>Communications of the ACM</em> 5(11), 1962.</li>
+  <li>E. Szpilrajn. "Sur l'extension de l'ordre partiel." <em>Fundamenta Mathematicae</em> 16, 1930.</li>
+  <li>R. P. Dilworth. "A Decomposition Theorem for Partially Ordered Sets." <em>Annals of Mathematics</em> 51(1), 1950.</li>
+</ul>
+<p><strong>Action dependency graphs.</strong></p>
+<ul>
+  <li>W. Hönig, S. Kiesel, A. Tinka, J. W. Durham, N. Ayanian. "Persistent and Robust Execution of MAPF Schedules in Warehouses." <em>IEEE Robotics and Automation Letters</em> 4(2), 2019. <a href="https://act.usc.edu/publications/Hoenig_RAL2019.pdf">PDF</a>. The ADG, its construction and the enqueue rule.</li>
+  <li>W. Hönig, T. K. S. Kumar, L. Cohen, H. Ma, H. Xu, N. Ayanian, S. Koenig. "Multi-Agent Path Finding with Kinematic Constraints." <em>ICAPS</em>, 2016. The temporal plan graph.</li>
+  <li>A. Berndt, N. van Duijkeren, L. Palmieri, T. Keviczky. "A Feedback Scheme to Reorder a Multi-Agent Execution Schedule by Persistently Optimizing a Switchable Action Dependency Graph." ICAPS 2020 workshop paper, <a href="https://arxiv.org/abs/2010.05254">arXiv:2010.05254</a>.</li>
+  <li>A. Berndt, N. van Duijkeren, L. Palmieri, A. Kleiner, T. Keviczky. "Receding Horizon Re-ordering of Multi-Agent Execution Schedules." 2023. <a href="https://arxiv.org/abs/2312.04190">arXiv:2312.04190</a>.</li>
+  <li>J. Dunkel. "Streamlining the Action Dependency Graph Framework: Two Key Enhancements." 2024. <a href="https://arxiv.org/abs/2412.01277">arXiv:2412.01277</a>.</li>
+  <li>Y. Wu, R. Veerapaneni, J. Li, M. Likhachev. "From Space-Time to Space-Order: Directly Planning a Temporal Planning Graph by Redefining CBS." 2024. <a href="https://arxiv.org/abs/2404.15137">arXiv:2404.15137</a>.</li>
+</ul>
+<p><strong>Multi-agent path finding.</strong></p>
+<ul>
+  <li>R. Stern et al. "Multi-Agent Pathfinding: Definitions, Variants, and Benchmarks." <em>SoCS</em>, 2019.</li>
+  <li>M. Phillips, M. Likhachev. "SIPP: Safe Interval Path Planning for Dynamic Environments." <em>ICRA</em>, 2011.</li>
+  <li>G. Sharon, R. Stern, A. Felner, N. R. Sturtevant. "Conflict-Based Search for Optimal Multi-Agent Pathfinding." <em>Artificial Intelligence</em> 219, 2015.</li>
+  <li>M. Barer, G. Sharon, R. Stern, A. Felner. "Suboptimal Variants of the Conflict-Based Search Algorithm for the Multi-Agent Pathfinding Problem." <em>SoCS</em>, 2014.</li>
+  <li>H. Ma, D. Harabor, P. J. Stuckey, J. Li, S. Koenig. "Searching with Consistent Prioritization for Multi-Agent Path Finding." <em>AAAI</em>, 2019.</li>
+  <li>J. Li, P. Surynek, A. Felner, H. Ma, T. K. S. Kumar, S. Koenig. "Multi-Agent Path Finding for Large Agents." <em>AAAI</em>, 2019.</li>
+  <li>A. Andreychuk, K. Yakovlev, P. Surynek, D. Atzmon, R. Stern. "Multi-Agent Pathfinding with Continuous Time." <em>Artificial Intelligence</em>, 2022.</li>
+  <li>H. Zhang, J. Chen, J. Li, B. C. Williams, S. Koenig. "Multi-Agent Path Finding for Precedence-Constrained Goal Sequences." <em>AAMAS</em>, 2022.</li>
+  <li>J. Li, Z. Chen, D. Harabor, P. J. Stuckey, S. Koenig. "MAPF-LNS2: Fast Repairing for Multi-Agent Path Finding via Large Neighborhood Search." <em>AAAI</em>, 2022.</li>
+  <li>H. Ma, S. Koenig. "Optimal Target Assignment and Path Finding for Teams of Agents." <em>AAMAS</em>, 2016.</li>
+  <li>W. Hönig, S. Kiesel, A. Tinka, J. W. Durham, N. Ayanian. "Conflict-Based Search with Optimal Task Assignment." <em>AAMAS</em>, 2018.</li>
+  <li>H. Ma, J. Li, T. K. S. Kumar, S. Koenig. "Lifelong Multi-Agent Path Finding for Online Pickup and Delivery Tasks." <em>AAMAS</em>, 2017.</li>
+  <li>J. Li, A. Tinka, S. Kiesel, J. W. Durham, T. K. S. Kumar, S. Koenig. "Lifelong Multi-Agent Path Finding in Large-Scale Warehouses." <em>AAAI</em>, 2021.</li>
+</ul>
+<p><strong>Planning, scheduling and storage.</strong></p>
+<ul>
+  <li>M. Ghallab, D. Nau, P. Traverso. <em>Automated Planning: Theory and Practice.</em> Morgan Kaufmann, 2004.</li>
+  <li>R. Dechter, I. Meiri, J. Pearl. "Temporal Constraint Networks." <em>Artificial Intelligence</em> 49, 1991.</li>
+  <li>K. R. Gue, B. S. Kim. "Puzzle-Based Storage Systems." <em>Naval Research Logistics</em> 54(5), 2007.</li>
+  <li>M. Stilman, J. Kuffner. "Navigation Among Movable Obstacles: Real-Time Reasoning in Complex Environments." <em>International Journal of Humanoid Robotics</em> 2(4), 2005.</li>
+</ul>

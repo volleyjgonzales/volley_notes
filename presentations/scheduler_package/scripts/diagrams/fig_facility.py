@@ -83,7 +83,9 @@ def facility_topology():
     return d
 
 
-@figure("15_facility_scenario", "Pecos overview with hypothetical occupancy", "01-software-background.html")
+# Not used by any tab since the 2026-11-24 rework; unregistered so the gallery shows only used
+# figures. To restore, uncomment the decorator and rebuild:
+# @figure("15_facility_scenario", "Pecos overview with hypothetical occupancy", "01-software-background.html")
 def facility_scenario():
     d = Doc("15_facility_scenario", "Pecos overview with a hypothetical scene",
             "Pecos layout with an illustrative AGV-1 at charger C10 and trays at P3, P15, P17 and P20. Root tray R "
@@ -144,7 +146,9 @@ def facility_scenario():
     return d
 
 
-@figure("15_agv_approach_and_pickup", "AGV approach example", "01-software-background.html")
+# Not used by any tab since the 2026-11-24 rework; unregistered so the gallery shows only used
+# figures. To restore, uncomment the decorator and rebuild:
+# @figure("15_agv_approach_and_pickup", "AGV approach example", "01-software-background.html")
 def agv_approach():
     d = Doc("15_agv_approach_and_pickup", "AGV approach, lift, carry and lower",
             "AGV-1 leaves charger C10 and drives 10 -> 9 -> 11 -> 6 -> 3 under the empty stall P6 to reach tray T15 "

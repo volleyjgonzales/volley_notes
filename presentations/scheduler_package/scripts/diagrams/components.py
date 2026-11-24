@@ -14,6 +14,7 @@ from theme import T, S
 BADGES = {
     "as-built": ("AS-BUILT", T.green),
     "proposed": ("PROPOSED · NOT IMPLEMENTED", T.amber),
+    "in-progress": ("IN PROGRESS · ON A BRANCH, NOT ON MAIN", T.amber),
     "illustrative": ("ILLUSTRATIVE", T.sky),
     "yaml": ("GEOMETRY FROM PECOS YAML", T.green),
     "yaml+hyp": ("YAML GEOMETRY · HYPOTHETICAL OCCUPANCY", T.amber),

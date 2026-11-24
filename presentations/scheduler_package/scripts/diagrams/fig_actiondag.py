@@ -1,6 +1,6 @@
 """fig_actiondag: building the action DAG, motion by motion (126).
 
-Doc 05-action-graph.html. Follows Scheduler::BuildActionGraph (src/action_graph.cpp, main at a468657f):
+Doc 07-action-graph.html. Follows Scheduler::BuildActionGraph (src/action_graph.cpp, main at 0c91dfda0):
 CollectAndCollapseTrajectoryMotions (waits dropped, std::set<Motion, MotionScheduleOrder>: start time, then
 action id = event vertex, then hash, then every other field), BuildActionDagFromMotions (ToActionNode ->
 stdx::Expected, action_span_by_event, last_entity_action chain,
@@ -19,7 +19,7 @@ from registry import figure
 from svgkit import BBox, Doc, text_width
 from theme import S, T
 
-DOC = "05-action-graph.html"
+DOC = "07-action-graph.html"
 A1C, A2C, BAYC = T.green, T.violet, T.blue
 CHAIN, OCC, EVT, GONE = T.green, T.sky, T.amber, T.faint
 
@@ -37,9 +37,9 @@ def action_dag_construction():
     d = Doc("126_action_dag_construction", "Building the action DAG, motion by motion",
             "Animated: BuildActionGraph on a small retrieve. Motions are taken in start-time order; each "
             "becomes an ActionNode, is chained to its entity's previous action, depends on every earlier occupant "
-            "of the space it needs, and then occupies that space. Event edges and two RemoveRedundantEdges() "
+            "of the space it needs, and then occupies that space. Event edges and RemoveRedundantEdges() "
             "passes finish the DAG, which is written out as Schedule.nodes.")
-    S0 = d.step("Input: CHUGG's trajectories and the event DAG. AGV-2 must leave W22 (event f1). AGV-1 stands "
+    S0 = d.step("Input: the planned GarageTimeline's trajectories and the event DAG. AGV-2 must leave W22 (event f1). AGV-1 stands "
                 "under T23 at P23; it lifts (e1), carries the car to bay B21 (e2, three edges), lowers (e3), and "
                 "the bay hands the car over (e4). AGV-1 waits 3-5 s for AGV-2.")
     S1 = d.step("CollectAndCollapseTrajectoryMotions merges every entity's trajectory into one std::set ordered by "

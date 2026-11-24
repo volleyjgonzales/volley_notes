@@ -1,6 +1,6 @@
-"""ScheduleEventDag figures for doc 01 ("Directed acyclic graphs, then ScheduleEventDag"): class family, storage and identity, the operations
+"""EventDag figures for doc 01 ("Directed acyclic graphs, then EventDag"): class family, storage and identity, the operations
 on a small example, and the shallow copy used as a work queue in AssignAgvs.
-Types from sources/repomix-planner-core.xml (main a468657f) and the interfaces .msg files."""
+Types from sources/repomix-planner-core.xml (main 0c91dfda0) and the interfaces .msg files."""
 from __future__ import annotations
 
 from components import EVENT_COLOR, chip, connect, frame, label_pill, note, uml_class
@@ -91,10 +91,10 @@ def _panel(d: Doc, x, y, w, h, n, title, sub, col=T.sky):
 # 63 — class family
 # --------------------------------------------------------------------------------------
 
-@figure("63_event_dag_classes", "ScheduleEventDag and the Dag family", DOC1)
+@figure("63_event_dag_classes", "EventDag and the Dag family", DOC1)
 def event_dag_classes():
-    d = Doc("63_event_dag_classes", "ScheduleEventDag and the Dag family",
-            "ScheduleEventDag specialises the generic Dag<T> for events. The scheduler uses three Dag "
+    d = Doc("63_event_dag_classes", "EventDag and the Dag family",
+            "EventDag specialises the generic Dag<T> for events. The scheduler uses three Dag "
             "instantiations.")
     M = 11.5
     base = uml_class(d, 0, 0, "Dag<T>", accent=T.violet,
@@ -117,8 +117,8 @@ def event_dag_classes():
                               "+ Remove(node)  // renumbers later vertices",
                               "+ Replace(old, new): bool", "+ NumVertices(), NumEdges()",
                               "+ PrintGraph(label, logger)"])
-    sub = uml_class(d, 0, base.y1 + 90, "ScheduleEventDag", accent=T.amber,
-                    stereo="planner_core · Dag<ScheduleEvent> + 6 methods", size=M,
+    sub = uml_class(d, 0, base.y1 + 90, "EventDag", accent=T.amber,
+                    stereo="planner_core · derives from Dag<ScheduleEvent>", size=M,
                     methods=["+ AddEvent(e): bool  // Add(e).has_value()",
                              "+ GetEvent(v): ScheduleEventSPtr  // = GetNode(v)",
                              "+ GetEventsInTopologicalOrder():",
@@ -135,9 +135,9 @@ def event_dag_classes():
     # instances column
     ix = max(base.x1, sub.x1) + 110
     inst = [
-        ("ctx->event_dag", "ScheduleEventDag", T.amber,
-         ["the plan: built in job expansion,", "extended by tray and AGV assignment,", "read by CHUGG and the action graph"]),
-        ("pending_events", "ScheduleEventDag", T.amber,
+        ("ctx->event_dag", "EventDag", T.amber,
+         ["the plan: built in job expansion,", "extended by tray and AGV assignment,", "read by motion planning and the action graph"]),
+        ("pending_events", "EventDag", T.amber,
          ["local in AssignAgvs: a shallow copy", "consumed root by root (Remove)", "as a work queue (see below)"]),
         ("agv_order_dag", "Dag<uint16_t>", T.violet,
          ["local in AssignAgvs (BuildAgvOrderDag):", "which matched AGV must go first", "within one matching round"]),
@@ -162,15 +162,15 @@ def event_dag_classes():
                     (tgt.x1, tgt.y0 + 30 if tgt is sub else tgt.y0 + 60)], kind="dep", color=col)
     label_pill(d, ix - 50, (boxes[1][0].y1 + boxes[2][0].y0) / 2, "«instance of»", color=T.muted)
     note(d, ix, y + 6, 370,
-         "Dag<T> is header-only. ScheduleEventDag's ApplyEventsTo, GetEventsInTopologicalOrder, GetRootEvents, "
+         "Dag<T> is header-only. EventDag's ApplyEventsTo, GetEventsInTopologicalOrder, GetRootEvents, "
          "GetLeafEvents and GetTopologicalOrdering are in src/event_dag.cpp; AddEvent and GetEvent are one-line "
          "wrappers in the header.",
          title="Where the code is", accent=T.violet)
-    frame(d, title="ScheduleEventDag and the Dag family",
-          subtitle="One generic graph class, three element types. ScheduleEventDag adds the event-specific helpers "
+    frame(d, title="EventDag and the Dag family",
+          subtitle="One generic graph class, three element types. EventDag adds the event-specific helpers "
                    "and replaces the topological sort with one that puts lower job indices first.",
           badge_key="as-built",
-          legend=[("box", T.violet, "generic Dag<T> / its other instances"), ("box", T.amber, "ScheduleEventDag"),
+          legend=[("box", T.violet, "generic Dag<T> / its other instances"), ("box", T.amber, "EventDag"),
                   ("inh", T.amber, "specialises"), ("dep", T.fg2, "instance of")],
           footnote="RemoveRedundantEdges returns \"The graph must be a DAG.\" when GetTopologicalOrdering finds a "
                    "cycle; GetNode, GetInEdges and GetOutEdges throw std::invalid_argument for a vertex not in the graph.")
@@ -181,7 +181,7 @@ def event_dag_classes():
 # 64 — storage and the three names of an event
 # --------------------------------------------------------------------------------------
 
-@figure("64_event_dag_storage", "ScheduleEventDag storage and event identity", DOC1)
+@figure("64_event_dag_storage", "EventDag storage and event identity", DOC1)
 def event_dag_storage():
     d = Doc("64_event_dag_storage", "Inside ctx->event_dag: vertices, edges and shared event objects",
             "The DAG stores a vertex per event holding a shared_ptr, and directed edges between vertex indices. "
@@ -252,7 +252,7 @@ def event_dag_storage():
         ("ScheduleEventSPtr", "identity: the object itself", ["keys of the bookkeeping maps", "AddDependency(a, b)",
                                                              "WouldCreateCycle(a, b)", "Remove(e) on a copy"], T.sky),
         ("Vertex (size_t)", "position in this DAG", ["GetTopologicalOrdering() result", "edge.m_source / m_target",
-                                                        "CHUGG motion.GetActionId()", "changes if a vertex is removed"],
+                                                        "each motion's event id", "changes if a vertex is removed"],
          T.amber),
         ("job_index (unsigned int)", "a field of the event", ["event->GetJobIndex()", "scheduled_jobs[k]",
                                                        "OrderAfterJobLeafEvents matches it", "shared by a whole job"],
@@ -290,7 +290,7 @@ def event_dag_storage():
           legend=[("box", T.sky, "shared_ptr identity"), ("box", T.amber, "vertex index"),
                   ("box", T.green, "job index / bookkeeping maps"), ("dasharrow", T.green, "another pointer to the same object")],
           footnote="From planner_core/event_dag.hpp. BuildActionGraph maps each motion back to its event with "
-                   "static_cast<ScheduleEventDag::Vertex>(motion.GetActionId()) (action_graph.cpp:390), which is why "
+                   "GetEvent on the motion's event vertex (BuildActionDagFromMotions), which is why "
                    "ctx->event_dag must never lose a vertex.")
     return d
 
@@ -299,9 +299,9 @@ def event_dag_storage():
 # 65 — operations on the example DAG
 # --------------------------------------------------------------------------------------
 
-@figure("65_event_dag_operations", "ScheduleEventDag operations", DOC1)
+@figure("65_event_dag_operations", "EventDag operations", DOC1)
 def event_dag_operations():
-    d = Doc("65_event_dag_operations", "What each ScheduleEventDag operation does",
+    d = Doc("65_event_dag_operations", "What each EventDag operation does",
             "Eight panels apply one operation each to the example DAG of the topological-ordering figure and show the result.")
     PW, PH, GAP = 330, 250, 22
     dx, dy = 22, 72
@@ -364,7 +364,7 @@ def event_dag_operations():
     boxes = _mini_dag(d, x + dx, y + dy, nodes=["b", "c", "d", "e", "f"], edges=[e for e in EDG if "a" not in e],
                       states={"b": "hi", "e": "hi"})
     _node(d, x + dx, y + dy, "a", state="gone")
-    frame(d, title="What each ScheduleEventDag operation does",
+    frame(d, title="What each EventDag operation does",
           subtitle="Each panel starts from the same six-event DAG (job 0: a retrieve; jobs 1 and 2: T19 reparked twice) "
                    "and applies one operation. Green: what the call returns. Blue: what it adds. Red dashes: what it "
                    "removes or refuses.",
@@ -534,9 +534,9 @@ def traymove_apply():
 # 68 — the job-index priority topological sort
 # --------------------------------------------------------------------------------------
 
-@figure("68_topological_priority", "How ScheduleEventDag orders events", DOC1)
+@figure("68_topological_priority", "How EventDag orders events", DOC1)
 def topological_priority():
-    d = Doc("68_topological_priority", "How ScheduleEventDag::GetTopologicalOrdering picks the next event",
+    d = Doc("68_topological_priority", "How EventDag::GetTopologicalOrdering picks the next event",
             "Kahn's algorithm with a min-priority queue on job index, step by step on the example DAG, compared with "
             "the Boost DFS order Dag<T> would give.")
     d.text(0, 0, "Example DAG (job index: a, b, c, d = 0; e = 1; f = 2)", size=13, weight=600, fill=T.fg)
@@ -572,7 +572,7 @@ def topological_priority():
            fill=T.muted)
     # steps table
     tx = 380
-    d.text(tx, 0, "ScheduleEventDag: take the ready event with the lowest job index", size=13, weight=600, fill=T.fg)
+    d.text(tx, 0, "EventDag: take the ready event with the lowest job index", size=13, weight=600, fill=T.fg)
     hx = [tx, tx + 50, tx + 210, tx + 270]
     for x, h in zip(hx, ["step", "ready  (event:job)", "take", "order so far"]):
         d.text(x, 30, h, size=10.5, family="mono", weight=600, fill=T.muted)
@@ -592,8 +592,8 @@ def topological_priority():
     # comparison
     cy = max(yy, 200) + 30
     d.text(0, cy, "Same DAG, two implementations", size=13, weight=600, fill=T.fg)
-    rows = [("ScheduleEventDag::GetTopologicalOrdering()", "a b c d e f", T.green,
-             "Kahn + min-heap on job index: job 0 first wherever the edges allow"),
+    rows = [("EventDag::GetTopologicalOrdering()", "a b c d e f", T.green,
+             "Kahn + min-heap on (job index, vertex): job 0 first wherever the edges allow"),
             ("Dag<T>::GetTopologicalOrdering()", "e f a b c d", T.violet,
              "Boost topological_sort (DFS from vertex 0 upward), reversed: valid, but ignores jobs")]
     for i, (nm, order, col, why) in enumerate(rows):
@@ -603,13 +603,13 @@ def topological_priority():
         d.text(14, y + 33, why, size=S.small, fill=T.fg2)
         d.text(886, y + 23, order, size=14, family="mono", weight=700, fill=T.fg, anchor="end")
     note(d, 0, cy + 26 + 2 * 56 + 14, 900,
-         "Only the job index is compared, so among ready events of the same job the heap's internal order decides. "
-         "That order is deterministic for a DAG built the same way, but it is not 'vertex order'. RemoveRedundantEdges() "
-         "calls the virtual GetTopologicalOrdering, so on a ScheduleEventDag it also uses the job-priority order.",
+         "The heap compares (job index, vertex), so among ready events of the same job the lower vertex (the one "
+         "added first) comes first. RemoveRedundantEdges() calls the virtual GetTopologicalOrdering, so on an "
+         "EventDag it also uses this order.",
          title="Ties within one job", accent=T.sky)
-    frame(d, title="How ScheduleEventDag::GetTopologicalOrdering picks the next event",
+    frame(d, title="How EventDag::GetTopologicalOrdering picks the next event",
           subtitle="planner_core/src/event_dag.cpp overrides the Boost sort so that earlier jobs come first. "
                    "If some events never become ready (a cycle), the count falls short and the method returns nullopt.",
           badge_key="as-built",
-          legend=[("box", T.green, "ScheduleEventDag order"), ("box", T.violet, "generic Dag<T> order")])
+          legend=[("box", T.green, "EventDag order"), ("box", T.violet, "generic Dag<T> order")])
     return d

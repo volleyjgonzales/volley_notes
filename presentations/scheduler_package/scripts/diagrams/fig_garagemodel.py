@@ -132,13 +132,11 @@ def garage_model_classes():
                        "- layout_: LayoutSPtr",
                        "- poses_: std::vector<GaragePoseMsg>   // by node id, then heading",
                        "- pose_indices_: std::map<GaragePoseMsg, int, GaragePoseComparator>",
-                       "- pose_neighbors_: std::vector<int>    // 8 slots per pose, -1 = none",
-                       "- overlapping_sized_poses_: vector<vector<vector<SizedPoseMsg>>>"], methods=[
+                       "- pose_neighbors_: std::vector<int>    // 8 slots per pose, -1 = none"], methods=[
                        "+ PoseGraph(LayoutSPtr)                 // expands nodes into poses",
                        "+ GetPoses(): const vector<GaragePoseMsg>&",
                        "+ GetPoseIndex(pose): int               // kInvalidIndex = -1",
                        "+ GetNeighborPose(pose, PoseNeighbor): optional<GaragePoseMsg>",
-                       "+ GetOverlappingSizedPoses(index, size)",
                        "+ GetBayOutboundPose(bay)"])
     gy = max(lay.y1, pg.y1) + 70
     gg = uml_class(d, 0, gy, "GarageGraph", accent=GG, stereo="common_ros/garage_graph.hpp · motion", size=M, attrs=[
@@ -151,7 +149,8 @@ def garage_model_classes():
         "+ GetVertexFromPose(pose): optional<Vertex>   // exact hash lookup",
         "+ GetPoseFromVertex(v): optional<GaragePoseMsg>",
         "+ GarageNodeFromVertex(v): optional<GarageNodeMsg>",
-        "+ GetOutEdges(v), GetInEdges(v)                // throw if v is invalid",
+        "+ GetOutEdges(v), GetInEdges(v): subrange      // throw if v is invalid",
+        "+ GetSource(e), GetTarget(e): Vertex",
         "+ EdgeFromPoses(a, b), GetTransition(e): optional<...>",
         "+ GetVerticesAtGarageNode(node), GetBaseGraph()",
         "+ MakeVertexVectorPropertyMap<T>(), MakeEdgeVectorPropertyMap<T>()",
@@ -194,7 +193,7 @@ def garage_model_classes():
             "+ insert_floor: uint8, system_floors: uint8[]   // bays"]),
         ("GeometricPoseMsg", "msg · metres + radians: GetGeometricPoseAtPose", T.sky, [
             "+ x, y: float32   // metres", "+ yaw: float32     // radians, same zero and sense as heading"]),
-        ("SizedPoseMsg", "msg · pose + footprint size: overlapping_sized_poses_", PG, [
+        ("SizedPoseMsg", "msg · pose + footprint size: pose_utils helpers only", PG, [
             "+ resource_size_index: uint8   // into resource_windows_", "+ pose: GaragePose"]),
         ("ParkingWindowMsg", "msg · a size class: Layout::resource_windows_", LAY, [
             "+ name: string   // COMPACT, ..., XL, TRAY", "+ length_m: float32   // along the heading",
@@ -336,7 +335,7 @@ def garage_graph_vertex():
     steps = [
         ("motion_graph_.GetVertexFromPose({node_id: 22, heading: 90})", "hash lookup in pose_to_vertex_ -> 44; {node_id: 22, heading: 270} or an unknown node -> nullopt"),
         ("motion_graph_.GetPoseFromVertex(44)", "index into base_graph_'s vertex vector -> {node_id: 22, heading: 90}; v >= NumVertices() -> nullopt"),
-        ("motion_graph_.GetOutEdges(44)", "iterator pair over that vertex's out-edge vector (throws std::invalid_argument if invalid)"),
+        ("motion_graph_.GetOutEdges(44)", "a std::ranges::subrange over that vertex's out-edge vector (throws std::invalid_argument if invalid)"),
         ("motion_graph_.GarageNodeFromVertex(44)", "pose.node_id -> layout_->GetNodeById(22): a std::map lookup and a copy of the node"),
     ]
     w = t3.x1
@@ -377,7 +376,9 @@ def _wrap_words(s, width, size, family="sans", weight=400):
     return out
 
 
-@figure("81_boost_pose_graph", "Inside BoostPoseGraph", DOC1)
+# Not used by any tab since the 2026-11-24 rework; unregistered so the gallery shows only used
+# figures. To restore, uncomment the decorator and rebuild:
+# @figure("81_boost_pose_graph", "Inside BoostPoseGraph", DOC1)
 def boost_pose_graph():
     d = Doc("81_boost_pose_graph", "Inside BoostPoseGraph",
             "The seven template parameters of boost::adjacency_list as BoostPoseGraph fills them, and what Boost "

@@ -76,6 +76,7 @@ nodes:
     x: 23.1233
     y: 12.7753
     type: Bay
+    prioritization_value: 1
     max_resource_size: XL
     rotation_allowed: false
     headings:

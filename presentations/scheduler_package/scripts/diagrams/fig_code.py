@@ -24,7 +24,7 @@ def system_context():
     rows = [
         # (direction, name, type, note, color)
         ("in", "plan", "interfaces/srv/Plan", "PlanRequest -> PlanResponse", T.sky),
-        ("in", "set_bay_readiness_ratio", "interfaces/srv/SetFloat32", "0.0 .. 1.0; may trigger a rebalance", T.sky),
+        ("in", "set_bay_readiness_ratio", "interfaces/srv/SetFloat32", "operator or scenario; 0..1; may rebalance", T.sky),
         ("in", "debug/printdags", "std_srvs/srv/Trigger", "engineering toggle", T.faint),
         ("out", "/central/clean_garage", "std_srvs/srv/Trigger", "after a failed INSERT", T.amber),
         ("out", "/central/rebalance_garage", "std_srvs/srv/Trigger", "after the ratio changes", T.amber),
@@ -49,7 +49,7 @@ def system_context():
     # node frame
     nx1 = node_x + 660
     d.text(node_x + 18, 24, "scheduler node", size=15, weight=600, fill=T.sky)
-    d.text(node_x + 18, 44, "component volley::SchedulerComponent · executable scheduler_node", size=11,
+    d.text(node_x + 18, 44, "component volley::scheduler::SchedulerComponent · executable scheduler_node", size=11,
            family="mono", fill=T.muted)
     # SchedulerRos column inside the node
     ros_x, ros_w = node_x + 18, 230
@@ -62,7 +62,7 @@ def system_context():
                     w=nx1 - 18 - sx,
                     methods=["+ Plan(request, now)", "+ SetBayReadinessRatioCallback()", "+ GetVersionInfo()",
                              "+ GetSchedulerReport()", "+ ToggleDagPrinting()"],
-                    attrs=["- clean_garage_request_fn_", "- rebalance_garage_request_fn_",
+                    attrs=["- clear_waypoints_request_fn_", "- rebalance_garage_request_fn_",
                            "- reset_bay_state_request_fn_"])
     for i, (dirn, name, typ, nt, col) in enumerate(rows):
         y = top + i * H_ROW + 8
@@ -99,10 +99,11 @@ def system_context():
     d.rect(0, 0, ext_w, fh, rx=12, fill=T.bg, stroke=T.border, sw=1.4, dash="6 5", layer="bg")
     # params / layout inputs on top of node
     frame(d, title="The scheduler node and its ROS interfaces",
-          subtitle="SchedulerComponent reads ROS parameters (layout name, cost-model limits, bay readiness ratio), "
-                   "builds SchedulerRos, which owns the Scheduler. Arrows show who initiates each exchange.",
+          subtitle="SchedulerComponent (rclcppx::Component<SchedulerRos>) builds SchedulerRos, which reads the ROS "
+                   "parameters (layout name, motion-cost limits, bay readiness ratio) and owns the Scheduler. Arrows show "
+                   "who initiates each exchange. main at 0c91dfda0.",
           badge_key="as-built",
-          legend=[("arrow", T.sky, "called by Dispatch"), ("arrow", T.amber, "scheduler asks Dispatch"),
+          legend=[("arrow", T.sky, "called from outside (plan: by Dispatch)"), ("arrow", T.amber, "scheduler asks Dispatch"),
                   ("dasharrow", T.green, "published every 5 s")])
     return d
 
@@ -168,11 +169,13 @@ def runtime_objects():
     ctx = uml_class(d, 20, b2y + 44, "PlanContext", accent=T.green, stereo="held as PlanContextSPtr ctx",
                     size=11.5, attrs=["+ request_id: msg::Guid", "+ initial_state: DiscreteGarageState",
                                       "+ start_time: Interval::Timepoint",
-                                      "+ keep_out_filter_by_footprint: map<CollisionEntityId_t, ...>",
-                                      "+ event_dag: ScheduleEventDag",
+                                      "+ keep_out_masks: map<CollisionEntityId_t, TraversabilityMask>",
+                                      "+ event_dag: EventDag",
                                       "+ scheduled_jobs: vector<msg::ScheduledJobData>",
                                       "+ last_event_by_entity: map<msg::GarageEntityId, EventSPtr>",
-                                      "+ first_event_by_tray: map<uint16_t, EventSPtr>"], compact=True)
+                                      "+ first_event_by_tray: map<uint16_t, EventSPtr>",
+                                      "+ agv_evictions: set<EventSPtr>",
+                                      "+ unassignable_agvs, unevictable_agvs: set<uint16_t>"], compact=True)
     connect(d, [(sch.cx, sch.y1), (sch.cx, b2y + 30), (ctx.cx, b2y + 30), (ctx.cx, ctx.y0)], kind="dep",
             color=T.green, label="«create» make_shared in Plan()", label_at=((sch.cx + ctx.cx) / 2, b2y + 30))
     nx = ctx.x1 + 40
@@ -207,7 +210,7 @@ def plan_flow():
          "bad", "success = false · \"Invalid base state\" · no jobs touched"),
         ("ExcludeCommittedResources(state, base_schedule.nodes)",
          "AGVs, their src/dst nodes, bays, VECS in running actions", None, None),
-        ("ctx = make_shared<PlanContext>(...)", "plus keep_out_filter_by_footprint = BuildKeepOutFilters(...)",
+        ("ctx = make_shared<PlanContext>(...)", "plus keep_out_masks = BuildKeepOutMasks(...), the two AGV lists",
          None, None),
         ("for each job in pending_jobs: copy *ctx; ExpandJob(ctx, job)",
          "Expand<Type>Job adds events to ctx->event_dag", "job",
@@ -216,10 +219,11 @@ def plan_flow():
         ("ctx->scheduled_jobs empty?", None, "empty", "success = true · \"No jobs succeeded to plan\""),
         ("AssignTrays(ctx)", "every TrayMove gets a tray id and a destination", "all", None),
         ("AssignAgvs(ctx)", "AGVs matched; move / lift / lower events added", "all", None),
+        ("CheckRetrievedTraysCanLeaveBays(...)", "a retrieved tray must not be stranded in its bay", "all", None),
         ("ctx->event_dag.RemoveRedundantEdges()", "drop redundant edges; fails on a cycle", "all", None),
         ("ValidateEventSequence(ctx)", "replay in topological order; every move must have a path", "all", None),
-        ("PlanMotions(ctx)", "CHUGG: timed trajectories for every entity", "all", None),
-        ("BuildActionGraph(ctx, final_state)", "action DAG -> ActionNode[] with parent indices", "all", None),
+        ("PlanMotions(ctx)", "PlanEventTrajectories: timed trajectories, or why not", "all", None),
+        ("BuildActionGraph(ctx, timeline)", "action DAG -> ActionNode[] with parent indices", "all", None),
         ("mark jobs STATE_EXECUTING (request order)", "RETRIEVE jobs get bay_id + bay_arrival_node_guid", "ok",
          "success = true · schedule returned"),
     ]
@@ -227,7 +231,7 @@ def plan_flow():
     boxes = []
     for i, (code, why, kind, out) in enumerate(steps):
         h = 54 if why else 38
-        stage_col = T.amber if "Tray" in code else T.green if "Agv" in code else T.sky if "Motions" in code or \
+        stage_col = T.amber if "AssignTrays" in code else T.green if "AssignAgvs" in code else T.sky if "Motions" in code or \
             "ActionGraph" in code else T.fg2
         if kind == "empty" or code.endswith("?"):
             stage_col = T.fg2
@@ -315,9 +319,9 @@ def job_recipes():
         ("TYPE_READY_FOR_RETRIEVE", "ExpandReadyForRetrieveJob",
          [("BayTransition", "TO_RETRIEVE", "o"), ("TrayMove", "bay tray -> ?", "o"), ("or", "", ""),
           ("recipe", "CHARGE_PAYLOAD", "o")], "charge if the payload asked for EV charging"),
-        ("TYPE_CLEAN_GARAGE", "ExpandCleanGarageJob",
-         [("AgvMove", "hide AGVs (x n)", "o"), ("TrayMove", "unstash waypoint tray -> ? (x n)", "o")],
-         "AGVs are hidden only when this is job index 0"),
+        ("TYPE_CLEAN_GARAGE", "ExpandClearWaypointsJob",
+         [("AgvMove", "AGVs under trays (x n)", "o"), ("TrayMove", "unstash waypoint tray -> ? (x n)", "o")],
+         "AGVs are moved only when this is job index 0"),
         ("TYPE_REBALANCE_GARAGE", "ExpandRebalanceGarageJob",
          [("recipe", "READY_FOR_INSERT per bay", "o"), ("recipe", "READY_FOR_RETRIEVE per bay", "o")],
          "bays chosen by ComputeBayRebalancingActions(); never fails"),
@@ -351,7 +355,7 @@ def job_recipes():
                   "already sits on a ready one) and starts charging. CHARGE_AGV drives the AGV to the fastest free "
                   "charger; only an AGV trapped in an insert-mode bay needs the bay switched to retrieve mode first "
                   "and back to insert mode afterwards."),
-        ([6, 7], "Housekeeping jobs only compose other pieces. CLEAN_GARAGE hides the AGVs (only as job index 0) "
+        ([6, 7], "Housekeeping jobs only compose other pieces. CLEAN_GARAGE moves the AGVs under trays (only as job index 0) "
                  "and plans trays left on waypoints back into parking. REBALANCE_GARAGE asks "
                  "ComputeBayRebalancingActions() which bays to switch and runs the READY_FOR_INSERT / "
                  "READY_FOR_RETRIEVE recipes for them; failures are only logged, so it never fails."),

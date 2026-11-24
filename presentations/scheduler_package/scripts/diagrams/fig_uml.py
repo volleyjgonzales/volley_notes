@@ -29,109 +29,6 @@ def gen_tree(doc: Doc, parent: BBox, children: list[BBox], color: str, bus_y: fl
 # 11 — existing core classes
 # --------------------------------------------------------------------------------------
 
-@figure("11_uml_existing_core", "Existing core planner classes", "01-software-background.html")
-def uml_core():
-    d = Doc("11_uml_existing_core", "Existing core planner relationships",
-            "UML class diagram of Scheduler, PlanContext, ScheduleEventDag, Dag, DiscreteGarageState "
-            "and the ScheduleEvent hierarchy.")
-    ORCH, DATA, GRAPH, EV = T.sky, T.green, T.amber, T.violet
-    gap = 124
-    spec = dict(
-        sched=("Scheduler", dict(stereo="orchestrator", accent=ORCH,
-                                 attrs=["- layout_: LayoutSPtr", "- motion_graph_: GarageGraph",
-                                        "- collision_table_: CollisionTable", "- cost_model_: MotionCostModel",
-                                        "- logger_: rclcpp::Logger"],
-                                 methods=["+ Plan(request, now): PlanResponse", "- ExpandJob(ctx, job) const",
-                                          "+ AssignTrays(ctx) const: stdx::Result",
-                                          "+ AssignAgvs(ctx) const: stdx::Result", "+ PlanMotions(ctx) const",
-                                          "+ BuildActionGraph(ctx, final_state) const"])),
-        ctx=("PlanContext", dict(stereo="mutable per-plan state", accent=DATA,
-                                 attrs=["+ request_id: Guid", "+ initial_state: DiscreteGarageState",
-                                        "+ event_dag: ScheduleEventDag",
-                                        "+ scheduled_jobs: vector<ScheduledJobData>",
-                                        "+ keep_out_filter_by_footprint: unordered_map<…>",
-                                        "+ last_event_by_entity: unordered_map<…>",
-                                        "+ first_event_by_tray: unordered_map<…>"],
-                                 methods=["+ AddScheduledJob(job)", "+ AddChainedEvent(event)",
-                                          "+ ChainAfterLastEntityEvent(entity, event)",
-                                          "+ OrderAfterJobLeafEvents(event)", "+ FindKeepOutFilter(collision_id)"])),
-        dag=("ScheduleEventDag", dict(stereo="event dependency graph", accent=GRAPH,
-                                      methods=["+ AddEvent(event)", "+ GetEvent(v)",
-                                               "+ GetEventsInTopologicalOrder()",
-                                               "+ ApplyEventsTo(state): stdx::Result"])),
-        base=("Dag<T>", dict(stereo="Boost adjacency_list template", accent=GRAPH,
-                             attrs=["  vertices hold shared_ptr<T>"],
-                             methods=["+ Add(node)", "+ AddDependency(parent, child)",
-                                      "+ WouldCreateCycle(parent, child)", "+ RemoveRedundantEdges(): stdx::Result",
-                                      "+ GetTopologicalOrdering()"])),
-        state=("DiscreteGarageState", dict(stereo="world-state model", accent=DATA,
-                                           attrs=["+ agvs, bays, trays, payloads, vrcs", "+ disabled_nodes, hash"],
-                                           methods=["+ GetAgv(id)", "+ GetTray(id)", "+ OnEvent(change)"])),
-        ev=("ScheduleEvent", dict(stereo="abstract base class", accent=EV, abstract=True,
-                                  attrs=["- type_: ScheduleEventType", "- job_index_: unsigned int"],
-                                  methods=["+ ApplyTo(state) const = 0", "+ GetGarageEntityId() const = 0"])),
-    )
-    size = {k: class_size(n, size=M, **{kk: vv for kk, vv in kw.items() if kk != "accent"}) for k, (n, kw) in spec.items()}
-    colA = max(size["ctx"][0], size["state"][0], size["sched"][0])
-    colB = max(size["dag"][0], size["ev"][0])
-    colC = size["base"][0]
-    xA, xB = 0, colA + gap
-    xC = xB + colB + gap + 24
-    W = xC + colC
-
-    def draw(k, x, y, w):
-        n, kw = spec[k]
-        return uml_class(d, x, y, n, size=M, w=w, **kw)
-
-    sched = draw("sched", xA, 0, colA)
-    # mental-model note to the right of Scheduler
-    note(d, xB, 14, W - xB,
-         "Scheduler is the conductor, PlanContext the score being annotated, ScheduleEventDag the "
-         "dependency structure of abstract work, and DiscreteGarageState the simulated world on which "
-         "that work is replayed.", title="Shortest mental model", accent=T.border)
-    y2 = sched.y1 + 76
-    ctx = draw("ctx", xA, y2, colA)
-    dag = draw("dag", xB, y2, colB)
-    base = draw("base", xC, y2, colC)
-    y3 = max(ctx.y1, dag.y1, base.y1) + 70
-    state = draw("state", xA, y3, colA)
-    ev = draw("ev", xB, y3, colB)
-    # subclasses
-    subs = ["TrayMove", "AgvMove", "BayTransition", "VecsTransition", "VrcTransition"]
-    sw_ = [class_size(s, compact=True)[0] for s in subs]
-    sgap = (W - sum(sw_)) / (len(subs) - 1)
-    y4 = max(state.y1, ev.y1) + 74
-    kids = []
-    x = 0
-    for s, w in zip(subs, sw_):
-        kids.append(uml_class(d, x, y4, s, accent=EV, compact=True, w=w))
-        x += w + sgap
-    gen_tree(d, ev, kids, EV, bus_y=y4 - 30)
-    d.text(W, y4 - 44, "members: see the ScheduleEvent hierarchy figure", size=S.small, fill=T.muted, anchor="end")
-
-    # relations
-    my = (sched.y1 + ctx.y0) / 2
-    connect(d, [(sched.cx, sched.y1), (sched.cx, ctx.y0)], kind="dep", color=ORCH,
-            label="«create» one per Plan()", label_at=(sched.cx, my))
-    connect(d, [(ctx.x1, dag.y0 + 60), (dag.x0, dag.y0 + 60)], kind="comp", color=DATA, mult_end="1",
-            label="event_dag", label_at=((ctx.x1 + dag.x0) / 2 + 4, dag.y0 + 40))
-    connect(d, [(ctx.cx, ctx.y1), (state.cx, state.y0)], kind="comp", color=DATA,
-            label="initial_state", label_at=(ctx.cx, (ctx.y1 + state.y0) / 2))
-    connect(d, [(dag.x1, dag.y0 + 60), (base.x0, dag.y0 + 60)], kind="inh", color=GRAPH,
-            label="T=ScheduleEvent", label_at=((dag.x1 + base.x0) / 2, dag.y0 + 86))
-    connect(d, [(dag.cx, dag.y1), (ev.cx, ev.y0)], kind="agg", color=GRAPH, mult_end="0..*",
-            label="shared_ptr vertices", label_at=(dag.cx, (dag.y1 + ev.y0) / 2))
-    connect(d, [(ev.x0, ev.cy), (state.x1, ev.cy)], kind="dep", color=EV,
-            label="ApplyTo() mutates", label_at=((ev.x0 + state.x1) / 2, ev.cy - 20))
-    frame(d, title="Existing core planner relationships",
-          subtitle="What Scheduler::Plan works with today. Attributes are abridged; names follow scheduler.hpp, "
-                   "plan_context.hpp, event_dag.hpp and schedule_events.hpp.",
-          badge_key="as-built",
-          legend=[("comp", DATA, "composition (owns member)"), ("agg", GRAPH, "shared ownership"),
-                  ("inh", EV, "inheritance (is-a)"), ("dep", T.fg2, "dependency / «create»")])
-    return d
-
-
 # --------------------------------------------------------------------------------------
 # 12 — event hierarchy
 # --------------------------------------------------------------------------------------
@@ -144,15 +41,16 @@ def uml_events():
     BASE, MOVE, RES = T.sky, T.green, T.violet
     base_spec = dict(stereo="abstract base class", accent=BASE, abstract=True,
                      attrs=["- type_: ScheduleEventType", "- job_index_: unsigned int  // set once"],
-                     methods=["+ ApplyTo(state) const = 0", "+ GetGarageEntityId() const = 0", "+ GetType() const",
+                     methods=["+ ApplyTo(state) const = 0  -> stdx::Result", "+ GetGarageEntityId() const = 0", "+ GetType() const",
                               "+ GetJobIndex() const", "+ ToString() const  virtual", "+ ~ScheduleEvent()  virtual",
                               "  copy-constructible, not copy-assignable"])
     left = [
         ("TrayMove", ["- tray_id_: optional<uint16_t>", "- agv_id_: optional<uint16_t>",
                       "- dest_: optional<GaragePose>"],
-         ["+ Get/SetTrayId(id)", "+ Get/SetDest(dest)", "+ Get/SetAgvId(id)", "+ ApplyTo(state) const"]),
-        ("AgvMove", ["- discrete_change_: variant<", "    AgvLiftChanged,", "    AgvPoseChanged>"],
-         ["+ GetAgvId() const", "+ GetDiscreteChange() const", "+ GetSrc() / GetDest() const  // nullopt for lifts",
+         ["+ Get/SetTrayId(id)", "+ Get/SetDestination(dest)", "+ Get/SetAgvId(id)", "+ ApplyTo(state) const"]),
+        ("AgvMove", ["- state_change_: variant<", "    AgvLiftChanged,", "    AgvPoseChanged>"],
+         ["+ GetAgvId() const", "+ GetStateChange() const", "+ GetSource() / GetDestination() const  // nullopt for lifts",
+          "+ SetSourcePose(pose)",
           "+ ApplyTo(state) const  // std::visit"]),
     ]
     right = [
@@ -220,187 +118,9 @@ def uml_events():
 # 08 — proposed solver UML
 # --------------------------------------------------------------------------------------
 
-@figure("08_uml_solver", "Proposed tray_assignment classes", "02-issue-and-proposal.html")
-def uml_solver():
-    d = Doc("08_uml_solver", "Proposed tray_assignment class structure",
-            "Strategy pattern: Scheduler holds a tray_assignment::Solver; DefaultSolver and a test fake realize it; "
-            "Solve takes a read-only Input and returns stdx::Expected<Result>; Scheduler applies the Result.")
-    EX, NEW, TEST, PURE = T.sky, T.amber, T.teal, T.green
-    gap = 110
-    sched = uml_class(d, 0, 0, "Scheduler", accent=EX, stereo="existing · abridged", size=M,
-                      attrs=["- services_: GarageServices", "- tray_solver_:", "    unique_ptr<tray_assignment::Solver>"],
-                      methods=["+ Plan(request): PlanResponse", "  // Solve(), then tray_assignment::",
-                               "  // ApplyTrayAssignment(*ctx, result)"])
-    req = uml_class(d, sched.x1 + gap, 0, "Input", accent=NEW, stereo="struct · proposed · read-only", size=M,
-                    attrs=["+ initial_state: const DiscreteGarageState&", "+ event_dag: const EventDag&"])
-    res = uml_class(d, req.x1 + 60, 0, "Result", accent=NEW, stereo="struct · proposed · returned", size=M,
-                    attrs=["+ fills: vector<TrayFill>", "+ edits: vector<DagEdit>  (ordered)",
-                           "+ first_event_by_tray:", "    unordered_map<uint16_t, ScheduleEventSPtr>"])
-    iy = max(sched.y1, req.y1, res.y1) + 90
-    iface = uml_class(d, sched.x0 + 30, iy, "Solver", accent=NEW, stereo="interface · tray_assignment",
-                      abstract=True, size=M, center_x=False,
-                      methods=["+ Solve(input: const Input&) const", "    : stdx::Expected<Result> = 0",
-                               "+ ~Solver()  virtual"])
-    dy = iface.y1 + 90
-    dflt = uml_class(d, 0, dy, "DefaultSolver", accent=NEW, stereo="default implementation", size=M,
-                     attrs=["- services_: const GarageServices&"],
-                     methods=["+ Solve(input) const", "    : stdx::Expected<Result>",
-                              "  (per-event loop over a private Pass)"])
-    fake = uml_class(d, dflt.x1 + 70, dy, "FakeSolver", accent=TEST, stereo="test double", size=M,
-                     attrs=["+ canned: stdx::Expected<Result>"],
-                     methods=["+ Solve(input) const", "    : stdx::Expected<Result>"])
-    fy = max(dflt.y1, fake.y1) + 80
-    free = uml_class(d, 0, fy, "tray_assignment (free functions)", accent=PURE, stereo="namespace · pure", size=M,
-                     methods=["+ ChooseEmptyTray(svc, state, dest)", "    : stdx::Expected<TrayChoice>",
-                              "+ ResolveBlockingTrays(svc, request)", "    : stdx::Expected<BlockingResolution>",
-                              "+ ChooseParkingSpot(svc, state, tray, job)", "    : stdx::Expected<ParkingPlan>",
-                              "+ FindCriticalPath(svc, state, tray, dest)", "    : stdx::Expected<CriticalPath>"])
-    # relations
-    connect(d, [(sched.cx, sched.y1), (sched.cx, iface.y0)], kind="assoc", color=EX, mult_end="1",
-            label="tray_solver_", label_at=(sched.cx, (sched.y1 + iface.y0) / 2))
-    connect(d, [(sched.x1, sched.y0 + 50), (req.x0, sched.y0 + 50)], kind="dep", color=EX,
-            label="«create»", label_at=((sched.x1 + req.x0) / 2, sched.y0 + 34))
-    connect(d, [(iface.x1, iface.y0 + 50), (req.cx, iface.y0 + 50), (req.cx, req.y1)], kind="dep", color=NEW,
-            label="«read»", label_at=(req.cx, (req.y1 + iface.y0 + 50) / 2))
-    connect(d, [(iface.x1, iface.y0 + 84), (res.cx, iface.y0 + 84), (res.cx, res.y1)], kind="dep", color=NEW,
-            label="«return»", label_at=(res.cx, (res.y1 + iface.y0 + 84) / 2))
-    top = min(sched.y0, req.y0, res.y0) - 40
-    connect(d, [(sched.cx + 60, sched.y0), (sched.cx + 60, top), (res.cx + 60, top), (res.cx + 60, res.y0)],
-            kind="dep", color=EX, label="«apply» via ApplyTrayAssignment: the only write to ctx", label_at=((sched.cx + res.cx) / 2 + 60, top))
-    bus = dy - 40
-    d.arrowhead((iface.cx, iface.y1), (iface.cx, iface.y1 + 30), kind="triangle", color=NEW, size=11, sw=1.5)
-    d.line(iface.cx, iface.y1 + 13, iface.cx, bus, stroke=NEW, sw=1.5, dash="6 4", layer="edges")
-    d.line(min(dflt.cx, iface.cx), bus, max(fake.cx, iface.cx), bus, stroke=NEW, sw=1.5, dash="6 4", layer="edges")
-    for b in (dflt, fake):
-        d.line(b.cx, bus, b.cx, b.y0, stroke=NEW, sw=1.5, dash="6 4", layer="edges")
-    label_pill(d, (iface.cx + fake.cx) / 2 + 30, bus, "realize", color=NEW)
-    connect(d, [(dflt.cx, dflt.y1), (dflt.cx, free.y0)], kind="dep", color=PURE, label="«call»",
-            label_at=(dflt.cx, (dflt.y1 + free.y0) / 2))
-    note(d, free.x1 + 50, free.y0, 330,
-         "Scheduler's job expansions (ExpandReadyForInsertJob, ExpandChargePayloadJob, ...) call the same free "
-         "functions with services_. No back-pointer to Scheduler is needed.", title="Shared with job planning")
-    note(d, free.x1 + 50, free.y0 + 120, 330,
-         "GarageServices holds const references to motion_graph_, collision_table_, cost_model_ and the layout. Scheduler owns "
-         "them and must outlive every solver.", title="Lifetime rule")
-    frame(d, title="Proposed tray_assignment class structure",
-          subtitle="Scheduler calls a stable interface. The solver reads an Input, returns stdx::Expected<Result>, "
-                   "and never edits the caller's context; Scheduler applies the Result in one place.",
-          badge_key="proposed",
-          legend=[("box", EX, "existing class"), ("box", NEW, "proposed type"), ("box", PURE, "pure free functions"),
-                  ("box", TEST, "test double"), ("assoc", EX, "association"), ("real", NEW, "realization"),
-                  ("dep", T.fg2, "dependency")])
-    return d
-
-
 # --------------------------------------------------------------------------------------
 # 09 — sequence
 # --------------------------------------------------------------------------------------
-
-@figure("09_sequence_tray", "Tray solver sequence", "02-issue-and-proposal.html")
-def seq_tray():
-    d = Doc("09_sequence_tray", "Proposed tray-solver interaction",
-            "Sequence: Scheduler builds Input, calls Solve; the solver reads the topological order, records blocker "
-            "moves and dependencies in a Result and returns it; Scheduler applies the Result to the DAG.")
-    parts = [("caller", ":SchedulerRos", T.muted), ("sched", ":Scheduler", T.sky),
-             ("solver", "tray_solver_ : tray_assignment::Solver", T.amber), ("dag", "ctx->event_dag : ScheduleEventDag", T.violet)]
-    xs = {"caller": 40, "sched": 230, "solver": 560, "dag": 960}
-    head_y = 0
-    for k, label, col in parts:
-        w = text_width(label, 12.5, "mono", 600) + 28
-        d.rect(xs[k] - w / 2, head_y, w, 38, rx=8, fill=T.card, stroke=col, sw=1.5)
-        d.text(xs[k], head_y + 19, label, size=12.5, family="mono", weight=600, fill=col, anchor="middle")
-    y = 70
-    rows = []
-    step = 46
-    end_y = 0
-
-    def msg(a, b, text, *, ret=False, y_=None, col=T.fg2):
-        yy = y_
-        x1, x2 = xs[a], xs[b]
-        off = 6
-        xa = x1 + (off if x2 > x1 else -off)
-        xb = x2 - (off if x2 > x1 else -off)
-        d.line(xa, yy, xb, yy, stroke=col, sw=1.5, dash="6 4" if ret else None, layer="edges")
-        d.arrowhead((xb, yy), (xa, yy), kind="open" if ret else "filled", color=col, size=9)
-        tx = (xa + xb) / 2
-        label_pill(d, tx, yy - 13, text, color=col if not ret else T.muted, bg=T.bg, size=12)
-
-    def selfmsg(a, text, y_, col=T.fg2, h=26):
-        x = xs[a] + 6
-        d.polyline([(x, y_), (x + 34, y_), (x + 34, y_ + h), (x + 6, y_ + h)], stroke=col, sw=1.5, radius=4)
-        d.arrowhead((x + 2, y_ + h), (x + 34, y_ + h), kind="filled", color=col, size=8)
-        d.text(x + 44, y_ + h / 2, text, size=12, family="mono", fill=col)
-
-    # activations (drawn first, under messages)
-    y = 80
-    msg("caller", "sched", "Plan(request)", y_=y, col=T.sky)
-    a_sched0 = y
-    y += step
-    selfmsg("sched", "validate, expand jobs into ctx", y)
-    y += step + 6
-    msg("sched", "solver", "Solve(Input{initial_state, event_dag})", y_=y, col=T.amber)
-    a_solver0 = y
-    y += step
-    msg("solver", "dag", "GetTopologicalOrdering()  const", y_=y, col=T.violet)
-    a_dag = [(y, y + 34)]
-    y += 34
-    msg("dag", "solver", "ordering", ret=True, y_=y)
-    y += 40
-    loop_y0 = y - 18
-    selfmsg("solver", "fill tray id / destination (pure helpers)", y)
-    y += step + 2
-    opt_y0 = y - 14
-    selfmsg("solver", "record AddEvent(blocker move) in result.edits", y + 8)
-    y += 40
-    selfmsg("solver", "record AddDependency(blocker, root)", y + 6)
-    y += 28
-    opt_y1 = y + 14
-    y += 40
-    selfmsg("solver", "result.first_event_by_tray[tray] = first move", y)
-    y += 40
-    loop_y1 = y
-    y += 30
-    msg("solver", "sched", "stdx::Expected<Result>", ret=True, y_=y)
-    a_solver1 = y
-    y += step
-    msg("sched", "dag", "ApplyTrayAssignment: replay edits, set fills", y_=y, col=T.violet)
-    a_dag.append((y, y + 34))
-    y += 34
-    msg("dag", "sched", "stdx::Result (cycle check)", ret=True, y_=y)
-    y += step
-    selfmsg("sched", "AGV assignment (next stage)", y)
-    y += step
-    msg("sched", "caller", "PlanResponse", ret=True, y_=y)
-    a_sched1 = y
-    end_y = y + 30
-    # lifelines + activation bars (under layer)
-    for k, _, col in parts:
-        d.line(xs[k], 38, xs[k], end_y, stroke=T.border, sw=1.2, dash="4 5", layer="under")
-    for k, y0, y1, col in (("sched", a_sched0, a_sched1, T.sky), ("solver", a_solver0, a_solver1, T.amber)):
-        d.rect(xs[k] - 6, y0, 12, y1 - y0, rx=2, fill=T.tint(col, 0.35, T.bg), stroke=col, sw=1, layer="under")
-    for y0, y1 in a_dag:
-        d.rect(xs["dag"] - 6, y0, 12, y1 - y0, rx=2, fill=T.tint(T.violet, 0.35, T.bg), stroke=T.violet, sw=1,
-               layer="under")
-    # combined fragments
-    fx0, fx1 = xs["solver"] - 120, xs["dag"] + 130
-    for (y0, y1, tag, guard, inset) in ((loop_y0, loop_y1, "loop", "[for each event in topological order]", 0),
-                                         (opt_y0, opt_y1, "opt", "[route to target is blocked]", 14)):
-        d.rect(fx0 + inset, y0, fx1 - fx0 - 2 * inset, y1 - y0, rx=6, fill="none", stroke=T.faint, sw=1.2,
-               layer="under")
-        tw = text_width(tag, 11.5, "mono", 700) + 16
-        d.path(f"M{fx0 + inset} {y0 + 6} Q{fx0 + inset} {y0} {fx0 + inset + 6} {y0} L{fx0 + inset + tw + 8} {y0} "
-               f"L{fx0 + inset + tw + 8} {y0 + 12} L{fx0 + inset + tw} {y0 + 20} L{fx0 + inset} {y0 + 20} Z",
-               fill=T.muted_bg, stroke=T.faint, sw=1, layer="under")
-        d.text(fx0 + inset + 8, y0 + 10, tag, size=11.5, family="mono", weight=700, fill=T.fg2)
-        d.text(fx0 + inset + tw + 16, y0 + 10, guard, size=11.5, family="mono", fill=T.muted)
-    frame(d, title="Proposed tray-solver interaction",
-          subtitle="The solver only reads the DAG. Blocker moves and edges are recorded in the returned Result; "
-                   "Scheduler replays them into ctx->event_dag in one step, so a failed Solve leaves ctx untouched.",
-          badge_key="proposed",
-          legend=[("arrow", T.fg2, "synchronous call"), ("dep", T.muted, "return"),
-                  ("box", T.amber, "activation (executing)"), ("dashbox", T.faint, "combined fragment (loop / opt)")])
-    return d
-
 
 # --------------------------------------------------------------------------------------
 # 13 — ROS service / message composition

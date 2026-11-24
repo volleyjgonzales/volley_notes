@@ -78,7 +78,7 @@ const FIGS = __FIGS__;
 const nav=document.getElementById('nav'), stage=document.getElementById('stage');
 let cur=-1, svg=null, vb0=null, vb=null;
 const groups={};
-const DOCS={'01-background.html':'01 · Background','02-layout-file.html':'02 · Layout file','03-task-planning.html':'03 · Task planning','04-motion-planning.html':'04 · Motion planning','05-action-graph.html':'05 · Action graph','06-dispatch.html':'06 · Dispatch','07-issue-and-proposal.html':'07 · Issue & proposal','08-verification.html':'08 · Verification','09-simulation.html':'09 · Simulation'};
+const DOCS={'01-overview.html':'01 · Overview','02-garage-model.html':'02 · Garage model','03-layout-file.html':'03 · Layout file','04-plan-call.html':'04 · Plan call and data','05-task-planning.html':'05 · Task planning','06-motion-planning.html':'06 · Motion planning','07-action-graph.html':'07 · Action graph','08-dispatch.html':'08 · Dispatch','09-build-test-debug.html':'09 · Build, test and debug','10-simulation.html':'10 · Simulation','11-refactor.html':'11 · Refactor','12-theory.html':'12 · Theory and design notes'};
 FIGS.forEach((f,i)=>{(groups[f.doc]=groups[f.doc]||[]).push(i)});
 for(const [doc,idx] of Object.entries(groups)){
   const h=document.createElement('h2'); h.textContent=DOCS[doc]||doc; nav.appendChild(h);
@@ -135,8 +135,8 @@ const start=FIGS.findIndex(f=>'#'+f.name===location.hash); show(start>=0?start:0
 """
 
 # Reading order = figure numbering in the documents (site/src/content/*.html), in tab order.
-CONTENT = ("01-background.html", "02-layout-file.html", "03-task-planning.html", "04-motion-planning.html", "05-action-graph.html", "06-dispatch.html",
-           "07-issue-and-proposal.html", "08-verification.html", "09-simulation.html")
+# every NN-*.html in site/src/content, in file-name (= tab) order
+CONTENT = tuple(sorted(p.name for p in (Path(__file__).resolve().parents[2] / "site" / "src" / "content").glob("[0-9][0-9]-*.html")))
 FIRST_DOC: dict = {}   # figure name -> the document it first appears in
 def _doc_order():
     """Figure order and per-document numbers, read from the <img> order in the HTML sources."""

@@ -1,0 +1,517 @@
+<!--
+  11 — source of truth for the "Refactor" tab. Edit this file; the site build (site/) renders it.
+  Plan and rules for the rework: docs_plan/PLAN.md. Build check: see PLAN.md section 10.
+
+  Conventions (shared by all twelve tabs)
+  - <h2 data-num> / <h3 data-num> / <h4 data-num>: numbered at build time ("<h2>.<k>", "<h2>.<k>.<j>").
+    No number in the text.
+  - Every heading and figure has a stable id. Ids keep the prefix of the tab they were first written in
+    ("bg-", "ad-", "ly-", "nm-", ...), so links survive moves between tabs. New ids in this tab use "pr-".
+  - <a class="ref" href="#id">section 7</a> / <a class="ref" href="#…-fig-…">Figure 3</a>: the build
+    replaces the number with the current one; a reference into another tab also names that tab.
+  - <figure id="…-fig-NAME"><img src="figures/NAME.svg" alt="…"><figcaption>…</figcaption></figure>:
+    numbered at build time; NAME is the SVG from scripts/diagrams.
+  - <span class="math">TeX</span>, <div class="math">TeX</div>: rendered to MathML at build time.
+  - Links to another tab: <a href="#doc-KEY">Tab name</a> (keys in site/src/data/docs.ts). Keyword links
+    (glossary.yaml) and code highlighting are added at build time.
+  - The tab opens with <blockquote class="scope"> (PLAN.md section 6). Detail that is correct but not needed
+    by every reader goes in <details class="deep-dive"><summary>Deep dive: …</summary> … </details>.
+  - Status chips in this tab: <span class="status status-landed">landed</span>, <span class="status status-in-progress">in progress</span>,
+    <span class="status status-proposed">proposed</span>, <span class="status status-dropped">dropped</span> (styles in site.css).
+-->
+<h1>11 — Refactor</h1>
+<p><em>Where the scheduler core refactor (epic SW2-482) stands: what it is for, what has merged, what is on a branch, what is proposed next, and which decisions are still open. For engineers who will change the scheduler and need to know which parts of it are about to move.</em></p>
+<blockquote class="scope">
+  <p><strong>You will learn:</strong> why the scheduler core is being refactored; which tickets have landed on <code>main</code> and how they differ from the original proposal; how the tray assignment module of SW2-1203 is designed; what is proposed next and in what order; the invariants every refactor commit must keep, and the risks and decisions that are still open.</p>
+  <p><strong>Read first:</strong> <a href="#doc-overview">Overview</a> and <a href="#doc-plan-call">Plan call and data</a>; the stage tabs (<a href="#doc-task-planning">Task planning</a>, <a href="#doc-motion-planning">Motion planning</a>, <a href="#doc-action-graph">Action graph</a>) describe the pipeline as built. <strong>Not covered here:</strong> how the pipeline works today (those stage tabs); how to run the scenario tests (<a href="#doc-build-test-debug">Build, test and debug</a>); the evaluation of the event-graph strategy and the planning literature (<a href="#doc-theory">Theory and design notes</a>).</p>
+  <p><strong>Checked against:</strong> <code>main</code> at <code>0c91dfda0</code> (2026-11-24). Work on branches is labelled as such.</p>
+</blockquote>
+<p>Every item in this tab carries a status: <span class="status status-landed">landed</span> (merged to <code>main</code>), <span class="status status-in-progress">in progress</span> (on a branch or in an open pull request, not on <code>main</code>), <span class="status status-proposed">proposed</span> (a ticket or a design, no code), or <span class="status status-dropped">dropped</span> (proposed earlier and no longer planned). Ticket keys are Jira keys (<code>SW2-…</code>); PR numbers are pull requests in the volley repository.</p>
+
+<h2 data-num id="pr-ticket-and-scope">What the epic is for</h2>
+<p>The scheduler works, but most of it was one class, <code>Scheduler</code>, whose member functions decide and write the plan in the same place. The epic <strong>SW2-482, Scheduler Core Refactor</strong>, turns that class into stages with narrow inputs and outputs, so that each stage can be tested on its own and a stage's algorithm can be replaced without touching the others. Its first concrete goal, from ticket SW2-484, is one algorithm for planning tray moves across job types, behind an interface with today's algorithm as the first implementation, measured on at least ten real-site scenarios (SW2-487). Every step is behaviour-neutral unless it says otherwise: the recorded scenario files must give the same plan before and after.</p>
+<p>The problems the epic addresses, as they stood when it started (October 2026):</p>
+<ul>
+  <li><strong>Decisions and writes are mixed.</strong> Tray assignment and AGV assignment are <code>const</code> members of <code>Scheduler</code> that take the per-call <code>PlanContext</code> by shared pointer and edit it throughout their loops: they add events and edges to <code>event_dag</code>, fill in fields of events already in it, and update the bookkeeping maps. None of their decisions can be checked without building a whole <code>Scheduler</code> from a layout file and running the stage on a context.</li>
+  <li><strong>Everything can reach everything.</strong> Every helper is a member, so it can read the motion graph, the collision table, the cost model and every other member, and job expansion calls tray-assignment helpers directly. <a class="ref" href="#pr-fig-34_coupling_matrix">Figure 1</a> shows what each function of the two assignment stages uses on <code>main</code>.</li>
+  <li><strong>Duplicated and unreadable code.</strong> Two copies of the code that emits tray moves, functions of several hundred lines, two-letter member names (<code>gg_</code>, <code>table_</code>), project nicknames as function names (<code>AddDepsAfterAmiga</code>), and <code>BoolStringPair</code> returns that callers often ignored.</li>
+  <li><strong>Failures without reasons.</strong> A failed motion plan was reported to the caller as one generic sentence; the reason was only logged inside <code>motion_planner</code>.</li>
+  <li><strong>No safety net.</strong> The planning tests asserted a few properties each, so a refactor that changed a plan in an unasserted way would pass.</li>
+</ul>
+<figure id="pr-fig-34_coupling_matrix">
+  <img src="figures/34_coupling_matrix.svg" alt="What the tray and AGV assignment functions use">
+  <figcaption><strong>What the assignment stages touch on <code>main</code>.</strong> One row per function in <code>tray_assignment.cpp</code> and <code>agv_assignment.cpp</code>, one column per thing its body uses: <code>Scheduler</code> members, <code>PlanContext</code> fields, functions of other packages. The right-hand column lists callers outside the two files, which are the helpers that cannot move without their callers. Parsed from the snapshot; read the dots as "uses directly".</figcaption>
+</figure>
+<p>Out of scope from the start: a new optimal solver, and adding work to a schedule that is already running. Changes to the motion planner were also out of scope in the first plan; that changed when failure reasons were added (<a class="ref" href="#pr-what-has-landed">section 3</a>).</p>
+
+<h3 data-num id="pr-is-task-planning-too-complex">Necessary and avoidable complexity in task planning</h3>
+<p>Task planning is the largest stage and will stay the largest: it is where the garage's rules live (job types, bay modes and readiness, VECS charging, parking headings, size classes, blocking trays), while motion planning and the action graph are general algorithms. Moving blocking trays out of the way is a rearrangement problem of the sliding-puzzle kind, whose optimal version is hard in general. Not all of its size is necessary, though. The table sorts the avoidable parts by status.</p>
+<table>
+  <thead>
+    <tr><th>Source of size or coupling</th><th>Remedy</th><th>Status</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Very long functions (<code>DoTrayAssignments</code> 560 lines, <code>DoAgvAssignments</code> 365, <code>Plan</code> 291 before PR #1018)</td><td>Extract named methods; then free functions per decision</td><td><span class="status status-landed">landed</span> method extraction (PR #1018); <span class="status status-in-progress">in progress</span> free functions for tray assignment (SW2-1203)</td></tr>
+    <tr><td>Two copies of the tray move-emission code</td><td>One emission function and one root-move function, with the differences as explicit options</td><td><span class="status status-in-progress">in progress</span> (SW2-1203)</td></tr>
+    <tr><td>Everything is a <code>Scheduler</code> member and edits one context</td><td>A read-only <code>GarageServices</code> bundle; decisions return plain data; one writer per stage</td><td><span class="status status-in-progress">in progress</span> for trays (SW2-1203); <span class="status status-proposed">proposed</span> for expansion (SW2-1353) and AGVs (SW2-1205)</td></tr>
+    <tr><td>Decisions split across stages: expansion leaves tray ids and destinations blank and tray assignment fills them, so both replay the working state and both handle blocking trays</td><td>Let expansion state a goal and let the tray solver own the whole decision</td><td><span class="status status-proposed">proposed</span>, after SW2-484 (problem formulation, <a class="ref" href="#pr-ordered-plan-and-problem-formulation">section 5.7</a>)</td></tr>
+    <tr><td>Repair passes after greedy choices: AGV path repair, <code>OrderAllTransitionsAroundAgvLifts</code>, <code>RemoveRedundantEdges()</code> twice</td><td>Turn each repair into an input constraint of the stage that caused it, once benchmarks can show the effect</td><td><span class="status status-proposed">proposed</span>, after SW2-487</td></tr>
+    <tr><td>Greedy, one job at a time, no backtracking</td><td>A search- or optimisation-based solver behind the same interface (options compared in <a href="#doc-theory">Theory and design notes</a>)</td><td><span class="status status-proposed">proposed</span>, out of the epic's first scope</td></tr>
+  </tbody>
+</table>
+
+<h2 data-num id="pr-staged-plan">The plan in stages</h2>
+<p>The epic runs as a sequence of small tickets, one pull request each, each behaviour-neutral and checked against the recorded scenarios on every commit. The first plan (October 2026) had lettered stages inside one large tray-solver PR; on 2026-11-09 it was re-cut into separate tickets so that each PR stays reviewable, and the motion-planner work was added. The table lists the tickets in their planned order with their status on 2026-11-24.</p>
+<table>
+  <thead>
+    <tr><th>Stage of the first plan</th><th>Ticket</th><th>What it does</th><th>Status</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>A, baseline</td><td>SW2-1126</td><td>Record every planning test as a scenario file</td><td><span class="status status-landed">landed</span> PR #1007</td></tr>
+    <tr><td>B2, names</td><td>SW2-1135</td><td>Renames, <code>stdx</code> errors, <code>scheduler.cpp</code> split by stage, bug fixes</td><td><span class="status status-landed">landed</span> PR #1018</td></tr>
+    <tr><td>I, <code>planner_core</code> names</td><td>SW2-1170</td><td><code>stdx::Result</code> from event application, <code>EventDag</code>, <code>OnEvent</code> removed</td><td><span class="status status-landed">landed</span> PR #1056</td></tr>
+    <tr><td>B2, ROS boundary</td><td>SW2-1172</td><td>rclcppx node and parameters; then domain types in <code>PlanContext</code></td><td><span class="status status-landed">landed</span> first half (PR #1074); <span class="status status-proposed">proposed</span> second half</td></tr>
+    <tr><td>(new)</td><td>SW2-1171, with SW2-1249 to SW2-1252</td><td>Motion-planner clean-up and failure reasons, five stacked PRs</td><td><span class="status status-landed">landed</span> PRs #1071, #1076, #1083, #1085, #1097</td></tr>
+    <tr><td>C1, pure helpers</td><td>SW2-1203</td><td>Tray assignment's decisions as free functions in a module</td><td><span class="status status-in-progress">in progress</span> draft PR #1099</td></tr>
+    <tr><td>C2, tray solver</td><td>SW2-484</td><td>Tray assignment behind a solver interface</td><td><span class="status status-proposed">proposed</span>, blocked by SW2-1203</td></tr>
+    <tr><td>H (part)</td><td>SW2-1353</td><td>Job expansion as free functions in a module</td><td><span class="status status-proposed">proposed</span>, blocked by SW2-1203</td></tr>
+    <tr><td>C0, stage folders</td><td>SW2-1204</td><td>One library per stage and an include-boundary check in CI</td><td><span class="status status-proposed">proposed</span>, blocked by SW2-484</td></tr>
+    <tr><td>F, AGV module</td><td>SW2-1205</td><td>AGV assignment as a module, failures returned instead of thrown</td><td><span class="status status-proposed">proposed</span>, blocked by SW2-1204</td></tr>
+    <tr><td>G, benchmarks</td><td>SW2-487</td><td>At least ten real-site scenarios per solver, timed</td><td><span class="status status-proposed">proposed</span></td></tr>
+    <tr><td>J, stage packages</td><td>—</td><td>Promote a stage folder to its own ROS package</td><td><span class="status status-dropped">dropped</span> for now: the stage libraries of SW2-1204 give the same boundary inside one package</td></tr>
+  </tbody>
+</table>
+<p>Three rules apply to every ticket:</p>
+<ol>
+  <li><strong>Parity on every commit.</strong> The scheduler tests run with <code>SCHEDULER_CHECK_RECORDINGS=1</code>, every recorded scenario must match, and <code>git status</code> must show no change under <code>test/scenarios/</code>. The <a href="#doc-build-test-debug">Build, test and debug</a> tab shows how to run it.</li>
+  <li><strong>A behaviour change is deliberate and alone.</strong> A fix that changes a plan goes in its own commit with the reviewed diff of the scenario files it changes. A recording that changes unexpectedly is a defect in the refactor.</li>
+  <li><strong>Quirks are kept, then fixed with a ticket.</strong> Behaviour that looks wrong but that recordings depend on is moved unchanged and listed in the PR; the fix gets its own ticket (<a class="ref" href="#pr-risks-that-must-not-be-silently-fixed">section 8</a>).</li>
+</ol>
+
+<h3 data-num id="pr-where-the-code-will-live">Where the code will live</h3>
+<p>The scheduler package is divided by pipeline stage into three sections: task planning, motion planning and the action graph. Task planning holds the stage modules, each a folder under <code>include/scheduler/task_planning/</code>, <code>src/task_planning/</code> and <code>test/src/task_planning/</code>, with the namespace <code>volley::scheduler::task_planning::&lt;module></code> and a static library of its own. The first module is <code>tray_assignment</code> (SW2-1203); <code>job_expansion</code> (SW2-1353) and <code>agv_assignment</code> (SW2-1205) follow, and SW2-1204 adds libraries for validation, motion planning and the action graph and a CI check that a stage includes another only through its declared dependency. Until then, the rule that a module never includes <code>scheduler.hpp</code> or <code>plan_context.hpp</code> is kept by its link line: a module's tests link its library without the scheduler library.</p>
+<p>Two alternatives were considered and set aside. A folder named <code>tray_assignment/</code> directly under <code>scheduler/</code> (to avoid confusion with the unrelated <code>task_planner</code> package) was rejected in favour of the three-section layout; <code>task_planner</code> may later be deleted or absorbed. One ROS package per stage was set aside: a package boundary costs a <code>package.xml</code>, exported targets and an owner, and nothing outside the scheduler needs a stage yet.</p>
+
+<h2 data-num id="pr-what-has-landed">What has landed</h2>
+<p>Nine pull requests of the epic are on <code>main</code>. Together they made the scheduler's behaviour recordable, gave the code readable names and error values, moved the node onto the shared ROS layer, and rebuilt the motion planner's internals so that a failed plan says why. Neither assignment stage has moved yet: <code>AssignTrays</code> and <code>AssignAgvs</code> are still <code>Scheduler</code> members on <code>main</code>.</p>
+<table>
+  <thead>
+    <tr><th>Stage</th><th>Ticket</th><th>PR</th><th>Merged</th><th>What changed</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Baseline</td><td>SW2-1126</td><td>#1007</td><td>2026-10-29</td><td>Every planning test runs from a scenario file that records the plan; a viewer page shows them</td></tr>
+    <tr><td>Names</td><td>SW2-1135</td><td>#1018</td><td>2026-11-05</td><td>Renames, <code>PlanContext</code> header, <code>stdx</code> errors, one source file per stage, <code>volley::scheduler</code>, bug fixes</td></tr>
+    <tr><td><code>planner_core</code></td><td>SW2-1170</td><td>#1056</td><td>2026-11-11</td><td>Event application returns <code>stdx::Result</code>; <code>DiscreteGarageState::OnEvent</code> removed; <code>EventDag</code> and spelled-out accessors</td></tr>
+    <tr><td>Motion planner</td><td>SW2-1249</td><td>#1071</td><td>2026-11-16</td><td>Conflict-based search and other dead code removed; the clean-garage planning is "clear waypoints"</td></tr>
+    <tr><td>ROS layer</td><td>SW2-1172</td><td>#1074</td><td>2026-11-17</td><td>Scheduler runs as an rclcppx component; layout and motion-cost parameters required</td></tr>
+    <tr><td>Motion planner</td><td>SW2-1250</td><td>#1076</td><td>2026-11-18</td><td>Files and types renamed by script; package in <code>volley::motion_planner</code></td></tr>
+    <tr><td>Motion planner</td><td>SW2-1251</td><td>#1083</td><td>2026-11-18</td><td>One builder for every <code>TraversabilityMask</code>; a bare AGV is checked against a parked AGV as an AGV</td></tr>
+    <tr><td>Motion planner</td><td>SW2-1252</td><td>#1085</td><td>2026-11-20</td><td>One <code>BestFirstSearch</code> for every path search; tray path searches as plain functions</td></tr>
+    <tr><td>Motion planner</td><td>SW2-1171</td><td>#1097</td><td>2026-11-23</td><td>Motion planning reports why it failed; the event planner restructured; fixes found on the way</td></tr>
+  </tbody>
+</table>
+<p>The paragraphs below say, per ticket, what differs from the original proposal. The current code is described in the stage tabs; this tab does not repeat it.</p>
+<p><strong>Baseline (SW2-1126).</strong> The proposal was a parity header and reference files next to the tests. What landed is a scenario file per test under <code>src/planner/scheduler/test/scenarios/</code>: the authored part names the initial state and the request, the recorded part holds the response (or the event DAG before and after a stage) in a canonical form. The comparison is opt-in: CI runs each test's own assertions, and <code>SCHEDULER_CHECK_RECORDINGS=1</code> adds the comparison. The team chose that because a change to a cost, a speed or a layout moves every recording and must not force a re-record. A recording is today's behaviour, bugs included, not ground truth. A later PR (SW2-1191, #1043) added step-by-step review of each solution to the viewer.</p>
+<p><strong>Names (SW2-1135).</strong> The plan had two mechanical rename commits. The PR grew to seven commits: the renames, <code>PlanContext</code> in its own header, the split of <code>scheduler.cpp</code> into one file per pipeline stage (<code>job_expansion.cpp</code>, <code>tray_assignment.cpp</code>, <code>agv_assignment.cpp</code>, <code>validation.cpp</code>, <code>action_graph.cpp</code>), the move into <code>volley::scheduler</code>, the removal of the Eccles exception, of narration logging and of dead paths, and a commit of bug fixes found on the way (a failed expansion now leaves no events behind and is reported once; a repark starts from the tray's planned pose; failures that were ignored or read as zero are reported; the scheduled jobs come back in request order). Several names differ from the naming catalogue: booleans take an <code>is_</code> prefix (<code>is_dag_printing_enabled_</code>), the chain helpers are <code>ChainAfterLastEntityEvent</code> and <code>OrderAfterJobLeafEvents</code>, validation is <code>ValidateEventSequence</code>, and the last stage is <code>BuildActionGraph</code>. The ROS-boundary half of the plan (<code>AssetId</code>, a <code>ScheduledJob</code> type, <code>ReserveBaseScheduleAssets</code>) was deferred to SW2-1172.</p>
+<p><strong><code>planner_core</code> (SW2-1170).</strong> The proposal put these renames last, with <code>[[deprecated]]</code> aliases, and added an <code>ApplyEvent</code> method beside <code>OnEvent</code>. What landed went further and simpler: old names were removed outright because every caller is in the repository (<code>ScheduleEventDag</code> → <code>EventDag</code>, <code>SetDest</code>/<code>GetDest</code> → <code>SetDestination</code>/<code>GetDestination</code>, <code>AgvMove::GetSrc</code> → <code>GetSource</code>), and <code>OnEvent</code> was removed from <code>DiscreteGarageState</code> altogether, with about 500 call sites in <code>central</code>, the planner and the tools moved to <code>ApplyEvent</code>. The event-class renames (<code>BayTransition</code> → <code>BayStateChange</code>) were not made. A follow-up outside the epic (SW2-1211, #1079) made every event handler check before it mutates.</p>
+<p><strong>ROS layer (SW2-1172, first half).</strong> As proposed for the node: <code>SchedulerComponent</code> is now <code>rclcppx::Component&lt;SchedulerRos></code>, parameters are read once and are read-only, and a missing layout or motion-cost parameter stops the scheduler at start-up instead of being read as zero. The second half, which takes ROS message types out of <code>PlanContext</code>, has not started (<a class="ref" href="#pr-ros-types-out-of-the-plan-context">section 5.5</a>).</p>
+<p><strong>Motion planner (SW2-1171 and SW2-1249 to SW2-1252).</strong> Not in the first plan, which left the motion planner alone. Making failure reasons travel to the plan response touched the same files as the clean-up deferred from the review of PR #1018, so both were done together, as twelve commits in five stacked PRs. The renames (CHUGG → <code>EventTrajectoryPlanner</code>, <code>ContinuousState</code> → <code>GarageTimeline</code>, SIPP's <code>SippAgv</code> → <code>safe_interval_path_planning::AgvPlanner</code>, the static filters → <code>TraversabilityMask</code>) are listed in the <a href="#doc-motion-planning">Motion planning</a> tab. Two consequences for the proposals of this tab: conflict-based search no longer exists in the code, so a CBS solver behind a motion-solver interface would be written again (<a class="ref" href="#pr-swappable-motion-planners">section 5.8</a>); and <code>PlanMotions</code> already returns <code>stdx::Expected&lt;GarageTimeline></code> through the free function <code>PlanEventTrajectories</code>, which is the "wrap" step that proposal started with.</p>
+
+<h3 data-num id="pr-errors-stdxexpected-instead-of-boolstringpair">Errors as values: <code>stdx::Expected</code> instead of <code>BoolStringPair</code></h3>
+<p>Every scheduler and planner function that can fail now returns its failure: <code>stdx::Expected&lt;T></code> (a value or an error message), <code>stdx::Result</code> (success or an error message), or <code>stdx::Expected&lt;void, JobFailure></code> for a job expansion, whose error also says whether the job may be retried. Most are marked <code>[[nodiscard]]</code> one by one; some, such as <code>Scheduler::PlanMotions</code> and <code>BuildActionGraph</code>, are not. <code>stdx::Expected</code> is <code>tl::expected</code> from the <code>stdx</code> package, because the code base is C++20 and <code>std::expected</code> is C++23. PR #1018 made the change in <code>scheduler</code>; PR #1056 made it in <code>planner_core</code> and <code>DiscreteGarageState</code>, so no <code>BoolStringPair</code> is left in the planner packages. It remains in <code>central</code> and in parts of <code>common_ros</code> (<code>collision_geometry.hpp</code>, the garage safety checker). The convention for searches that find nothing is <code>std::optional</code>, with the reason logged; the SW2-1203 review proposes turning the tray parking search into <code>stdx::Expected</code> so its reason reaches the caller.</p>
+
+<h3 data-num id="pr-related-fixes">Behaviour fixes merged alongside</h3>
+<p>The same weeks brought scheduler bug fixes by the same author that are not part of the epic. Each changed plans on purpose, with its own ticket and recording diff, and the refactor has to carry each one forward. The stage tabs describe the behaviour; the list gives the ticket and PR so the history can be found.</p>
+<ul>
+  <li>SW2-905, #1036 (2026-11-10): tray destinations are kept clear of parked AGVs, and an AGV is moved to a charger when it must be (the AGV eviction search that SW2-1203 moves into its module).</li>
+  <li>SW2-1220, #1066 (2026-11-13): the blocking-tray search stops when tray arrangements repeat.</li>
+  <li>SW2-1215, #1061 (2026-11-13): a retrieve is rejected if its tray could not leave the bay afterwards.</li>
+  <li>SW2-1199, #1065 (2026-11-13): a ready tray move goes to the AGV standing under that tray.</li>
+  <li>SW2-1121, #1075 (2026-11-17): the bay fills of one rebalance plan no longer undo each other.</li>
+  <li>SW2-1274, #1077 (2026-11-17): a manual tray move that does not allow the reciprocal heading keeps its commanded heading.</li>
+  <li>SW2-1337, #1095 (2026-11-20): every VRC access is ordered after the previous one in motion order.</li>
+  <li>SW2-1284, #1084 (2026-11-24): trays in bays waiting for a patron stay where they are.</li>
+</ul>
+
+<h2 data-num id="pr-in-progress-tray-assignment-module">In progress: the tray assignment module (SW2-1203)</h2>
+<p>SW2-1203 moves tray assignment's decisions out of <code>Scheduler</code> into a library, <code>scheduler_tray_assignment</code>, as free functions that take a read-only <code>GarageServices</code> bundle and return plain data (tray ids, poses, parking plans) instead of events. Every write to the event DAG stays in <code>tray_assignment.cpp</code>. <strong>It is not on <code>main</code>:</strong> it is draft PR #1099, seven commits on branch <code>jmg/SW2-1203/tray-assignment-module</code>, rebased on <code>0c91dfda0</code>. The description below is the design as the ticket's plan and the branch hold it on 2026-11-24; names can still change in review. On <code>main</code>, tray assignment is as the <a href="#doc-task-planning">Task planning</a> tab describes it.</p>
+<p>The plan was approved on 2026-11-23 and replaces stage C1 of the first plan, which was written before the stage split, the AGV eviction search of SW2-905 and the namespace move. Every commit is checked against the recordings; none changes except where the last commit fixes a bug (below).</p>
+
+<h3 data-num id="pr-the-new-pieces-and-how-they-fit-together">The pieces and how they fit together</h3>
+<p><code>Scheduler::AssignTrays</code> keeps its signature and its loop over the event DAG in topological order. Where the loop used to decide inline or through a member, it now calls a module function, gets a plan back, and hands the plan to one of two file-local functions in <code>tray_assignment.cpp</code> that turn it into events and edges. <a class="ref" href="#pr-fig-60_tray_tree_after">Figure 2</a> shows the result.</p>
+<figure id="pr-fig-60_tray_tree_after">
+  <img src="figures/60_tray_tree_after.svg" alt="The tray_assignment module of SW2-1203">
+  <figcaption><strong>The tray_assignment module on the SW2-1203 branch.</strong> Six headers of free functions over <code>GarageServices</code>. <code>Scheduler::AssignTrays</code> calls them and passes their plans to <code>EmitMoveChain</code> and <code>CommitRootMove</code>, the only code that writes <code>PlanContext</code>. Not on <code>main</code>.</figcaption>
+</figure>
+<table>
+  <thead>
+    <tr><th>Header</th><th>Decides</th><th>Replaces on <code>main</code></th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>headings.hpp</code></td><td>The retrieval heading of a node for a payload; the pose a tray parks at; whether a node is a parking node or a waypoint</td><td><code>FindPreferredTrayHeadingForRetrieval</code>, <code>IsParkingWithoutBayOrCharger</code>, the heading fix duplicated in <code>ExpandReparkTrayJob</code> and <code>AssignDestinationAndUnblockingMoves</code></td></tr>
+    <tr><td><code>masks.hpp</code></td><td>The traversability mask with immobile trays; a tray's footprint; which trays are held in bays that are not ready to retrieve</td><td><code>BuildImmobileTrayMask</code>, <code>ComputeTrayCollisionId</code>, the held-bay helpers of #1084</td></tr>
+    <tr><td><code>empty_tray.hpp</code></td><td><code>ChooseEmptyTray</code>: the empty tray for a move that names none</td><td><code>AssignEmptyTrayToMove</code></td></tr>
+    <tr><td><code>blocking_trays.hpp</code></td><td><code>FindTrayParkingPlan</code>: a destination for a tray and the blocker moves that clear its way</td><td><code>ResolveBlockingTrays</code> and its two searches</td></tr>
+    <tr><td><code>agv_eviction.hpp</code></td><td><code>FindParkingPlanByEvictingAgvs</code>: the same, moving parked AGVs to chargers; <code>ChooseTrayParkingPlan</code>: the plan for a move without a destination</td><td><code>ResolveByEvictingAgvs</code> and the first half of <code>AssignDestinationAndUnblockingMoves</code></td></tr>
+    <tr><td><code>root_path.hpp</code></td><td>The main loop's decisions: the destination heading, the root tray's path and the trays blocking it</td><td><code>ResolveDestinationHeading</code> and inline blocks of <code>AssignTrays</code></td></tr>
+  </tbody>
+</table>
+<p>The design choices, each with its reason:</p>
+<ul>
+  <li><strong><code>GarageServices</code> holds const references and is owned by <code>Scheduler</code></strong> as <code>services_</code>, built in the constructor. <code>Scheduler</code> therefore deletes its copy and move operations, which it could not use anyway because of its atomic member. An accessor <code>Services()</code> exists for the one outside caller, job expansion's put-away check. The first plan passed services per <code>Solve</code> call; ownership by <code>Scheduler</code> was the author's choice in review.</li>
+  <li><strong>Results are plain data, never events.</strong> <code>PlannedTrayMove</code> is a tray id, a destination and the poses later moves are ordered after; <code>TrayParkingPlan</code> is a destination plus tray and AGV moves to apply first. Inside a search, trial moves are applied to a private copy of the state; the caller creates the <code>TrayMove</code> and <code>AgvMove</code> events with <code>MakeTrayMove</code> and <code>MakeAgvPoseMove</code> where it adds them.</li>
+  <li><strong>The free chargers come from a callback.</strong> Finding them needs the plan context's keep-out mask and AGV travel costs, which stay in <code>Scheduler</code> until SW2-1205. <code>FindChargersCallback</code> takes one <code>ChargerQuery</code> (the trial state, the AGV, the chargers already excluded).</li>
+  <li><strong>One emission function.</strong> <code>EmitMoveChain</code> and <code>CommitRootMove</code> replace the two copies of the code that added tray moves to the DAG. The copies differ in five ways (how the source pose is registered, whether the move is ordered after the destination's occupants, AGV eviction edges, the root tail, where the last-move-to-root edge is added); the differences stay, behind two options and an optional root-occupancy argument, so the recordings do not move.</li>
+  <li><strong>Tests without a <code>Scheduler</code>.</strong> Each header has its own test binary (<code>tray_*_tests</code>) that links only the module and a new <code>scheduler_initial_states</code> library, and loads the recorded initial states of real layouts. <code>utils.cpp</code> and <code>move_events.cpp</code> moved into a <code>scheduler_utils</code> library so the module need not link the scheduler library.</li>
+</ul>
+<p><strong>The one behaviour change.</strong> After each round of blocker moves, tray assignment re-scanned the root tray's remaining path against poses only, while the path search also counts trays that block an edge's sweep (a rotation). The last commit makes the re-scan and the advance check use both. On <code>275_sunrise_b</code> a loaded tray rotating at one stall sweeps a tray two stalls away while neither end pose touches it; no recorded scenario reaches that case, so no recording changes, and a new initial state and test cover it. Two failure texts also change: a trial move that fails inside a search names the tray or AGV and its destination instead of a job index, and a tray missing from the state fails with a message instead of an exception.</p>
+<p><strong>What is still to do in the PR.</strong> A review on 2026-11-24 asked for more in the same PR, and the author agreed: <code>FindTrayParkingPlan</code> returning <code>stdx::Expected</code> with its reason instead of logging it, the logger leaving <code>GarageServices</code>, the blocker-clearing loop of <code>AssignTrays</code> extracted into <code>root_path</code> (so the scheduler only emits), a guard in <code>ApplyTrayMove</code> against a tray already on the destination, and further tests. None of this was started on that date. The first plan gave the first two to SW2-484.</p>
+<p><strong>Follow-up tickets.</strong> Behaviour problems found during the work are left as they are and ticketed, each to be fixed with its own recording diff: the best-first search keeps the stale blocker list when it finds a cheaper route (SW2-1323); repark destinations kept off the root tray's path poses but not its swept edges (SW2-1357); a blank-tray request whose chosen tray already stands at the destination (SW2-1358); a parking heading that changes a destination after its reachability was checked (SW2-1359); the waypoint-stash rule applying to the root tray only (SW2-1354, needs a policy decision); greedy searches that cannot revisit an early choice (SW2-1355); footprints recomputed at every step (SW2-1356).</p>
+
+<details class="deep-dive" id="pr-deep-dive-tray-module-declarations">
+  <summary>Deep dive: the module's main declarations, as on the branch</summary>
+  <p>Trimmed from the headers of <code>jmg/SW2-1203/tray-assignment-module</code> at <code>d5cbb4eb7</code>; namespace <code>volley::scheduler::task_planning::tray_assignment</code> except for <code>GarageServices</code>, which is in <code>volley::scheduler</code>. Not on <code>main</code>.</p>
+  <pre><code class="language-cpp">// include/scheduler/garage_services.hpp
+/// The read-only garage the planning stages search; the Scheduler owns what it refers to.
+struct GarageServices {
+  GarageServices&amp; operator=(const GarageServices&amp;) = delete;
+  GarageServices&amp; operator=(GarageServices&amp;&amp;) = delete;
+
+  const GarageGraph&amp; motion_graph;
+  const CollisionTable&amp; collision_table;
+  const cost::MotionCostModel&amp; cost_model;
+  const Layout&amp; layout;
+  rclcpp::Logger logger;
+};
+
+// include/scheduler/task_planning/tray_assignment/empty_tray.hpp
+struct TrayChoice {
+  uint16_t tray_id = 0;
+  interfaces::msg::GaragePose destination;  // turned to the tray's heading when same or opposite
+};
+[[nodiscard]] stdx::Expected&lt;TrayChoice> ChooseEmptyTray(const GarageServices&amp; services,
+    const DiscreteGarageState&amp; state, const interfaces::msg::GaragePose&amp; destination);
+
+// include/scheduler/task_planning/tray_assignment/blocking_trays.hpp
+struct PlannedTrayMove {
+  uint16_t tray_id = 0;
+  interfaces::msg::GaragePose destination;
+  std::vector&lt;interfaces::msg::GaragePose> occupied_poses = {};  // later moves are ordered after these
+};
+struct TrayParkingPlan {
+  interfaces::msg::GaragePose destination;
+  std::vector&lt;PlannedTrayMove> tray_moves = {};  // applied in order before the tray moves
+  std::vector&lt;PlannedAgvMove> agv_moves = {};    // AGVs moved off the destination, first
+};
+struct ParkingRequest {
+  uint16_t tray_id = 0;
+  std::set&lt;uint16_t> immobile_trays = {};
+  VertexCollisionIdMap illegal_poses = {};
+  std::set&lt;uint16_t> unevictable_agvs = {};
+  bool is_retrieval_heading_enforced = false;
+  bool is_waypoint_stash_allowed = true;
+  bool is_parked_agv_overlap_allowed = false;
+};
+[[nodiscard]] std::optional&lt;TrayParkingPlan> FindTrayParkingPlan(
+    const GarageServices&amp; services, const DiscreteGarageState&amp; base_state, const ParkingRequest&amp; request);
+
+// include/scheduler/task_planning/tray_assignment/agv_eviction.hpp
+using FindChargersCallback = std::function&lt;std::vector&lt;interfaces::msg::GaragePose>(const ChargerQuery&amp;)>;
+[[nodiscard]] stdx::Expected&lt;TrayParkingPlan> ChooseTrayParkingPlan(const GarageServices&amp; services,
+    const DiscreteGarageState&amp; state, const ParkingRequest&amp; request,
+    const FindChargersCallback&amp; find_chargers, const std::function&lt;bool()>&amp; is_eviction_orderable);
+
+// include/scheduler/task_planning/tray_assignment/root_path.hpp
+struct RootTrayPath {
+  motion_planner::tray_path_search::Path steps;
+  CollisionEntityId_t footprint = 0;
+  std::vector&lt;uint16_t> blocking_trays;  // in the order the path first meets them
+  VertexCollisionIdMap illegal_poses;     // every vertex of the path, with the root tray's footprint
+};
+[[nodiscard]] stdx::Expected&lt;RootTrayPath> FindRootTrayPath(const GarageServices&amp; services,
+    const DiscreteGarageState&amp; state, const motion_planner::TraversabilityMask&amp; traversability_mask,
+    uint16_t tray_id, const interfaces::msg::GaragePose&amp; dest);
+</code></pre>
+  <p>What stays on <code>Scheduler</code> in <code>tray_assignment.cpp</code>: <code>AssignTrays</code>, the file-local <code>TrayAssignmentState</code> (working state, last event per tray, occupancy history, pending AGV moves), <code>RecordTransitionOccupancy</code>, <code>OrderAfterPriorOccupants</code>, <code>ChainTrayEvent</code>, the shell of <code>AssignDestinationAndUnblockingMoves</code>, <code>EmitMoveChain</code>, <code>CommitRootMove</code>, and <code>FindUnoccupiedChargersByTravelTime</code>, which job expansion and AGV costs also use and which the caller wraps into a <code>FindChargersCallback</code>.</p>
+</details>
+
+<h2 data-num id="pr-proposed-next">Proposed next</h2>
+<p>After SW2-1203 the epic moves the remaining stages out of <code>Scheduler</code> in the same pattern, then puts the stages behind interfaces that a second algorithm can implement. The order is fixed by the ticket links: SW2-1203, then SW2-484 and SW2-1353 in parallel, then SW2-1204, then SW2-1205. The benchmarks, the second half of SW2-1172 and the longer-term proposals are not on that chain. Each subsection gives the motivation and the status.</p>
+
+<h3 data-num id="pr-tray-solver-interface">Tray assignment behind a solver interface (SW2-484)</h3>
+<p><span class="status status-proposed">proposed</span> Ticket rewritten on 2026-11-09; blocked by SW2-1203. The goal is the one the epic started with: put tray assignment behind an abstract solver whose input and output are plain data, with today's algorithm as the first implementation, so other algorithms can be run against the same tests and benchmarks.</p>
+<ul>
+  <li><strong>The interface.</strong> Input: the initial garage state and the ordered steps of the plan, each a tray move request (tray and destination, either may be blank) or a state change (a bay or VECS transition). Result: the blanks filled, the moves the solver adds (blocker and eviction moves) and the ordering edges, all by id. A <code>Solver</code> class with one <code>Solve</code> method.</li>
+  <li><strong><code>DefaultSolver</code></strong> runs today's loop over the module's functions, recording moves and edges instead of writing the DAG, in the same order. Occupancy is keyed by step and move id.</li>
+  <li><strong>An adapter</strong> builds the input from the event DAG and applies the result back. <code>Scheduler::AssignTrays</code> runs an injected solver (a constructor parameter, <code>DefaultSolver</code> by default), and the legacy members are deleted.</li>
+  <li><strong>Two behaviour fixes</strong>, each its own commit with its reviewed recording diff: when several events occupy one pose, the order of their ordering edges depends on pointer hashes; and a tray move without a destination never registers its source and destination as occupied, so later moves are not ordered after it.</li>
+  <li><strong>Done when</strong> <code>Plan()</code> keeps its failure contract (a fake solver's error is reported and every pending job fails), <code>DefaultSolver</code> is tested on hand-built inputs without a <code>Scheduler</code> or a DAG, and the recordings are identical except for the two fixes.</li>
+</ul>
+
+<h4 data-num id="pr-why-return-a-result-and-how-it-is-applied">Why return a result, and how it is applied</h4>
+<p>The solver returns what it decided and one adapter writes it, because a solver that cannot write the context can be tested by its return value, timed without DAG mutation, compared with another solver, and replaced by a fake in tests; and a solve that fails halfway leaves the context untouched. Two earlier designs were dropped on the way. Handing the solver the event DAG read-only, with an ordered log of DAG edits to replay, was dropped in the design review of 2026-10-22: it kept the solver tied to <code>planner_core</code>'s shared event pointers and needed a "resolved copy" of each event. Returning a whole new DAG was never viable, because <code>EventDag</code> holds <code>std::shared_ptr&lt;ScheduleEvent></code>: a copy shares the event objects, and a deep copy needs a clone that <code>planner_core</code> does not have.</p>
+<p>The adapter carries one subtle obligation. The DAG's vertex indices follow the order of <code>AddEvent</code> calls, and <code>EventDag::GetTopologicalOrdering()</code> breaks ties between ready events by job index, then by vertex index. So the adapter must add the new moves in creation order, exactly as today's code calls <code>AddEvent</code>, and add every edge today's code adds (<code>AddDependency</code> drops a duplicate or an edge to a missing vertex without an error). Otherwise the topological order changes, and with it every later stage (<a class="ref" href="#pr-key-invariants-to-maintain">section 6</a>, invariant 8).</p>
+
+<h3 data-num id="pr-job-expansion-module">Job expansion as free functions (SW2-1353)</h3>
+<p><span class="status status-proposed">proposed</span> Surveyed and approved on 2026-11-23; ticket created, blocked by SW2-1203, blocks SW2-1204. Once tray and AGV assignment leave <code>Scheduler</code>, the job expansions would be its largest remaining group, and a library boundary cannot cover member functions. The survey found that the <code>Expand*Job</code> members use <code>this</code> only for read-only lookups (the garage services, the bay readiness fraction, one ROS callback); every write already goes through <code>PlanContext</code>. The chosen design moves them into <code>task_planning/job_expansion/</code> as a library, <code>scheduler_job_expansion</code>, holding bay rebalancing too, with <code>ExpandJob</code> and the retrieved-tray put-away check as public free functions over <code>GarageServices</code> and <code>PlanContext&amp;</code>; the per-type functions stay file-local and keep their bodies, so events and edges are added in the same order. The charger search and AGV travel duration become a shared utility that tray assignment's eviction also uses. <code>Plan()</code> keeps the rollback of a failed expansion. A writer type wrapping the context was considered and rejected: it would not hide the context, which expansions also read.</p>
+
+<h3 data-num id="pr-stage-libraries">One library per stage (SW2-1204)</h3>
+<p><span class="status status-proposed">proposed</span> Blocked by SW2-484. After the task-planning modules, validation, motion planning and the action graph are still one library, so any stage can include any other. SW2-1204 gives each its own folder and library target and adds a CI check that fails on a disallowed include. <code>PlanMotions</code> becomes a free function; the action-graph builders, today in an anonymous namespace of <code>action_graph.cpp</code>, move into the library with narrower inputs than the whole plan context. No behaviour change.</p>
+
+<h3 data-num id="pr-agv-assignment-module">AGV assignment as a module (SW2-1205)</h3>
+<p><span class="status status-proposed">proposed</span> Blocked by SW2-1204. AGV assignment is about twenty <code>Scheduler</code> members in <code>agv_assignment.cpp</code>, and four places in it <code>throw std::runtime_error</code> when adding to or reading the AGV order DAG fails, which <code>Plan()</code> does not catch. SW2-1205 gives it the layout of <code>tray_assignment</code>: free functions over <code>GarageServices</code>, the cost functions as pure functions, its own library and tests, and an entry point that still writes the event DAG (<code>SolveInPlace(input, event_dag)</code>) so that the stage moves without a new interface. The throws become returned failures. New direct tests cover path repair and <code>OrderAgvMovesAfterBlockingAgvs</code>. A solver interface for AGV assignment, and any change to how AGVs are chosen, are out of scope.</p>
+
+<h3 data-num id="pr-ros-types-out-of-the-plan-context">ROS types out of the plan context (SW2-1172, second half)</h3>
+<p><span class="status status-proposed">proposed</span> Not started. <code>PlanContext</code> still holds ROS types on <code>main</code>: it is constructed from an <code>rclcpp::Time</code>, holds <code>interfaces::msg::ScheduledJobData</code> jobs, and keys <code>last_event_by_entity</code> by <code>interfaces::msg::GarageEntityId</code>. The plan is one mechanical commit each: an <code>AssetId</code> type for garage entities with conversions in one place, a <code>ScheduledJob</code> type converted back in the response, a timepoint constructor, and a name for <code>ExcludeCommittedResources</code> that says it reserves the base schedule's assets. Done when <code>plan_context.hpp</code> includes no <code>interfaces/msg</code> or <code>rclcpp</code> header. Domain types that live in <code>common_ros</code> are out of scope.</p>
+
+<h3 data-num id="pr-benchmarks">Benchmarks (SW2-487)</h3>
+<p><span class="status status-proposed">proposed</span> To Do. The epic's measure of success: at least ten scenarios on real customer layouts per solver, timed, with saved baselines, so that a second solver can be compared with the first on success rate, plan quality and planning time. The scenario files of SW2-1126 already hold initial states on real layouts and make baseline capture deterministic; SW2-484's <code>Solve</code> can be timed without a DAG. Open: which objective "plan quality" means (<a class="ref" href="#pr-decisions-to-resolve-in-review">section 7</a>), and the timing environment.</p>
+
+<details class="deep-dive" id="pr-deep-dive-benchmark-proposal">
+  <summary>Deep dive: the proposed benchmark, parity and acceptance checks</summary>
+  <p>All of this is <span class="status status-proposed">proposed</span>; nothing in the repository implements it. It comes from the first plan and is kept as the starting point for SW2-487 and SW2-484.</p>
+  <p><strong>Dataset.</strong> At least ten scenarios per solver on real customer layouts (<code>tiny_lot</code> does not count), each covering one tray-solver and one AGV-solver characteristic: from a short move at low occupancy with one nearby AGV, through single and recursive blocking trays, narrow aisles, a full garage with no repark spot, the waypoint-stash fallback and mixed payload sizes, to several independent jobs and one tray moved several times. Most rows can start from an existing scenario test. A benchmark fixture records, beyond what a scenario file holds, the layout file's hash, the code SHA of its recording and how a customer site was anonymised.</p>
+  <p><strong>Method.</strong> Time the solver call alone, after the fixture is built, and <code>Scheduler::Plan</code> end to end separately; keep layout loading, the collision-table parse, YAML parsing and logging out of solver timings, and use the same build, host and thread count for every run. Per scenario, record the median and, with enough repetitions, the 95th percentile, and the runtime ratio <span class="math">q_k = \widetilde t_k / \widetilde t_k^{(0)}</span> against the baseline median (above 1 means slower; agree a threshold after measuring run-to-run variance). Save raw samples as CSV with the solver, scenario, layout hash, code SHA, build type, host, success, event and edge counts, the work, span and width of the action DAG, and a hash of the canonical recorded result (never of pointers or hash-map order).</p>
+  <p><strong>Parity of a second solver.</strong> Build two contexts independently from one scenario, run the default solver on one and the candidate on the other, and compare the canonical results; check that <code>Solve</code> is deterministic and leaves its input unchanged. Property tests on generated inputs (every tray move complete, the DAG acyclic, no two trays on one pose) would cover cases no recorded scenario has.</p>
+  <p><strong>Four test layers.</strong> Assertions in the stage tests; the recorded scenario files (landed, SW2-1126); replay of plan calls recorded in simulation through the old and new <code>Scheduler::Plan</code>, compared in canonical form, which needs a converter from a recorded <code>PlanRequest</code> to the scenario-file format (the base state as an initial state, job GUIDs, the planning time); and closed-loop simulation. The first plan ran replay on every pull request from the renames onwards and closed-loop runs before merging the tray and AGV solvers; the Simulation tab describes the checks that exist today (<a class="ref bare" href="#sm-checking-the-refactor">section 0</a>).</p>
+  <p><strong>Acceptance.</strong> The refactor is done when: the baseline is captured (landed, PR #1007); every tray-assignment, AGV-assignment and plan scenario passes with <code>SCHEDULER_CHECK_RECORDINGS=1</code> behind the new solvers; both solvers can be built in a test without a <code>Scheduler</code>; <code>Scheduler::Plan</code> calls only the new interfaces and the stage tests call the solvers; the benchmark scenarios and their baselines are stored; unit, advanced and system tests pass; and closed-loop runs show no collision, the same job outcomes and durations within the baseline's spread.</p>
+  <p><strong>Gaps a refactor should close.</strong> No direct tests for <code>OrderAgvMovesAfterBlockingAgvs</code>, <code>OrderAllTransitionsAroundAgvLifts</code>, <code>InsertVrcActionsIntoDag</code>, <code>ValidateMoveDestinationAndPath</code> or <code>CheckRetrievedTraysCanLeaveBays</code>; plan scenarios do not record the event DAG; the advanced tests have no recordings. Test time on CI (SW2-1222): load each collision table once per process, fold test binaries, use a binary table format, and download the table cache on pushes to <code>main</code>.</p>
+</details>
+
+<h3 data-num id="pr-vrc-planning-work">VRC planning work</h3>
+<p><span class="status status-proposed">proposed</span> Outside the epic, three pieces of VRC work touch the same stages; none is on <code>main</code>. SW2-1287 plans an insert or retrieve while every BLift holds a tray, by sending the job's tray to a destination that needs no blocking moves (a prototype on a local branch, stacked on PR #1084). SW2-1288 makes AGV assignment and the check before motion planning agree on whether an idle AGV parked at a VRC stop blocks the ride (a design and pull-request drafts in the author's notes). Tickets SW2-1338 to SW2-1341 would reserve the VRC carriage in the motion planner, so that the access order would no longer need to be added afterwards by <code>InsertVrcActionsIntoDag</code> and <code>GetTopologicalOrderingByMotionStart</code>; the Action graph tab describes that step on <code>main</code> (<a class="ref bare" href="#ag-the-access-order">section 0</a>).</p>
+
+<h3 data-num id="pr-ordered-plan-and-problem-formulation">An ordered plan, and a solver-neutral problem</h3>
+<p><span class="status status-proposed">proposed</span> Two drafts from 2026-11-08, for review; no ticket, no code. They look past the solver interfaces at the event DAG itself.</p>
+<ul>
+  <li><strong>Problem formulation.</strong> The event DAG carries three different things: problem constraints (job order, a bay ready before a tray enters), solver decisions (which tray, which stall, which AGV, blocker moves) and execution dependencies. The draft describes what the scheduler solves as a multi-agent pickup-and-delivery instance with precedence, as plain data any solver can read, with today's pipeline wrapped as solver number one and the scenario files reused as a benchmark. It recommends defining this boundary before changing the inside. SW2-484's step list is a narrow version of it.</li>
+  <li><strong>Ordered plan.</strong> Today every stage that needs "the state before event X" replays a topological order that nobody stores and that changes when an edge is added elsewhere, edges come from about ten places with their own rules, and some results depend on which edges are direct. The proposal stores one canonical order of events with stable ids, records each prerequisite with its reason, allows changes only through checked edits that fail with the conflicting prerequisites, and derives the execution graph at the end. The prototype would first shadow today's pipeline and compare, then build prerequisites while planning for one stage, and end in a go or no-go. Two bugs of early November (an eviction added without its chain, a replay-order mismatch between two stages) are the motivating cases.</li>
+</ul>
+<p>The theory behind both, and how the scheduler relates to the planning literature, is in <a href="#doc-theory">Theory and design notes</a>.</p>
+
+<h3 data-num id="pr-swappable-motion-planners">Swappable motion planners</h3>
+<p><span class="status status-proposed">proposed</span> An idea, no ticket. Keep the event trajectory planner, but make it one implementation of a common interface, so other solvers (prioritised search with a different order, conflict-based search, large-scale MAPF solvers) can be tried and benchmarked without touching the scheduler. Part of the groundwork has landed: motion planning is a free function, <code>PlanEventTrajectories</code>, over a <code>PlanningInputs</code> struct, and it returns <code>stdx::Expected&lt;GarageTimeline></code> with the reason for a failure (PR #1097). The hard part remains: the planner's input is the event DAG, with one planning routine per event class; part of the problem (start-state replay, footprint changes when an AGV lifts a tray, bay-door waits) is decided inside the planner; the action graph maps each motion back to its event; and some edges exist only to steer prioritised planning, which another solver may not need. <a class="ref" href="#pr-fig-99_motion_solver_interface">Figure 3</a> shows the proposed split.</p>
+<figure id="pr-fig-99_motion_solver_interface">
+  <img src="figures/99_motion_solver_interface.svg" alt="Swappable motion planners">
+  <figcaption><strong>Swappable motion planners.</strong> The scheduler builds a solver-neutral <code>MotionProblem</code> from the event DAG, selects a solver, and validates the returned <code>MotionPlan</code> before the action graph is built. The problem types and the interface live in <code>motion_planner</code>, next to the solvers. A proposal, not code.</figcaption>
+</figure>
+<details class="deep-dive" id="pr-deep-dive-motion-solver">
+  <summary>Deep dive: the proposed interface, the stages and the decisions it needs</summary>
+  <h4 data-num id="pr-the-motion-solver-interface">The interface</h4>
+  <p>The problem description has four parts (world, start, tasks, settings) and becomes one value type; the solver contract mirrors the tray solver's: a <code>const</code> function from a read-only problem to an <code>stdx::Expected</code> result. Sketch, all names proposed:</p>
+  <pre><code class="language-cpp">// PROPOSED: motion_planner/include/motion_planner/motion_problem.hpp
+namespace volley::motion_planner {
+
+struct Goal {                                  // one thing one entity must achieve
+  GoalId id;
+  interfaces::msg::GarageEntityId entity;      // which AGV, bay or VECS
+  std::variant&lt;DriveTo, PickUp, PutDown, DeviceChange> what;
+};
+
+struct MotionProblem {
+  const PlanningInputs&amp; world;                 // graph, collision table, cost model, durations
+  GarageTimeline start;                        // agents, loads, blocked places, at the start time
+  std::vector&lt;Goal> goals;                     // per entity, in the order that entity must do them
+  std::vector&lt;std::pair&lt;GoalId, GoalId>> precedence;  // a must finish before b starts
+  Objective objective = Objective::kFirstFeasible;
+  std::optional&lt;std::chrono::milliseconds> time_budget;
+};
+
+struct MotionPlan {
+  GarageTimeline timeline;                                         // timed motions per entity
+  std::unordered_map&lt;GoalId, std::vector&lt;MotionRef>> motions_by_goal;
+};
+
+class Solver {
+ public:
+  virtual ~Solver() = default;
+  [[nodiscard]] virtual stdx::Expected&lt;MotionPlan> Solve(const MotionProblem&amp; problem) const = 0;
+};
+
+// one validator for every solver: goals reached, precedence respected, no conflicts
+[[nodiscard]] stdx::Result Validate(const MotionProblem&amp; problem, const MotionPlan&amp; plan);
+
+}  // namespace volley::motion_planner
+</code></pre>
+  <p>The adapter in the scheduler maps each event to goals: an <code>AgvMove</code> to one <code>DriveTo</code>; a <code>TrayMove</code> to drive under the tray, pick up, drive to the destination, put down; a bay or VECS transition to one <code>DeviceChange</code>. Event edges become precedence between the last goal of one event and the first goal of the next. A classic MAPF instance is the case with one <code>DriveTo</code> per agent and no precedence, so standard MAPF benchmarks become tests for every solver. Stages: capture the current planner's timelines and validate them; wrap the current planner behind <code>Solver</code> with identical output; add <code>MotionProblem</code> and a round-trip test; add a second solver, first for problems without precedence; select the solver by parameter, falling back to the current one.</p>
+  <h4 data-num id="pr-motion-decisions">Decisions for the motion-planning work</h4>
+  <ul>
+    <li><strong>Objective.</strong> The current planner has none beyond feasibility in priority order. Comparing solvers needs one: sum of completion times, makespan, or the action DAG's critical path, which is what execution waits for.</li>
+    <li><strong>Determinism.</strong> Recordings and replays need the same plan for the same input; a randomised or time-budgeted solver needs a seed and a deterministic fallback.</li>
+    <li><strong>Time budget.</strong> The current planner has only an expansion cap per search; an anytime solver needs a budget per <code>Plan()</code> call and a rule for running out.</li>
+    <li><strong>Guide edges.</strong> Whether edges added only to make prioritised planning succeed (node-arrival orderings, path repair) are passed to other solvers. Leaving them out may give better plans and different behaviour; marking each edge with its kind is the first step.</li>
+  </ul>
+</details>
+
+<h3 data-num id="pr-future-performance">Performance instrumentation</h3>
+<p><span class="status status-proposed">proposed</span> An idea, no ticket. Improving the planners needs to know how long each stage takes and how that grows with the garage and the request. Nothing measures it today beyond the optional cost audit and the DAG dumps. The outline:</p>
+<ol>
+  <li><strong>Stage timers and work counters, always on.</strong> A scoped timer around each stage of <code>Plan()</code> fills a small per-call record (duration per stage; counts of jobs, events, edges, searches, expansions, blockers resolved), logged with the scheduler's report so every simulation recording carries it. <code>BestFirstSearch</code> already returns counts of what it searched.</li>
+  <li><strong>Call-level detail on demand.</strong> A sampling profiler (<code>perf</code> with flame graphs) on the scenario tests needs no code change; an instrumenting profiler such as Tracy when finer detail is needed. One scope macro in the code can serve every backend.</li>
+  <li><strong>An evaluation against a budget.</strong> Agree a planning-time budget first (Dispatch can call the planner every 850 ms, <code>kPlannerPeriod</code> in <code>central_timing.hpp</code>), vary one size parameter at a time (jobs, trays, AGVs, blockers per move, length of the running schedule), and capture slow plans in the field as replayable requests. Gate CI on work counters, which are stable across machines, and measure plan quality separately so that a faster planner producing worse plans is not mistaken for an improvement.</li>
+</ol>
+
+<h2 data-num id="pr-key-invariants-to-maintain">The invariants any refactor must keep</h2>
+<p>A refactor of the scheduler moves code without changing what <code>Scheduler::Plan</code> produces. The recordings check the end result; the properties below are what keeps it unchanged, and a reviewer should check each one against a change that moves planning code. Dispatch adds its own assumptions about every response (topological order, chained commands per machine, each AGV command starting where the previous one ended, <code>node_indices</code> covering the schedule, <code>success = false</code> only for an unreadable request); they are listed in the Dispatch tab (<a class="ref bare" href="#ds-what-dispatch-assumes">section 0</a>).</p>
+<ol>
+  <li><strong>Plans are unchanged.</strong> Every recorded scenario matches with <code>SCHEDULER_CHECK_RECORDINGS=1</code>; a deliberate change is its own commit with its reviewed recording diff.</li>
+  <li><strong>The failure contract holds.</strong> If a stage after expansion fails, <code>Plan()</code> reports every expanded job failed with the stage's message and a fixed prefix (<code>"Failed tray assignments: "</code>, <code>"Failed AGV assignments: "</code>, …), and the response's <code>success</code> stays <code>true</code>. A job whose own expansion failed is reported once and leaves no events behind.</li>
+  <li><strong>Every tray move is complete.</strong> After tray assignment, every <code>TrayMove</code> that will execute has a tray id and a destination.</li>
+  <li><strong>The event DAG stays acyclic.</strong> <code>EventDag::GetTopologicalOrdering()</code> succeeds after every stage. <code>AddDependency</code> does not check for cycles, so the code that adds edges must.</li>
+  <li><strong>Each tray's moves form a chain in physical order</strong>, and <code>first_event_by_tray[tray]</code> is that tray's first move, never its last (using the last creates cycles when one AGV moves a tray twice).</li>
+  <li><strong>Blocker moves come in prerequisite order</strong>, and a tray already being moved is not chosen again in the same resolution (<a class="ref" href="#pr-fig-03_garage_xy">Figure 4</a>).</li>
+  <li><strong>AGV matching and arrival ordering are unchanged</strong> by a change that does not set out to change them: disabled AGVs, AGVs trapped in a bay that is not ready to retrieve, reachability, lift state and busy AGVs are respected, and no two AGVs are ordered onto one node at once (<code>OrderArrivalAfterPriorOccupant</code>, <code>OrderAgvMovesAfterBlockingAgvs</code>).</li>
+  <li><strong>Event and edge creation order is behaviour.</strong> Vertex indices follow <code>AddEvent</code> order, and the event DAG's topological order breaks ties by job index, then vertex index, so code that moves event creation must keep the order of <code>AddEvent</code> calls; code that iterates out-edges (as the depth-first <code>Dag::GetTopologicalOrdering</code> of the action DAG does) also depends on the order of <code>AddDependency</code> calls.</li>
+  <li><strong>Events are never removed from the plan's DAG.</strong> <code>Dag::Remove</code> shifts every later vertex index down by one, and later stages map motions back to events by index; never cache a vertex across a <code>Remove</code>.</li>
+  <li><strong><code>RemoveRedundantEdges()</code> and AGV path repair stay where they are</strong> (<a class="ref" href="#pr-risks-that-must-not-be-silently-fixed">section 8</a>, risks 2 and 3).</li>
+  <li><strong>A module does not reach back.</strong> A task-planning module never includes <code>scheduler.hpp</code> or <code>plan_context.hpp</code>, and its tests link its library without the scheduler library.</li>
+</ol>
+<figure id="pr-fig-03_garage_xy">
+  <img src="figures/03_garage_xy.svg" alt="Garage setup with two blocking trays">
+  <figcaption><strong>Invariant 6 in a picture.</strong> AGV-1 carries tray T1 toward the goal; trays T2 and T3 sit on the route, so two blocker moves (T2 → S3, T3 → S4) must finish first, and they are independent of each other. Schematic, not a customer layout.</figcaption>
+</figure>
+
+<h2 data-num id="pr-decisions-to-resolve-in-review">Decisions still open</h2>
+<p>Most structural decisions of the first plan are settled: errors as values, the stage layout under <code>task_planning/</code>, <code>GarageServices</code> owned by <code>Scheduler</code>, plain-data solver input without the event DAG, parity through the scenario files, and renames without deprecated aliases when every caller is in the repository. The table lists what is still open, with the current recommendation.</p>
+<table>
+  <thead>
+    <tr><th>Decision</th><th>Recommendation</th><th>What would settle it</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Solver injection for SW2-484</td><td>A <code>Scheduler</code> constructor parameter holding a <code>std::unique_ptr</code> to the solver, <code>DefaultSolver</code> by default; a virtual <code>Solve</code></td><td>Whether solvers must be swapped at run time (a parameter) or only in tests</td></tr>
+    <tr><td>What "same result" means for a second solver</td><td>Same tray and AGV assignments, the same edge set after <code>RemoveRedundantEdges()</code>, the same final state and errors; for a deliberately different solver, success rate and an objective instead</td><td>The objective (next row) and stable event ids</td></tr>
+    <tr><td>Objective for comparing solvers</td><td>The action DAG's critical path, with makespan and sum of completion times reported alongside</td><td>What operators care about: retrieve latency, throughput, or both</td></tr>
+    <tr><td>Problem formulation before or after the ordered plan</td><td>Formulation first: it defines the boundary any solver needs, and SW2-484 can adopt its vocabulary</td><td>Review of the two drafts</td></tr>
+    <tr><td>Waypoint-stash policy (SW2-1354)</td><td>Decide whether blockers and recursion may stash on a waypoint when the root tray may not</td><td>A garage-operations decision, then a recording diff</td></tr>
+    <tr><td>Event-class and class renames in shared packages</td><td><code>BayTransition</code> → <code>BayStateChange</code>, <code>GarageGraph</code> → <code>MotionGraph</code>, <code>CollisionEntityId</code> → <code>FootprintType</code> (<a class="ref" href="#nm-proposed-future-work-naming">section 9</a>)</td><td>Agreement from the owners of <code>planner_core</code> and <code>common_ros</code></td></tr>
+    <tr><td>The <code>task_planner</code> package</td><td>Delete it, or move <code>BottleneckAssignment</code> into the AGV module, once SW2-1205 lands</td><td>Whether anything else uses it</td></tr>
+  </tbody>
+</table>
+
+<h3 data-num id="pr-base-schedule-reservation">The base-schedule reservation</h3>
+<p>Open, no ticket beyond the rename in SW2-1172. When a plan call arrives while a schedule is running, <code>Plan()</code> marks every AGV, bay and charger the running schedule uses, and the start and end nodes of its AGV commands, as disabled for the whole plan (<code>ExcludeCommittedResources</code> in <code>scheduler.cpp</code>; the <a href="#doc-plan-call">Plan call and data</a> tab explains it, and <code>PlanContext::keep_out_masks</code> holds the resulting masks). Two changes are proposed:</p>
+<ul>
+  <li><strong>Keep a record of what was reserved</strong> (no behaviour change except messages). A function named for its intent, for example <code>ReserveBaseScheduleAssets</code>, returns which AGVs, bays, VECS and nodes it reserved, and <code>Plan()</code> keeps that record in the context, so a failure can say "AGV 2 is reserved by the running schedule" instead of "tried to move a disabled AGV 2".</li>
+  <li><strong>Time-bounded reservations</strong> (a behaviour change, later). The motion planner already starts each AGV when its initial trajectory ends. Seeding those trajectories with the base schedule's actions would let a busy AGV take new work after its last base action and free reserved nodes once vacated. Task planning would then have to start a busy AGV at its base-schedule end pose, and Dispatch would have to agree how such a plan is joined to the running one; the <a href="#doc-dispatch">Dispatch</a> tab describes the current join. VRC commands in the base schedule do not reserve their VRC today.</li>
+</ul>
+
+<h2 data-num id="pr-risks-that-must-not-be-silently-fixed">Risks still live</h2>
+<p>These are behaviours on <code>main</code> that look wrong and that recordings depend on. A refactor keeps each one exactly; changing one is a behaviour change with its own commit, ticket and recording diff. The numbering is stable so other tabs can cite a risk by number.</p>
+<ol>
+  <li><strong>AGV busy time starts at zero.</strong> <code>AgvAssignmentState::busy_duration_by_agv</code> starts every AGV at zero, with a <code>TODO</code> to start from the time until it finishes its assigned events. The matching costs depend on it.</li>
+  <li><strong><code>RemoveRedundantEdges()</code> runs twice</strong>, at the end of <code>AssignAgvs</code> and again in <code>Plan()</code>. The <code>TODO</code> above the second call says planning may fail without it and that calling it after tray assignment instead breaks AGV assignment; nobody has confirmed why.</li>
+  <li><strong>Some code reads only direct edges.</strong> A likely reason for risk 2: <code>PropagateEarliestStartToChildren</code> passes a tray move's duration to its direct children only, and <code>OrderTransitionAroundAgvLifts</code> inspects direct in- and out-edges. If the reduction replaces a direct edge A → C with a path A → B → C, C no longer sees A, and the matching changes. Treat this as a hypothesis to test, not a fix. <code>HasDependency</code> checks a direct edge too, so after the reduction it is the wrong question for "must A finish before C".</li>
+  <li><strong><code>TrayMove::ApplyTo</code> treats blank fields specially.</strong> No tray id: nothing happens. No destination: the tray and its payload are removed from the state. Another tray already on the destination: it is moved to node 0, heading 0. Later jobs' working state depends on this; a solver that replays half-specified moves must reproduce it, and a search that applies trial moves must never apply one onto an occupied destination.</li>
+  <li><strong>Vertex indices shift on removal</strong> (invariant 9).</li>
+  <li><strong>Lost edges are silent.</strong> <code>AddDependency</code> returns <code>false</code> without an error when an endpoint is missing or the edge exists, and <code>WouldCreateCycle</code> returns <code>false</code> ("safe") when an endpoint is missing. Code that reorders <code>AddEvent</code> and <code>AddDependency</code> calls can drop edges without any error.</li>
+  <li><strong>Occupant order depends on pointer hashes.</strong> When several events occupy one pose, tray assignment's occupancy history returns them in the order of an unordered set of shared pointers, so the order of their ordering edges can depend on addresses. A change that moves event creation can change it without changing logic; stop and decide before re-recording. SW2-484 fixes it by keying occupancy by id.</li>
+  <li><strong>A tray move without a destination registers no occupancy</strong> for its source or destination, so later moves are not ordered after it. Fixed in SW2-484.</li>
+  <li><strong>AGV assignment throws</strong> in four places instead of returning a failure. Fixed in SW2-1205.</li>
+  <li><strong>Count only real sites toward the benchmark goal.</strong> The scenario tests run mostly on real layouts (<code>275_sunrise_b</code>, <code>5675_pecos_combined</code>, <code>38_gramercy</code> and others under <code>test/scenarios/initial_states/</code>), and on the synthetic <code>tiny_lot</code> for cases no real layout produces.</li>
+</ol>
+
+<h2 data-num id="nm-proposed-future-work-naming">Remaining renames</h2>
+<p><span class="status status-proposed">proposed</span> Every row in this section is a proposal; none is on <code>main</code>. The naming catalogue proposed one name per concept across the whole stack. On <code>main</code>, the rows for <code>scheduler</code> are done (PR #1018), as are the <code>planner_core</code> DAG and accessor names (PR #1056) and the <code>motion_planner</code> names (PR #1076, under the names that PR chose). What remains is listed here as one catalogue in four parts, one per package. These are recommendations, not decisions: the shared packages and the ROS interfaces belong to other owners, and the cost grows with each tier.</p>
+
+<h3 data-num id="nm-how-to-read-this-list">Tiers</h3>
+<p>Every row carries a tier (a letter, not a status): how far the change reaches.</p>
+<table>
+  <thead>
+    <tr><th>Tier</th><th>Scope</th><th>Cost and timing</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>A</td><td>Names private to <code>scheduler</code></td><td>One package, one PR; in the change that moves the code</td></tr>
+    <tr><td>B</td><td>Public C++ API of <code>common_ros</code> and <code>planner_core</code></td><td>Every package that includes the header; batch per header, callers updated in the same change</td></tr>
+    <tr><td>C</td><td>ROS messages and services in <code>interfaces</code></td><td>Every node, tool, fixture and stored event that names the field; a type change breaks the byte layout. Once, as one versioned interface change</td></tr>
+  </tbody>
+</table>
+
+<h3 data-num id="nm-naming-rules">Naming rules</h3>
+<p>The rules that produce the proposals, so that a name not listed can be decided the same way. Most come from the Google C++ Style Guide, ROS REP 103 (units) and the robotics and graph literature.</p>
+<h4 data-num id="nm-rule-spell-words-out">Spell words out</h4>
+<p><code>motion_graph_</code>, not <code>gg_</code>; <code>pose_vs_pose_</code>, not <code>ppmap_</code>. Standard abbreviations stay: AGV, VRC, VECS, DAG, GUID, id, ROS, <code>ctx</code>, the <code>SPtr</code> suffix.</p>
+<h4 data-num id="nm-rule-one-concept-one-word">One concept, one word</h4>
+<p>node (a place), heading (integer degrees), yaw (radians), pose (node and heading), vertex (a pose's number in the motion graph), transition (an allowed AGV move), dependency (an ordering in a DAG), asset (a physical thing the scheduler plans for), size class (the footprint rectangle class), footprint type (which shape a collision query uses), job (what a client asks for), event (the planner's unit), action (the dispatched unit), VRC (the vertical conveyor; "lift" is the AGV's deck).</p>
+<h4 data-num id="nm-rule-endpoints">Endpoint pairs: one pair per kind</h4>
+<p>Graph edges: <code>source</code>, <code>target</code>. Motions and commands: <code>start</code>, <code>goal</code>. State changes: <code>from</code>, <code>to</code>. A job's target: <code>destination</code>.</p>
+<h4 data-num id="nm-rule-units">Units in the name when they are not obvious</h4>
+<p>Unit last: <code>_m</code>, <code>_rad</code>, <code>_s</code>. <code>heading</code> and <code>yaw</code> carry their unit in the word.</p>
+<h4 data-num id="nm-rule-ids-and-indices">Ids, indices and their types</h4>
+<p><code>id</code> is the object's own identity, <code>&lt;asset>_id</code> refers to another object, <code>_index</code> is a position in an array. One integer type per id everywhere; generated ids are <code>Guid</code>.</p>
+<h4 data-num id="nm-rule-maps">Maps are named <code>&lt;value>_by_&lt;key></code></h4>
+<p>What you get back, then what you look it up with: <code>first_event_by_tray</code>, <code>busy_duration_by_agv</code>, <code>node_ids_by_type_</code>. A map keyed by the object's own id may keep the plural (<code>trays_</code>).</p>
+<h4 data-num id="nm-rule-booleans">Booleans</h4>
+<p>In messages, an adjective without prefix (<code>disabled</code>, <code>charging</code>). In C++, functions start with <code>Is</code>, <code>Has</code> or <code>Can</code>, and variables with <code>is_</code>.</p>
+<h4 data-num id="nm-rule-state-status">State versus status</h4>
+<p><strong>state</strong> is an asset's state-machine value; <strong>status</strong> is how far a job or action has progressed.</p>
+<h4 data-num id="nm-rule-same-object-same-name">The same object has the same name at every layer</h4>
+<p>Member, struct field, parameter and local: <code>collision_table</code>, <code>motion_graph</code>, <code>cost_model</code>, <code>layout</code>, as <code>GarageServices</code> uses them.</p>
+<h4 data-num id="nm-rule-plan-word">"Plan" means the <code>Plan()</code> call</h4>
+<p>The job methods expand jobs into events (<code>Expand&lt;Type>Job</code>); they do not plan.</p>
+
+<h3 data-num id="nm-schedulecontext">The scheduler</h3>
+<p>Tier A. Everything else in <code>scheduler</code> was renamed in PR #1018.</p>
+<table>
+  <thead><tr><th>Current on <code>main</code></th><th>Proposed</th><th>Tier</th><th>Why</th></tr></thead>
+  <tbody>
+    <tr><td><code>ExcludeCommittedResources</code> (file-local, <code>scheduler.cpp</code>)</td><td><code>ReserveBaseScheduleAssets</code>, returning a record of what it reserved</td><td>A</td><td>Names the intent; the record lets failures say why (<a class="ref" href="#pr-base-schedule-reservation">section 7.1</a>). Planned in SW2-1172</td></tr>
+    <tr><td><code>PlanContext::last_event_by_entity</code>, keyed by <code>interfaces::msg::GarageEntityId</code></td><td><code>last_event_by_asset</code>, keyed by <code>AssetId</code></td><td>A</td><td>"Asset" frees "entity"; follows the <code>AssetId</code> type of SW2-1172</td></tr>
+    <tr><td><code>CollectAndCollapseTrajectoryMotions</code>, <code>BuildActionDagFromMotions</code>, <code>TransferEventDagDepsToActionDag</code>, <code>InsertVrcActionsIntoDag</code>, <code>BuildScheduledActionsArray</code></td><td><code>action_graph::CollectMotions</code>, <code>BuildActionDag</code>, <code>CopyEventDependencies</code>, <code>InsertVrcActions</code>, <code>FlattenActionDag</code></td><td>A</td><td>The namespace says which DAG; "dependency" spelled out. With the action-graph library of SW2-1204</td></tr>
+    <tr><td><code>final_actions_dag</code></td><td><code>action_dag</code>, with <code>using ActionDag = Dag&lt;interfaces::msg::ActionNode></code></td><td>A</td><td>Pairs with <code>EventDag</code>; "final" says nothing inside one function</td></tr>
+  </tbody>
+</table>
+
+<h3 data-num id="nm-planner-core"><code>planner_core</code>: events</h3>
+<p>Tier B. The DAG and accessor renames are done (PR #1056); the event classes keep their names.</p>
+<table>
+  <thead><tr><th>Current on <code>main</code></th><th>Proposed</th><th>Tier</th><th>Why</th></tr></thead>
+  <tbody>
+    <tr><td><code>BayTransition</code>, <code>VecsTransition</code>, <code>VrcTransition</code></td><td><code>BayStateChange</code>, <code>VecsStateChange</code>, <code>VrcStateChange</code></td><td>B</td><td>"Transition" is also the motion-graph edge type; these events apply <code>*StateChanged</code> messages</td></tr>
+    <tr><td><code>ScheduleEventType::{BAY_TRANSITION, VECS_TRANSITION, VRC_TRANSITION}</code></td><td><code>{BAY_STATE_CHANGE, VECS_STATE_CHANGE, VRC_STATE_CHANGE}</code></td><td>B</td><td>Follows the classes; <code>VRC_TRANSITION</code> is also a <code>TransitionType</code> value with another meaning</td></tr>
+    <tr><td><code>ToString()</code> and <code>operator&lt;&lt;</code> print <code>"Task ID: "</code></td><td><code>"job_index="</code></td><td>B</td><td>It is a job index; logs are searched for it. Check tests and log tools first</td></tr>
+    <tr><td><code>BayTransition::src_state_</code>, <code>GetSourceState</code></td><td><code>from_state_</code>, <code>GetFromState</code></td><td>B</td><td>Endpoint rule for state changes</td></tr>
+    <tr><td><code>TrayMove::dest_</code> (the accessors are already <code>GetDestination</code>, <code>SetDestination</code>)</td><td><code>destination_</code></td><td>B</td><td>Private member; matches its accessors</td></tr>
+    <tr><td><code>ScheduleEvent::GetGarageEntityId()</code></td><td><code>GetAssetId()</code></td><td>B</td><td>Follows <code>AssetId</code>; can return the message type until the interfaces change</td></tr>
+  </tbody>
+</table>
+
+<h3 data-num id="nm-garagegraph"><code>common_ros</code>: the garage model</h3>
+<p>Tier B, all unchanged on <code>main</code>. <code>GarageServices</code> and the scheduler already call the object the motion graph; only the class name is open.</p>
+<table>
+  <thead><tr><th>Current on <code>main</code></th><th>Proposed</th><th>Tier</th><th>Why</th></tr></thead>
+  <tbody>
+    <tr><td><code>GarageGraph</code></td><td><code>MotionGraph</code></td><td>B</td><td>Vertices are poses, edges are AGV transitions; "garage graph" could be any of three graphs</td></tr>
+    <tr><td><code>BoostPoseGraph</code>, <code>base_graph_</code></td><td><code>BoostMotionGraph</code>, <code>boost_graph_</code></td><td>B</td><td>"Base" already means the base state and the base schedule</td></tr>
+    <tr><td><code>pose_to_vertex_</code>, <code>edge_index_to_vertices_</code>, <code>node_retrieval_heading_</code></td><td><code>vertex_by_pose_</code>, <code>endpoints_by_edge_index_</code>, <code>retrieval_heading_by_node_</code></td><td>B</td><td>Map rule</td></tr>
+    <tr><td><code>GetFromGarageRep(pose)</code></td><td>remove; use <code>GetVertexFromPose(pose)</code></td><td>B</td><td>A second name for the same lookup</td></tr>
+    <tr><td><code>GarageNodeFromVertex</code></td><td><code>GetNodeFromVertex</code></td><td>B</td><td>Same pattern as its siblings</td></tr>
+    <tr><td><code>TransitionType::{LOCOMOTE, STRAFE, ROTATION, VRC_TRANSITION}</code>, <code>LocomoteOrStrafe</code></td><td><code>{TRANSLATE_LONGITUDINAL, TRANSLATE_LATERAL, ROTATE, RIDE_VRC}</code>, <code>ClassifyTranslation</code></td><td>B</td><td>Along or across the heading says what each is</td></tr>
+    <tr><td><code>Transition::length</code> (metres or radians)</td><td><code>distance_m</code> and <code>angle_rad</code></td><td>B</td><td>One field, two units</td></tr>
+    <tr><td><code>PoseGraph</code>, <code>pose_indices_</code>, <code>pose_neighbors_</code>, <code>node_id_to_index_</code></td><td><code>PoseLattice</code>, <code>index_by_pose_</code>, <code>neighbors_</code> (a struct per pose), <code>index_by_node_id_</code></td><td>B</td><td>"Pose graph" means the SLAM graph in robotics; map rule</td></tr>
+    <tr><td><code>resource_windows_</code>, <code>kResourceSizeIndexAgv</code>, <code>parking_window_buffer_</code>, <code>GetBufferedResourceWindow</code></td><td><code>size_classes_</code>, <code>kSizeClassAgv</code>, <code>footprint_margin_</code>, <code>GetSizeClassWithMargin</code></td><td>B</td><td>Five words for one concept</td></tr>
+    <tr><td><code>bay_insert_floors_</code>, <code>IsLiftNode</code></td><td><code>insert_floor_by_bay_</code>, <code>IsVrcNode</code></td><td>B</td><td>Map rule; the VRC is the conveyor</td></tr>
+    <tr><td><code>CollisionEntityId</code>, <code>CollisionEntityId_t</code>, <code>VertexCollisionIdMap</code></td><td><code>FootprintType</code>, <code>FootprintId</code>, <code>FootprintIdByVertex</code></td><td>B</td><td>It selects a footprint shape; "entity" means something else</td></tr>
+    <tr><td><code>CollisionTable::Edge</code>, <code>PoseOrEdge</code>, <code>EdgeSet</code>, <code>ppmap_</code> … <code>eemap_</code>, <code>ResMap</code></td><td><code>Segment</code> (a struct), <code>PoseOrSegment</code>, <code>SegmentSet</code>, <code>pose_vs_pose_</code> …, <code>ConflictMap</code></td><td>B</td><td>"Edge" means three things; spell words out</td></tr>
+    <tr><td><code>BAY_ODP</code></td><td><code>BAY_OVERDRIVE_PLATE</code></td><td>B</td><td>An unexplained abbreviation</td></tr>
+    <tr><td><code>DiscreteGarageState::vexen_</code>; <code>TrayId()</code>, <code>AgvId()</code> … (build a <code>GarageEntityId</code>)</td><td><code>vecs_</code>; <code>AssetId::Tray(id)</code> …</td><td>B</td><td>A joke plural nobody searches for; <code>TrayId(5)</code> reads like a number</td></tr>
+  </tbody>
+</table>
+
+<h3 data-num id="nm-jobs-plans-and-schedules">ROS interfaces</h3>
+<p>Tier C, all unchanged on <code>main</code>: to be done once, as one versioned interface change. The scheduler can use the right words in its own variables meanwhile.</p>
+<table>
+  <thead><tr><th>Current on <code>main</code></th><th>Proposed</th><th>Tier</th><th>Why</th></tr></thead>
+  <tbody>
+    <tr><td><code>GarageEntityId</code> (one-character <code>entity_type</code>, <code>id</code>)</td><td><code>AssetId</code> (enumerated <code>asset_type</code>, <code>id</code>)</td><td>C</td><td>Matches "asset type"; the character codes can stay as values</td></tr>
+    <tr><td>AGV, bay, VECS, VRC ids: <code>uint16</code> in state and event messages, <code>uint32</code> in <code>ActionNode</code>; floor ids <code>uint8</code> or <code>uint16</code></td><td>One width per id: <code>uint16</code> for assets, <code>uint8</code> floor ids named <code>floor_id</code></td><td>C</td><td>The same id should not change width between messages</td></tr>
+    <tr><td>Command ids as "unique GUID strings" (<code>AgvCommand.id</code>, <code>BayCommand.command_id</code> …)</td><td><code>Guid id</code></td><td>C</td><td>Every other generated id is a <code>Guid</code></td></tr>
+    <tr><td><code>PlanRequest.base_state</code></td><td><code>initial_state</code></td><td>C</td><td>The C++ side says initial state; "base" also means the running schedule</td></tr>
+    <tr><td><code>SchedulerJob.guid</code>, <code>ActionNode.guid</code>; <code>SchedulerJob.state</code>, <code>STATE_*</code></td><td><code>id</code>; <code>status</code>, <code>STATUS_*</code></td><td>C</td><td>Id rule; state-versus-status rule, as <code>ActionNode.status</code></td></tr>
+    <tr><td><code>ScheduledJobData.node_indices</code>, <code>bay_arrival_node_guid</code>; <code>ActionNode.parents</code>, <code>duration</code>, <code>outside_split</code></td><td><code>action_indices</code>, <code>bay_arrival_action_id</code>; <code>parent_indices</code>, <code>duration_s</code>, a name for the split side the Dispatch team agrees</td><td>C</td><td>They index actions, not garage nodes; unit rule</td></tr>
+    <tr><td><code>AgvPoseChanged</code>, <code>TrayPoseSetManually</code> (<code>node_id_curr</code>, <code>heading_curr</code>, <code>node_id_next</code>, <code>heading_next</code>); <code>*StateChanged</code> (<code>state_curr</code>, <code>state_next</code>)</td><td><code>GaragePose from</code>, <code>GaragePose to</code>; <code>from_state</code>, <code>to_state</code></td><td>C</td><td>Nest the pose; state-change endpoint rule</td></tr>
+    <tr><td><code>DiscreteGarageState.is_faulted</code>, <code>vexen</code>; <code>DiscreteAgvState.lift</code>, <code>AgvGoal.lift</code>, <code>AgvLiftChanged.raised</code></td><td><code>faulted</code>, <code>vecs</code>; <code>lift_raised</code> in all three</td><td>C</td><td>Boolean rule; three spellings of one fact</td></tr>
+    <tr><td><code>*DisablednessChanged</code>, <code>SetResourceDisabledness.srv</code></td><td><code>*DisabledChanged</code>, <code>SetAssetDisabled.srv</code></td><td>C</td><td>"Disabledness" is not a word; "resource" means asset</td></tr>
+    <tr><td><code>GarageNode.floor</code>, <code>TYPE_LIFT</code>, <code>max_resource_size</code> and <code>max_resource_size_index</code>; <code>ParkingWindow</code>, <code>GarageLayout.resource_windows</code>, <code>buffer</code>; <code>Edge.src</code>, <code>Edge.dst</code></td><td><code>floor_id</code>, <code>TYPE_VRC</code>, <code>max_size_class_index</code> only; <code>SizeClass</code>, <code>size_classes</code>, <code>footprint_margin</code>; <code>node_id_a</code>, <code>node_id_b</code></td><td>C</td><td>Id and size-class rules; layout edges are undirected and hold ids</td></tr>
+    <tr><td><code>AgvCommand.src</code>, <code>dst</code>; <code>command_type</code>, <code>COMMAND_TYPE_*</code>, <code>command_id</code> in the bay, VECS and VRC commands</td><td><code>start</code>, <code>goal</code>; <code>type</code>, <code>TYPE_*</code>, <code>id</code></td><td>C</td><td>Motion endpoint rule; inside a command, "command" is redundant</td></tr>
+  </tbody>
+</table>

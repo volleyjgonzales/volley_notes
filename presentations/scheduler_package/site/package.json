@@ -9,6 +9,8 @@
     "build": "ASTRO_TELEMETRY_DISABLED=1 astro build",
     "preview": "astro preview",
     "check": "astro check",
+    "verify": "node scripts/verify.mjs",
+    "check-dist": "node scripts/check-dist.mjs",
     "artifact": "node scripts/make-artifact.mjs"
   },
   "dependencies": {

@@ -415,7 +415,7 @@ private:
 
 #include <common/enum.hpp>
 #include <common_ros/layout.hpp>
-#include <queue>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -480,10 +480,6 @@ struct Event {
     payload = ev->payload;
   }
 
-  // Note: because a priority queue by default sorts items in descending order, we reverse the
-  // comparison operator here to ensure we get a priority queue of events in ascending order.
-  bool operator<(const Event& rhs) const { return time > rhs.time; }
-
   // Required fields for each event type
   Type type;
   double time;  // The simulated time at which this event should occur
@@ -515,16 +511,14 @@ public:
 
   unsigned int GetNumRemainingEvents() const { return events_.size(); }
 
-  // Adds events to the priority queue based on the event time.
+  // Adds events based on the event time.
   // Events timed before the last tick are automatically executed on the
-  // next Tick, in timing order.
-  void AddEvent(Event&& ev) { events_.emplace(ev); }
+  // next Tick, in timing order. Events with equal times are returned in the order they were added.
+  void AddEvent(Event&& ev) { events_.emplace(ev.time, std::move(ev)); }
 
 private:
-  // Events are sorted by time in the priority queue. Why it wasn't just a vector, sorted
-  // once at creation time is lost on me, but ends up working in our favor perhaps for adding
-  // events on the fly.
-  std::priority_queue<Event> events_;
+  // Events keyed by time. A multimap inserts equal keys after existing ones, so ties keep insertion order.
+  std::multimap<double, Event> events_;
 };
 
 }  // namespace volley::sim
@@ -1096,15 +1090,17 @@ RCLCPP_COMPONENTS_REGISTER_NODE(volley::sim::BaySimComponent)
 #include "sim/bay_sim.hpp"
 
 #include <bay/bay_floor_spec.hpp>
-#include <bay/bay_insert_state_machine.hpp>
-#include <bay/bay_retrieve_state_machine.hpp>
 #include <bay/sim/garage_door_sim.hpp>
+#include <bay/sm/state_strings.hpp>
+#include <bay_interfaces/services.hpp>
 #include <bay_interfaces/topics.hpp>
 #include <common/constants.hpp>
 #include <common/enum.hpp>
-#include <common/topics_bay.hpp>
 #include <common_ros/ros_utils.hpp>
+#include <interfaces/services.hpp>
+#include <interfaces/topics.hpp>
 #include <rclcppx/interface_factories.hpp>
+#include <rclcppx/logging.hpp>
 #include <site_config/paths.hpp>
 
 #include "sim/tray.hpp"
@@ -1118,22 +1114,11 @@ constexpr int kTireSensorBrokenCounts = 6;
 
 namespace {
 
-// Returns true when the bay insert state machine reports a state that can only reach once the insert has been
-// confirmed. Used when `auto_confirm_insert` is false so the sim can watch for one of these to learn that
-// something outside the sim confirmed the patron's insert.
-bool InsertConfirmedExternally(int internal_state) {
-  const auto state = common::EnumCast<bay::insert::State>(internal_state);
-  if(!state.has_value()) {
-    return false;
-  }
-  switch(state.value()) {
-  case bay::insert::State::PATRON_DOOR_CLOSING:
-  case bay::insert::State::VERIFYING_VEHICLE:
-  case bay::insert::State::VEHICLE_VETTED:
-    return true;
-  default:
-    return false;
-  }
+// Returns true when the bay reports a state it can only reach once the insert has been confirmed. Used when
+// `auto_confirm_insert` is false so the sim can watch for one of these to learn that something outside the
+// sim confirmed the patron's insert.
+bool InsertConfirmedExternally(const std::string& state_string) {
+  return state_string == bay::sm::kStateVerifyingInsert || state_string == bay::sm::kStateAwaitingInsertJob;
 }
 
 }  // namespace
@@ -1142,8 +1127,8 @@ BaySim::BaySim(
     unsigned int bay_id, const bay::sim::BayDoorTimes& door_times, bool auto_confirm_insert, NodeSPtr node) :
     bay_id_(bay_id), auto_confirm_insert_(auto_confirm_insert), logger_(node->get_logger()) {
   if(!auto_confirm_insert_) {
-    INFOS(node->get_logger(),
-        "Bay " << bay_id << " will wait for an external confirm_insert instead of auto-confirming.");
+    LOG_INFO(node->get_logger(),
+        "Bay {} will wait for an external confirm_insert instead of auto-confirming.", bay_id);
   }
   // Construct our simulated doors
 
@@ -1152,24 +1137,24 @@ BaySim::BaySim(
     floor_spec_name = node->Param<std::string>("bay.floor_spec");
   }
   catch(const std::exception& exception) {
-    ERRORS(node->get_logger(), "Failed to load bay floor spec: " << exception.what());
+    LOG_ERROR(node->get_logger(), "Failed to load bay floor spec: {}", exception.what());
     exit(1);
   }
 
-  INFOS(
-      node->get_logger(), "Loading floor spec: " << (floor_spec_name.empty() ? "default" : floor_spec_name));
+  LOG_INFO(
+      node->get_logger(), "Loading floor spec: {}", floor_spec_name.empty() ? "default" : floor_spec_name);
 
   std::vector<bay::FloorSpec> floor_specs = {bay::DefaultFloorSpec()};
   if(!floor_spec_name.empty()) {
     const auto floor_spec_path_or = site_config::GetFloorSpecPathByName(floor_spec_name);
     if(!floor_spec_path_or.has_value()) {
-      ERRORS(node->get_logger(), floor_spec_path_or.error());
+      LOG_ERROR(node->get_logger(), "{}", floor_spec_path_or.error());
       exit(1);
     }
     std::string msg;
     std::tie(floor_specs, msg) = bay::LoadFloorSpec(floor_spec_path_or.value());
     if(floor_specs.empty()) {
-      ERRORS(node->get_logger(), "Failed to load floor spec: " << msg);
+      LOG_ERROR(node->get_logger(), "Failed to load floor spec: {}", msg);
       exit(1);
     }
   }
@@ -1190,32 +1175,33 @@ BaySim::BaySim(
   }
 
   // Subscriptions
-  vehicle_pose_sub_ = node->create_subscription<VehicleBayPoseMsg>(
-      volley::TopicBayVehiclePose().Name(), 1, [this](VehicleBayPoseMsg::UniquePtr msg) {
+  vehicle_pose_sub_ = rclcppx::CreateSubscription(
+      node, interfaces::kVehicleBayPoseTopic, [this](VehicleBayPoseMsg::UniquePtr msg) {
         // Reset the tire trip counter if we've seen a change in the number of estimated axles
         if(msg->num_axles_on_tray != vehicle_pose_.num_axles_on_tray) {
           tire_trip_counter_.reset();
         }
         vehicle_pose_ = *msg;
       });
-  report_sub_ = node->create_subscription<BayReportMsg>(volley::TopicBayReport().Name(),
-      volley::GetReliableQoS(1), [this](BayReportMsg::UniquePtr msg) { report_ = *msg; });
+  report_sub_ = rclcppx::CreateSubscription(
+      node, interfaces::kBayReportTopic, [this](BayReportMsg::UniquePtr msg) { report_ = *msg; });
 
   // Publishers
   load_cells_pub_ = rclcppx::CreatePublisher(node, bay_interfaces::kLoadCellsTopic);
   io_link_sensors_pub_ = rclcppx::CreatePublisher(node, bay_interfaces::kIoLinkSensorsTopic);
   vehicle_prox_sensor_pub_ = rclcppx::CreatePublisher(node, bay_interfaces::kVehicleProxSensorTopic);
   radar_pub_ = rclcppx::CreatePublisher(node, bay_interfaces::kRadarTopic);
-  observer_pub_ = node->create_publisher<OdpObserverMsg>(
-      volley::TopicBayOdpObserver(bay::doors::OdpDoor::OVERDRIVE_LEFT).Name(), 1);
+  observer_pub_ = rclcppx::CreatePublisher(
+      node, rclcppx::Namespaced(std::string(common::EnumName(bay::doors::OdpDoor::OVERDRIVE_LEFT)),
+                interfaces::kOdpObserverTopic));
 
   // Services
-  reset_hardware_srv_ = rclcppx::CreateService<TriggerSrv>(
-      node, "reset_hardware", [](TriggerSrv::Request::SharedPtr, TriggerSrv::Response::SharedPtr response) {
+  reset_hardware_srv_ = rclcppx::CreateService(node, bay_interfaces::kResetHardwareService,
+      [](TriggerSrv::Request::SharedPtr, TriggerSrv::Response::SharedPtr response) {
         response->success = true;
         response->message = "Successful simulated hardware reset.";
       });
-  light_control_srv_ = rclcppx::CreateService<PatronLightControlSrv>(node, "patron_light_control",
+  light_control_srv_ = rclcppx::CreateService(node, bay_interfaces::kPatronLightControlService,
       [this](const PatronLightControlSrv::Request::SharedPtr request,
           PatronLightControlSrv::Response::SharedPtr response) {
         SetPatronLight(request->light_state);
@@ -1226,10 +1212,10 @@ BaySim::BaySim(
   // Clients
   // Use a separate callback group so we can use blocking service calls
   client_cb_group_ = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
-  confirm_insert_cli_ =
-      node->create_client<SetPayloadInfoSrv>("confirm_insert", rclcpp::ServicesQoS(), client_cb_group_);
-  confirm_retrieve_cli_ =
-      node->create_client<TriggerSrv>("confirm_retrieve", rclcpp::ServicesQoS(), client_cb_group_);
+  confirm_insert_cli_ = rclcppx::CreateClient(
+      node, interfaces::kBayConfirmInsertService, rclcpp::ServicesQoS(), client_cb_group_);
+  confirm_retrieve_cli_ = rclcppx::CreateClient(
+      node, interfaces::kBayConfirmRetrieveService, rclcpp::ServicesQoS(), client_cb_group_);
 }
 
 void BaySim::Tick(const std::optional<Tray>& tray_opt, const rclcpp::Time& now) {
@@ -1328,8 +1314,7 @@ void BaySim::Tick(const std::optional<Tray>& tray_opt, const rclcpp::Time& now) 
 
   // If we are waiting for the patron to come and drive their vehicle away, assume the vehicle leaves
   // immediately after the patron door opens
-  if(report_.state == report_.STATE_PROCESSING_RETRIEVE &&
-      report_.internal_state == common::EnumInteger(bay::retrieve::State::AWAITING_VEHICLE_RETRIEVAL) &&
+  if(report_.state_string == bay::sm::kStateAwaitingVehicleRetrieval &&
       patron_floor_doors_report.state == DoorsReportMsg::DOORS_PATRON_OPEN && tray_opt.has_value() &&
       tray_opt->payload.has_value()) {
     awaiting_payload_removal_ = true;
@@ -1338,14 +1323,11 @@ void BaySim::Tick(const std::optional<Tray>& tray_opt, const rclcpp::Time& now) 
   // Once Insert has been confirmed, add the payload to the system. We deliberately do NOT clear the inserting
   // payload here. The payload only lands in the snapshot a few ticks later (after the place-payload service
   // round-trip), and until it does the block above falls back to tray-only mass on the load cells. That mass
-  // dip makes the bay's axle counter forget the parked vehicle, which then fails the VERIFYING_VEHICLE step.
+  // dip makes the bay's axle counter forget the parked vehicle, which then fails the verifying_insert step.
   // So we keep simulating the inserting payload's mass and only release it below, once the snapshot confirms
   // the payload is on the tray.
-  const bool insert_machine_running = report_.internal_state_string.rfind("Insert State:", 0) == 0;
-  if(report_.state == report_.STATE_PROCESSING_INSERT && insert_machine_running &&
-      GetInsertingPayload().has_value() && !pending_insert_payload_) {
-    if(auto_confirm_insert_ &&
-        report_.internal_state == static_cast<int>(bay::insert::State::VEHICLE_INSERTED)) {
+  if(GetInsertingPayload().has_value() && !pending_insert_payload_) {
+    if(auto_confirm_insert_ && report_.state_string == bay::sm::kStateAwaitingInsertConfirmation) {
       // Let the bay know that we are confirming insert. Pass through the patron's actual
       // dimensions from the scenario so the bay records the real per-payload height/length/
       // width (the bay's vehicle_estimator can only sense L/W and hardcodes height).
@@ -1359,9 +1341,9 @@ void BaySim::Tick(const std::optional<Tray>& tray_opt, const rclcpp::Time& now) 
       volley::Call<SetPayloadInfoSrv::Response>(confirm_insert_cli_, set_payload_request, GetLogger());
       pending_insert_payload_ = true;
     }
-    else if(!auto_confirm_insert_ && InsertConfirmedExternally(report_.internal_state)) {
-      INFOS(GetLogger(), "Bay " << GetId() << " saw an external confirmation for payload "
-                                << std::to_string(GetInsertingPayload().value().id));
+    else if(!auto_confirm_insert_ && InsertConfirmedExternally(report_.state_string)) {
+      LOG_INFO(GetLogger(), "Bay {} saw an external confirmation for payload {}", GetId(),
+          std::to_string(GetInsertingPayload().value().id));
       pending_insert_payload_ = true;
     }
   }
@@ -1382,21 +1364,10 @@ void BaySim::Tick(const std::optional<Tray>& tray_opt, const rclcpp::Time& now) 
     awaiting_payload_removal_ = false;
   }
 
-  // Auto-confirm the patron retrieve from the sim side. The bay only accepts confirm_retrieve after
-  // StartRetrieve has constructed the internal retrieve state machine which happens when the bay-transition
-  // state machine reaches DONE and the retrieve state machine enters AWAITING_PATRON. While the bay is in
-  // PROCESSING_RETRIEVE but still running its pre-retrieve transition (close current-floor doors, move lift),
-  // the retrieve state machine does not yet exist. See the "fake hidden state" comment at BayStateMachine
-  // transition READY_TO_RETRIEVE -> PROCESSING_RETRIEVE.
-  //
-  // Gating on the report's internal_state INTEGER alone is not safe. When the transition state machine is
-  // alive its enum int (CLOSING=0) collides with the retrieve state machine's enum int (AWAITING_PATRON=0).
-  // The internal_state_string carries the discriminator, "Retrieve State: ..." vs "Transition State: ...",
-  // so we use that. Pre-fix the call fired during the transition window and produced ~10 noisy ERROR lines
-  // per retrieve cycle.
-  const bool retrieve_machine_running = report_.internal_state_string.rfind("Retrieve State:", 0) == 0;
-  if(report_.state == report_.STATE_PROCESSING_RETRIEVE && retrieve_machine_running &&
-      !retrieve_confirm_sent_) {
+  // Auto-confirm the patron retrieve from the sim side. The bay only accepts confirm_retrieve in
+  // awaiting_patron. It also reports PROCESSING_RETRIEVE during transitioning_to_processing_retrieve (closing
+  // current-floor doors, moving the lift), so gate on the state name rather than the coarse state.
+  if(report_.state_string == bay::sm::kStateAwaitingPatron && !retrieve_confirm_sent_) {
     for(const auto& door_report : report_.doors_reports) {
       if(door_report.floor == report_.current_floor && door_report.state == DoorsReportMsg::DOORS_CLOSED) {
         auto request = std::make_shared<TriggerSrv::Request>();
@@ -2063,15 +2034,15 @@ std::tuple<std::vector<Event>, InitialConditions, LayoutSPtr> ParseScenarioFile(
 
 ScenarioRunner::ScenarioRunner(const std::vector<Event>& events) {
   for(const auto& event : events) {
-    events_.push(event);
+    events_.emplace(event.time, event);
   }
 }
 
 std::vector<Event> ScenarioRunner::GetNextEvents(double seconds_since_start) {
   std::vector<Event> events;
-  while(!events_.empty() && events_.top().time <= seconds_since_start) {
-    events.push_back(events_.top());
-    events_.pop();
+  while(!events_.empty() && events_.begin()->first <= seconds_since_start) {
+    events.push_back(events_.begin()->second);
+    events_.erase(events_.begin());
   }
   return events;
 }
@@ -2086,6 +2057,23 @@ std::vector<Event> ScenarioRunner::GetNextEvents(double seconds_since_start) {
 #include <common_ros/ros_utils.hpp>
 
 namespace volley::sim {
+
+namespace {
+
+// Calls the service and waits for its response, then logs the response. Returns whether a response
+// was received, not whether the service succeeded.
+template <typename Service>
+bool CallAndWait(const std::shared_ptr<rclcpp::Client<Service>>& client,
+    const std::shared_ptr<typename Service::Request>& request, const rclcpp::Logger& logger) {
+  auto response = volley::Call<typename Service::Response>(client, request, logger, 5s, 5s).value_or(nullptr);
+  if(response == nullptr) {
+    return false;
+  }
+  volley::PrintServiceResponse(logger, client->get_service_name(), response->success, response->message);
+  return true;
+}
+
+}  // namespace
 
 SimClients::SimClients(NodeSPtr node) : logger_(node->get_logger()) {
   clients_callback_group_ = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
@@ -2192,30 +2180,26 @@ bool SimClients::SetTrayDisabledness(unsigned int tray_id, bool disable) {
 bool SimClients::SetMode(unsigned int mode) {
   auto request = std::make_shared<SetUInt8Srv::Request>();
   request->value = static_cast<uint8_t>(mode);
-  // NOTE: The return value here only indicates whether the call was sent successfully, not the
-  // actual success/failure of the service
-  return volley::CallAsync<SetUInt8Srv::Response>(set_mode_cli_, request, logger_);
+  // Blocks until dispatch responds, so later scenario events cannot reach dispatch first
+  return CallAndWait(set_mode_cli_, request, logger_);
 }
 
 bool SimClients::Start(const rclcpp::Time&) {
   auto request = std::make_shared<TriggerSrv::Request>();
-  // NOTE: The return value here only indicates whether the call was sent successfully, not the
-  // actual success/failure of the service
-  return volley::CallAsync<TriggerSrv::Response>(start_cli_, request, logger_);
+  // Blocks until dispatch responds, so later scenario events cannot reach dispatch first
+  return CallAndWait(start_cli_, request, logger_);
 }
 
 bool SimClients::Stop() {
   auto request = std::make_shared<TriggerSrv::Request>();
-  // NOTE: The return value here only indicates whether the call was sent successfully, not the
-  // actual success/failure of the service
-  return volley::CallAsync<TriggerSrv::Response>(stop_cli_, request, logger_);
+  // Blocks until dispatch responds, so later scenario events cannot reach dispatch first
+  return CallAndWait(stop_cli_, request, logger_);
 }
 
 bool SimClients::Pause() {
   auto request = std::make_shared<TriggerSrv::Request>();
-  // NOTE: The return value here only indicates whether the call was sent successfully, not the
-  // actual success/failure of the service
-  return volley::CallAsync<TriggerSrv::Response>(pause_cli_, request, logger_);
+  // Blocks until dispatch responds, so later scenario events cannot reach dispatch first
+  return CallAndWait(pause_cli_, request, logger_);
 }
 
 bool SimClients::MoveAgv(unsigned int agv_id, const GaragePoseMsg& pose, const rclcpp::Time&) {
@@ -2558,10 +2542,8 @@ void Simulator::Update(const rclcpp::Time& now) {
 }
 
 void Simulator::HandleEvents(const rclcpp::Time& now) {
-  auto events = scenario_runner_.GetNextEvents((now - start_time_).seconds());
-  while(!events.empty()) {
-    Event event = events.back();
-    events.pop_back();
+  // Events are returned in scheduled order and are handled in that order.
+  for(const auto& event : scenario_runner_.GetNextEvents((now - start_time_).seconds())) {
     switch(event.type) {
     case Event::Type::MOVE_AGV:
       sim_clients_->MoveAgv(event.resource_id, event.garage_pose, now);

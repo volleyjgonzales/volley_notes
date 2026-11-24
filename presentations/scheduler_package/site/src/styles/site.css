@@ -1,4 +1,4 @@
-/* Scheduler Refactor Study — site styles.
+/* Scheduler Engineering Guide — site styles.
    Design system: design-system/scheduler-study/MASTER.md (generated with ui-ux-pro-max: "Minimalism & Swiss",
    developer documentation, dark first). Colours match the figure palette in scripts/diagrams/theme.py,
    so the dark figures sit naturally on the page.
@@ -32,7 +32,9 @@
 
   --font-body: 'IBM Plex Sans', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
-  --top: 56px;
+  --top-row: 56px;
+  --tabs-h: 46px;
+  --top: calc(var(--top-row) + var(--tabs-h));
   --sidebar-w: 300px;
   --rail-w: 232px;
   --measure: 46rem;
@@ -154,20 +156,26 @@ button {
   cursor: pointer;
 }
 
-/* ---------- top bar ---------- */
+/* ---------- top bar: a row with brand, search and theme, then the grouped tab strip ---------- */
 .topbar {
   position: sticky;
   top: env(safe-area-inset-top, 0px);
   z-index: 40;
   height: var(--top);
   display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+.topbar-row {
+  height: var(--top-row);
+  flex: none;
+  display: flex;
   align-items: center;
   gap: 16px;
   padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px));
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--line);
 }
 .brand {
   display: flex;
@@ -199,23 +207,61 @@ button {
   text-transform: uppercase;
 }
 .tabs {
+  height: var(--tabs-h);
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  min-width: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  border-top: 1px solid var(--line);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  /* fade the edges, so a strip that scrolls shows that it does */
+  mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
+}
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+/* a group: its label on top, its tabs below; groups are divided by a hairline */
+.tab-group {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  padding: 0 10px;
+  border-left: 1px solid var(--line);
+}
+.tab-group:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+.tab-group:last-child {
+  padding-right: 0;
+}
+.tab-group-label {
+  padding: 5px 6px 0;
+  font: 600 9.5px/12px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.tab-group-tabs {
+  flex: 1;
   display: flex;
   gap: 2px;
-  height: 100%;
-  margin-left: 12px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 .tab {
   position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 11px;
+  padding: 0 6px;
   color: var(--muted);
   text-decoration: none;
-  font: 500 14px/1 var(--font-body);
+  font: 500 13.5px/1 var(--font-body);
   white-space: nowrap;
   transition: color 0.18s ease;
 }
@@ -240,9 +286,9 @@ button {
 .tab[aria-selected='true']::after {
   content: '';
   position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: -1px;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
   height: 2px;
   background: var(--accent);
   border-radius: 2px;
@@ -318,7 +364,7 @@ button {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -1px;
+  bottom: -2px;
   height: 2px;
   pointer-events: none;
 }
@@ -963,6 +1009,99 @@ pre:hover .copy-btn,
   cursor: pointer;
   font-weight: 600;
 }
+
+/* scope box: what this tab covers, the first block under each tab's title (PLAN.md section 6) */
+.prose blockquote.scope {
+  position: relative;
+  padding: 26px 18px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  background: var(--surface);
+  color: var(--fg-2);
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+.prose blockquote.scope::before {
+  content: 'This tab';
+  position: absolute;
+  top: 9px;
+  left: 18px;
+  font: 600 10px/1 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.prose blockquote.scope p {
+  margin-bottom: 0.5em;
+}
+.prose blockquote.scope p:last-child {
+  margin-bottom: 0;
+}
+
+/* deep dive: correct detail that not every reader needs, collapsed by default.
+   <details class="deep-dive"><summary>Deep dive: …</summary> … </details> */
+.prose details.deep-dive {
+  padding: 0;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--surface);
+}
+.prose details.deep-dive > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 14px;
+  list-style: none;
+  color: var(--fg);
+  font: 600 14.5px/1.45 var(--font-body);
+  transition: color 0.18s ease;
+}
+.prose details.deep-dive > summary::-webkit-details-marker {
+  display: none;
+}
+.prose details.deep-dive > summary::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: translateY(-2px) rotate(-45deg);
+  transition: transform 0.18s ease;
+}
+.prose details.deep-dive > summary::after {
+  content: 'Show';
+  margin-left: auto;
+  padding-left: 12px;
+  font: 500 11px/1 var(--font-mono);
+  letter-spacing: 0.04em;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.prose details.deep-dive > summary:hover {
+  color: var(--accent);
+}
+.prose details.deep-dive[open] {
+  border-left-color: var(--accent);
+}
+.prose details.deep-dive[open] > summary {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 14px;
+}
+.prose details.deep-dive[open] > summary::before {
+  transform: translateY(-4px) rotate(45deg);
+}
+.prose details.deep-dive[open] > summary::after {
+  content: 'Hide';
+}
+.prose details.deep-dive > :not(summary) {
+  margin-left: 14px;
+  margin-right: 14px;
+}
+.prose details.deep-dive > :last-child:not(summary) {
+  margin-bottom: 14px;
+}
 .prose hr {
   border: 0;
   border-top: 1px solid var(--line);
@@ -1218,6 +1357,9 @@ body.anim-full-open {
 }
 .next-doc:hover {
   border-color: var(--accent);
+}
+.next-doc-next {
+  text-align: right;
 }
 .next-doc-kicker {
   font: 600 11px/1.3 var(--font-mono);
@@ -1556,44 +1698,29 @@ dialog::backdrop {
     display: none;
   }
 }
-@media (max-width: 1760px) and (min-width: 1181px) {
-  /* nine tabs: drop the number badges before the labels run out of room */
+@media (max-width: 1799px) and (min-width: 960px) {
+  /* twelve tabs: drop the number badges first (the title tooltip keeps the number) */
   .tab-num {
     display: none;
   }
-  .tab {
-    padding: 0 8px;
-  }
 }
-@media (max-width: 1460px) and (min-width: 1181px) {
-  /* then shrink the search button to its icon and tighten the labels */
-  .search-btn-text,
-  .search-btn kbd {
-    display: none;
-  }
-  .search-btn {
-    min-width: 0;
-  }
+@media (max-width: 1439px) and (min-width: 960px) {
+  /* then tighten the labels; below this the strip scrolls sideways */
   .tab {
-    padding: 0 6px;
-    font-size: 13.5px;
-  }
-}
-@media (max-width: 1280px) and (min-width: 1181px) {
-  .tab {
-    padding: 0 4px;
+    padding: 0 5px;
     font-size: 13px;
   }
-  .brand-sub {
-    display: none;
+  .tab-group {
+    padding: 0 7px;
   }
 }
-@media (max-width: 1180px) {
+@media (max-width: 959px) {
+  /* numbers only; the group labels stay */
   .tab-label {
     display: none;
   }
   .tab {
-    padding: 0 10px;
+    padding: 0 7px;
   }
   .search-btn {
     min-width: 0;
@@ -1640,9 +1767,6 @@ dialog::backdrop {
   .brand-text {
     display: none;
   }
-  .tabs {
-    margin-left: 0;
-  }
   .tab-label {
     display: none;
   }
@@ -1657,7 +1781,7 @@ dialog::backdrop {
     border-color: transparent;
     background: transparent;
   }
-  .topbar {
+  .topbar-row {
     gap: 8px;
   }
   .prose h2 {
@@ -1705,4 +1829,30 @@ dialog::backdrop {
 }
 .tier-k {
   color: var(--faint);
+}
+
+/* status chips: where a piece of work stands (Refactor tab) */
+.status {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font: 600 10.5px/1.45 var(--font-mono);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  vertical-align: 1px;
+}
+.status-landed {
+  color: var(--mark);
+}
+.status-in-progress {
+  color: var(--amber);
+}
+.status-proposed {
+  color: var(--accent);
+}
+.status-dropped {
+  color: var(--faint);
+  text-decoration: line-through;
 }

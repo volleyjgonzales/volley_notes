@@ -1,0 +1,470 @@
+<!--
+  06 — source of truth for the "Motion planning" tab. Edit this file; the site build (site/) renders it.
+  Plan and rules for the rework: docs_plan/PLAN.md. Build check: see PLAN.md section 10.
+
+  Conventions (shared by all twelve tabs)
+  - <h2 data-num> / <h3 data-num> / <h4 data-num>: numbered at build time ("<h2>.<k>", "<h2>.<k>.<j>").
+    No number in the text.
+  - Every heading and figure has a stable id. Ids keep the prefix of the tab they were first written in
+    ("bg-", "ad-", "ly-", "nm-", ...), so links survive moves between tabs. New ids in this tab use "mp-".
+  - <a class="ref" href="#id">section 7</a> / <a class="ref" href="#…-fig-…">Figure 3</a>: the build
+    replaces the number with the current one; a reference into another tab also names that tab.
+  - <figure id="…-fig-NAME"><img src="figures/NAME.svg" alt="…"><figcaption>…</figcaption></figure>:
+    numbered at build time; NAME is the SVG from scripts/diagrams.
+  - <span class="math">TeX</span>, <div class="math">TeX</div>: rendered to MathML at build time.
+  - Links to another tab: <a href="#doc-KEY">Tab name</a> (keys in site/src/data/docs.ts). Keyword links
+    (glossary.yaml) and code highlighting are added at build time.
+  - The tab opens with <blockquote class="scope"> (PLAN.md section 6). Detail that is correct but not needed
+    by every reader goes in <details class="deep-dive"><summary>Deep dive: …</summary> … </details>.
+  - Ids kept from before the motion_planner rename (bg-chugg-the-motion-planner, bg-inside-solvesequential,
+    bg-sipp-the-single-agv-search, bg-continuousstate-the-timeline, mp-why-trajectory-is-a-set, ...) are deep-link
+    targets of other tabs; their headings now use the current names.
+-->
+<h1>06 — Motion planning</h1>
+<p><em>Stage 4 of the pipeline: how the <code>motion_planner</code> package turns the finished event DAG into timed, collision-free motions for every AGV, bay and EV charger. Written for an engineer who will change the planner, its cost model or the code that feeds it.</em></p>
+<blockquote class="scope">
+  <p><strong>You will learn:</strong> what <code>Scheduler::PlanMotions</code> passes to the planner and gets back; how <code>PlanEventTrajectories</code> plans one event at a time and how one AGV move is searched through a safe-interval table; how every duration is computed from the motion-cost parameters; what the static searches used by task planning do; and why motion planning fails and where the reason ends up.</p>
+  <p><strong>Read first:</strong> <a href="#doc-garage-model">Garage model</a> (poses, the motion graph, the collision table) and <a href="#doc-task-planning">Task planning</a> (how the event DAG is built). <strong>Not covered here:</strong> how the plan becomes actions (<a href="#doc-action-graph">Action graph</a>), the response message (<a href="#doc-plan-call">Plan call and data</a>), MAPF theory and conflict-based search (<a href="#doc-theory">Theory and design notes</a>).</p>
+  <p><strong>Checked against:</strong> <code>main</code> at <code>0c91dfda0</code> (2026-11-24).</p>
+</blockquote>
+
+<h2 data-num id="bg-motion-planning-and-the-response">Where motion planning sits: between the two DAGs</h2>
+<p>Motion planning turns a precedence graph with no times into a timeline. Its input is the event DAG, which says <em>what</em> must happen and <em>in which order</em>; its output is a <code>GarageTimeline</code>, which says <em>when</em> and <em>along which edges</em> every entity moves. The action DAG that the scheduler returns is built from that timeline afterwards. The order is the one in the literature: plan the motions, then build the action dependency graph, then execute it.</p>
+<figure id="bg-fig-91_planning_pipeline">
+  <img src="figures/91_planning_pipeline.svg" alt="Textbook pipeline above the scheduler's: event DAG, event trajectory planner, action DAG, Dispatch">
+  <figcaption>Textbook pipeline above, the scheduler below. The event DAG (step 1) is the planner's <em>input</em>: a precedence graph of events with no times and no paths. <code>PlanEventTrajectories</code> (step 2) turns it into a <code>GarageTimeline</code>. The action DAG (step 3) is built from that timeline and also inherits every event-DAG edge.</figcaption>
+</figure>
+<ol>
+  <li><strong>Event DAG: what, and in which order.</strong> Job expansion, tray assignment and AGV assignment add <code>ScheduleEvent</code>s and edges to <code>ctx->event_dag</code>, an <code>EventDag</code> (<a class="ref" href="#bg-directed-acyclic-graphs-then-scheduleeventdag">section 6</a>; how it is built: <a href="#doc-task-planning">Task planning</a>). A vertex is a discrete change (“AGV 3 drives from node 10 to node 9”, “bay 1 opens”); an edge says one change must finish before another starts.</li>
+  <li><strong>Motion planning: when and where.</strong> <code>Scheduler::PlanMotions</code> builds the per-call inputs and calls <code>motion_planner::PlanEventTrajectories</code>, which returns every entity's trajectory or the reason it could not plan one event. This tab.</li>
+  <li><strong>Action DAG.</strong> <code>Scheduler::BuildActionGraph</code> cuts the trajectories into actions (one per motion that changes something), orders actions that use the same space, copies the event-DAG edges across and returns the actions in topological order (<a class="ref" href="#ad-how-the-action-dag-is-built">section 3.3</a>).</li>
+  <li><strong>Dispatch</strong> starts each action as soon as all its parents are done (<a href="#doc-dispatch">Dispatch</a>).</li>
+</ol>
+<p><strong>The event DAG is not an action dependency graph.</strong> Its vertices are discrete changes and its edges mean “before”, and a few of its edges are spatial (<code>OrderArrivalAfterPriorOccupant</code> orders two AGVs that use the same node; path repair adds edges for AGVs in the way). But it is built before any timing exists, and most of its edges come from the jobs (“the tray must arrive before the bay closes”), not from planned paths.</p>
+<p><strong>The input is not the textbook MAPF input.</strong> Multi-agent path finding usually gives each robot one start and one goal. Here the goals belong to many entities (AGVs, bays, EV chargers) and are partially ordered <em>across</em> entities. The planner solves this the simple way: it takes the events in one topological order and plans each against everything already planned, never revising an earlier choice. This is prioritized planning, with safe interval path planning as the single-AGV search. The code has no conflict-based search; <a class="ref" href="#mp-solver-inputs-and-outputs">section 4</a> compares the problem with standard MAPF.</p>
+
+<h2 data-num id="mp-the-interface">What goes in and what comes out</h2>
+<p><code>Scheduler::PlanMotions</code> is the whole interface. It builds the initial timeline and two duration tables, packs them with the scheduler's graph, collision table and cost parameters into a <code>PlanningInputs</code>, and calls <code>PlanEventTrajectories</code> once. The result is a <code>stdx::Expected&lt;GarageTimeline&gt;</code>: the initial timeline extended with every planned motion, or a message that names the event that could not be planned.</p>
+<p><strong>A library, not a node.</strong> <code>motion_planner</code> builds one shared C++ library (<code>volley_add_library(motion_planner SHARED DIRECTORY src)</code>). It has no node and no ROS interfaces, keeps no state between calls, and uses <code>rclcpp</code> and <code>rclcppx</code> only for logging. <code>Scheduler::Plan</code> calls it synchronously on the <code>plan</code> service's thread, so planning time is service latency. Task planning calls the same library for its static searches (<a class="ref" href="#mp-single-agent-searches">section 7</a>).</p>
+<pre><code class="language-cpp">// scheduler.cpp, Scheduler::PlanMotions (abridged). motion_graph_, collision_table_ and cost_model_ are
+// Scheduler members built once from the layout and the parameters.
+motion_planner::GarageTimeline initial_timeline(ctx->initial_state, *layout_, ctx->start_time);
+auto edge_durations = motion_planner::ComputeEdgeDurations(motion_graph_, cost_model_);
+auto shortest_durations = motion_planner::ComputeShortestDurations(motion_graph_, edge_durations);
+const motion_planner::PlanningInputs inputs {.motion_graph = &amp;motion_graph_,
+    .collision_table = &amp;collision_table_,
+    .edge_durations = &amp;edge_durations,
+    .shortest_durations = &amp;shortest_durations,
+    .cost_params = cost_model_.Params()};
+cost::CostVector audit;
+cost::CostVector* audit_ptr = is_cost_audit_enabled_ ? &amp;audit : nullptr;
+auto planned_timeline_or =
+    motion_planner::PlanEventTrajectories(inputs, ctx->event_dag, initial_timeline, logger_, audit_ptr);
+</code></pre>
+<table>
+  <thead>
+    <tr><th>Input</th><th>Built from</th><th>What the planner uses it for</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>inputs.motion_graph</code></td><td><code>Scheduler::motion_graph_</code> (a <code>GarageGraph</code>)</td><td>Where an AGV can be: poses as vertices, drives, strafes, turns and VRC rides as edges</td></tr>
+    <tr><td><code>inputs.collision_table</code></td><td><code>Scheduler::collision_table_</code></td><td>Which footprint at which pose or edge overlaps which: what “collision” means (<a class="ref" href="#bg-the-physical-garage-and-its-coordinate-system">section 1</a>)</td></tr>
+    <tr><td><code>inputs.edge_durations</code></td><td><code>ComputeEdgeDurations(motion_graph_, cost_model_)</code></td><td>Each edge's time from rest to rest, unloaded, with the restricted-edge speed (<a class="ref" href="#bg-the-cost-model">section 6.2</a>)</td></tr>
+    <tr><td><code>inputs.shortest_durations</code></td><td><code>ComputeShortestDurations</code>: Floyd–Warshall over <code>edge_durations</code></td><td>The search heuristic: the quickest time between every pair of vertices</td></tr>
+    <tr><td><code>inputs.cost_params</code></td><td><code>cost_model_.Params()</code>, from the ROS parameters</td><td>Speeds, accelerations, lift, wheel-turn, bay, EV-charger and VRC-gate times (<a class="ref" href="#bg-what-can-be-configured">section 6.1</a>)</td></tr>
+    <tr><td><code>event_dag</code></td><td><code>ctx->event_dag</code>, reduced and validated</td><td>What must happen and in which order; each vertex index becomes the event id of the motions that implement it</td></tr>
+    <tr><td><code>initial_timeline</code></td><td><code>GarageTimeline(ctx->initial_state, layout, ctx->start_time)</code></td><td>Every entity resting where the request says until <code>start_time</code></td></tr>
+    <tr><td><code>audit</code></td><td>a local <code>cost::CostVector</code>, or null</td><td>With <code>scheduler.cost_audit</code> on, one row per planned AGV motion, wheel-turn gap, bay command and EV-charger command; <code>PlanMotions</code> logs them as CSV lines (<code>audit_csv,index,seconds,cumulative,description</code>). It does not change the plan.</td></tr>
+  </tbody>
+</table>
+<p><code>PlanningInputs</code> holds raw pointers (<code>planning_inputs.hpp</code>); every object they point to is a local or a member that outlives the call. The two duration tables depend only on the graph and the cost parameters, but <code>PlanMotions</code> rebuilds them on every call; Floyd–Warshall is cubic in the number of vertices.</p>
+<p><strong>The output</strong> is the initial timeline with the planned motions appended (<code>ExtendTimeline</code> in <code>event_trajectory_planner.cpp</code>). <code>Plan()</code> passes it straight to <code>BuildActionGraph</code> and drops it afterwards: only the actions leave the scheduler, and a motion's time survives only as its action's <code>duration</code>. If <code>PlanEventTrajectories</code> returns an error, <code>PlanMotions</code> logs it and returns it, and <code>Plan()</code> fails every scheduled job with it (<a class="ref" href="#mp-failure-reasons">section 8</a>).</p>
+<p>Three things the scheduler does before this call decide how the planner behaves, and all three are in <a href="#doc-task-planning">Task planning</a>: node-arrival edges (<code>OrderArrivalAfterPriorOccupant</code>), AGV path repair (<code>OrderAgvMovesAfterBlockingAgvs</code>), both in <a class="ref" href="#bg-agv-assignment-doagvassignments">section 4</a>, and <code>RemoveRedundantEdges()</code> followed by <code>ValidateEventSequence</code> (<a class="ref" href="#bg-reduce-and-sanitycheckevents">section 5</a>). The comment above <code>ValidateEventSequence</code> in <code>Plan()</code> says why it runs first: “The motion planner fails ungracefully on bad event ordering”.</p>
+
+<h3 data-num id="mp-renamed-from">Renamed from: the old names</h3>
+<p>The package was renamed and restructured in November 2026 (PRs #1071, #1076, #1083, #1085 and #1097). Older notes, tickets and commits use the names on the left.</p>
+<table>
+  <thead>
+    <tr><th>Old name</th><th>Current name</th><th>File on <code>main</code></th></tr>
+  </thead>
+  <tbody>
+    <tr><td>CHUGG, <code>Chugg</code>, <code>Chugg::SolveSequential</code>, <code>PlanNodeSequential</code>, <code>PlanEventSequential</code></td><td><code>PlanEventTrajectories</code> (public); the file-local class <code>EventTrajectoryPlanner</code> with <code>Plan</code>, <code>PlanEvents</code>, <code>PlanEvent</code>, <code>PlanAgvMove</code>, …</td><td><code>event_trajectory_planner.hpp</code>, <code>.cpp</code> (were <code>chugg.hpp</code>, <code>chugg_common.cpp</code>, <code>chugg_sequential.cpp</code>)</td></tr>
+    <tr><td><code>Chugg::SolveCbs</code>, <code>chugg_cbs.cpp</code>, <code>Chugg::Node</code></td><td>removed: conflict-based search had no caller (PR #1071)</td><td>—</td></tr>
+    <tr><td><code>ContinuousState</code></td><td><code>GarageTimeline</code></td><td><code>garage_timeline.hpp</code> (was <code>continuous_state.hpp</code>)</td></tr>
+    <tr><td><code>ContinuousState::CheckCollisions</code>, <code>CheckMotionCollision</code>, <code>BayIsReadyToRetrieve</code>; <code>GetUpdatedContinuousState</code></td><td>free functions <code>FindCollisions</code>, <code>AreMotionsColliding</code>, <code>IsBayReadyToRetrieve</code>; <code>ExtendTimeline</code> (file-local)</td><td><code>garage_timeline.hpp</code>; <code>event_trajectory_planner.cpp</code></td></tr>
+    <tr><td><code>Motion::GetActionId</code>, <code>GetDelta</code>, <code>GetLocation</code>; <code>Trajectory::AddMotion</code> on a <code>std::set</code></td><td><code>GetEventId</code>, <code>GetStateChange</code>, <code>GetOccupiedCell</code>; <code>Trajectory::Append</code> on a <code>std::vector</code></td><td><code>trajectory.hpp</code></td></tr>
+    <tr><td>SIPP, <code>SippAgv</code>, <code>SippAgv::PlanEvents</code>, <code>AddDeconflictConstraints</code></td><td><code>safe_interval_path_planning::AgvPlanner</code>, <code>PlanTrajectory</code>, <code>AvoidMotion</code></td><td><code>safe_interval_agv_planner.hpp</code> (was <code>sipp_agv.hpp</code>)</td></tr>
+    <tr><td><code>SippEnvironment</code>, <code>SippState</code>, <code>SippGoal</code></td><td>file-local <code>SafeIntervalEnvironment</code>, run by <code>FindSafeIntervalPath</code>; <code>safe_interval_path_planning::State</code>, <code>Goal</code></td><td><code>safe_interval_path_planning.hpp</code>, <code>.cpp</code></td></tr>
+    <tr><td><code>IntervalSet</code></td><td>a sorted <code>std::vector&lt;Interval&gt;</code> and <code>SubtractInterval</code></td><td><code>interval.hpp</code></td></tr>
+    <tr><td><code>SingleSourceSearch</code>, <code>SearchSolution</code></td><td><code>BestFirstSearch</code>, <code>SearchResult</code></td><td><code>best_first_search.hpp</code> (was <code>path_search.hpp</code>)</td></tr>
+    <tr><td><code>GarageGraphEnvironment</code>, <code>ComputeAllPairsShortestPathCosts</code>, <code>ConvertPosePathToTrajectory</code></td><td>file-local <code>StaticPathEnvironment</code>, <code>ComputeShortestDurations</code>, <code>ComputePathDuration</code></td><td><code>static_path_planning.hpp</code> (was <code>garage_graph_pathing.hpp</code>)</td></tr>
+    <tr><td><code>GraphFilterProperties</code>, <code>BuildStaticObstacleFilter(s)</code>, <code>BuildKeepOutFilters</code>; <code>keep_out_filter_by_footprint</code>, <code>FindKeepOutFilter</code>, <code>BuildImmobileTrayFilter</code></td><td><code>TraversabilityMask</code>, <code>BuildTraversabilityMask(s)</code>, <code>BuildKeepOutMasks</code>; <code>keep_out_masks</code>, <code>FindKeepOutMask</code>, <code>BuildImmobileTrayMask</code></td><td><code>traversability_mask.hpp</code> (was <code>static_graph_filtering.hpp</code>)</td></tr>
+    <tr><td><code>BlockingTraySearchEnvironment</code>, <code>OpenSpaceSearchEnvironment</code>, <code>EmptyTraySearchEnvironment</code>, <code>BlockingTrayState</code></td><td><code>tray_path_search::FindPath</code>, <code>FindPathToOpenSpace</code>, <code>FindNearestEmptyTray</code>, <code>PathStep</code></td><td><code>tray_path_search.hpp</code> (was <code>blocking_tray_search.hpp</code>)</td></tr>
+    <tr><td><code>FindAgvUnderTrayAssignment</code> (earlier <code>HideAgvs</code>), <code>AgvSearchEnvironment</code></td><td><code>FindAgvArrangementUnderTrays</code>, <code>FindReachablePosesUnderTrays</code></td><td><code>agv_arrangement_under_trays.hpp</code> (was <code>agv_hiding_search.hpp</code>)</td></tr>
+    <tr><td><code>TimeAtDistance</code>, <code>CoalesceTrajectory</code>, <code>ComputeEdgeMarginalDurations</code>, <code>MotionHasher</code></td><td>removed</td><td>—</td></tr>
+  </tbody>
+</table>
+<p>Everything in the package is now in the namespace <code>volley::motion_planner</code> (it was <code>volley</code>).</p>
+
+<h2 data-num id="bg-chugg-the-motion-planner">The event trajectory planner: one event at a time</h2>
+<p><code>PlanEventTrajectories</code> plans the events of the event DAG one at a time, in one topological order, each against every motion planned before it, and never goes back. AGV and tray moves are searched by the moving AGV's own <code>AgvPlanner</code> on its safe-interval table; bay and EV-charger commands get fixed durations. After the last event a pairwise collision check over all planned motions decides whether the result is returned. The public function constructs the file-local class <code>EventTrajectoryPlanner</code> and calls its <code>Plan()</code> once.</p>
+<figure id="mp-fig-100_uml_chugg_classes">
+  <img src="figures/100_uml_chugg_classes.svg" alt="UML class diagram of Scheduler::PlanMotions, PlanningInputs, PlanEventTrajectories, the file-local EventTrajectoryPlanner, AgvPlanner and GarageTimeline">
+  <figcaption><strong>The event trajectory planner and its collaborators.</strong> <code>Scheduler::PlanMotions</code> builds <code>PlanningInputs</code> and the initial <code>GarageTimeline</code> and calls <code>PlanEventTrajectories</code>. The file-local <code>EventTrajectoryPlanner</code> holds references to the event DAG and the initial timeline, the masks of static obstacles, the planned trajectories and one <code>AgvPlanner</code> per movable AGV. Each <code>AgvPlanner</code> owns its AGV's safe-interval table and goals and searches with <code>FindSafeIntervalPath</code>.</figcaption>
+</figure>
+<p><strong>Setup</strong> (the constructor, then the start of <code>Plan()</code>):</p>
+<ol>
+  <li><strong>Start state.</strong> <code>initial_timeline.GetEndState()</code> replays every state change of the initial timeline. In the scheduler the initial timeline only holds resting motions, so this is the request's state.</li>
+  <li><strong>Event order.</strong> <code>OrderAndValidateEvents</code> takes <code>event_dag.GetTopologicalOrdering()</code> and replays every event on the start state. It checks that an <code>AgvMove</code> does not drive an AGV that carries a tray (that should be a <code>TrayMove</code>), that a <code>TrayMove</code> has a tray, an AGV and a destination and that the AGV is under the tray, and that every <code>ApplyTo</code> succeeds. Any failure throws <code>std::logic_error</code>.</li>
+  <li><strong>Who moves.</strong> Every AGV that is not disabled is <em>movable</em>, whether or not an event names it, because it may have to stay out of the way. Trays in a <code>TrayMove</code> and bays, EV chargers and VRCs with an event also move. <code>planning_start_</code> is the earliest time a movable AGV is free, which in the scheduler is <code>ctx->start_time</code>.</li>
+  <li><strong>Static obstacles.</strong> <code>BuildTraversabilityMasks</code> builds one <code>TraversabilityMask</code> per footprint from the start state, ignoring every movable AGV, every tray that moves (in a tray move, or carried by an AGV that has any event, lifts included) and every bay with an event. What is left blocks the graph for the whole call: disabled AGVs, trays that never move, bays without events, disabled nodes, and poses too small for a payload (<a class="ref" href="#mp-static-filters">section 7.2</a>).</li>
+  <li><strong>Planners and goals.</strong> <code>MakeAgvPlanners</code> creates one <code>AgvPlanner</code> per movable AGV. <code>AddEventGoals</code> replays the order again and gives each <code>AgvMove</code> and <code>TrayMove</code> a goal in its AGV's planner: “arrive at this pose” for a drive or tray move, “wait this long in place” for a lift. The footprint is read from the state at that point: a bare AGV, the lifted tray's footprint for a lift, the carried tray's (with its payload) for a tray move. A destination that is not in the motion graph, or a lift whose configured duration is not positive, ends the call with an error.</li>
+  <li><strong>Moves already running.</strong> <code>ReserveInitialMotions</code> reserves every initial motion that ends after <code>planning_start_</code> in every other AGV's table. The scheduler's initial timeline ends at <code>start_time</code>, so for <code>Plan()</code> this reserves nothing; tests use it.</li>
+</ol>
+
+<h3 data-num id="bg-inside-solvesequential">The loop: what happens to each event</h3>
+<p><code>PlanEvents</code> visits the events in the order from setup. For each one it calls <code>PlanEvent</code>, which dispatches on the event type, and then applies the event to <code>garage_state_</code>, the discrete state with every planned event applied, so the next event sees where things are.</p>
+<figure id="bg-fig-93_chugg_sequential">
+  <img src="figures/93_chugg_sequential.svg" alt="PlanEventTrajectories step by step: setup, the per-event loop with its branches, the final collision check, and one AGV's safe-interval table">
+  <figcaption><strong><code>PlanEventTrajectories</code> step by step.</strong> Setup runs once. The loop visits every event in one topological order: an AGV or tray move is searched on the AGV's table with the other entities' rests added for that event only; bays and EV chargers get a fixed duration. Every committed motion is reserved in every other AGV's table for good. A pairwise collision check over the planned motions closes the call.</figcaption>
+</figure>
+<p>Every event starts with <code>WaitForDependencies</code>. The entity is free when its last motion ends (its last initial motion if nothing is planned yet). <code>GetDependencyCompletionTime</code> finds, for each in-edge of the event, the end of the last planned motion that carries the dependency's event id, and takes the latest. If that is later than the entity's free time, a <code>Motion::Wait</code> fills the gap, tagged with <em>this</em> event's id and committed like any other motion. The event then starts at the later of the two times.</p>
+<table>
+  <thead>
+    <tr><th>Event</th><th>What the planner does</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>AgvMove</code> (drive or lift)</td><td><code>PlanAgvSegment</code>: build this event's reservations, find the AGV's current wheel mode, and call <code>AgvPlanner::PlanTrajectory</code>. No path ends the call: “No collision-free trajectory found”. <code>CommitAgvSegment</code> appends each motion to the AGV's trajectory and reserves it in every other AGV's table. A lift that raises a tray ends the tray's resting motion when the lift starts (<code>EndTrayRest</code>); a lift that lowers it starts a new resting motion that lasts for ever (<code>BeginTrayRest</code>).</td></tr>
+    <tr><td><code>TrayMove</code></td><td>The same, with the carried tray's footprint, and the tray itself left out of the reservations. The motions go on the AGV's trajectory: a carried tray has none of its own.</td></tr>
+    <tr><td><code>BayTransition</code></td><td>One <code>Motion::OperateBay</code> of a fixed duration (<a class="ref" href="#mp-wheel-turns-lifts-and-gates">section 6.3</a>). A closing command (<code>TRANSITION_TO_INSERT</code> or <code>PROCESS_RETRIEVE</code>) first waits until the last already-planned motion that collides with the bay's overdrive-plate area has ended (<code>GetCollisionFreeStart</code>).</td></tr>
+    <tr><td><code>VecsTransition</code></td><td>One <code>Motion::OperateEvCharger</code> of <code>vecs_transition</code> seconds. EV chargers take no space: no reservation, no collision.</td></tr>
+    <tr><td><code>VrcTransition</code></td><td>An error: “VRC transitions are not supported by the motion planner”. The scheduler creates no such event. AGVs ride a VRC as ordinary <code>VRC_TRANSITION</code> edges, and the VRC commands are added to the action DAG afterwards (<a href="#doc-action-graph">Action graph</a>).</td></tr>
+  </tbody>
+</table>
+<p><strong>Two kinds of reservation.</strong> A committed motion is reserved in every other AGV's table for the rest of the call (<code>Commit</code>, <code>ReserveMotionForOtherAgvs</code>). Where the other entities <em>rest</em> after their last planned motion is added for one event only: <code>BuildEventReservations</code> lists, for every moving entity other than this event's AGV and tray, its planned motions and a <code>Motion::Wait</code> from the end of its last motion to the end of time, and <code>PlanTrajectory</code> carves them into a copy of the table. This is the <em>sequential assumption</em>: an entity that has not yet been planned to leave a place stays there for ever. The footprint of a rest depends on who is asking: a parked tray counts only with its legs (<code>TRAY_LEGS</code>) against a bare AGV, which can drive under it; a carried tray is skipped; a bay counts only when it is not ready to retrieve; an EV charger never counts.</p>
+<p><strong>The end.</strong> After the last event, <code>FindCollisions</code> compares every pair of planned motions of different entities. Any collision fails the call with both motions in the message. Otherwise <code>ExtendTimeline</code> appends the planned motions to a copy of the initial timeline and returns it.</p>
+<p><strong>What follows from this design.</strong></p>
+<ul>
+  <li><strong>The event order is the priority order.</strong> <code>EventDag::GetTopologicalOrdering</code> is deterministic: among the events that are ready, the one with the lowest job index goes first, then the lowest vertex (<a class="ref" href="#bg-the-operations">section 6.5</a>). An event planned earlier gets first claim on space and time, so earlier jobs in the request get priority, and adding or removing an edge, which changes when an event becomes ready, can change the whole plan or make it fail.</li>
+  <li><strong>No backtracking.</strong> If no path exists for an event, the call fails; earlier events are not re-planned to make room. Prioritized planning is incomplete in exactly this way.</li>
+  <li><strong>Why <code>OrderArrivalAfterPriorOccupant</code> is needed.</strong> Under the sequential assumption an AGV that has not yet been planned to leave a node rests there for ever, and an arrival counts only if the AGV can stay at its target for ever (<a class="ref" href="#bg-sipp-the-single-agv-search">section 4.3</a>). If AGV 2's arrival at a node comes before AGV 1's departure in the order, AGV 2's goal can never be met. The scheduler's edge “AGV 1 leaves before AGV 2 arrives” forces the order that works. Without it, the replay in <code>OrderAndValidateEvents</code> can also fail first, because applying AGV 2's arrival while AGV 1 is still on the node is an invalid state.</li>
+  <li><strong>The <code>RemoveRedundantEdges()</code> TODO.</strong> The comment in <code>Plan()</code> says planning may fail without it. A redundant edge only adds one more term to the maximum in <code>GetDependencyCompletionTime</code>. What does throw is a dependency whose event left no motion with its id: an <code>AgvMove</code> to the pose the AGV is already at meets its goal at the start state, and a zero-length path produces no motion. <code>RemoveRedundantEdges()</code> removes such an edge when it is redundant, which would explain the observation. This is a reading of the code, not a reproduced failure.</li>
+  <li><strong>Waits belong to the next event.</strong> A wait for dependencies carries the id of the event it precedes, so in timeline terms an AGV “works on” an event while it waits for it.</li>
+</ul>
+
+<h2 data-num id="mp-safe-interval-planning">How one AGV move is searched: <code>AgvPlanner</code> and the safe-interval table</h2>
+<p>Each movable AGV has an <code>AgvPlanner</code> that owns a safe-interval table: for every footprint the AGV will use and every vertex and edge, the time windows in which nothing else is there. Planning one event is one best-first search over states of the form “at this vertex (or crossing this edge) during this time interval”. Because an AGV may wait inside a safe window, the search needs one state per place and window, not one per time step. This is Safe Interval Path Planning (Phillips and Likhachev, ICRA 2011).</p>
+
+<h3 data-num id="mp-agv-planner"><code>AgvPlanner</code>: one per AGV</h3>
+<ul>
+  <li><strong>Goals.</strong> <code>AddEventGoal</code> stores one <code>Goal</code> per event id: <code>Goal::Arrive(collision_id, vertex)</code> for a drive or tray move, <code>Goal::Wait(collision_id, duration)</code> for a lift, with whether the lift raises. For a tray move whose AGV faces the opposite way to the tray, the AGV's target heading is the reciprocal of the tray's destination heading. Every footprint used goes into <code>collision_ids_</code>.</li>
+  <li><strong>Reservations.</strong> <code>AvoidMotion(motion)</code> asks the collision table, for each footprint in <code>collision_ids_</code>, which poses and edges conflict with the motion's footprint at its pose or edge, and removes the motion's interval from each of them. A bay is located at its node and inbound heading; a bay resting in ready to retrieve and an EV charger take no space and are skipped. A bare AGV meets a parked tray's legs, so the query uses <code>TRAY_LEGS</code> for that pair.</li>
+  <li><strong>Planning.</strong> <code>PlanTrajectory(event_id, start_state, start_time, start_wheel_mode, masks, also_avoid)</code> copies the table, carves the event's reservations (<code>also_avoid</code>) into the copy, and calls <code>FindSafeIntervalPath</code>. The permanent table is not changed by a search.</li>
+  <li><strong>Path to motions.</strong> <code>PathToTrajectory</code> skips the zero-length start state and turns each remaining state into a <code>Motion::Traverse</code> (source and target differ), a <code>Motion::Lift</code> (a lift goal's wait) or a <code>Motion::Wait</code>, tagged with the AGV, the goal's footprint and the event id. Each edge becomes its own motion, so the reservations made from them are per edge.</li>
+</ul>
+
+<h3 data-num id="mp-safe-interval-table">The safe-interval table</h3>
+<p><code>SafeIntervalTable</code> keeps two hash maps, one keyed by (footprint, vertex) and one by (footprint, edge), each mapping to a <code>std::vector&lt;Interval&gt;</code> of safe windows sorted by start and not overlapping. A missing key means “safe at all times”. <code>BlockInterval</code> creates the entry as one window from <code>Timepoint::min()</code> to <code>Timepoint::max()</code> and calls <code>SubtractInterval</code>, which shortens the windows the blocked interval overlaps and drops those it covers. Touching intervals do not overlap: a motion that ends at 6 s and one that starts at 6 s are compatible.</p>
+<p>Two queries serve the search. <code>FindSafeInterval(id, location, earliest_start, duration)</code> returns the first window in which a stay of that duration fits, starting at <code>earliest_start</code> or later. <code>IsIntervalSafe(id, location, interval)</code> says whether one window contains the whole interval; the goal test uses it with an interval that ends at <code>Timepoint::max()</code>. Both treat a window's end points as inside it.</p>
+
+<h3 data-num id="bg-sipp-the-single-agv-search">The search: <code>FindSafeIntervalPath</code></h3>
+<p><code>FindSafeIntervalPath(inputs, start, start_time, goal, table, masks, start_wheel_mode)</code> runs <code>BestFirstSearch</code> (<a class="ref" href="#mp-single-source-search">section 7.1</a>) on a file-local <code>SafeIntervalEnvironment</code>. It returns the cheapest path found, beginning with the zero-length start state, or nothing after logging the start, the goal and the search statistics.</p>
+<ul>
+  <li><strong>The state.</strong> <code>safe_interval_path_planning::State</code> holds a source and a target vertex (equal when waiting), the time interval of the move or wait, the number of steps before it, the speed at which the move entered its run, and the wheel mode (locomote, strafe or rotate) the wheels are in, which waits, lifts and VRC rides keep. Two states are equal when everything but the entry speed is equal; the hash leaves out the step count.</li>
+  <li><strong>Which edges may be taken.</strong> An out-edge of the state's target is allowed if the footprint's mask enables the edge and its target vertex, the target node is large enough for the footprint, and the target is not an AGV charger unless the AGV is bare.</li>
+  <li><strong>When an edge can be crossed.</strong> <code>FindEarliestTraversal</code> takes the edge's duration from <code>edge_durations</code> (plus the VRC gate close and open time for a <code>VRC_TRANSITION</code> edge) and looks for the earliest start from now at which the edge is safe for the whole crossing and the target vertex is safe on arrival. If the target is not safe on arrival, it moves the start later so that the arrival falls at the start of the target's next window, and tries again.</li>
+  <li><strong>Neighbours.</strong> Three kinds. A <em>traversal</em> for each edge that can be crossed from now. A <em>wait, then traverse</em>: for each later safe window of an edge, a wait at the current vertex until the window opens, if the vertex stays safe that long; waits are not chained, and only a state that did not just wait can wait. For a lift goal, the only neighbour is a <em>wait for the goal</em> of the lift's duration, if the vertex is safe for that long.</li>
+  <li><strong>The time a move takes.</strong> A move from rest takes the edge's full trapezoid time. A move that continues the previous move's run (same transition type and direction, <code>cost::ContinuesRun</code>) takes only the time the run grows by, computed by <code>RunEdgeEndTimes</code> from the speed the previous edge entered with, so a straight run is timed as one motion (<a class="ref" href="#bg-the-cost-model">section 6.2</a>). If the wheels must turn (<code>IsWheelTurnRequired</code>: to or from locomote), the move starts <code>agv_wheel_turn</code> seconds later. Every move is timed unloaded.</li>
+  <li><strong>The search cost is not the travel time.</strong> A move costs its duration plus the wheel turn plus 3 s × (steps so far) (<code>kStepCost</code>); a wait before a move costs half its duration plus the same step term; the wait a lift goal asks for costs nothing. The step term grows with the length of the path, so the search prefers paths with fewer steps even when they arrive a little later.</li>
+  <li><strong>The heuristic</strong> is <code>shortest_durations[state target][goal target]</code>, zero for a lift goal. It is built from full trapezoid edge times, as if the AGV stopped at every node, so it overestimates straight runs and the path found may not be the quickest (the comment in <code>PlanMotions</code> accepts this for search speed).</li>
+  <li><strong>The goal test.</strong> An arrival goal is met when the state's target is the goal vertex and that vertex is safe from the state's end to the end of time. The comment explains why: otherwise the AGV “could stop in the path of an earlier event”. A lift goal is met by a wait of exactly the lift's duration.</li>
+</ul>
+
+<h3 data-num id="mp-worked-example">Worked example: one event through the table</h3>
+<p>The figure plans two events with no edge between them. It simplifies the timing (every edge takes 2 s) and the geometry (a vertex is unsafe while an AGV moves into or out of it, and so are the edges that touch it); the calls and the order are the code's.</p>
+<figure id="mp-fig-97_prioritized_planning">
+  <img src="figures/97_prioritized_planning.svg" alt="Prioritized planning with safe intervals: two AGVs cross at vertex 3; the second waits at vertex 6">
+  <figcaption><strong>Prioritized planning on a small example.</strong> Two AGVs cross at vertex 3, and the event order puts AGV 1's event first. Step through it: AGV 1 is planned alone, its motions are reserved in AGV 2's safe-interval table, and the search then plans AGV 2, which waits at vertex 6 until vertex 3 is safe.</figcaption>
+</figure>
+<ol>
+  <li><strong>Order.</strong> e1 (AGV 1, 1 → 4, job 0) and e2 (AGV 2, 6 → 5, job 1) are both ready; the lower job index goes first.</li>
+  <li><strong>Plan e1.</strong> <code>BuildEventReservations</code> adds AGV 2's rest at vertex 6 from 0 s for ever, which is not on AGV 1's way. The search returns 1 → 2 → 3 → 4, and <code>PathToTrajectory</code> makes three <code>Motion::Traverse</code>s, [0, 2], [2, 4] and [4, 6], tagged with e1's id. <code>CommitAgvSegment</code> appends them to AGV 1's trajectory and calls <code>AvoidMotion</code> on AGV 2's planner for each.</li>
+  <li><strong>AGV 2's table.</strong> The entry for (AGV, vertex 3) was missing (“always safe”); <code>BlockInterval</code> creates it as [−∞, +∞] and <code>SubtractInterval</code> removes [2, 6], leaving {[−∞, 2], [6, +∞]}. The edges into and out of vertex 3 get the same windows. For e2 only, <code>BuildEventReservations</code> adds AGV 1's motions again and its rest at vertex 4 from 6 s for ever.</li>
+  <li><strong>Search e2.</strong> The start state is (6, 6, [0, 0]). Its neighbours are the traversal 6 → 3 in the edge's first window, and a wait at 6 until the edge's next window opens at 6 s (cost 6 s / 2 = 3 s). The traversal branch dies: from vertex 3 at 2 s, neither the edge 3 → 5 nor a wait at 3 is safe while AGV 1 passes. From the wait, 6 → 3 runs [6, 8] and 3 → 5 runs [8, 10]. Vertex 5 is safe from 10 s for ever, so that state is the goal.</li>
+  <li><strong>Cost and result.</strong> The step term makes the goal's cost 3 + (2 + 3) + (2 + 2 × 3) = 16 s, against 10 s of travel. <code>PathToTrajectory</code> returns a <code>Motion::Wait</code> [0, 6] at vertex 6 and two traversals, all tagged with e2's id; they are committed and reserved in AGV 1's table.</li>
+</ol>
+<p>e1 kept its straight path and e2 absorbed the whole conflict. With e2 first in the order AGV 1 would have waited instead: the event order decides who waits.</p>
+
+<h2 data-num id="bg-continuousstate-the-timeline"><code>GarageTimeline</code> and <code>Trajectory</code>: the timeline the planner reads and writes</h2>
+<p>A <code>DiscreteGarageState</code> is one snapshot: where every AGV, tray, bay, EV charger and VRC is now. A <code>GarageTimeline</code> is every entity's trajectory over continuous time: a <code>TrajectoryMap</code> from entity id to <code>Trajectory</code>, plus the initial discrete state. A <code>Trajectory</code> is a <code>std::vector&lt;Motion&gt;</code> in time order, and a <code>Motion</code> is one entity over one interval, at a pose or crossing an edge, with the state change it causes when it ends. Times are <code>std::chrono::system_clock</code> time points.</p>
+<figure id="mp-fig-102_uml_timeline_data">
+  <img src="figures/102_uml_timeline_data.svg" alt="UML class diagram of GarageTimeline, Trajectory, Motion, MotionTags and Interval">
+  <figcaption><strong>The timeline types.</strong> A <code>GarageTimeline</code> owns one <code>Trajectory</code> per entity; a <code>Trajectory</code> owns its <code>Motion</code>s in a vector that only grows at the end; a <code>Motion</code> holds its tags (entity, footprint, event id), an <code>Interval</code>, a source and a target pose (equal for a stay) and an optional typed state change. The scheduler later merges all trajectories into one ordered set to build the action DAG.</figcaption>
+</figure>
+<p><strong>A <code>Motion</code> is made by a named constructor</strong>, which fixes its shape:</p>
+<table>
+  <thead>
+    <tr><th>Constructor</th><th>Source → target</th><th>State change</th><th><code>IsIdle()</code></th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>Motion::Wait(tags, interval, pose)</code></td><td>pose → same pose</td><td>none</td><td>true</td></tr>
+    <tr><td><code>Motion::Wait(tags, interval, bay)</code></td><td>the bay's node, heading 0</td><td><code>BayStateChanged</code> with equal current and next state (collision checks read it)</td><td>true</td></tr>
+    <tr><td><code>Motion::Traverse(tags, interval, source, target)</code></td><td>one edge; throws if the poses are equal</td><td><code>AgvPoseChanged</code></td><td>false</td></tr>
+    <tr><td><code>Motion::Lift(tags, interval, pose, is_raised)</code></td><td>pose → same pose</td><td><code>AgvLiftChanged</code></td><td>false</td></tr>
+    <tr><td><code>Motion::OperateBay</code>, <code>Motion::OperateEvCharger</code></td><td>the entity's node, heading 0</td><td><code>BayStateChanged</code>, <code>VecsStateChanged</code>; throws if the change names another entity</td><td>true if the state does not change</td></tr>
+  </tbody>
+</table>
+<p><code>MotionTags</code> carries the entity, the <code>collision_id</code> (the footprint: a bare AGV, an AGV with a tray of some size, <code>BAY_ODP</code>, …; names in <code>collision_ids.hpp</code>) and the <code>event_id</code>, the vertex in <code>ctx->event_dag</code> of the event the motion implements. A motion that serves no event (an entity resting, a reservation) has <code>kNoEventId</code> = 999999. Because a motion stores its footprint, the action-graph code can tell a loaded AGV from an empty one without replaying the discrete state.</p>
+<p><strong>Collisions between motions</strong> are decided by <code>AreMotionsColliding</code>: the intervals must overlap, EV chargers and pairs of bays never collide, a bay resting in ready to retrieve never collides, a bay is checked at its node and inbound heading (and a tray standing in the bay does not collide with its door), a parked tray meets a bare AGV only with its legs, and everything else is one <code>CollisionTable::Query</code> on the two motions' footprints and occupied cells.</p>
+<figure id="bg-fig-92_continuous_state">
+  <img src="figures/92_continuous_state.svg" alt="A GarageTimeline as a timeline: two AGVs' trajectories as swimlanes">
+  <figcaption>The <code>SchedulerState.GarageTimelineToSchedule</code> test drawn as swimlanes. AGV 2 waits at node 2117 until AGV 1 has passed through node 2133. In the action DAG the wait disappears (it changes nothing) and becomes an occupancy edge instead: AGV 2's move into 2133 depends on AGV 1's move out of it.</figcaption>
+</figure>
+<p><strong>Its life in one <code>Plan()</code> call:</strong></p>
+<ol>
+  <li><strong>Built from the request.</strong> The constructor gives every AGV, bay, EV charger and VRC, and every tray on the ground, one resting motion from <code>Timepoint::min()</code> to <code>start_time</code> (or <code>system_clock::now()</code> if none is given). A tray on an AGV has no trajectory: the AGV's footprint covers it. EV chargers and VRCs use <code>TRAY_LEGS</code> as a stand-in footprint (<code>kNoFootprintCollisionId</code>).</li>
+  <li><strong>Read by the planner.</strong> <code>GetEndState()</code> applies the state change of every non-idle motion in order of end time (a stable sort, so motions that end together are all applied) and returns the result as a <code>stdx::Expected</code>.</li>
+  <li><strong>Extended.</strong> The planner plans into its own <code>TrajectoryMap</code> of new motions and appends them to a copy of the initial timeline at the end.</li>
+  <li><strong>Read by the action-graph code.</strong> <code>CollectAndCollapseTrajectoryMotions</code> walks the trajectories, merges consecutive motions of a VRC ride between floors into one, drops idle motions, and orders the rest in one set (start time, then event id, then tie-breaks). <code>BuildActionDagFromMotions</code> turns each into an <code>ActionNode</code> and uses <code>GetEventId()</code> to find the event and so the job (<a class="ref" href="#ad-how-the-action-dag-is-built">section 3.3</a>).</li>
+</ol>
+
+<h3 data-num id="mp-why-trajectory-is-a-set"><code>Trajectory</code> storage: a vector that only grows at the end</h3>
+<p>A <code>Trajectory</code> is a <code>std::vector&lt;Motion&gt;</code>. <code>Append</code> accepts a motion only if it starts no earlier than the last motion ends and strictly after the last motion starts; anything else throws <code>std::logic_error</code>. Gaps are allowed. The one edit the planner makes, shortening a tray's open-ended rest when an AGV lifts it, is <code>RemoveLastMotion</code> followed by <code>Append</code>. This matches how the planner works: each entity's time only moves forward, and every reader walks a trajectory front to back. (Before PR #1097 the type was a <code>std::set</code> ordered by start time, and a rejected insert was silently dropped.)</p>
+
+<h2 data-num id="bg-timing-parameters-and-the-cost-model">Timing: parameters and the cost model</h2>
+<p>Every duration in a plan, from an AGV crossing one edge to a bay door closing, comes from one parameter set, <code>cost::MotionCostParams</code>, and one timing model in the <code>cost_functions</code> package. Moves are trapezoidal velocity profiles with a speed limit per edge; lifts, wheel turns, VRC gates, bay and EV-charger commands are fixed times.</p>
+
+<h3 data-num id="bg-what-can-be-configured">What can be configured</h3>
+<p><code>SchedulerRos::LoadParameters</code> reads these ROS parameters into <code>SchedulerParams::motion_cost</code>. All of them except <code>scheduler.cost_audit</code> are declared <em>required</em>: a missing one stops the node at start-up (“Failed to load scheduler parameters”). The launcher's values are in <code>launcher/params/params.yaml</code>; no installation file overrides them. The struct's own initialisers are used only by code that builds <code>MotionCostParams</code> without the launcher, such as the unit tests; its comment says they match <code>params.yaml</code>, but four of them do not.</p>
+<table>
+  <thead>
+    <tr><th>ROS parameter</th><th><code>MotionCostParams</code> field</th><th><code>params.yaml</code></th><th>Struct default</th><th>What it affects</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>agv.performance_limits.locomote.{speed, loaded_speed, accel}</code></td><td><code>locomote</code></td><td>1.0 m/s, 0.8 m/s, 0.2 m/s²</td><td>same</td><td><code>LOCOMOTE</code> edges (driving along the heading)</td></tr>
+    <tr><td><code>agv.performance_limits.strafe.*</code></td><td><code>strafe</code></td><td>0.4 m/s, 0.32 m/s, 0.2 m/s²</td><td>same</td><td><code>STRAFE</code> edges (sideways)</td></tr>
+    <tr><td><code>agv.performance_limits.rotate.*</code></td><td><code>rotate</code></td><td>0.17 rad/s, 0.136 rad/s, 0.035 rad/s²</td><td>same</td><td><code>ROTATION</code> edges (turning in place; 0.17 rad/s is about 9.7° per second)</td></tr>
+    <tr><td><code>agv.performance_limits.restricted_node_speed_multiplier</code></td><td><code>restricted_speed_multiplier</code></td><td>0.4</td><td>0.4</td><td>Speed limit on edges that touch a bay, AGV charger, lift or blift node</td></tr>
+    <tr><td><code>vrc.performance_limits.transit.{speed, accel}</code></td><td><code>vrc_transit</code></td><td>0.254 m/s, 0.2 m/s²</td><td>same</td><td><code>VRC_TRANSITION</code> edges; no loaded speed, never restricted</td></tr>
+    <tr><td><code>agv.lift.up_time</code>, <code>agv.lift.down_time</code></td><td><code>events.agv_lift_up</code>, <code>agv_lift_down</code></td><td>6.0 s, 6.0 s</td><td>6.0 s, <strong>5.5 s</strong></td><td>Lift goals; must be positive</td></tr>
+    <tr><td><code>agv.wheel_turn_time</code></td><td><code>events.agv_wheel_turn</code></td><td>1.75 s</td><td><strong>1.5 s</strong></td><td>Each change to or from locomote</td></tr>
+    <tr><td><code>vrc.door.close_time</code>, <code>vrc.door.open_time</code></td><td><code>events.vrc_door_close</code>, <code>vrc_door_open</code></td><td>5.0 s, 5.0 s</td><td><strong>3.0 s, 3.0 s</strong></td><td>Once per VRC ride, in the search and in <code>ComputePathDuration</code>; also the action graph's VRC commands</td></tr>
+    <tr><td><code>bay.door.close_time</code></td><td><code>events.bay_door_close</code></td><td>4.0 s</td><td>same</td><td><code>COMMAND_TYPE_TRANSITION_TO_INSERT</code></td></tr>
+    <tr><td><code>bay.door.open_time</code>, <code>bay.door.wait_to_open_time</code></td><td><code>events.bay_door_open</code>, <code>bay_wait_to_open</code></td><td>4.0 s, 10.0 s</td><td>same</td><td><code>COMMAND_TYPE_TRANSITION_TO_RETRIEVE</code> (the two are added: 14 s)</td></tr>
+    <tr><td><code>vecs.transition_time</code></td><td><code>events.vecs_transition</code></td><td>120 s</td><td>same</td><td>EV-charger commands</td></tr>
+    <tr><td><code>scheduler.cost_audit</code></td><td><code>SchedulerParams::is_cost_audit_enabled</code></td><td><code>false</code></td><td><code>true</code> (optional parameter)</td><td>The CSV cost audit of <a class="ref" href="#mp-the-interface">section 2</a>; does not change the plan</td></tr>
+  </tbody>
+</table>
+<p><strong>Fixed in code.</strong> These values change plans but are not parameters:</p>
+<table>
+  <thead>
+    <tr><th>Constant</th><th>Where</th><th>Effect</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>60 s</td><td><code>GetBayCommandOutcome</code></td><td>Duration of <code>COMMAND_TYPE_PROCESS_RETRIEVE</code> (“Placeholder duration”)</td></tr>
+    <tr><td>3 s per step</td><td><code>kStepCost</code>, <code>safe_interval_path_planning.cpp</code></td><td>Step penalty in the search cost (<a class="ref" href="#bg-sipp-the-single-agv-search">section 4.3</a>)</td></tr>
+    <tr><td>5,000,000</td><td><code>detail::kMaxExpansions</code>, <code>best_first_search.hpp</code></td><td>Expansion cap of every search; reaching it looks like “no path”</td></tr>
+    <tr><td>30 s per tray</td><td><code>kBlockingTrayCost</code>, <code>tray_path_search.cpp</code></td><td>Moving a tray out of the way against driving around it (<a class="ref" href="#mp-tray-searches">section 7.4</a>)</td></tr>
+    <tr><td>1 s per edge</td><td><code>PoseUnderTrayEnvironment</code></td><td>Step cost of the search for poses under trays (<a class="ref" href="#mp-hide-agvs">section 7.5</a>)</td></tr>
+  </tbody>
+</table>
+
+<h3 data-num id="bg-the-cost-model">The cost model: how long a move takes</h3>
+<p>The basic unit is a <strong>trapezoidal velocity profile</strong>: start at rest, accelerate at <span class="math">a</span> up to the speed limit <span class="math">v</span>, cruise, decelerate to rest. Covering a distance <span class="math">d</span> (metres, or radians for a turn) takes</p>
+<div class="math">T(d) = \frac{v}{a} + \frac{d}{v} \quad \text{if } d \ge \frac{v^2}{a}, \qquad T(d) = 2\sqrt{\frac{d}{a}} \quad \text{otherwise (a triangle: } v \text{ is never reached)}</div>
+<p>(<code>cost::Trapezoid</code>, <code>cost_functions.cpp</code>). The threshold <span class="math">v^2/a</span> is the distance needed to reach full speed and stop again: 5.0 m for driving, 0.8 m for strafing, 0.83 rad (47°) for turning and 0.32 m for a VRC with the values above. The most common edge in the Pecos layout is 2.29 m long (15 of its 37 edges), so <strong>a single driving edge never reaches full speed</strong>: its time is set by the acceleration alone.</p>
+<p><strong>The speed limit of an edge</strong> is the lowest that applies (<code>cost::VelocityLimitsFor</code>): the mode's speed; its loaded speed if the AGV carries a tray; and the mode's speed times <code>restricted_speed_multiplier</code> if either end of the edge is a restricted node (<code>IsRestrictedNode</code>: bay, AGV charger, lift, blift; <code>IsRestrictedEdge</code> in <code>static_path_planning.cpp</code>). The two reductions are not combined: a loaded AGV on a restricted edge drives at min(0.8, 0.4) = 0.4 m/s, not 0.32 m/s. The acceleration never changes. A VRC ride has one speed whatever the load or the node.</p>
+<p><strong>Runs.</strong> The AGV does not stop between consecutive edges of the same kind and direction. <code>cost::ContinuesRun</code> decides when an edge carries on a run: the same transition type, and for driving and strafing the same direction (within about 0.6°), for rotation the same node and the same sign of turn, for a VRC the same VRC moving the same way. <code>CoalesceMotionRuns</code> groups a pose path into such runs. <code>MotionCostModel::RunEdgeEndTimes</code> times a run edge by edge, each edge at its own speed limit, through <code>cost::SegmentEndTimes</code>: a forward pass caps the speed at each node by what acceleration can reach, a backward pass by what braking allows, and each edge then accelerates, cruises and brakes between those speeds. One edge from rest gives <code>Trapezoid</code> again.</p>
+<figure id="bg-fig-94_trapezoid_runs">
+  <img src="figures/94_trapezoid_runs.svg" alt="Trapezoid profiles, and one straight run of three 2.29 m edges timed by the heuristic, by ComputePathDuration and by the safe-interval search">
+  <figcaption>Left: the two profile shapes. Right: three 2.29 m driving edges in a straight line with the launcher's parameters. Stopping at every node (what the heuristic assumes) takes 20.3 s; one run (what the AGV does, and what <code>ComputePathDuration</code> computes) takes 11.9 s; the search charges 6.8 + 2.8 + 2.3 = 11.9 s edge by edge. The same run with its last edge into a bay takes 14.7 s.</figcaption>
+</figure>
+<p><strong>Example durations</strong> (launcher values, from the formula above):</p>
+<table>
+  <thead>
+    <tr><th>Move</th><th>Empty</th><th>Loaded</th><th>Restricted edge</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Drive 2.29 m (one short edge)</td><td>6.8 s (triangle)</td><td>6.8 s (the loaded limit is never reached)</td><td>7.7 s</td></tr>
+    <tr><td>Drive 5.79 m</td><td>10.8 s</td><td>11.2 s</td><td>16.5 s</td></tr>
+    <tr><td>Strafe 2.29 m</td><td>7.7 s</td><td>8.8 s</td><td>15.1 s</td></tr>
+    <tr><td>Turn 90°</td><td>14.1 s</td><td>15.4 s</td><td>—</td></tr>
+    <tr><td>Turn 180°</td><td>23.3 s</td><td>27.0 s</td><td>—</td></tr>
+  </tbody>
+</table>
+<p>Turning is slow: a 90° turn takes as long as driving about 9 m. With the 3 s step penalty and the wheel-turn time, this pushes the search towards paths with fewer, straighter moves. The “Restricted edge” column is empty for turns because layouts do not allow rotation at restricted nodes; the code does not enforce that.</p>
+
+<h3 data-num id="mp-wheel-turns-lifts-and-gates">Wheel turns, lifts, VRC gates, bays and EV chargers</h3>
+<ul>
+  <li><strong>Wheel turns.</strong> The drive wheels reorient when the AGV changes between driving and strafing or between driving and rotating. <code>MotionCostModel::IsWheelTurnRequired(prev, curr)</code> is true when exactly one of the two modes is locomote; strafe to rotate is about 5° and free; a VRC ride does not count and the mode carries through it. The search charges <code>agv_wheel_turn</code> before such a move, from the wheel mode in its state; the event planner starts each search in the mode of the AGV's last drive (<code>GetWheelMode</code>, locomote if it has none). <code>ComputePathDuration</code> charges the same rule per run but starts in locomote unless told otherwise, and the scheduler's <code>ComputeTravelDuration</code> does not tell it.</li>
+  <li><strong>Lifts.</strong> A lift is a wait goal of <code>agv_lift_up</code> or <code>agv_lift_down</code> seconds at the AGV's pose, with the lifted tray's footprint.</li>
+  <li><strong>VRC gates.</strong> A ride pays <code>vrc_door_close</code> + <code>vrc_door_open</code> once (<code>MotionCostModel::VrcDoorsDuration</code>): the search adds it to the first VRC edge of a ride, and a continuing edge is timed as run growth only; <code>ComputePathDuration</code> adds the close before a VRC run and the open after it.</li>
+  <li><strong>Bays.</strong> <code>TRANSITION_TO_INSERT</code> takes <code>bay_door_close</code> (4 s) and ends in ready to insert; <code>TRANSITION_TO_RETRIEVE</code> takes <code>bay_door_open</code> + <code>bay_wait_to_open</code> (14 s) and ends in ready to retrieve; <code>PROCESS_RETRIEVE</code> takes 60 s and ends in ready to insert. Any other command throws.</li>
+  <li><strong>EV chargers.</strong> <code>vecs_transition</code> (120 s), with no footprint.</li>
+</ul>
+
+<h3 data-num id="mp-where-durations-are-computed">Where durations are computed, and how they differ</h3>
+<p>The same physics is evaluated in four places. They agree on the profile, the speed limits and the wheel-turn rule; they differ in what they assume about stopping, load and the start.</p>
+<table>
+  <thead>
+    <tr><th>Where</th><th>Rule</th><th>Three 2.29 m edges</th><th>Used for</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>ComputeEdgeDurations</code> → <code>ComputeShortestDurations</code></td><td>one rest-to-rest trapezoid per edge, unloaded, restricted speed applied; no wheel turns or gates</td><td>20.3 s</td><td>the search heuristic; also the edge time the search checks windows with</td></tr>
+    <tr><td><code>SafeIntervalEnvironment::AddTraversalNeighbors</code></td><td>first edge of a run from rest, each further edge as run growth from its entry speed; wheel turn before a mode change; gates once per ride; unloaded</td><td>11.9 s</td><td>the motions the planner returns</td></tr>
+    <tr><td><code>ComputePathDuration</code></td><td><code>CoalesceMotionRuns</code>, then <code>RunEdgeEndTimes</code> per run, loaded or not; wheel turns from locomote; gates per ride</td><td>11.9 s</td><td>AGV assignment costs and the charger search (<code>Scheduler::ComputeTravelDuration</code>)</td></tr>
+    <tr><td><code>StaticPathEnvironment</code>, <code>TrayPathEnvironment</code></td><td>one rest-to-rest trapezoid per edge, unloaded</td><td>20.3 s</td><td>choosing a path in <code>FindPosePath</code> and the tray searches; only the path is used, not the time</td></tr>
+  </tbody>
+</table>
+<p>Consequences worth knowing:</p>
+<ul>
+  <li><strong>The heuristic overestimates</strong> straight runs (20.3 s against 11.9 s above), so it is inadmissible and the search can return a path that is not the quickest. A cruise-time-only heuristic would be admissible but, as the comment in <code>PlanMotions</code> says, “too loose”.</li>
+  <li><strong>The planner times tray moves unloaded.</strong> The search passes <code>is_agv_loaded = false</code>, so a loaded strafe takes 13 % longer than planned (8.8 s against 7.7 s for 2.29 m) and a loaded 180° turn 16 % longer (27.0 s against 23.3 s). Short drives are unaffected because they never reach either limit. AGV assignment does use the loaded speeds, so the two stages disagree for loaded moves. Execution stays safe because the action DAG keeps the order, not the times (<a href="#doc-action-graph">Action graph</a>).</li>
+  <li><strong>The run growth can overcharge.</strong> The search's edge-by-edge charge equals the run's time in the example; for runs with mixed speed limits it can be higher, never lower (the PR #1080 review fuzzed this; not checked here).</li>
+</ul>
+
+<h2 data-num id="mp-single-agent-searches">The static searches used by task planning</h2>
+<p>The event trajectory planner is the only part of <code>motion_planner</code> that knows about time. While task planning builds the event DAG, it asks smaller questions of a frozen garage: how long an AGV takes to drive somewhere, which trays stand in a tray's way, where a tray can be parked, which empty tray is nearest, and where every AGV can hide under a tray. These searches see one <code>DiscreteGarageState</code>, ignore when anything else moves, and all run on the same <code>BestFirstSearch</code> engine.</p>
+<table>
+  <thead>
+    <tr><th>Function</th><th>Answers</th><th>Called from (scheduler)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>FindPosePath</code>, then <code>ComputePathDuration</code></td><td>The pose path for one AGV over the masked graph, then its time</td><td><code>ComputeTravelDuration</code> (AGV assignment costs, the charger search); path only: <code>ValidateMoveDestinationAndPath</code>, <code>OrderAfterTraysOnPath</code>, <code>OrderAgvMoveAfterBlockerDeparture</code>, <code>IsTrayDestinationReachable</code>, <code>StorePreferredPayloadHeadingsForRetrieval</code></td></tr>
+    <tr><td><code>tray_path_search::FindPath</code></td><td>The cheapest route for a tray to a pose, and the trays on it</td><td><code>AssignTrays</code> (the blocking-tray loop)</td></tr>
+    <tr><td><code>tray_path_search::FindPathToOpenSpace</code></td><td>The nearest free parking or EV-charge node a tray fits, or a waypoint stash</td><td><code>FindDestinationForRootTray</code>, <code>FindBlockingTrayResolution</code></td></tr>
+    <tr><td><code>tray_path_search::FindNearestEmptyTray</code></td><td>The empty tray cheapest to bring to a pose</td><td><code>AssignEmptyTrayToMove</code></td></tr>
+    <tr><td><code>FindAgvArrangementUnderTrays</code></td><td>A pose under a tray for every enabled AGV</td><td><code>MoveAgvsUnderTrays</code> (from <code>ExpandClearWaypointsJob</code>)</td></tr>
+    <tr><td><code>BuildTraversabilityMask(s)</code>, <code>BuildKeepOutMasks</code></td><td>Where a footprint may be</td><td>all of the above; <code>ctx->keep_out_masks</code> in <code>Plan()</code>; <code>IsBayOdpAreaClear</code>; the event planner's static obstacles</td></tr>
+  </tbody>
+</table>
+
+<h3 data-num id="mp-single-source-search"><code>BestFirstSearch</code>: the shared engine</h3>
+<p><code>BestFirstSearch(source, environment)</code> in <code>best_first_search.hpp</code> is one A* function template. The problem comes from the environment, a class derived from <code>SearchEnvironment&lt;State, Cost, StateHash&gt;</code>: <code>GetNeighbors(state)</code> returns the next states with the cost of each step; <code>GetHeuristic(state)</code> estimates the cost to go (zero by default); <code>IsGoal(state)</code> ends the search; <code>OnExpansion(state)</code> is a hook called on every state taken from the open set. A <code>requires</code> clause checks the base class. All four environments are file-local classes in the <code>.cpp</code> of the function that uses them.</p>
+<figure id="mp-fig-101_uml_sipp_classes">
+  <img src="figures/101_uml_sipp_classes.svg" alt="UML class diagram: BestFirstSearch, SearchEnvironment, SearchResult and the four environments; SafeIntervalEnvironment with State, Goal, SafeIntervalTable and Interval">
+  <figcaption><strong>The search layer.</strong> <code>BestFirstSearch</code> calls back into whichever <code>SearchEnvironment</code> it is given and returns a <code>SearchResult</code> (the path, if any, and statistics). Four file-local environments implement it, one per public search function. <code>SafeIntervalEnvironment</code>, the timed one, reads the AGV's <code>SafeIntervalTable</code> and searches over <code>State</code>s towards a <code>Goal</code>.</figcaption>
+</figure>
+<ul>
+  <li><strong>The open set</strong> is a Boost Fibonacci heap ordered by <em>f</em> = <em>g</em> + heuristic, ties broken towards the larger <em>g</em>, with a map from state to heap handle so that a state already open can have its cost lowered in place.</li>
+  <li><strong>The goal is tested when a state is taken from the open set</strong>, not when it is discovered, so the first goal found is the cheapest one the heuristic allows. A closed state is never reopened.</li>
+  <li><strong>What “the same state” means is the state type's choice</strong>, through its hash and <code>operator==</code>. The tray search compares only the vertex, for example (<a class="ref" href="#mp-tray-searches">section 7.4</a>).</li>
+  <li><strong>Two ways to end without a path:</strong> the open set runs empty, or 5,000,000 expansions (<code>kMaxExpansions</code>) are reached. Both leave <code>SearchResult::path</code> empty; <code>SearchStats</code> (discovered, expanded, lowered, open) is the only trace of which it was.</li>
+</ul>
+
+<h3 data-num id="mp-static-filters"><code>TraversabilityMask</code>: where a footprint may be</h3>
+<p>A search must know which places it may not enter: a parked tray, another AGV, a bay with its overdrive plate up, a closed node, a node too small for the payload. The graph is never edited for this. A <code>TraversabilityMask</code> is two boolean maps over the motion graph, one per vertex and one per edge, true where the footprint may be; it is built once and copies share it. One mask is built per footprint, because a bare AGV, a tray and a tray with a large car conflict with different places.</p>
+<figure id="mp-fig-142_static_filter">
+  <img src="figures/142_static_filter.svg" alt="BuildTraversabilityMask pass by pass for a TRAY footprint on the Pecos QA section">
+  <figcaption><strong><code>BuildTraversabilityMask</code>, pass by pass.</strong> Step through the passes for a TRAY footprint: parked trays (except the ignored, moving tray T17), AGVs, a bay that is not ready to retrieve, and a disabled node. Each pass blocks the poses and edges where a tray would overlap something; the last step shows the resulting vertex mask. Rectangles stand in for the collision table's real footprints.</figcaption>
+</figure>
+<p><code>BuildTraversabilityMask(collision_id, state, collision_table, ignored)</code> runs the file-local <code>MaskBuilder</code> in five passes, each a set of <code>CollisionTable::Query</code> calls whose poses and edges are blocked:</p>
+<ol>
+  <li><strong>Trays</strong> not in <code>ignored.trays</code>. For an AGV footprint a tray counts only with its legs, so an AGV may drive under parked trays.</li>
+  <li><strong>AGVs</strong> not in <code>ignored.agvs</code>. A payload footprint is checked as <code>TRAY</code>, because an AGV meets a tray's legs before its payload; a bare AGV is checked as an AGV (commit <code>8e64ad886</code>).</li>
+  <li><strong>Bays</strong> not in <code>ignored.bays</code> and not ready to retrieve: the overdrive plate's volume (<code>BAY_ODP</code>) at the bay's inbound heading. A bay without an inbound heading throws.</li>
+  <li><strong>Disabled nodes:</strong> the state's disabled nodes and the nodes of disabled trays, AGVs and bays, whether ignored or not, blocked at the largest payload the node allows, at every heading of the node. This is how the running schedule's reservations reach every search (<a class="ref" href="#bg-the-base-schedule-reserved-assets-and-keep-out-filters">section 4</a>).</li>
+  <li><strong>Oversize poses</strong>, for a payload footprint only: every pose whose node's largest window is smaller than the payload, with all edges into and out of it.</li>
+</ol>
+<p><code>BuildTraversabilityMasks</code> builds one mask for AGV, one for TRAY and one for each tray footprint present in the state. <code>BuildKeepOutMasks</code> calls it with every enabled tray, AGV and bay that is not on a disabled node ignored, so only disabled things block; <code>Plan()</code> stores the result in <code>ctx->keep_out_masks</code>, read through <code>PlanContext::FindKeepOutMask</code>. The scheduler builds its own mask when it needs another view, for example <code>BuildImmobileTrayMask</code> in tray assignment. A mask is a snapshot of one state: a search that runs after events have been applied to a working state needs a new one. <code>IsEnabled</code> does no bounds check, and a vertex or edge outside the graph grows the shared table and reads as disabled.</p>
+
+<h3 data-num id="mp-pose-path"><code>FindPosePath</code> and <code>ComputePathDuration</code></h3>
+<p>To know whether an AGV can reach a pose and how long it takes, the scheduler runs a plain shortest-path search and times the result; it does not run the safe-interval search. <code>FindPosePath(graph, source, target, cost_model, mask)</code> searches vertices (poses) with the file-local <code>StaticPathEnvironment</code>: a step is allowed if the mask (when given) enables the edge and its target, and costs the edge's rest-to-rest trapezoid time, unloaded. An empty vector means no path or an unknown pose. <code>ComputePathDuration(path, graph, cost_model, is_agv_loaded, initial_wheel_mode)</code> then times the path as runs, with wheel turns and VRC gates (<a class="ref" href="#mp-where-durations-are-computed">section 6.4</a>). Because the path search prices each edge as if the AGV stopped, it can prefer a route of many short edges over one with fewer, longer runs; the time reported is that of the chosen path, timed correctly.</p>
+
+<h3 data-num id="mp-tray-searches"><code>tray_path_search</code>: routes for a tray</h3>
+<p>Tray assignment needs three answers about a tray: which trays stand on its way to a target, where it could be parked, and which empty tray is cheapest to bring somewhere. The three functions in <code>tray_path_search</code> share one environment, <code>TrayPathEnvironment</code>, and differ only in the source and the goal test. Their <code>Inputs</code> are the state, the collision table, the cost model and a mask.</p>
+<figure id="mp-fig-143_blocking_tray_search">
+  <img src="figures/143_blocking_tray_search.svg" alt="One expansion of the tray path search from tray T17, with the goal tests of FindPath and FindPathToOpenSpace">
+  <figcaption><strong>One expansion, different goal tests.</strong> Tray T17 at stall P17 searched outward. Every route out of P17 crosses a parked tray, so the first nodes cost 30 s more than their travel time. Step through the nodes in the order they are closed: <code>FindPathToOpenSpace</code> would stop at the first free parking node, P23 (or earlier, at waypoint W13, if a waypoint stash is allowed); <code>FindPath</code> continues to its target, bay B21, and returns the path with blocking tray K. Travel times are illustrative; the 30 s per crossed tray is the code's constant.</figcaption>
+</figure>
+<ul>
+  <li><strong>State and step cost.</strong> A state is a vertex and the set of trays crossed so far; equality and hash use the vertex only, so the search keeps one way to each vertex. A step follows an out-edge the mask enables and costs the edge's trapezoid time plus 30 s (<code>kBlockingTrayCost</code>) for each tray, other than the moving one, whose footprint the edge newly overlaps. The mask passed in usually ignores trays, so parked trays are paid for, not avoided, and come back in the path for the caller to move.</li>
+  <li><strong>Goal tests.</strong> <code>FindPath</code>: the vertex is the destination. <code>FindPathToOpenSpace</code>: a parking or EV-charge node with no tray on it (or a waypoint, if <code>is_waypoint_stash_allowed</code>), not overlapping one of <code>illegal_poses</code>, at the retrieval heading if <code>is_retrieval_heading_enforced</code>, at an EV-charge node facing 0° to 90° if the car asked for charging (not for a waypoint stash), and with headroom for the car. <code>FindNearestEmptyTray</code> searches outward from the destination with a TRAY footprint and stops at a node holding a tray without a payload.</li>
+  <li><strong>Details that affect results.</strong> Because states at one vertex are equal, a cheaper route found later replaces the predecessor but the open state keeps the tray set of the route that reached the vertex first, so the set in the result can differ from the trays on the path returned. In <code>FindNearestEmptyTray</code> no tray is the moving one, so the empty tray found adds its own 30 s on the last edge (every candidate pays it). The open-space checks reject a node as a goal but still let the search pass through it. The cost ignores AGVs, waiting and the time to move the blockers, so the cheapest answer here need not give the quickest plan.</li>
+</ul>
+
+<h3 data-num id="mp-hide-agvs"><code>FindAgvArrangementUnderTrays</code>: a tray for every AGV</h3>
+<p>The clear-waypoints job (<code>TYPE_CLEAN_GARAGE</code> on the message) ends by moving every AGV out of the aisles, under a parked tray (<code>ExpandClearWaypointsJob</code> → <code>Scheduler::MoveAgvsUnderTrays</code>, <a href="#doc-task-planning">Task planning</a>). <code>FindAgvArrangementUnderTrays(state, collision_table, excluded_agvs)</code> chooses those poses for every AGV that is not disabled or excluded (the scheduler passes <code>ctx->unassignable_agvs</code>).</p>
+<figure id="mp-fig-144_hide_agvs">
+  <img src="figures/144_hide_agvs.svg" alt="FindAgvArrangementUnderTrays AGV by AGV on the Pecos map">
+  <figcaption><strong><code>FindAgvArrangementUnderTrays</code>, AGV by AGV.</strong> Step through two AGVs. Each search explores the whole reachable graph at 1 s per edge and lists the poses under trays it closes, nearest first. AGV 1 takes stall P23; AGV 2 then searches again with AGV 1 at P23 and takes stall P15. Positions are hypothetical.</figcaption>
+</figure>
+<ul>
+  <li><strong>One search per AGV.</strong> <code>FindReachablePosesUnderTrays</code> builds the AGV mask with only this AGV ignored (other AGVs block; trays block only with their legs) and runs <code>BestFirstSearch</code> with <code>PoseUnderTrayEnvironment</code>, whose states are poses. Every step costs 1 s and there is no goal, so the search closes every reachable pose; <code>OnExpansion</code> records each pose on a node with a tray at the tray's heading or its reciprocal. An AGV already under a tray finds its own pose first.</li>
+  <li><strong>Greedy with backtracking.</strong> For each candidate in order, the AGV's move is applied to a copy of the state and the function recurses for the remaining AGVs, which search again in the changed copy. The first complete arrangement is returned; if none exists the result is <code>std::nullopt</code>, and with no AGV to place it is an empty map.</li>
+  <li><strong>What it does not optimise.</strong> The result is the first arrangement found, the AGV order follows an <code>unordered_set</code>, and distance counts edges, not time. In the worst case the backtracking tries every order of every candidate list.</li>
+</ul>
+
+<h2 data-num id="mp-failure-reasons">Why motion planning fails, and where the reason goes</h2>
+<p>Motion planning fails in two ways. A problem the planner can name (an event with no collision-free path, a destination outside the graph, a collision in the result) is returned as an error that names the event; <code>Plan()</code> then fails every scheduled job with that message. A problem with the input it cannot replay (a DAG with no topological order, a tray move whose AGV is not under the tray) throws an exception that nothing in the scheduler catches.</p>
+
+<h3 data-num id="mp-returned-failures">Failures returned as a reason</h3>
+<p>Every reason is a string in the <code>stdx::Expected</code> that <code>PlanEventTrajectories</code> returns. Errors from one event are wrapped as “Failed to plan event &lt;event&gt;: &lt;reason&gt;”, where &lt;event&gt; is the event's <code>ToString()</code> (“Task ID: 0 AGV_MOVE Agv ID: 1 Discrete Change: …”).</p>
+<table>
+  <thead>
+    <tr><th>Cause</th><th>Reason after “Failed to plan event &lt;event&gt;: ”</th><th>Raised in</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>No collision-free path for an AGV or tray move (blocked, or the search hit its expansion cap)</td><td>“No collision-free trajectory found”</td><td><code>PlanAgvMove</code>, <code>PlanTrayMove</code></td></tr>
+    <tr><td>A move's destination is not a vertex of the motion graph</td><td>“Destination &lt;pose&gt; is not in the motion graph”</td><td><code>AgvPlanner::AddEventGoal</code>, during setup</td></tr>
+    <tr><td>A lift whose configured duration is not positive</td><td>“The lift duration is &lt;s&gt; s; it must be positive”</td><td><code>AgvPlanner::AddEventGoal</code>, during setup</td></tr>
+    <tr><td>A VRC transition event</td><td>“VRC transitions are not supported by the motion planner”</td><td><code>PlanEvent</code></td></tr>
+    <tr><td>An event type the planner does not know</td><td>“No planner for event type &lt;n&gt;”</td><td><code>PlanEvent</code></td></tr>
+  </tbody>
+</table>
+<p>Two more are not tied to one event's plan: “Failed to apply event: &lt;event&gt; : &lt;reason&gt;” when a planned event cannot be applied to <code>garage_state_</code>, and “Proposed solution contains collision: &lt;motion&gt; and &lt;motion&gt;” from the final <code>FindCollisions</code>. The tests <code>BlockedAgvNamesEvent</code>, <code>BlockedTrayNamesEvent</code>, <code>DestinationOutsideGraphNamesEvent</code>, <code>VrcTransitionFails</code> and <code>UnhandledEventFails</code> (<code>event_trajectory_planner_tests.cpp</code>), <code>LiftWithoutDurationFails</code> (<code>safe_interval_agv_planner_tests.cpp</code>) and <code>MotionPlanning.PreservesEventFailureReason</code> (scheduler) pin the messages.</p>
+
+<h3 data-num id="mp-thrown-failures">Failures thrown as exceptions</h3>
+<p>These throw from inside <code>PlanEventTrajectories</code>, mostly from setup, and neither <code>PlanMotions</code> nor <code>Plan()</code> catches them. <code>ValidateEventSequence</code> runs before motion planning to catch bad event sequences first (<a class="ref" href="#bg-reduce-and-sanitycheckevents">section 5</a>).</p>
+<ul>
+  <li><code>std::logic_error</code> from <code>OrderAndValidateEvents</code>: no topological order; an <code>AgvMove</code> that drives an AGV carrying a tray; a <code>TrayMove</code> without a tray, AGV or destination, or whose AGV is not under the tray; an event that cannot be applied during the replay.</li>
+  <li>The initial timeline's end state cannot be computed (<code>GetEndState()</code> returns an error and the constructor calls <code>.value()</code> on it).</li>
+  <li>“Dependency has no completion interval” from <code>GetDependencyCompletionTime</code>: an event's dependency left no motion with its id (see the <code>RemoveRedundantEdges()</code> note in <a class="ref" href="#bg-inside-solvesequential">section 3.1</a>).</li>
+  <li>A lift with no tray under the AGV; an unknown bay command; a motion appended out of time order (<code>Trajectory::Append</code>); an interval that ends before it begins.</li>
+  <li><code>std::invalid_argument</code> from the inputs: shortest durations that do not cover every pair of vertices, a graph edge without a transition, a bay without an inbound heading, a disabled node that is not in the layout.</li>
+</ul>
+<p>Whether the <code>plan</code> service wrapper (<code>rclcppx::CreateService</code>) catches an exception was not checked; it is outside the exported packages.</p>
+
+<h3 data-num id="mp-where-the-reason-ends-up">Where the reason ends up</h3>
+<p><code>PlanMotions</code> logs “Motion planning failed: &lt;reason&gt;” at error level and returns the error. <code>Plan()</code> then calls its <code>fail_all_jobs</code> lambda with “Motion planning failed: &lt;reason&gt;” as both messages. The response has <code>success = true</code> (the call worked; the jobs did not), <code>message</code> set to that text and an empty schedule, and every job that had expanded is in <code>scheduled_jobs</code> in <code>STATE_ERROR</code> with the text in its <code>note</code> and <code>retain_job = false</code>. Jobs that had already failed during expansion keep their own messages. How Dispatch reads this response is in <a href="#doc-plan-call">Plan call and data</a> and <a href="#doc-dispatch">Dispatch</a>.</p>
+<pre><code class="language-text">Motion planning failed: Failed to plan event Task ID: 0 AGV_MOVE Agv ID: 1 Discrete Change: …: No collision-free trajectory found
+</code></pre>
+
+<h3 data-num id="mp-known-gaps">Known gaps in what is checked</h3>
+<p>These are behaviours of the code on <code>main</code> that a change to the planner should know about. Each has a follow-up ticket under the refactor epic (<a href="#doc-refactor">Refactor</a>).</p>
+<ul>
+  <li><strong>A wheel turn is neither checked nor reserved.</strong> <code>FindEarliestTraversal</code> checks an edge's window as if the move started at once; <code>AddTraversalNeighbors</code> then shifts the move later by the wheel turn without checking again. The turn is a gap between two motions, so nothing reserves the AGV's pose during it and the final <code>FindCollisions</code> does not see it (SW2-1343).</li>
+  <li><strong>Tray moves are timed unloaded</strong> (<a class="ref" href="#mp-where-durations-are-computed">section 6.4</a>; SW2-1344).</li>
+  <li><strong>The wait step can miss windows that would work</strong>, for example a window that fits exactly or one whose VRC gate time is not counted in the wait check (SW2-1346).</li>
+  <li><strong>The final collision check covers planned motions only</strong>, not initial motions still running (SW2-1348). In <code>Plan()</code> the initial timeline ends at <code>start_time</code>, so this does not arise there.</li>
+  <li><strong>A search failure does not say why</strong>: blocked and expansion cap give the same message; only the error log's <code>SearchStats</code> tell them apart (SW2-1317).</li>
+</ul>
+
+<h2 data-num id="mp-what-to-remember">What to remember</h2>
+<ul>
+  <li><code>Scheduler::PlanMotions</code> → <code>PlanEventTrajectories(PlanningInputs, EventDag, GarageTimeline, …)</code> → <code>stdx::Expected&lt;GarageTimeline&gt;</code>. One call per plan, in process, no state kept.</li>
+  <li>Events are planned one at a time in the event DAG's topological order (lowest job index first), each against everything already planned. Earlier events have priority; nothing is re-planned.</li>
+  <li>Each movable AGV has an <code>AgvPlanner</code> with a safe-interval table. Committed motions are reserved in every other AGV's table for good; where others rest is added for one event at a time.</li>
+  <li>An arrival counts only if the AGV can stay at its target for ever. This and the sequential assumption are why the scheduler adds node-arrival edges.</li>
+  <li>All durations come from <code>MotionCostParams</code> (required ROS parameters; values in <code>launcher/params/params.yaml</code>): trapezoids with a speed limit per edge, restricted edges at 0.4×, wheel turns only to or from locomote, VRC gates once per ride. The planner times everything unloaded.</li>
+  <li>The static searches (<code>FindPosePath</code>, <code>tray_path_search</code>, <code>FindAgvArrangementUnderTrays</code>) run on <code>BestFirstSearch</code> over a frozen state with a <code>TraversabilityMask</code>.</li>
+  <li>A failure names the event and reaches every job's <code>note</code> as “Motion planning failed: …”; setup problems throw instead.</li>
+</ul>
+
+<h2 data-num id="mp-where-the-tests-are">Where the tests are</h2>
+<table>
+  <thead>
+    <tr><th>What</th><th>Test file</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>The event planner: single and crossing AGVs, tray moves, failure reasons, initial motions</td><td><code>motion_planner/test/event_trajectory_planner_tests.cpp</code></td></tr>
+    <tr><td><code>AgvPlanner</code>: lifts, reservations, bad goals</td><td><code>motion_planner/test/safe_interval_agv_planner_tests.cpp</code></td></tr>
+    <tr><td>The timed search: waits, vertex constraints, VRC rides and gates, mixed-speed runs, wheel turns</td><td><code>motion_planner/test/safe_interval_path_planning_tests.cpp</code></td></tr>
+    <tr><td><code>SafeIntervalTable</code>, <code>Interval</code> and <code>SubtractInterval</code></td><td><code>safe_interval_table_tests.cpp</code>, <code>interval_tests.cpp</code></td></tr>
+    <tr><td><code>GarageTimeline</code>, <code>Trajectory</code>, <code>Motion</code>, collisions</td><td><code>garage_timeline_tests.cpp</code>, <code>trajectory_tests.cpp</code></td></tr>
+    <tr><td><code>BestFirstSearch</code>; <code>FindPosePath</code>, <code>ComputePathDuration</code>, <code>ComputeShortestDurations</code></td><td><code>best_first_search_tests.cpp</code>, <code>static_path_planning_tests.cpp</code></td></tr>
+    <tr><td>Masks; tray path search; AGVs under trays</td><td><code>traversability_mask_tests.cpp</code>, <code>tray_path_search_tests.cpp</code>, <code>agv_arrangement_under_trays_tests.cpp</code></td></tr>
+    <tr><td>Trapezoids, runs, restricted speed, wheel turns</td><td><code>cost_functions/test/cost_functions_tests.cpp</code>, <code>motion_run_tests.cpp</code></td></tr>
+    <tr><td>The failure reason through <code>Scheduler::PlanMotions</code>; a hand-built timeline through <code>BuildActionGraph</code></td><td><code>scheduler/test/src/stages/motion_planning_tests.cpp</code>, <code>scheduler_state_tests.cpp</code></td></tr>
+  </tbody>
+</table>
+<p>Every recorded scheduler scenario also runs the planner end to end; how to run and re-record them is in <a href="#doc-build-test-debug">Build, test and debug</a>.</p>

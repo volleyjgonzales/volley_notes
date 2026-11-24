@@ -6,6 +6,12 @@
       "runtimeExecutable": "python3",
       "runtimeArgs": ["-m", "http.server", "8000", "--directory", "specs/agv_requirements/site"],
       "port": 8000
+    },
+    {
+      "name": "scheduler-study-site",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "8011", "--directory", "presentations/scheduler_package/site/dist"],
+      "port": 8011
     }
   ]
 }

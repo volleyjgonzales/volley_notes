@@ -1,0 +1,862 @@
+<!--
+  04 — source of truth for the "Plan call and data" tab. Edit this file; the site build (site/) renders it.
+  Plan and rules for the rework: docs_plan/PLAN.md. Build check: see PLAN.md section 10.
+
+  Conventions (shared by all twelve tabs)
+  - <h2 data-num> / <h3 data-num> / <h4 data-num>: numbered at build time ("<h2>.<k>", "<h2>.<k>.<j>").
+    No number in the text.
+  - Every heading and figure has a stable id. Ids keep the prefix of the tab they were first written in
+    ("bg-", "ad-", "ly-", "nm-", ...), so links survive moves between tabs. New ids in this tab use "pc-".
+  - <a class="ref" href="#id">section 7</a> / <a class="ref" href="#…-fig-…">Figure 3</a>: the build
+    replaces the number with the current one; a reference into another tab also names that tab.
+  - <figure id="…-fig-NAME"><img src="figures/NAME.svg" alt="…"><figcaption>…</figcaption></figure>:
+    numbered at build time; NAME is the SVG from scripts/diagrams.
+  - <span class="math">TeX</span>, <div class="math">TeX</div>: rendered to MathML at build time.
+  - Links to another tab: <a href="#doc-KEY">Tab name</a> (keys in site/src/data/docs.ts). Keyword links
+    (glossary.yaml) and code highlighting are added at build time.
+  - The tab opens with <blockquote class="scope"> (PLAN.md section 6). Detail that is correct but not needed
+    by every reader goes in <details class="deep-dive"><summary>Deep dive: …</summary> … </details>.
+-->
+<h1>04 — Plan call and data</h1>
+<p><em>The data of one <code>Plan</code> service call: what Dispatch sends, what comes back, the objects the scheduler builds in between, and the order in which <code>Scheduler::Plan</code> uses them. Read it before the pipeline tabs; come back to the tables when you need a field.</em></p>
+<blockquote class="scope">
+  <p><strong>You will learn:</strong> what a <code>PlanRequest</code> and a <code>PlanResponse</code> carry and what their fields mean together; what <code>Scheduler::Plan</code> does, step by step, and which stage tab owns each step; how a failure becomes a job result; and the four data structures every stage shares: the reserved <code>initial_state</code>, events, the <code>EventDag</code> and <code>PlanContext</code>.</p>
+  <p><strong>Read first:</strong> <a href="#doc-overview">Overview</a>, and the <a href="#doc-garage-model">Garage model</a> for <code>DiscreteGarageState</code>. <strong>Not covered here:</strong> what each stage decides (<a href="#doc-task-planning">Task planning</a>, <a href="#doc-motion-planning">Motion planning</a>, <a href="#doc-action-graph">Action graph</a>); how Dispatch builds requests and reacts to responses (<a href="#doc-dispatch">Dispatch</a>); graph theory (<a href="#doc-theory">Theory and design notes</a>).</p>
+  <p><strong>Checked against:</strong> <code>main</code> at <code>0c91dfda0</code> (2026-11-24).</p>
+</blockquote>
+
+<h2 data-num id="bg-ros-messages-and-services">The <code>Plan</code> service and its messages</h2>
+<p>The <code>Plan</code> service is the only boundary between the scheduler and the rest of the system. Dispatch sends one <code>PlanRequest</code> (the garage now, the schedule already running, and the jobs to plan) and gets back one <code>PlanResponse</code> (new commands, and one result per job). The messages live in the <code>interfaces</code> package (<code>msg/</code>, <code>srv/</code>); the scheduler uses the generated C++ structs by their full names (<code>interfaces::msg::PlanRequest</code>). <code>common_ros</code> and <code>planner_core</code> also keep short aliases ending in <code>Msg</code> (<code>GaragePoseMsg</code>), so <code>...Msg</code> in those packages is a generated ROS struct. Type names in code blocks open a card with the <code>.msg</code> text.</p>
+
+<h3 data-num id="bg-the-plan-call-at-a-glance">The interfaces at a glance</h3>
+<p>Read the interfaces from the outside in. The table lists them in that order; the subsections that follow give each one's fields.</p>
+<table>
+  <thead>
+    <tr><th>Interface</th><th>What it contains</th><th>Role</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>srv/Plan.srv</code></td><td><code>PlanRequest request_data</code>, <code>PlanResponse response_data</code></td><td>The service <code>SchedulerRos</code> offers as <code>plan</code>; the two halves are separate messages so they can be bagged</td></tr>
+    <tr><td><code>msg/PlanRequest.msg</code></td><td>Call id, <code>DiscreteGarageState</code>, the running <code>Schedule</code>, three job lists, two AGV lists</td><td>What the garage looks like and what to plan</td></tr>
+    <tr><td><code>msg/PlanResponse.msg</code></td><td>Success flag, message, call id, new <code>Schedule</code>, <code>ScheduledJobData[]</code></td><td>The new commands and one result per job</td></tr>
+    <tr><td><code>msg/DiscreteGarageState.msg</code></td><td>Arrays of AGVs, bays, VECS (<code>vexen</code>), trays, payloads, VRCs; disabled nodes; hash</td><td>The garage snapshot</td></tr>
+    <tr><td><code>msg/SchedulerJob.msg</code></td><td>Type, state, ids, arguments, status fields</td><td>One request for work, and its outcome</td></tr>
+    <tr><td><code>msg/Schedule.msg</code>, <code>msg/ActionNode.msg</code></td><td>A topologically ordered array of action nodes, each with parents and one command</td><td>What Dispatch executes</td></tr>
+    <tr><td><code>msg/ScheduledJobData.msg</code></td><td>The job, the indices of its actions, the retrieve's bay fields</td><td>One job's result</td></tr>
+  </tbody>
+</table>
+<figure id="bg-fig-13_uml_ros_messages">
+  <img src="figures/13_uml_ros_messages.svg" alt="ROS message relationships">
+  <figcaption>As-built ROS service and message composition. A <strong>filled diamond</strong> means “contains as a field or array element”; each connector leaves the owning message at the field that holds the value. Blue boxes are the <strong>request / intent</strong> side, violet the <strong>garage-state snapshot</strong>, green the <strong>response / schedule</strong> side, amber the <strong>command payloads</strong>, and teal the <strong><code>GaragePose</code> utility type</strong>. The two AGV lists of <code>PlanRequest</code> (<code>unassignable_agvs</code>, <code>unevictable_agvs</code>) are not drawn.</figcaption>
+</figure>
+<p>Three conventions hold in every message:</p>
+<ul>
+  <li><strong>Links are values, not pointers.</strong> <code>ActionNode.parents</code> and <code>ScheduledJobData.node_indices</code> are indices into <code>Schedule.nodes</code>; records in <code>DiscreteGarageState</code> point at each other by id; <code>bay_arrival_node_guid</code> names a node by its guid.</li>
+  <li><strong>Optional fields are flattened.</strong> <code>SchedulerJob</code> and <code>ActionNode</code> carry the fields of every variant; <code>type</code> says which ones mean something.</li>
+  <li><strong>Ids have different widths.</strong> AGV, tray, bay and VECS ids are <code>uint16</code> in state and job messages but <code>uint32</code> in <code>ActionNode</code>. A heading is an <code>int16</code> in degrees in <span class="math">[-179, 180]</span>.</li>
+</ul>
+
+<h3 data-num id="bg-planrequest-one-moment-in-a-running-schedule"><code>PlanRequest</code>: one moment in a running schedule</h3>
+<p>A request describes one moment of a schedule that may still be running. The interface lets Dispatch plan without stopping the fleet: it sends what is still running and asks for new jobs to be planned around it. How Dispatch fills each field (<code>Dispatch::GetPlannerServiceRequest</code>) is in the Dispatch tab (<a class="ref bare" href="#ds-what-goes-into-a-planrequest">section 3</a>).</p>
+<figure id="bg-fig-118_plan_request_timeline">
+  <img src="figures/118_plan_request_timeline.svg" alt="A PlanRequest on the time line">
+  <figcaption><strong>A <code>PlanRequest</code> on the time line.</strong> Step through it: the schedule Dispatch is running, how it fills <code>base_state</code>, <code>base_schedule</code> and the three job lists, what it expects back, and why, with today's settings, a call is only made once no job is active. The scenario is the one of the reservation figure in <a class="ref" href="#bg-the-base-schedule-reserved-assets-and-keep-out-filters">section 4</a>.</figcaption>
+</figure>
+<table>
+  <thead>
+    <tr><th>Field</th><th>Type</th><th>Meaning (from the <code>.msg</code>)</th><th>How <code>Plan()</code> uses it</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>id</code></td><td><code>Guid</code></td><td>Unique id of the plan call</td><td>Copied into <code>PlanResponse.id</code>; names DAG dumps</td></tr>
+    <tr><td><code>base_state</code></td><td><code>DiscreteGarageState</code></td><td>The current discrete garage state</td><td><code>ValidateBaseState</code> turns it into the starting state; an invalid snapshot is the only cause of <code>success = false</code></td></tr>
+    <tr><td><code>base_schedule</code></td><td><code>Schedule</code></td><td>The immutable portion of the current schedule; the scheduler is to assume all of it will be completed</td><td>Read once, by <code>ExcludeCommittedResources</code>: what it uses is reserved (<a class="ref" href="#bg-the-base-schedule-reserved-assets-and-keep-out-filters">section 4</a>)</td></tr>
+    <tr><td><code>planned_jobs</code></td><td><code>SchedulerJob[]</code></td><td>Jobs the base schedule completes</td><td>Not read. Dispatch never fills it</td></tr>
+    <tr><td><code>active_jobs</code></td><td><code>SchedulerJob[]</code></td><td>Jobs with actions in the base schedule that it does not complete</td><td>Not read. Dispatch sends every active job here</td></tr>
+    <tr><td><code>pending_jobs</code></td><td><code>SchedulerJob[]</code></td><td>Jobs that need to be planned</td><td>Expanded one by one, in this order; each gets one entry in <code>PlanResponse.scheduled_jobs</code></td></tr>
+    <tr><td><code>unassignable_agvs</code></td><td><code>uint16[]</code></td><td>AGVs that get no tray moves and are not hidden under trays (for example, battery too low); eviction may still move one to another free charger</td><td>Copied into <code>PlanContext::unassignable_agvs</code>; <code>AssignAgvs</code> skips them, and <code>MoveAgvsUnderTrays</code> (clear waypoints) leaves them where they are</td></tr>
+    <tr><td><code>unevictable_agvs</code></td><td><code>uint16[]</code></td><td>AGVs never moved by eviction (for example, battery too low for the drive)</td><td>Copied into <code>PlanContext::unevictable_agvs</code>; tray assignment does not evict them</td></tr>
+  </tbody>
+</table>
+<p>What the fields say together:</p>
+<ul>
+  <li><strong><code>base_schedule</code> and <code>active_jobs</code> describe the same work.</strong> One lists the remaining actions, the other the jobs they belong to: every <code>ActionNode.job_id</code> in <code>base_schedule</code> is the <code>guid</code> of an active job. <code>pending_jobs</code> are disjoint from both: jobs with no actions yet. The scheduler reads only the actions.</li>
+  <li><strong>The snapshot and the running schedule disagree on purpose.</strong> <code>base_state</code> is the garage now, not at the end of <code>base_schedule</code>. A comment in <code>GetPlannerServiceRequest</code> gives the reason: sending the end state would make the planner assume everything is there at time 0 and would lose the dependencies between the running part and the new part. The scheduler does not replay <code>base_schedule</code>; it reserves what the schedule touches instead.</li>
+  <li><strong>Dispatch expects the base schedule back.</strong> It rejects a response unless every <code>base_schedule</code> node appears in it unchanged, and it rebuilds its schedule from the response alone. The scheduler returns only the new actions, with no edges into <code>base_schedule</code>.</li>
+  <li><strong>In practice the running schedule is empty.</strong> <code>enable_overlapping_planning_</code> in Dispatch is <code>false</code> and no parameter sets it, so <code>ShouldCallPlanner</code> makes no call while any job is active. Every call made today has an empty <code>base_schedule</code> and empty <code>active_jobs</code>, so the mismatch above never shows. Turning overlapping planning on would need the scheduler to return the base nodes first.</li>
+  <li><strong>The AGV lists carry battery policy.</strong> Dispatch sends AGVs below a battery threshold to charge and lists them as unassignable until they recover; the scheduler only obeys the two lists.</li>
+</ul>
+
+<h3 data-num id="bg-base-state-the-garage-snapshot"><code>base_state</code>: the garage snapshot</h3>
+<p><code>DiscreteGarageState.msg</code> lists every asset in flat arrays; records point at each other by id and at the layout by node id. The scheduler does not plan on the message. <code>ValidateBaseState</code> (<code>utils.cpp</code>) loads it into a <code>DiscreteGarageState</code> object with <code>DiscreteGarageState::Set</code>, which applies one existence event per record, then checks that every payload fits a resource window and that every AGV and tray pose exists in the layout. The class itself is explained in the Garage model tab (<a class="ref bare" href="#bg-discretegaragestate-the-bridge-between-the-garage-and-the-planner">section 5</a>).</p>
+<figure id="bg-fig-119_base_state_records">
+  <img src="figures/119_base_state_records.svg" alt="base_state records and links">
+  <figcaption><strong><code>base_state</code>, record by record.</strong> Step through <code>DiscreteGarageState::Set</code>: AGVs (with <code>tray_id</code> zeroed), bays, VECS and VRCs, trays (re-attached to their AGV through <code>tray.agv_id</code>), payloads (put on their tray through <code>payload.tray_id</code>), disabled nodes, then the layout checks of <code>ValidateBaseState</code>. The arrows are the two id links <code>Set</code> follows. T24's record is omitted.</figcaption>
+</figure>
+<table>
+  <thead>
+    <tr><th>Record</th><th>Field</th><th>Meaning</th><th>Used by the scheduler</th></tr>
+  </thead>
+  <tbody>
+    <tr><td rowspan="3"><code>DiscreteGarageState</code></td><td><code>is_faulted</code></td><td>The garage is in a fault state</td><td>Loaded; no planning check reads it</td></tr>
+    <tr><td><code>agvs</code>, <code>bays</code>, <code>vexen</code>, <code>trays</code>, <code>payloads</code>, <code>vrcs</code></td><td>One record per asset (<code>vexen</code> is the plural of VECS)</td><td>Become ordered maps keyed by id</td></tr>
+    <tr><td><code>disabled_nodes</code>, <code>hash</code>, <code>header</code></td><td>Node ids closed to all traffic; sender's hash; ROS header</td><td>Disabled nodes are loaded (the reservation adds to the same set); hash and header are not checked</td></tr>
+    <tr><td rowspan="3"><code>DiscreteAgvState</code></td><td><code>id</code>, <code>pose</code>, <code>lift</code></td><td>AGV id; node and heading; lift raised</td><td>Everywhere; the pose must exist in the layout</td></tr>
+    <tr><td><code>tray_id</code></td><td>Tray carried, 0 if none</td><td>Ignored on load and rebuilt from <code>tray.agv_id</code></td></tr>
+    <tr><td><code>disabled</code>, <code>state</code></td><td>Out of service; AGV state code</td><td><code>disabled</code>: never assigned or moved (also set by the reservation); <code>state</code> is not read</td></tr>
+    <tr><td rowspan="2"><code>DiscreteTrayState</code></td><td><code>id</code>, <code>pose</code>, <code>agv_id</code></td><td>Tray id; where it stands; AGV carrying it, 0 if parked</td><td><code>agv_id</code> is authoritative: the AGV must be lifted, on the same node and parallel or reciprocal</td></tr>
+    <tr><td><code>payload_id</code>, <code>disabled</code></td><td>Car on it; out of service</td><td><code>payload_id</code> is rebuilt from <code>payload.tray_id</code>; a disabled tray is never a candidate</td></tr>
+    <tr><td rowspan="2"><code>DiscretePayloadState</code></td><td><code>payload</code> (id, size, mass, <code>ev_charge_requested</code>)</td><td>The car</td><td>The size picks the smallest enclosing resource window (Layout file tab, <a class="ref" href="#ly-parking-windows-and-the-buffer">section 6</a>); a car that fits none rejects the request. <code>mass</code> is not read</td></tr>
+    <tr><td><code>tray_id</code>, <code>reciprocal_to_tray</code>, <code>charging</code></td><td>Tray it is on; car faces the other way; car is charging</td><td><code>tray_id</code> is authoritative; <code>reciprocal_to_tray</code> decides the heading at the bay; <code>charging</code> is not read (the VECS state is)</td></tr>
+    <tr><td><code>DiscreteBayState</code></td><td><code>id</code>, <code>state</code>, <code>disabled</code></td><td>Bay id (also its node id); a <code>BayReport.STATE_*</code> value; out of service</td><td>Bays are sorted by state; a bay that is not <code>READY_TO_RETRIEVE</code> blocks its overdrive-plate area</td></tr>
+    <tr><td><code>DiscreteVecsState</code></td><td><code>id</code>, <code>state</code>, <code>disabled</code></td><td>VECS id (its node id); a <code>VecsReport</code> state; out of service</td><td>A car on a charging VECS gets a stop-charging event before it moves</td></tr>
+    <tr><td><code>DiscreteVrcState</code></td><td><code>id</code>, <code>state</code>, <code>gates</code>, <code>current_floor</code>, <code>requested_floor</code></td><td>Vertical lift</td><td>Read when VRC actions are added to the action graph</td></tr>
+  </tbody>
+</table>
+<p>Two rules make the snapshot easier to trust. <strong>Each link has one owner:</strong> <code>tray.agv_id</code> and <code>payload.tray_id</code> are read; their mirrors <code>agv.tray_id</code> and <code>tray.payload_id</code> are rebuilt. <strong>Any inconsistency rejects the call:</strong> a tray on an AGV that is not lifted, two cars on one tray, a car that fits no window, or a pose missing from the layout makes <code>ValidateBaseState</code> fail. <code>ValidateBaseState</code> does not check for overlapping entities.</p>
+
+<h3 data-num id="bg-schedulerjob-what-to-do-and-what-happened"><code>SchedulerJob</code>: what to do, and what happened</h3>
+<p>A <code>SchedulerJob</code> is one request for work. The same message goes out in <code>pending_jobs</code> and comes back, with its status filled in, inside <code>PlanResponse.scheduled_jobs</code>. Dispatch writes the identity and the arguments; the scheduler writes the status.</p>
+<figure id="bg-fig-120_scheduler_job_round_trip">
+  <img src="figures/120_scheduler_job_round_trip.svg" alt="SchedulerJob field groups">
+  <figcaption><strong>Who writes which <code>SchedulerJob</code> field.</strong> Dispatch writes the identity and the arguments and sends the job as <code>STATE_UNPLANNED</code>. The scheduler returns it as <code>STATE_EXECUTING</code> or <code>STATE_ERROR</code>, with a note and <code>retain_job</code> on failure; <code>SchedulerRos</code> stamps <code>time_planned</code>.</figcaption>
+</figure>
+<table>
+  <thead>
+    <tr><th>Group</th><th>Fields</th><th>Written by</th><th>Meaning</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>identity</td><td><code>type</code>, <code>type_name</code>, <code>guid</code>, <code>time_registered</code></td><td>Dispatch</td><td>Which kind of job (<code>TYPE_*</code>), and which job</td></tr>
+    <tr><td>arguments</td><td><code>agv_id</code>, <code>bay_id</code>, <code>tray_id</code>, <code>payload_id</code>, <code>destination</code>, <code>allow_reciprocal</code></td><td>Dispatch</td><td>Set only for the types that use them (table below)</td></tr>
+    <tr><td>status</td><td><code>state</code>, <code>state_name</code>, <code>note</code>, <code>retain_job</code></td><td>scheduler</td><td><code>STATE_EXECUTING</code> or <code>STATE_ERROR</code>; the failure message; “keep the job and try again”</td></tr>
+    <tr><td>status</td><td><code>time_planned</code></td><td><code>SchedulerRos</code></td><td>One timestamp for every entry of the response</td></tr>
+    <tr><td>not written by the scheduler</td><td><code>time_completed</code>, <code>seconds_to_bay_arrival</code>, <code>needs_bay_in_retrieve</code></td><td>Dispatch</td><td>Dispatch's own bookkeeping. <code>needs_bay_in_retrieve</code> is read by Dispatch from a retained retrieve, but the scheduler never sets it</td></tr>
+  </tbody>
+</table>
+<p><code>Scheduler::ExpandJob</code> is a <code>switch</code> on <code>type</code>; each case calls one job method (Task planning tab, <a class="ref" href="#bg-job-expansion-from-jobs-to-events">section 2</a>):</p>
+<table>
+  <thead>
+    <tr><th><code>type</code></th><th>Reads</th><th>Job method</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>TYPE_MOVE_AGV</code></td><td><code>agv_id</code>, <code>destination</code></td><td><code>ExpandAgvMoveJob</code></td></tr>
+    <tr><td><code>TYPE_MOVE_TRAY</code>, <code>TYPE_REPARK_TRAY</code></td><td><code>tray_id</code>, <code>destination</code>, <code>allow_reciprocal</code></td><td><code>ExpandReparkTrayJob</code></td></tr>
+    <tr><td><code>TYPE_RETRIEVE</code></td><td><code>payload_id</code></td><td><code>ExpandRetrieveJob</code></td></tr>
+    <tr><td><code>TYPE_INSERT</code>, <code>TYPE_READY_FOR_INSERT</code>, <code>TYPE_READY_FOR_RETRIEVE</code></td><td><code>bay_id</code></td><td><code>ExpandInsertJob</code>, <code>ExpandReadyForInsertJob</code>, <code>ExpandReadyForRetrieveJob</code></td></tr>
+    <tr><td><code>TYPE_TRANSITION_BAY_TO_INSERT</code> / <code>_TO_RETRIEVE</code></td><td><code>bay_id</code></td><td><code>ExpandBayTransitionJob</code></td></tr>
+    <tr><td><code>TYPE_CHARGE_AGV</code></td><td><code>agv_id</code></td><td><code>ExpandAgvChargeJob</code></td></tr>
+    <tr><td><code>TYPE_CHARGE_PAYLOAD</code></td><td><code>payload_id</code></td><td><code>ExpandChargePayloadJob</code></td></tr>
+    <tr><td><code>TYPE_CLEAN_GARAGE</code></td><td>none</td><td><code>ExpandClearWaypointsJob</code> (renamed from <code>ExpandCleanGarageJob</code>; the message keeps the old type name)</td></tr>
+    <tr><td><code>TYPE_REBALANCE_GARAGE</code></td><td>none</td><td><code>ExpandRebalanceGarageJob</code></td></tr>
+    <tr><td>anything else</td><td>—</td><td><code>Fail("Unknown job type …")</code></td></tr>
+  </tbody>
+</table>
+<p>The order of <code>pending_jobs</code> matters: each job is planned on top of the events of the jobs before it, so an earlier job can take the AGV, tray or bay a later job wanted.</p>
+
+<h3 data-num id="bg-schedule-and-actionnode-commands-in-and-out"><code>Schedule</code> and <code>ActionNode</code>: commands in, commands out</h3>
+<p>A <code>Schedule</code> is a DAG of commands stored as an array: <code>nodes</code> is in topological order, and each node's <code>parents</code> are indices of earlier nodes. The type is used twice: <code>PlanRequest.base_schedule</code> (read by the reservation) and <code>PlanResponse.schedule</code> (built by <code>BuildActionGraph</code>, Action graph tab).</p>
+<figure id="bg-fig-121_action_node_anatomy">
+  <img src="figures/121_action_node_anatomy.svg" alt="ActionNode and AgvCommand">
+  <figcaption><strong>An <code>ActionNode</code> array and the four kinds of <code>AgvCommand</code>.</strong> Left: the end of a retrieve as six nodes; <code>PROCESS_RETRIEVE</code> waits for the lower (index 3) and for the bay transition (index 0). Right: an AGV command always carries a full source and destination <code>AgvGoal</code> (pose and lift); the AGV accepts it only if exactly one thing changes (translate, rotate, lift) or nothing does (center).</figcaption>
+</figure>
+<table>
+  <thead>
+    <tr><th><code>ActionNode</code> field</th><th>Meaning</th><th>Read from <code>base_schedule</code></th><th>Written in the response</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>guid</code></td><td>The action's identity</td><td>no</td><td>fresh on every call</td></tr>
+    <tr><td><code>job_id</code></td><td>Guid of the job the action serves</td><td>no</td><td>the job's <code>guid</code></td></tr>
+    <tr><td><code>type</code></td><td><code>TYPE_AGV_COMMAND</code>, <code>_BAY_</code>, <code>_VECS_</code>, <code>_VRC_</code></td><td>yes</td><td>from the motion's state change</td></tr>
+    <tr><td><code>parents</code></td><td>Indices of nodes this one depends on</td><td>no</td><td>from the action DAG</td></tr>
+    <tr><td><code>duration</code></td><td>Planned seconds; some actions have infinite duration</td><td>no</td><td>the motion's duration</td></tr>
+    <tr><td><code>status</code>, <code>outside_split</code></td><td>Dispatch's progress tracking; “held back during the plan call”</td><td>no</td><td>left at defaults</td></tr>
+    <tr><td><code>agv_id</code> + <code>agv_command</code></td><td>The AGV and its source and destination goals</td><td><code>agv_id</code>, source and destination node</td><td>for AGV moves and lifts</td></tr>
+    <tr><td><code>bay_id</code> + <code>bay_command</code></td><td>The bay and its command</td><td><code>bay_id</code></td><td>for bay transitions</td></tr>
+    <tr><td><code>vecs_id</code> + <code>vecs_command</code></td><td>The VECS and start or stop charging</td><td><code>vecs_id</code></td><td>for VECS transitions</td></tr>
+    <tr><td><code>vrc_id</code> + <code>vrc_command</code></td><td>The VRC and the floor to move to</td><td>no</td><td>VRC trips added by the action-graph code</td></tr>
+  </tbody>
+</table>
+<p>Only the fields of the node's <code>type</code> are meaningful; the other id and command pairs keep default values.</p>
+
+<h3 data-num id="bg-scheduledjobdatamsg-what-one-entry-holds"><code>PlanResponse</code> and <code>ScheduledJobData</code>: what comes back</h3>
+<p>The response carries one call-wide verdict and one result per pending job. <code>success</code> is <code>false</code> only when <code>base_state</code> is invalid; every other failure returns <code>success = true</code> with the affected jobs marked <code>STATE_ERROR</code>, so a reader must look at the per-job results (<a class="ref" href="#pc-how-a-failure-travels-back">section 5</a>).</p>
+<table>
+  <thead>
+    <tr><th><code>PlanResponse</code> field</th><th>Type</th><th>Meaning</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>success</code></td><td><code>bool</code></td><td>Whether the call succeeded; <code>false</code> only for an invalid base state</td></tr>
+    <tr><td><code>message</code></td><td><code>string</code></td><td>Why the call, or every planned job, failed; empty on full success</td></tr>
+    <tr><td><code>id</code></td><td><code>Guid</code></td><td>The request's id</td></tr>
+    <tr><td><code>schedule</code></td><td><code>Schedule</code></td><td>The new actions only; empty if planning failed after job expansion</td></tr>
+    <tr><td><code>scheduled_jobs</code></td><td><code>ScheduledJobData[]</code></td><td>One entry per pending job: first the jobs that failed expansion, then the others, each group in request order</td></tr>
+  </tbody>
+</table>
+<p>What Dispatch checks in a response before it accepts it is in the Dispatch tab (<a class="ref bare" href="#ds-what-dispatch-does-with-the-response">section 0</a>), and what it assumes without checking in <a class="ref" href="#ds-what-dispatch-assumes">section 0</a>.</p>
+<p>Each <code>ScheduledJobData</code> answers three questions for Dispatch: which job this is and how it went (<code>job</code>), which actions belong to it (<code>node_indices</code>), and, for a retrieve, which action delivers the car to the bay.</p>
+<figure id="bg-fig-73_scheduled_job_data_uml">
+  <img src="figures/73_scheduled_job_data_uml.svg" alt="ScheduledJobData UML">
+  <figcaption><code>ScheduledJobData</code> and the messages around it. Each entry <strong>contains</strong> a full copy of the request's <code>SchedulerJob</code> and <strong>refers to</strong> the schedule by value: <code>node_indices</code> are positions in <code>Schedule.nodes</code>, and <code>bay_arrival_node_guid</code> is the <code>guid</code> of one of those nodes.</figcaption>
+</figure>
+<table>
+  <thead>
+    <tr><th>Field</th><th>Type</th><th>Written by</th><th>Meaning</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>job</code></td><td><code>SchedulerJob</code></td><td><code>PlanContext::AddScheduledJob</code> (planned) or <code>MakeFailedJob</code> (failed)</td><td>The request's job, plus the status fields of the previous table</td></tr>
+    <tr><td><code>node_indices</code></td><td><code>uint32[]</code></td><td><code>WriteJobActionIndices</code> (<code>action_graph.cpp</code>)</td><td>Positions of this job's actions in <code>schedule.nodes</code>, ascending; empty for a failed job. The <code>.msg</code> notes that the job's last actions would be enough; the scheduler lists every action</td></tr>
+    <tr><td><code>bay_id</code></td><td><code>uint16</code></td><td>the last loop of <code>Plan()</code>, retrieves only</td><td>The bay of the job's <code>PROCESS_RETRIEVE</code> action; 0 otherwise</td></tr>
+    <tr><td><code>bay_arrival_node_guid</code></td><td><code>Guid</code></td><td>same</td><td>The <code>guid</code> of that action; the customer's car is available from it</td></tr>
+  </tbody>
+</table>
+<p>Both links are found by job guid, not by index. Every <code>ActionNode</code> carries <code>job_id = ctx->scheduled_jobs[event->GetJobIndex()].job.guid</code> (set in <code>BuildActionDagFromMotions</code>); <code>WriteJobActionIndices</code> walks the final array and appends each node's position to the entry with that guid. <code>FindPayloadDeliveryAction</code> (<code>scheduler.cpp</code>) finds the <code>TYPE_BAY_COMMAND</code> node with <code>COMMAND_TYPE_PROCESS_RETRIEVE</code> and the job's guid. A retrieve without one is logged as an error and still reported as executing (a <code>TODO</code> says it should fail).</p>
+<figure id="bg-fig-74_scheduled_job_data_map">
+  <img src="figures/74_scheduled_job_data_map.svg" alt="ScheduledJobData on the Pecos map">
+  <figcaption>What the entries hold for a concrete request. AGV-1 retrieves the car on T17 to bay B21 (job A); AGV-2 moves out of the way (job B); an INSERT fails (job C). The badges on the map are positions in <code>Schedule.nodes</code>. Job A's <code>node_indices</code> skip 3 because job B's move was ordered between job A's actions; its <code>bay_arrival_node_guid</code> points at node 11, the <code>PROCESS_RETRIEVE</code>. Job C has no actions: only its <code>job</code> status fields say anything.</figcaption>
+</figure>
+
+<h3 data-num id="bg-places-ids-and-garage-events">Places, ids and garage events</h3>
+<p>The remaining types are small and shared:</p>
+<table>
+  <thead>
+    <tr><th>Type</th><th>Fields</th><th>Meaning</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>GaragePose</code></td><td><code>node_id</code>, <code>heading</code></td><td>A discrete place: a layout node and a heading in degrees (Garage model tab, <a class="ref" href="#ly-agv-coordinate-system">section 2</a>)</td></tr>
+    <tr><td><code>GarageEntityId</code></td><td><code>entity_type</code>, <code>id</code></td><td>Which asset: <code>'a'</code> AGV, <code>'b'</code> bay, <code>'t'</code> tray, <code>'v'</code> VECS, <code>'r'</code> VRC (<a href="#bg-term-asset-type">asset type</a>). Built with <code>AgvId(id)</code>, <code>TrayId(id)</code>, …; the key of <code>last_event_by_entity</code> and of the trajectory maps</td></tr>
+    <tr><td><code>Guid</code></td><td><code>bytes[16]</code></td><td>A 128-bit id for calls, jobs, actions and payloads</td></tr>
+    <tr><td>Garage events: <code>AgvPoseChanged</code>, <code>AgvLiftChanged</code>, <code>BayStateChanged</code>, <code>VecsStateChanged</code>, <code>VrcStateChanged</code>, <code>TrayPoseSetManually</code>, <code>*ExistenceChanged</code>, <code>*DisablednessChanged</code>, …</td><td>the asset, its current value and its next value</td><td>One change to a <code>DiscreteGarageState</code>. Planner events are translated into these and applied with <code>DiscreteGarageState::ApplyEvent</code> (<a class="ref" href="#bg-what-onevent-is">section 6.3</a>)</td></tr>
+  </tbody>
+</table>
+
+<h2 data-num id="bg-objects-ownership-and-lifetimes">Objects, ownership and lifetimes</h2>
+<p>Two lifetimes matter. One <code>Scheduler</code> lives as long as the node and holds the static garage model, built once from the layout. One <code>PlanContext</code> lives for one <code>Plan()</code> call and holds everything that call creates. Nothing planned survives to the next call.</p>
+<figure id="bg-fig-21_runtime_objects">
+  <img src="figures/21_runtime_objects.svg" alt="Runtime objects and lifetimes">
+  <figcaption>Two lifetimes. The node keeps one <code>Scheduler</code> whose members are built in a fixed order, each from the one before it. Every plan request gets a fresh <code>PlanContext</code> that holds all mutable planning data and is released when <code>Plan()</code> returns.</figcaption>
+</figure>
+
+<h3 data-num id="pc-the-scheduler-node">The scheduler node</h3>
+<p>The scheduler runs as an rclcppx component. <code>scheduler_component.cpp</code> declares <code>using SchedulerComponent = rclcppx::Component&lt;SchedulerRos></code> and registers it as <code>volley::scheduler::SchedulerComponent</code>; <code>SchedulerRos</code> is the component's application and takes the <code>rclcpp::Node</code>. Its constructor does four things:</p>
+<ol>
+  <li><strong>Loads the parameters.</strong> <code>SchedulerRos::LoadParameters</code> declares the layout name and every motion-cost parameter (AGV locomote, strafe and rotate speeds and accelerations, VRC transit, the restricted-node speed multiplier, lift, bay door, VECS, VRC door and wheel-turn times) as <strong>required</strong>. A missing one, a wrong type, a value outside <span class="math">[0, \text{float max}]</span> or an unknown layout makes the constructor throw, so the container refuses to load the component; the error names every missing parameter. <code>scheduler.bay_readiness_ratio</code> (0.0), <code>scheduler.cost_audit</code> (true) and <code>printdags</code> (false) are optional. The result is a <code>SchedulerParams</code> (fraction, audit flag, <code>cost::MotionCostParams</code>) plus the layout path. The values are in the Motion planning tab (<a class="ref bare" href="#bg-timing-parameters-and-the-cost-model">section 0</a>).</li>
+  <li><strong>Builds the <code>Scheduler</code></strong> from the layout path, the logger and the <code>SchedulerParams</code>.</li>
+  <li><strong>Offers services and timers:</strong> <code>plan</code> (<code>interfaces::srv::Plan</code>), <code>set_bay_readiness_ratio</code>, <code>debug/printdags</code> (toggles DAG printing), and the <code>version_info</code> and <code>report</code> publishers on their own callback group so a long plan does not block them.</li>
+  <li><strong>Connects clients back to Dispatch:</strong> <code>/central/clean_garage</code>, <code>/central/rebalance_garage</code> and the two bay-transition services. The <code>Scheduler</code> calls them through function members such as <code>clear_waypoints_request_fn_</code> (after a failed insert) and <code>rebalance_garage_request_fn_</code> (after the bay readiness ratio changes).</li>
+</ol>
+<p>The <code>plan</code> callback calls <code>Scheduler::Plan(request->request_data, node_->now())</code>, stamps <code>job.time_planned</code> on every entry of the result, and returns it. Plan calls run in the node's default callback group, one at a time.</p>
+
+<h3 data-num id="bg-constructing-the-scheduler">Constructing the Scheduler</h3>
+<p>The <code>Scheduler</code> constructor builds the static garage model in a fixed chain: layout, motion graph, collision table. Members are initialised in declaration order, and each is built from the one before it.</p>
+<pre><code class="language-cpp">// src/scheduler.cpp
+Scheduler::Scheduler(std::string layout_filepath, rclcpp::Logger logger, const SchedulerParams&amp; params) :
+    layout_(std::make_shared&lt;Layout>(layout_filepath)),
+    motion_graph_(PoseGraph(layout_)),          // GarageGraph built from a temporary PoseGraph
+    collision_table_(motion_graph_, logger),    // precomputed footprint conflicts
+    logger_(logger),
+    cost_model_(params.motion_cost),
+    target_insert_ready_bay_fraction_(params.target_insert_ready_bay_fraction),   // std::atomic&lt;float>
+    is_cost_audit_enabled_(params.is_cost_audit_enabled) {
+  StorePreferredPayloadHeadingsForRetrieval();
+}
+</code></pre>
+<p><code>StorePreferredPayloadHeadingsForRetrieval</code> takes the bay at the back of <code>Layout::GetBayPrioritization()</code> (the bay a retrieve tries first), computes the heading a tray must face to drive into it, and stores that heading on every parking node that allows it and can reach the bay. Job methods and tray assignment then park loaded trays facing that way (<code>FindPreferredTrayHeadingForRetrieval</code>), so retrieves need fewer rotations. This is the only change made to the motion graph after construction.</p>
+
+<h3 data-num id="bg-creating-the-per-call-context">Creating the per-call context</h3>
+<p><code>Plan()</code> is a <code>const</code> method: it cannot change the layout, the motion graph or the collision table. It creates a <code>PlanContext</code> and hands the same <code>std::shared_ptr</code> (<code>PlanContextSPtr</code>) to every stage, and all planning state lives there. The stage methods (<code>AssignTrays(PlanContextSPtr ctx) const</code> and so on) change <code>*ctx</code>, not the <code>Scheduler</code>.</p>
+<pre><code class="language-cpp">// src/scheduler.cpp, Scheduler::Plan (abridged)
+const auto validated_state = ValidateBaseState(request_data.base_state, *layout_);
+if(!validated_state) {
+  response.success = false;
+  response.message = "Invalid base state in plan request! " + validated_state.error();
+  return response;
+}
+const auto&amp; committed_actions = request_data.base_schedule.nodes;
+auto initial_state = ExcludeCommittedResources(validated_state.value(), committed_actions);
+
+const auto ctx = std::make_shared&lt;PlanContext>(request_data.id, std::move(initial_state), now);
+ctx->keep_out_masks = motion_planner::BuildKeepOutMasks(ctx->initial_state, collision_table_);
+ctx->unassignable_agvs.insert(request_data.unassignable_agvs.begin(), request_data.unassignable_agvs.end());
+ctx->unevictable_agvs.insert(request_data.unevictable_agvs.begin(), request_data.unevictable_agvs.end());
+</code></pre>
+<p><code>const</code> does not mean thread-safe: <code>is_dag_printing_enabled_</code> is a plain <code>bool</code> flipped by the <code>debug/printdags</code> service, and action guids come from a static counter. Only <code>target_insert_ready_bay_fraction_</code> is atomic, because the bay-readiness service and the report timer touch it from other callback groups.</p>
+
+<h2 data-num id="bg-one-plan-call-step-by-step">One <code>Plan()</code> call, step by step</h2>
+<p><code>Scheduler::Plan</code> (<code>scheduler.cpp</code>) validates the request, reserves what the running schedule uses, expands each pending job into events, completes and orders those events, plans timed motions, turns them into actions, and fills the response. Every stage returns <code>stdx::Result</code> or <code>stdx::Expected</code>; <code>Plan()</code> is the one place that turns a failure into job results. The list below is the whole function on <code>main</code>, in order.</p>
+<figure id="bg-fig-22_plan_control_flow">
+  <img src="figures/22_plan_control_flow.svg" alt="Plan control flow">
+  <figcaption><code>Scheduler::Plan()</code> with every early return. Job expansion fails jobs one at a time. Any failure after expansion fails <strong>every</strong> remaining job at once and returns no schedule, but <code>success</code> stays <code>true</code>; only an invalid base state returns <code>false</code>.</figcaption>
+</figure>
+<ol>
+  <li><strong>Echo the id and validate.</strong> <code>response.id = request_data.id</code>. <code>ValidateBaseState(base_state, layout)</code> loads the snapshot and checks it against the layout. On failure: <code>success = false</code>, <code>message = "Invalid base state in plan request! …"</code>, no job results.</li>
+  <li><strong>Reserve the running schedule.</strong> <code>ExcludeCommittedResources(state, base_schedule.nodes)</code> marks every AGV, bay and VECS the running schedule uses, and both end nodes of each of its AGV commands, as disabled. The result is <code>initial_state</code> (<a class="ref" href="#bg-the-base-schedule-reserved-assets-and-keep-out-filters">section 4</a>).</li>
+  <li><strong>Create the context.</strong> <code>std::make_shared&lt;PlanContext>(id, initial_state, now)</code>; <code>now</code> becomes <code>start_time</code>, time zero of every trajectory. Then <code>motion_planner::BuildKeepOutMasks(initial_state, collision_table_)</code> writes <code>ctx->keep_out_masks</code>, and <code>unassignable_agvs</code> and <code>unevictable_agvs</code> are copied from the request.</li>
+  <li><strong>Expand the jobs</strong> (<a href="#doc-task-planning">Task planning</a>, stage 1). For each pending job, in order: copy <code>*ctx</code>, call <code>ExpandJob(ctx, job)</code>. On success, <code>ctx->AddScheduledJob(job)</code>. On failure, restore the copy (removing every event the job added), push <code>MakeFailedJob(job, message, is_retryable)</code> onto <code>response.scheduled_jobs</code>, and for a failed insert call <code>clear_waypoints_request_fn_</code>. Reads <code>initial_state</code>, <code>keep_out_masks</code>, <code>event_dag</code>; writes <code>event_dag</code>, <code>last_event_by_entity</code>, <code>scheduled_jobs</code>.</li>
+  <li><strong>Stop if nothing expanded.</strong> If <code>ctx->scheduled_jobs</code> is empty: <code>success = true</code>, <code>message = "No jobs succeeded to plan"</code>, return the failures.</li>
+  <li><strong>Assign trays</strong> (<a href="#doc-task-planning">Task planning</a>, stage 2). <code>AssignTrays(ctx)</code> fills blank tray ids and destinations, adds the moves that clear blocking trays, may evict parked AGVs from tray destinations, and records each tray's first move. Writes <code>event_dag</code>, <code>first_event_by_tray</code>, <code>agv_evictions</code>.</li>
+  <li><strong>Assign AGVs</strong> (<a href="#doc-task-planning">Task planning</a>, stage 3). <code>AssignAgvs(ctx)</code> chooses an AGV for every tray move (never a disabled or unassignable one), adds its approach, lift and lower, orders AGV moves, and removes redundant edges once. Reads <code>first_event_by_tray</code>, <code>agv_evictions</code>, <code>unassignable_agvs</code>; writes <code>event_dag</code>.</li>
+  <li><strong>Check that retrieved trays can leave their bays</strong> (end of stage 3). <code>CheckRetrievedTraysCanLeaveBays(*this, *ctx, validated_state)</code> replays the plan and rejects it if a retrieve leaves its tray in a bay with nowhere to go. It tries from <code>initial_state</code> first and, only if that fails, again from the unreserved state (the validated snapshot before step 2); the plan fails only if both fail.</li>
+  <li><strong>Remove redundant edges</strong> (end of stage 3). <code>ctx->event_dag.RemoveRedundantEdges()</code>; fails on a cycle. A <code>TODO</code> records that planning may fail without this call here, and that calling it after tray assignment instead breaks AGV assignment.</li>
+  <li><strong>Check the event sequence</strong> (<a href="#doc-task-planning">Task planning</a>, end of stage 3). <code>ValidateEventSequence(ctx)</code> replays the DAG on a copy of <code>initial_state</code> and checks each move's destination and path, reading <code>keep_out_masks</code>. It runs because the motion planner handles a bad event order badly.</li>
+  <li><strong>Plan motions</strong> (<a href="#doc-motion-planning">Motion planning</a>, stage 4). <code>PlanMotions(ctx)</code> builds a <code>GarageTimeline</code> from <code>initial_state</code> at <code>start_time</code>, computes edge and shortest durations, and calls <code>motion_planner::PlanEventTrajectories(inputs, ctx->event_dag, timeline, …)</code>. It returns the planned <code>GarageTimeline</code> or the reason planning failed.</li>
+  <li><strong>Build the action graph</strong> (<a href="#doc-action-graph">Action graph</a>, stage 5). <code>BuildActionGraph(ctx, timeline)</code> turns motions into <code>ActionNode</code>s, copies the event edges, adds VRC actions, orders the nodes, and writes each <code>scheduled_jobs</code> entry's <code>node_indices</code> (<a class="ref" href="#ad-how-the-action-dag-is-built">section 0</a>).</li>
+  <li><strong>Fill the response.</strong> Each <code>ctx->scheduled_jobs</code> entry becomes <code>STATE_EXECUTING</code>; a retrieve gets <code>bay_id</code> and <code>bay_arrival_node_guid</code>; entries are appended after the failures. <code>schedule.nodes</code> gets the action nodes, <code>success = true</code>. <code>SchedulerRos</code> then stamps <code>time_planned</code>.</li>
+</ol>
+<p>A failure in steps 6 to 12 goes through the local lambda <code>fail_all_jobs</code>, described in <a class="ref" href="#pc-how-a-failure-travels-back">section 5</a>. The job loop of step 4, as written:</p>
+<pre><code class="language-cpp">// src/scheduler.cpp, Scheduler::Plan
+for(const interfaces::msg::SchedulerJob&amp; job : request_data.pending_jobs) {
+  // Expansion adds events before its last check can fail; a failed job must leave none behind. The
+  // copy shares the event objects: expansion never changes an existing event.
+  const auto context_before_job = *ctx;
+  if(const auto expansion = ExpandJob(ctx, job)) {
+    ctx->AddScheduledJob(job);
+  }
+  else {
+    *ctx = context_before_job;
+    const auto&amp; [message, is_retryable] = expansion.error();
+    response.scheduled_jobs.push_back(MakeFailedJob(job, message, is_retryable));
+    // A failed insert still leaves the garage to clean up.
+    if(job.type == interfaces::msg::SchedulerJob::TYPE_INSERT &amp;&amp; clear_waypoints_request_fn_) {
+      clear_waypoints_request_fn_();
+    }
+  }
+}
+</code></pre>
+<p><code>ExpandJob</code> passes <code>job_index = ctx->scheduled_jobs.size()</code>, the position the job will have if it succeeds, and every event the job creates stores that index. The copy-and-restore depends on one rule: expansion adds events and edges but never changes an event an earlier job created. A future job method that edits an earlier job's event would break it, because the copy shares the event objects.</p>
+
+<h2 data-num id="bg-the-base-schedule-reserved-assets-and-keep-out-filters">The base schedule: reserved assets and keep-out masks</h2>
+<p>Before any job is planned, <code>Plan()</code> takes out of play everything the running schedule uses, by setting the same <code>disabled</code> flags that mark an asset out of service. It then builds <code>keep_out_masks</code>, which turn those flags into motion-graph vertices and edges that no new motion may use. The invariant a change must keep: <strong>the new plan shares no AGV, bay, VECS or AGV-command end node with <code>base_schedule</code></strong>. That is what makes it safe to return new actions with no edges into the running schedule.</p>
+<p><strong>Status today.</strong> Dispatch only calls <code>Plan()</code> when no job is active, so <code>base_schedule</code> is empty in every real call and the reservation does nothing (<a class="ref" href="#bg-planrequest-one-moment-in-a-running-schedule">section 1.2</a>). It matters once overlapping planning is turned on. The keep-out masks matter today: they also hold assets an operator has disabled.</p>
+<figure id="bg-fig-116_base_schedule_reservation">
+  <img src="figures/116_base_schedule_reservation.svg" alt="Reserving what the running schedule uses">
+  <figcaption><strong>Reserving what the running schedule uses.</strong> Step through one request. AGV-2 has two moves and bay B21 one command in <code>base_schedule</code>. The loop marks AGV-2 and B21 disabled and adds every source and destination node to the disabled nodes; the keep-out masks follow. A pending MOVE_AGV for AGV-2 then fails, a repark of T24 succeeds, AGV assignment skips AGV-2, and both schedules run side by side without sharing an asset.</figcaption>
+</figure>
+
+<h3 data-num id="bg-what-the-reservation-loop-marks">What the reservation marks</h3>
+<p><code>ExcludeCommittedResources</code> (file-local in <code>scheduler.cpp</code>) walks every <code>ActionNode</code> of <code>base_schedule</code> and switches on its <code>type</code>:</p>
+<table>
+  <thead>
+    <tr><th><code>ActionNode.type</code></th><th>Call on <code>DiscreteGarageState</code></th><th>Effect</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>TYPE_AGV_COMMAND</code></td><td><code>SetAgvDisabled(agv_id)</code>, <code>SetNodeDisabled(src)</code>, <code>SetNodeDisabled(dst)</code></td><td>The AGV's <code>disabled</code> flag; both end nodes join the disabled nodes</td></tr>
+    <tr><td><code>TYPE_BAY_COMMAND</code></td><td><code>SetBayDisabled(bay_id)</code></td><td>The bay's flag, and its id (its node id) joins the disabled nodes</td></tr>
+    <tr><td><code>TYPE_VECS_COMMAND</code></td><td><code>SetVecsDisabled(vecs_id)</code></td><td>The VECS's flag, and its id joins the disabled nodes</td></tr>
+    <tr><td><code>TYPE_VRC_COMMAND</code></td><td>none</td><td>Nothing: a VRC with commands in the running schedule stays available</td></tr>
+  </tbody>
+</table>
+<p>The setters ignore an unknown AGV, bay or VECS id. A node id always joins the set, and an id that is not in the layout makes the mask builder throw later (“a disabled node that does not exist in the layout”). Trays are not reserved by name: a tray carried by a busy AGV stands on a reserved node, so the masks treat it as an obstacle.</p>
+
+<h3 data-num id="bg-why-reserve-the-assets-that-still-have-to-move">Why reserve assets that are still moving</h3>
+<p>Here “disabled” means <strong>owned by the running schedule</strong>, not broken. Reserving is the simplest rule that keeps the two schedules apart, for four reasons:</p>
+<ul>
+  <li><strong>A call plans only <code>pending_jobs</code>.</strong> The busy assets already have their work; the request says to assume it completes.</li>
+  <li><strong>Each asset follows one command queue.</strong> If the new plan also gave a busy AGV commands, Dispatch would hold two unordered command lists for one robot.</li>
+  <li><strong>The snapshot is not advanced.</strong> <code>base_state</code> is the garage before the base actions finish, and their timing is Dispatch's. Keeping a busy AGV's current footprint and reserving both ends of each of its commands covers every place it can be while the new plan runs.</li>
+  <li><strong>The schedules share no edges.</strong> The scheduler adds no dependency from a base action to a new one (Action graph tab, <a class="ref" href="#ad-persistent-planning-base-schedule-and-the-split">section 7</a>); excluding every shared asset is what makes that safe.</li>
+</ul>
+<p>The price is conservatism: a busy AGV is unavailable for the whole new plan, and a pending job that needs a reserved asset fails instead of waiting. The retrieve put-away check (step 8 of <a class="ref" href="#bg-one-plan-call-step-by-step">section 3</a>) is the one place that knows reservations end: it fails a plan only if the tray is also stranded on the unreserved state.</p>
+
+<h3 data-num id="bg-disabledness-filters-the-keep-out-map"><code>keep_out_masks</code>: where nothing new may go</h3>
+<p><code>motion_planner::BuildKeepOutMasks(state, collision_table)</code> (<code>traversability_mask.cpp</code>) returns one <code>TraversabilityMask</code> per footprint: the AGV, the bare tray, and each loaded-tray footprint present in <code>initial_state</code>. A <code>TraversabilityMask</code> holds one boolean per vertex and per edge of the motion graph. The builder ignores every AGV, tray and bay that is enabled and not on a disabled node, so what remains blocked is exactly what the new plan may never use:</p>
+<ul>
+  <li>disabled AGVs, trays and bays, at their current pose, and anything standing on a disabled node;</li>
+  <li>every disabled node, as the volume of the largest payload the node allows, at every heading the node has.</li>
+</ul>
+<p>The map is keyed by <code>CollisionEntityId_t</code> because whether a place is usable depends on the size of what goes there. Planning asks two different questions about a place, and the code keeps one structure for each:</p>
+<table>
+  <thead>
+    <tr><th>Question</th><th>Answered by</th><th>Built</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Is this place usable at all in this plan?</td><td><code>ctx->FindKeepOutMask(collision_id)</code></td><td>once per call, from <code>initial_state</code></td></tr>
+    <tr><td>Is this place free after the events replayed so far?</td><td><code>BuildTraversabilityMask(collision_id, working_state, collision_table_, ignored)</code></td><td>on demand, from a working state</td></tr>
+  </tbody>
+</table>
+<p>Job methods use the first to reject a job early with a precise reason (“Payload requested for retrieve is in a disabled area”, “Destination for repark tray is in a disabled area”, “Tried to move an agv to a disabled location”); <code>ValidateMoveDestinationAndPath</code> uses it to tell “never usable” from “occupied for now”; the charger search uses it to skip reserved chargers. Masks built from a working state block the same disabled assets and nodes, so later searches respect the reservation too. Read the map through <code>FindKeepOutMask</code>, which fails with “No keep-out mask for collision id …” for a missing footprint (see the <a href="#bg-gotchas-1"><code>PlanContext</code> gotchas</a>).</p>
+<p>Renamed from: <code>keep_out_filter_by_footprint</code> (and earlier <code>disabledness_filters</code>), <code>BuildKeepOutFilters</code>, <code>FindKeepOutFilter</code>, <code>GraphFilterProperties</code>; the static filter builders became <code>BuildTraversabilityMask(s)</code>.</p>
+
+<details class="deep-dive" id="pc-deep-dive-reservation">
+  <summary>Deep dive: what closing a node does, one flag with two meanings, and where the flags are read</summary>
+  <h3 data-num id="bg-what-closing-a-node-does">What closing a node does to the graph</h3>
+  <p>Closing a node edits no graph. <code>Layout</code>, <code>GarageGraph</code> and <code>CollisionTable</code> are built once per <code>Scheduler</code>. Closing a node adds its id to <code>DiscreteGarageState</code>'s disabled-node set, and every mask built from that state afterwards switches off the poses and edges near it:</p>
+  <figure id="bg-fig-122_closing_a_node">
+    <img src="figures/122_closing_a_node.svg" alt="What closing a node does">
+    <figcaption><strong>What closing a node does, data structure by data structure.</strong> Two one-edge commands of AGV-1 put W26, W27 and P24 into the disabled nodes. The mask builder turns each closed node into the footprint of its largest window, asks the <code>CollisionTable</code> which poses and edges overlap it, and sets those entries to <code>false</code>. The last step is a different request: one command that passes through W26 reserves only its two ends and leaves W26 open.</figcaption>
+  </figure>
+  <table>
+    <thead>
+      <tr><th>Data structure</th><th>Owner and type</th><th>What closing W27 does to it</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>disabled_nodes_</code></td><td><code>DiscreteGarageState</code>, <code>std::set&lt;uint32_t></code></td><td>Gets the id 27</td></tr>
+      <tr><td>disabled node ids</td><td><code>CollectDisabledNodeIds</code> (file-local in <code>traversability_mask.cpp</code>)</td><td>The disabled nodes plus the node of every disabled AGV, tray and bay</td></tr>
+      <tr><td>footprint of the closed node</td><td><code>CollisionEntityId_t</code></td><td>The largest payload footprint W27 allows (<code>max_resource_size_index</code>), or the bare tray if it allows none</td></tr>
+      <tr><td><code>CollisionTable::Query(footprint, collision_id, {27, h})</code></td><td><code>CollisionTable</code></td><td>Once per heading of the node: every pose and edge where the mask's footprint would overlap. Precomputed at start-up; nothing is computed geometrically here</td></tr>
+      <tr><td>blocked poses and edges</td><td>the file-local <code>MaskBuilder</code></td><td>Collect the query results of every obstacle, every closed node and, for payload footprints, every pose too small for the car</td></tr>
+      <tr><td><code>TraversabilityMask</code></td><td>motion_planner</td><td>One boolean per vertex and edge, all <code>true</code>, then <code>false</code> for each blocked pose and edge</td></tr>
+    </tbody>
+  </table>
+  <p>For schedules this scheduler builds, the whole route of a running AGV is closed: the motion planner plans one motion per graph edge, and every motion that changes something becomes its own <code>ActionNode</code> (only VRC rides are collapsed). Every stop is the end of one command and the start of the next, and every edge of the route touches a reserved stop. <strong>The gap:</strong> <code>AgvCommand.msg</code> allows one command to pass through several nodes. Such a command reserves only its two ends, and the nodes between stay open unless a reserved footprint covers them. Commands from this scheduler never do that; whether anything else sends such commands was not checked.</p>
+
+  <h3 data-num id="bg-one-flag-two-meanings">One flag, two meanings</h3>
+  <p><code>disabled</code> already means “out of service” before the reservation runs: assets taken out by an operator or the fault system arrive that way in <code>base_state</code> (set through <code>SetResourceDisabledness.srv</code> and the <code>*DisablednessChanged</code> events). The reservation writes the same fields, so nothing in <code>initial_state</code> tells the two apart. Three consequences: failure messages say “disabled” for a busy asset (“Tried to move a disabled agv 2”, “Can't charge a2 because it's disabled.”); the flag cannot say that a reservation ends when the last base action does; and the logged <code>initial_state</code> does not show how much of the garage the running schedule holds.</p>
+
+  <h3 data-num id="bg-where-the-reservation-is-read">Where the flags are read</h3>
+  <table>
+    <thead>
+      <tr><th>Stage</th><th>Function</th><th>Reads</th><th>Effect on a reserved asset</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Job expansion</td><td><code>ExpandAgvMoveJob</code></td><td><code>agv.disabled</code>; the AGV keep-out mask at the destination</td><td>“Tried to move a disabled agv”, “… to a disabled location”</td></tr>
+      <tr><td>Job expansion</td><td><code>ExpandAgvChargeJob</code>, <code>FindUnoccupiedChargersByTravelTime</code></td><td><code>agv.disabled</code>; the AGV keep-out mask</td><td>The job fails; reserved chargers are skipped</td></tr>
+      <tr><td>Job expansion</td><td><code>ExpandRetrieveJob</code>, <code>FindBayForRetrieve</code></td><td>the keep-out mask at the payload's tray; <code>bay.disabled</code></td><td>“in a disabled area”; a reserved bay is not chosen</td></tr>
+      <tr><td>Job expansion</td><td><code>ExpandReparkTrayJob</code>, <code>CheckReparkDestination</code>, <code>ExpandInsertJob</code>, <code>ExpandBayTransitionJob</code></td><td><code>tray.disabled</code>, <code>bay.disabled</code>, the keep-out mask at the destination</td><td>The job fails</td></tr>
+      <tr><td>Tray assignment</td><td>eviction candidates</td><td><code>agv.disabled</code></td><td>A disabled AGV is never evicted</td></tr>
+      <tr><td>AGV assignment</td><td><code>AssignAgvs</code>, <code>OrderAgvMoveAfterBlockerDeparture</code></td><td><code>agv.disabled</code></td><td>Never a candidate; never counted as able to move out of the way</td></tr>
+      <tr><td>Sanity check</td><td><code>ValidateMoveDestinationAndPath</code></td><td>the keep-out mask, then a mask built from the working state</td><td>“Tried to move to a disabled location”</td></tr>
+      <tr><td>Every path search</td><td><code>BuildTraversabilityMask</code></td><td>disabled AGVs, trays, bays and nodes</td><td>Blocked at every heading</td></tr>
+      <tr><td>Motion planning</td><td><code>EventTrajectoryPlanner</code>, <code>FindAgvArrangementUnderTrays</code></td><td><code>agv.disabled</code></td><td>No planner for that AGV: it is a static obstacle for the whole plan</td></tr>
+      <tr><td>Action graph</td><td><code>BuildActionGraph</code></td><td>—</td><td>Nothing: base actions are not part of the response</td></tr>
+    </tbody>
+  </table>
+</details>
+
+<h2 data-num id="pc-how-a-failure-travels-back">How a failure travels back to the caller</h2>
+<p>A failure reaches Dispatch at one of three levels, and only the first sets <code>success = false</code>. An invalid snapshot fails the whole call. A job that cannot be expanded fails alone, and the call goes on without it. Any failure after expansion fails every job that was still in the plan, with the stage's reason in each job's note. In every case the reason is a string built where the failure happened and passed up unchanged through <code>stdx::Expected</code>.</p>
+<table>
+  <thead>
+    <tr><th>Level</th><th>Where</th><th><code>success</code></th><th><code>message</code></th><th>Each affected job</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Call</td><td><code>ValidateBaseState</code></td><td><code>false</code></td><td>“Invalid base state in plan request! …”</td><td>No entries at all</td></tr>
+    <tr><td>Job</td><td><code>ExpandJob</code> returns <code>JobFailure</code></td><td><code>true</code></td><td>empty, or “No jobs succeeded to plan” if every job failed</td><td><code>STATE_ERROR</code>, <code>note</code> = the job method's message, <code>retain_job</code> = <code>is_retryable</code></td></tr>
+    <tr><td>Plan</td><td>any stage after expansion</td><td><code>true</code></td><td>stage prefix + reason</td><td><code>STATE_ERROR</code>, <code>note</code> = reason, <code>retain_job = false</code>; <code>schedule</code> is empty</td></tr>
+  </tbody>
+</table>
+
+<h3 data-num id="pc-job-failures">Job failures: <code>JobFailure</code> and <code>MakeFailedJob</code></h3>
+<p>Job methods return <code>stdx::Expected&lt;void, JobFailure></code>. <code>JobFailure</code> (<code>job_failure.hpp</code>) is a message and a retry hint:</p>
+<pre><code class="language-cpp">// include/scheduler/job_failure.hpp
+struct JobFailure {
+  std::string message;
+  bool is_retryable = false;
+};
+
+template &lt;typename... Args>
+[[nodiscard]] auto Fail(std::format_string&lt;Args...> fmt, Args&amp;&amp;... args) {
+  return stdx::Unexpected(JobFailure {.message = std::format(fmt, std::forward&lt;Args>(args)...)});
+}
+</code></pre>
+<p><code>Fail(...)</code> builds a non-retryable failure. Only <code>ExpandRetrieveJob</code> builds retryable ones, when no bay is available for the retrieve and when the payload sits on a VECS whose charging cannot be stopped first. <code>MakeFailedJob</code> copies the job and sets <code>state = STATE_ERROR</code>, <code>state_name</code>, <code>note = message</code> and <code>retain_job = is_retryable</code>, and logs a warning. A job method that calls a helper returning <code>stdx::Result</code> wraps its string error into a <code>JobFailure</code>.</p>
+
+<h3 data-num id="pc-plan-failures">Plan failures: <code>fail_all_jobs</code></h3>
+<p>After expansion, the jobs share one event DAG, so a failure in any later stage cannot be pinned on one job. <code>Plan()</code> fails them all with the local lambda <code>fail_all_jobs(response_message, job_message)</code>: <code>success = true</code>, <code>message = response_message</code>, and one <code>MakeFailedJob(job, job_message)</code> per <code>ctx->scheduled_jobs</code> entry, appended after the expansion failures. The prefixes say which stage failed:</p>
+<table>
+  <thead>
+    <tr><th>Step</th><th><code>response.message</code></th><th>Job <code>note</code></th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>AssignTrays</code></td><td>“Failed tray assignments: <em>reason</em>”</td><td><em>reason</em></td></tr>
+    <tr><td><code>AssignAgvs</code></td><td>“Failed AGV assignments: <em>reason</em>”</td><td><em>reason</em></td></tr>
+    <tr><td><code>CheckRetrievedTraysCanLeaveBays</code></td><td>“Failed retrieve put-away check: <em>reason</em>”</td><td><em>reason</em></td></tr>
+    <tr><td><code>RemoveRedundantEdges</code></td><td>“Failed to reduce the event graph: <em>reason</em>”</td><td><em>reason</em></td></tr>
+    <tr><td><code>ValidateEventSequence</code></td><td>“Pre-motion planning sanity check failed: <em>reason</em>”</td><td>the same text</td></tr>
+    <tr><td><code>PlanMotions</code></td><td>“Motion planning failed: <em>reason</em>”</td><td>the same text</td></tr>
+    <tr><td><code>BuildActionGraph</code></td><td>“Failed to build the action graph: <em>reason</em>”</td><td>the same text</td></tr>
+  </tbody>
+</table>
+<p>The Task planning tab lists the task-planning reasons behind these prefixes (<a class="ref bare" href="#tp-what-a-failure-looks-like">section 0</a>), and the Build, test and debug tab says how to read a failed plan from its message and logs (<a class="ref bare" href="#dv-read-the-failure">section 0</a>).</p>
+
+<h3 data-num id="pc-motion-failure-reasons">Motion planning reports why it failed</h3>
+<p><code>motion_planner::PlanEventTrajectories</code> returns <code>stdx::Expected&lt;GarageTimeline></code>. It plans the events one at a time in the DAG's topological order, and the first event that cannot be planned or applied ends the search with a reason that names the event: “Failed to plan event <em>event</em>: <em>reason</em>”, where the reason comes from the safe-interval search (for example “No collision-free trajectory found”). A final collision check can also fail (“Proposed solution contains collision: …”), and a VRC transition or an unknown event type fails with its own message. <code>Scheduler::PlanMotions</code> logs the reason and passes it on; <code>Plan()</code> prefixes it, so a job note reads, for example, “Motion planning failed: Failed to plan event Task ID: 0 TRAY_MOVE …: No collision-free trajectory found”. The reasons are listed in the Motion planning tab (<a class="ref bare" href="#mp-failure-reasons">section 0</a>).</p>
+<p>Exceptions are a separate path. The motion planner throws <code>std::logic_error</code> for inputs that break its preconditions (an event DAG with no topological order, a tray move with no AGV), and <code>DiscreteGarageState</code> lookups and mask builders throw <code>std::invalid_argument</code>. Neither <code>Plan()</code> nor the <code>plan</code> service callback catches them, and <code>rclcppx::CreateService</code> adds no handler (it forwards to <code>rclcpp</code>'s <code>create_service</code>), so the exception leaves the executor's <code>spin</code>; that this ends the process was not observed in a run.</p>
+
+<h3 data-num id="pc-what-dispatch-does-with-a-failure">What Dispatch does with it</h3>
+<p>Dispatch rejects a response with <code>success = false</code> and logs its message. For each <code>ScheduledJobData</code> it reads <code>job.state</code>: <code>STATE_EXECUTING</code> moves the job to active; <code>STATE_ERROR</code> copies <code>note</code> onto the job and then, for a retained retrieve, keeps it waiting for a bay; a retrieve that was not retained (and an insert while some AGVs are unassignable) is requeued up to a retry limit; any other failed job ends in error. The details are in the Dispatch tab (<a class="ref bare" href="#ds-what-dispatch-does-with-the-response">section 4</a>).</p>
+
+<h2 data-num id="bg-event-types-and-polymorphism">Events: the units of a plan</h2>
+<p>A <code>ScheduleEvent</code> is one discrete change to the garage that can be replayed against a <code>DiscreteGarageState</code>: a tray moves, an AGV drives or lifts, a bay or VECS changes state. Job expansion and the assignment stages express the whole plan as events in <code>ctx->event_dag</code>, and every later stage reads them back by replaying them in topological order. The classes are in <code>planner_core</code> (<code>schedule_events.hpp</code>, <code>schedule_events.cpp</code>). The DAG stores <code>std::shared_ptr&lt;ScheduleEvent></code>; virtual dispatch runs the right <code>ApplyTo</code>, and code that needs subclass data checks <code>GetType()</code> and casts. Why the code uses a class hierarchy is in the Theory and design notes tab (<a class="ref bare" href="#th-why-events-are-a-class-hierarchy">section 0</a>).</p>
+<figure id="bg-fig-12_uml_event_hierarchy">
+  <img src="figures/12_uml_event_hierarchy.svg" alt="Event inheritance">
+  <figcaption>The <code>ScheduleEvent</code> hierarchy from <code>planner_core/schedule_events.hpp</code>. Every branch reads “<code>TrayMove</code> <strong>is a</strong> <code>ScheduleEvent</code>”. Blue marks the abstract base type, green the movement and assignment events, violet the other resource-state transitions.</figcaption>
+</figure>
+<p>The subclasses are siblings, not phases: a <code>TrayMove</code> never turns into an <code>AgvMove</code>. AGV assignment adds separate <code>AgvMove</code> events around it.</p>
+
+<h3 id="bg-the-base-class">The base class</h3>
+<pre><code class="language-cpp">// planner_core/schedule_events.hpp (abridged)
+enum class ScheduleEventType : uint8_t {
+  AGV_MOVE = 1, BAY_TRANSITION = 2, TRAY_MOVE = 3, VECS_TRANSITION = 4, VRC_TRANSITION = 5,
+};
+
+class ScheduleEvent {
+private:
+  ScheduleEvent&amp; operator=(ScheduleEvent const&amp;) = default;   // copy- and move-constructible,
+  ScheduleEvent&amp; operator=(ScheduleEvent&amp;&amp;) = default;        // but not assignable
+public:
+  explicit ScheduleEvent(ScheduleEventType type, unsigned int job_index);
+  [[nodiscard]] virtual stdx::Result ApplyTo(volley::DiscreteGarageState&amp; state) const = 0;
+  virtual std::optional&lt;interfaces::msg::GarageEntityId> GetGarageEntityId() const = 0;
+  unsigned int GetJobIndex() const;
+  ScheduleEventType GetType() const;
+  virtual std::string ToString() const;   // "Task ID: &lt;job index> &lt;TYPE>" + subclass details
+  // ...
+};
+using ScheduleEventSPtr = std::shared_ptr&lt;ScheduleEvent>;
+</code></pre>
+<p>Four facts the pipeline tabs rely on:</p>
+<ul>
+  <li><strong><code>ApplyTo</code> is <code>const</code> and <code>[[nodiscard]]</code>.</strong> Replaying an event changes only the state passed in, never the event, so the same objects can be replayed by every job method and stage. The result must be checked.</li>
+  <li><strong>The job index is fixed at construction.</strong> There is no setter. Blocker moves belong to the job they unblock by being constructed with that job's index.</li>
+  <li><strong>Events can be copy-constructed but not assigned.</strong> <code>TrayMove copy = *move;</code> compiles; <code>copy = *move;</code> does not.</li>
+  <li><strong><code>GetGarageEntityId()</code> names the asset an event must wait for.</strong> <code>PlanContext::AddChainedEvent</code> chains a new event after the previous event on that asset. A <code>TrayMove</code> with no tray yet returns <code>std::nullopt</code> and is only added.</li>
+</ul>
+
+<h3 id="bg-the-subclasses-and-what-apply-does">The subclasses, and what <code>ApplyTo</code> does</h3>
+<p>Each subclass translates itself into one or more garage event messages and applies each with <code>DiscreteGarageState::ApplyEvent</code>, stopping at the first error.</p>
+<table>
+  <thead>
+    <tr><th>Event</th><th>Data</th><th><code>GetGarageEntityId()</code></th><th>What <code>ApplyTo(state)</code> does</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>TrayMove</code></td><td><code>tray_id_</code>, <code>dest_</code>, <code>agv_id_</code>: each <code>std::optional</code>, with getters and setters (<code>GetDestination</code> / <code>SetDestination</code>)</td><td>the tray, or <code>std::nullopt</code> while the tray is blank</td><td>Four cases (next figure)</td></tr>
+    <tr><td><code>AgvMove</code></td><td><code>state_change_</code>: <code>std::variant&lt;AgvLiftChanged, AgvPoseChanged></code> (<code>GetStateChange</code>); <code>GetSource</code>, <code>GetDestination</code>, <code>SetSourcePose</code></td><td>the AGV</td><td><code>std::visit</code> applies whichever message it holds: lift or lower, or drive or rotate (with any carried tray)</td></tr>
+    <tr><td><code>BayTransition</code></td><td><code>src_state_</code> (bay state, includes the id), <code>command_</code> (<code>BayCommand</code>)</td><td>the bay</td><td>Fails unless the bay's state equals <code>src_state_.state</code>, then <code>ApplyBayCommand</code>: <code>TRANSITION_TO_INSERT</code>, <code>PROCESS_RETRIEVE</code> (needs a tray with a payload on the bay node; removes the payload), <code>TRANSITION_TO_RETRIEVE</code></td></tr>
+    <tr><td><code>VecsTransition</code></td><td><code>state_change_</code> (<code>VecsStateChanged</code>)</td><td>the VECS</td><td>Applies the message</td></tr>
+    <tr><td><code>VrcTransition</code></td><td><code>state_change_</code> (<code>VrcStateChanged</code>), from and to VRC node</td><td>the VRC</td><td>IDLE → MOVING → IDLE on the new floor, then moves every AGV and every loose tray on the VRC node to the other floor's node. The scheduler never creates one</td></tr>
+  </tbody>
+</table>
+<p>Renamed from: <code>ScheduleEventDag</code> → <code>EventDag</code>; <code>TrayMove::GetDest</code> / <code>SetDest</code> → <code>GetDestination</code> / <code>SetDestination</code>; <code>AgvMove::GetSrc</code> / <code>GetDest</code> → <code>GetSource</code> / <code>GetDestination</code>; <code>AgvMove::GetDiscreteChange</code> → <code>GetStateChange</code> (“an AGV move's change is a state change”); <code>ApplyTo</code> returned <code>BoolStringPair</code> before it returned <code>stdx::Result</code>.</p>
+<figure id="bg-fig-67_traymove_apply">
+  <img src="figures/67_traymove_apply.svg" alt="What TrayMove::ApplyTo does">
+  <figcaption><code>TrayMove::ApplyTo</code>, branch by branch. A blank tray id makes it a no-op. A blank destination <strong>removes</strong> the tray (and its payload) from the state. Otherwise any other tray already on the destination node is moved to the placeholder pose <code>{node_id: 0, heading: 0}</code>, and the tray is either teleported (no AGV yet) or carried by its AGV, which must be at the tray's pose, lifted and holding that tray.</figcaption>
+</figure>
+<p><code>TrayMove::ApplyTo</code> matters because job methods replay half-specified moves:</p>
+<ul>
+  <li><strong>Blank tray id: nothing happens.</strong> “Some empty tray to this bay” leaves no trace in a later job's working state; the bay still looks empty. The source comment admits this may cause issues for blocking-tray calculations.</li>
+  <li><strong>Blank destination: the tray disappears.</strong> A later job in the same request cannot see that tray, and its old node looks free. A <code>TODO</code> suggests parking it at the placeholder pose instead.</li>
+  <li><strong>Destination occupied: the occupant goes to the placeholder pose.</strong> The replay never fails because two trays want one node; tray assignment is what makes such a move physically possible.</li>
+  <li><strong>With an AGV: strict checks.</strong> The AGV must be at the tray's pose (same or opposite heading), lifted and carrying that tray. This is why AGV assignment adds the approach and the lift before the <code>TrayMove</code>.</li>
+</ul>
+<p><code>TrayMove::ApplyTo</code> is not atomic: it moves the occupant to the placeholder pose before it checks the AGV, and a later failure does not undo that (a <code>TODO</code> says so). Each <code>ApplyEvent</code> call is atomic; a multi-message <code>ApplyTo</code> is not.</p>
+<p>Events are created with two builders in <code>move_events.cpp</code>, <code>MakeTrayMove(job_index, tray_id, dest, agv_id)</code> (each argument optional) and <code>MakeAgvPoseMove(job_index, agv_id, source, destination)</code>, or with <code>std::make_shared</code> for lifts, bay and VECS transitions. Tray assignment fills a <code>TrayMove</code>'s tray and destination; AGV assignment fills its AGV.</p>
+
+<details class="deep-dive" id="pc-deep-dive-agvmove-apply">
+  <summary>Deep dive: how <code>AgvMove::ApplyTo</code> picks the handler</summary>
+<h3 data-num id="bg-inside-agvmove-apply">Inside <code>AgvMove::ApplyTo</code></h3>
+<p><code>AgvMove</code> holds a <code>std::variant</code> of the two messages that can change an AGV, and <code>ApplyTo</code> forwards whichever one it holds to the matching <code>ApplyEvent</code> overload:</p>
+<pre><code class="language-cpp">// planner_core/src/schedule_events.cpp
+stdx::Result AgvMove::ApplyTo(volley::DiscreteGarageState&amp; state) const {
+  return std::visit([&amp;state](auto&amp;&amp; arg) -> stdx::Result { return state.ApplyEvent(arg); }, state_change_);
+}
+</code></pre>
+<p>The generic lambda is instantiated once per alternative, so overload resolution picks <code>ApplyEvent(const AgvLiftChanged&amp;)</code> or <code>ApplyEvent(const AgvPoseChanged&amp;)</code> at compile time, and an alternative with no overload would not compile. One class covers drives, rotations and lifts, so every <code>GetType()</code> switch has one <code>AGV_MOVE</code> case.</p>
+</details>
+
+<h3 data-num id="bg-what-onevent-is"><code>ApplyEvent</code>: check, then mutate</h3>
+<p><code>DiscreteGarageState::ApplyEvent</code> (common_ros) is a family of overloads, one per garage event message, each returning <code>[[nodiscard]] stdx::Result</code>. Every overload <strong>checks the event against the state first and changes the state only if all checks pass</strong>: on failure the state is unchanged. The header says so: the state is not mutated if the event cannot be applied. The checks compare the message with the state (the AGV is where the message says, the lift is in the other position, no other AGV is on the destination); they do not check geometry, pose validity or intersections, which are the job of the masks and the motion planner. The handlers are described in the Garage model tab (<a class="ref bare" href="#gm-how-events-change-the-state">section 5</a>).</p>
+<p>Renamed from: <code>DiscreteGarageState::OnEvent</code>, which returned <code>BoolStringPair</code> and could change the state before a later check failed. It is gone; its handlers became <code>ApplyEvent</code>.</p>
+<figure id="bg-fig-117_apply_call_chain">
+  <img src="figures/117_apply_call_chain.svg" alt="Replaying one AgvMove, call by call">
+  <figcaption><strong>Replaying one <code>AgvMove</code>.</strong> A caller copies <code>initial_state</code> and asks the DAG to replay itself; the DAG walks its topological order; the virtual call, <code>std::visit</code> and overload resolution choose the code; the garage-state handler checks and changes the state; the result travels back, and the first failure stops the replay.</figcaption>
+</figure>
+
+
+<h3 data-num id="bg-a-mental-model-for-apply">Events are checked deltas; a state is a replay</h3>
+<p>Each event is a <strong>delta with a precondition</strong>: an <code>AgvPoseChanged</code> says “AGV-1 is at W26@90 and goes to W27@90”, and <code>ApplyEvent</code> refuses it unless the first half is true. The garage at any point of the plan is the initial state with every earlier delta applied in topological order <span class="math">\pi</span> of the event DAG:</p>
+<div class="math">s_0 = s_{\text{init}}, \qquad s_k = \operatorname{apply}(e_{\pi(k)},\, s_{k-1}), \quad k = 1, \dots, n</div>
+<p>If a precondition fails, the DAG does not describe a possible sequence. Every stage uses this model: job methods replay to find the state after earlier jobs (<code>ComputeStateAfterPlannedEvents</code>); tray and AGV assignment replay event by event with decisions in between; <code>ValidateEventSequence</code> replays the finished DAG; the motion planner applies each event after planning it. Two rules follow: replay onto a <strong>copy</strong>, never onto <code>ctx->initial_state</code>; and discard a state whose replay failed, because <code>EventDag::ApplyEventsTo</code> stops at the first failing event with every earlier event applied.</p>
+
+<h2 data-num id="bg-directed-acyclic-graphs-then-scheduleeventdag">The event DAG: <code>EventDag</code></h2>
+<p><code>ctx->event_dag</code>, an <code>EventDag</code>, is the plan while <code>Plan()</code> runs. Job expansion writes events into it, tray and AGV assignment complete and extend it, <code>RemoveRedundantEdges()</code> thins it, the sanity check replays it, the motion planner plans its events in its topological order, and <code>BuildActionGraph</code> copies its edges into the action DAG. An edge u → v means “u must finish before v starts”, nothing more. Graphs, partial orders and topological orders are explained in the Theory and design notes tab (<a class="ref bare" href="#ad-graphs-and-orders">section 1</a>).</p>
+
+
+<h3 data-num id="bg-the-class-dagbaset-and-scheduleeventdag">The classes: <code>Dag&lt;T></code> and <code>EventDag</code></h3>
+<p>Both are in <code>planner_core/event_dag.hpp</code> (four <code>EventDag</code> methods in <code>src/event_dag.cpp</code>), namespace <code>volley</code>. <code>Dag&lt;T></code> is a header-only template around a Boost graph; <code>EventDag</code> derives from <code>Dag&lt;ScheduleEvent></code>, adds event-typed helpers and overrides the topological sort.</p>
+<figure id="bg-fig-63_event_dag_classes">
+  <img src="figures/63_event_dag_classes.svg" alt="EventDag and the Dag family">
+  <figcaption><code>Dag&lt;T></code> holds a Boost <code>adjacency_list</code> whose vertices store <code>std::shared_ptr&lt;T></code>, plus a map from pointer to vertex. <code>EventDag</code> adds the event-specific methods and orders by job index. The scheduler uses four DAG objects: <code>ctx->event_dag</code> (the plan), <code>pending_events</code> (a work queue inside AGV assignment), <code>agv_order_dag</code> (a <code>Dag&lt;uint16_t></code> of AGV ids) and the action DAG built for the response.</figcaption>
+</figure>
+<pre><code class="language-cpp">// planner_core/event_dag.hpp (abridged)
+template &lt;typename T>
+class Dag {
+public:
+  using Graph  = boost::adjacency_list&lt;boost::vecS, boost::vecS, boost::bidirectionalS, std::shared_ptr&lt;T>>;
+  using Vertex = typename Graph::vertex_descriptor;   // an index 0 .. n-1
+  Dag(Dag const&amp;) = default;                          // copies the graph: same shared_ptrs
+  // ... build, look up, structure, order and rewrite methods (table below)
+  virtual std::optional&lt;std::vector&lt;Vertex>> GetTopologicalOrdering() const;   // Boost DFS, reversed
+  [[nodiscard]] stdx::Result RemoveRedundantEdges();
+protected:
+  Graph graph_;
+  std::unordered_map&lt;std::shared_ptr&lt;T>, Vertex> vertex_by_node_;   // pointer -> vertex
+};
+
+class EventDag : public Dag&lt;ScheduleEvent> {
+public:
+  [[nodiscard]] stdx::Result ApplyEventsTo(volley::DiscreteGarageState&amp; state) const;
+  bool AddEvent(const ScheduleEventSPtr&amp; event) { return Add(event).has_value(); }
+  ScheduleEventSPtr GetEvent(const Vertex&amp; vertex) const { return GetNode(vertex); }   // throws if absent
+  std::optional&lt;std::vector&lt;ScheduleEventSPtr>> GetEventsInTopologicalOrder() const;
+  std::vector&lt;ScheduleEventSPtr> GetLeafEvents() const;   // vertex order
+  std::vector&lt;ScheduleEventSPtr> GetRootEvents() const;   // sorted by job index
+  std::optional&lt;std::vector&lt;Vertex>> GetTopologicalOrdering() const override;
+};
+</code></pre>
+<p>Three design choices explain most of the behaviour:</p>
+<ul>
+  <li><strong><code>boost::vecS</code> vertices</strong> are plain indices, so a lookup by vertex is an array access and <code>HasVertex(v)</code> is <code>v &lt; NumVertices()</code>. Removing a vertex shifts every later index down by one.</li>
+  <li><strong><code>bidirectionalS</code></strong> stores in-edges and out-edges, so parents, in-degrees and roots are cheap.</li>
+  <li><strong><code>vertex_by_node_</code></strong> maps each pointer back to its vertex. It is why the same event cannot be added twice: <code>Add(ptr)</code> returns <code>std::nullopt</code> for a pointer already present.</li>
+</ul>
+<p>Renamed from: <code>ScheduleEventDag</code> (and <code>DagBase&lt;T></code> before that); <code>Reduce()</code> → <code>RemoveRedundantEdges()</code>; <code>event_dag_copy</code> → <code>pending_events</code>.</p>
+
+<h3 data-num id="bg-what-is-stored-vertices-edges-and-shared-events">Three names for one event</h3>
+<p>The DAG's vertices hold shared pointers to the events, and every other structure that refers to an event (the <code>PlanContext</code> maps, the AGV-assignment work queue) holds the same pointers. The code names one event in three ways, and mixing them up is a common mistake:</p>
+<figure id="bg-fig-64_event_dag_storage">
+  <img src="figures/64_event_dag_storage.svg" alt="EventDag storage and event identity">
+  <figcaption>The example DAG from the topological-ordering figure, as it sits in memory. <code>graph_</code> stores one vertex per event (an index holding a <code>shared_ptr</code>) and the edges between indices; <code>vertex_by_node_</code> maps each pointer back to its index. The bookkeeping maps in <code>PlanContext</code> and the AGV-assignment copy point at the same event objects. Bottom: the three ways the code names an event, and the calls that convert between them.</figcaption>
+</figure>
+<table>
+  <thead>
+    <tr><th>Name</th><th>Type</th><th>Identifies</th><th>Convert with</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>event pointer</td><td><code>ScheduleEventSPtr</code></td><td>The object; equality is pointer identity. Used by <code>AddDependency</code>, <code>WouldCreateCycle</code>, <code>Remove</code> and every map</td><td>→ vertex: <code>GetVertex(e)</code> (<code>std::nullopt</code> if absent); → job: <code>e->GetJobIndex()</code></td></tr>
+    <tr><td>vertex</td><td><code>EventDag::Vertex</code> (<code>std::size_t</code>)</td><td>The event's position in <strong>this</strong> DAG object. Returned by <code>GetTopologicalOrdering()</code>; motions carry it as their event id</td><td>→ event: <code>GetEvent(v)</code>, which throws <code>std::invalid_argument</code> if out of range</td></tr>
+    <tr><td>job index</td><td><code>unsigned int</code>, in the event</td><td>Which job the event belongs to; many events share one</td><td>→ job: <code>ctx->scheduled_jobs[index]</code>; there is no index → event lookup</td></tr>
+  </tbody>
+</table>
+<p>The vertex is the fragile one. It means something only for one DAG object, and <code>Remove</code> invalidates every vertex after the removed one (the comment above <code>Remove</code> says so). <code>ctx->event_dag</code> never has a vertex removed, and the code depends on that: each motion records the vertex of the event it came from, and <code>BuildActionDagFromMotions</code> maps it back with <code>GetEvent</code>.</p>
+
+<h3 data-num id="bg-the-operations">The operations</h3>
+<p>The scheduler builds, queries, orders, replays and rewrites the DAG through these methods. Overloads that take a pointer or a vertex behave alike.</p>
+<figure id="bg-fig-65_event_dag_operations">
+  <img src="figures/65_event_dag_operations.svg" alt="EventDag operations">
+  <figcaption>Each panel applies one operation to the same six-event DAG: add an event; add an edge; roots and leaves; a topological order (lower job indices first); replay onto a garage state; a cycle check; transitive reduction; removal, which only ever happens on a copy.</figcaption>
+</figure>
+<table>
+  <thead>
+    <tr><th>Group</th><th>Call</th><th>Returns</th><th>Behaviour</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>build</td><td><code>AddEvent(e)</code>, <code>Add(ptr)</code></td><td><code>bool</code>, <code>std::optional&lt;Vertex></code></td><td>Adds an unconnected vertex; <code>false</code> / <code>std::nullopt</code> if already present</td></tr>
+    <tr><td></td><td><code>AddDependency(parent, child)</code></td><td><code>bool</code></td><td>Adds parent → child; <code>false</code> if either end is absent or the edge exists. <strong>No cycle check</strong></td></tr>
+    <tr><td>look up</td><td><code>Has(ptr)</code>, <code>HasVertex(v)</code>, <code>GetVertex(ptr)</code>, <code>GetEvent(v)</code> / <code>GetNode(v)</code>, <code>HasDependency(a, b)</code></td><td></td><td><code>GetEvent</code> / <code>GetNode</code> throw for an out-of-range vertex; <code>HasDependency</code> sees direct edges only</td></tr>
+    <tr><td>structure</td><td><code>GetRootEvents()</code>, <code>GetLeafEvents()</code></td><td>event vectors</td><td>In-degree 0, sorted by job index (<code>std::sort</code>, not stable); out-degree 0, in vertex order</td></tr>
+    <tr><td></td><td><code>GetParents(x)</code>, <code>GetChildren(x)</code>, <code>GetInEdges(v)</code>, <code>GetOutEdges(v)</code></td><td></td><td>Direct neighbours; the edge iterators throw for an out-of-range vertex</td></tr>
+    <tr><td>order and replay</td><td><code>GetTopologicalOrdering()</code>, <code>GetEventsInTopologicalOrder()</code></td><td>optional vector</td><td><code>std::nullopt</code> on a cycle; <code>EventDag</code>'s order is below</td></tr>
+    <tr><td></td><td><code>WouldCreateCycle(parent, child)</code></td><td><code>bool</code></td><td>Breadth-first search from <code>child</code>; <code>true</code> if it reaches <code>parent</code> or they are equal. <strong><code>false</code> if either end is absent</strong></td></tr>
+    <tr><td></td><td><code>ApplyEventsTo(state)</code></td><td><code>stdx::Result</code></td><td>Applies every event in topological order; stops at the first failure with “Event <em>event</em>: <em>error</em>”, leaving <code>state</code> partly advanced; “The graph must be a DAG.” on a cycle</td></tr>
+    <tr><td>rewrite</td><td><code>RemoveRedundantEdges()</code></td><td><code>stdx::Result</code></td><td>Transitive reduction; “The graph must be a DAG.” on a cycle</td></tr>
+    <tr><td></td><td><code>Remove(ptr)</code>, <code>Replace(old, new)</code></td><td></td><td><code>Remove</code> shifts later vertices; used only on the AGV-assignment copy. <code>Replace</code> is used only on the action DAG</td></tr>
+    <tr><td>debug</td><td><code>PrintGraph(label, logger)</code></td><td></td><td>Logs a Graphviz graph; vertices labelled <code>&lt;job>&lt;type></code> (<code>0TM</code>, <code>1BT</code>). Called through <code>PrintDagIfEnabled</code></td></tr>
+  </tbody>
+</table>
+
+<h3 data-num id="bg-what-a-topological-ordering-is-in-plain-words">How <code>EventDag</code> orders events</h3>
+<p><code>EventDag::GetTopologicalOrdering()</code> overrides the Boost sort with Kahn's algorithm on a priority queue keyed by <strong>(job index, vertex)</strong>: of the events whose parents are all done, it takes the one with the lowest job index, and among those the lowest vertex. The order is therefore deterministic for a given DAG, prefers earlier jobs wherever the edges allow, and inside one job follows the order events were added. If a cycle leaves vertices unvisited, it returns <code>std::nullopt</code>. This order is the motion planner's planning priority, so it decides which event gets space and time first. <code>agv_order_dag</code> and the action DAG use the plain Boost order of <code>Dag&lt;T></code>.</p>
+<figure id="bg-fig-53_topological_ordering">
+  <img src="figures/53_topological_ordering.svg" alt="Topological ordering">
+  <figcaption>A retrieve (four events) plus two reparks of another tray: one hand computation, two valid orders, one invalid order (an edge points backwards) and a cycle, for which <code>GetTopologicalOrdering()</code> returns an empty optional.</figcaption>
+</figure>
+<figure id="bg-fig-68_topological_priority">
+  <img src="figures/68_topological_priority.svg" alt="How EventDag orders events">
+  <figcaption><code>EventDag::GetTopologicalOrdering()</code> on the example DAG, one pop at a time. Ready events wait on a min-heap keyed by job index, so job 0's events come out before job 1's wherever the edges allow. Ties within a job are broken by vertex (since commit <code>429ec6615</code>, 2026-11-06).</figcaption>
+</figure>
+<p><strong>Replay.</strong> Every job method starts from the same helper:</p>
+<pre><code class="language-cpp">// src/job_expansion.cpp (file-local)
+[[nodiscard]] stdx::Expected&lt;DiscreteGarageState> ComputeStateAfterPlannedEvents(
+    const PlanContext&amp; ctx, DiscreteGarageState state) {
+  if(const auto applied = ctx.event_dag.ApplyEventsTo(state); !applied) {
+    return stdx::Unexpected(applied.error());
+  }
+  return state;
+}
+
+[[nodiscard]] stdx::Expected&lt;DiscreteGarageState> ComputeStateAfterPlannedEvents(const PlanContext&amp; ctx) {
+  return ComputeStateAfterPlannedEvents(ctx, ctx.initial_state);
+}
+</code></pre>
+<p>Tray assignment, AGV assignment and <code>ValidateEventSequence</code> replay by hand instead (walk the order, call <code>event->ApplyTo(working_state)</code>), because they act between events.</p>
+
+<h3 data-num id="bg-copies-share-events-event_dag_copy-as-a-work-queue">Copies share events: <code>pending_events</code> as a work queue</h3>
+<p>Copying a <code>Dag</code> copies its graph and map but not the events: each vertex of the copy holds the same <code>shared_ptr</code>. Removing a vertex from the copy leaves the original alone; changing an <strong>event</strong> through either changes it for both. <code>AssignAgvs</code> uses exactly that: <code>pending_events</code>, a copy of <code>ctx->event_dag</code>, is consumed root by root, while AGV ids set on its <code>TrayMove</code>s and new AGV events land in <code>ctx->event_dag</code>.</p>
+<figure id="bg-fig-66_event_dag_copy_queue">
+  <img src="figures/66_event_dag_copy_queue.svg" alt="pending_events as a work queue">
+  <figcaption><code>AssignAgvs</code> processes the DAG in rounds. On the left, the copy loses its roots (non-tray roots are applied and removed; <code>TrayMove</code> roots are matched to AGVs, given an AGV id and removed); on the right, <code>ctx->event_dag</code> only grows, because the approach, lift and lower events are added there. Both DAGs hold the same objects, so the AGV ids set through the copy are what <code>ctx->event_dag</code> ends up with.</figcaption>
+</figure>
+<p>The same sharing is why the job loop's copy-and-restore works, and why a copy is not a snapshot of the events: to compare a DAG before and after a stage, build two contexts independently.</p>
+
+<h3 data-num id="bg-how-the-dag-grows-during-plan">How the DAG grows during <code>Plan()</code></h3>
+<p>Three stages add events and edges; the rest read.</p>
+<table>
+  <thead>
+    <tr><th>Stage</th><th>Adds events</th><th>Adds edges</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Job expansion (<a class="ref" href="#bg-job-expansion-from-jobs-to-events">section 0</a>)</td><td><code>TrayMove</code>, <code>AgvMove</code>, <code>BayTransition</code>, <code>VecsTransition</code>: each job's intent</td><td>Same asset across jobs (<code>ChainAfterLastEntityEvent</code>); leaves of the same job (<code>OrderAfterJobLeafEvents</code>); into a bay or VECS (<code>OrderAfterBayAndChargerEvents</code>); a few direct edges in job methods (<a class="ref" href="#bg-where-the-edges-come-from">section 0</a>)</td></tr>
+    <tr><td>Tray assignment (<a class="ref" href="#bg-tray-assignment-dotrayassignments">section 0</a>)</td><td>Blocker <code>TrayMove</code>s; AGV evictions (<code>AgvMove</code>s recorded in <code>agv_evictions</code>)</td><td>Per-tray chain (<code>ChainTrayEvent</code>); blocker → root move; earlier users of each pose (<code>OrderAfterPriorOccupants</code>); every earlier tray move → each eviction</td></tr>
+    <tr><td>AGV assignment (<a class="ref" href="#bg-agv-assignment-doagvassignments">section 0</a>)</td><td>Approach, lift and lower <code>AgvMove</code>s</td><td>Per-AGV chain; node arrival order; wait for a blocking tray's first move (<code>OrderAfterTraysOnPath</code>, cycle-checked); path repair (<code>OrderAgvMovesAfterBlockingAgvs</code>, cycle-checked); transitions around lifts</td></tr>
+    <tr><td><code>RemoveRedundantEdges()</code></td><td>—</td><td><strong>Removes</strong> edges implied by longer paths: at the end of <code>AssignAgvs</code>, and again in <code>Plan()</code></td></tr>
+    <tr><td>Sanity check, motion planning, action graph</td><td>—</td><td>— (read only; <code>TransferEventDagDepsToActionDag</code> turns each edge u → v into “last action of u → first action of v”)</td></tr>
+  </tbody>
+</table>
+<p>The scheduler never adds a <code>VrcTransition</code>; VRC trips are added to the action DAG. Tray assignment ends, and AGV assignment's last pass starts, with <code>GetTopologicalOrdering()</code>; each fails with “Failed to get new total ordering” if a cycle was created.</p>
+
+<h3 data-num id="bg-reduce-fewer-edges-same-order"><code>RemoveRedundantEdges()</code>: fewer edges, same order</h3>
+<p><code>RemoveRedundantEdges()</code> computes the <strong>transitive reduction</strong>: it removes every edge u → v for which another path u → … → v exists. The set of valid orders does not change, but the graph gets smaller and the response's parent lists shorter. It takes a topological order (the job-priority one, since the method is virtual), fills a <span class="math">V \times V</span> reachability matrix in reverse order, and removes an edge u → v when another child of u that comes before v reaches v. Memory is <span class="math">V^2</span> bits, fine for the tens to low hundreds of events of one plan. On a cycle it changes nothing and returns “The graph must be a DAG.”, which <code>Plan()</code> turns into a plan failure. Why the reduction is unique is in the Theory and design notes tab (<a class="ref bare" href="#ad-transitive-reduction">section 0</a>).</p>
+
+<h3 data-num id="bg-gotchas">Gotchas</h3>
+<ul>
+  <li><strong>Never remove a vertex from <code>ctx->event_dag</code>.</strong> Motions find their events by vertex, and removal shifts every later vertex.</li>
+  <li><strong>A copy is not a snapshot of the events.</strong> <code>auto copy(ctx->event_dag)</code> shares every event object.</li>
+  <li><strong><code>AddDependency</code> fails silently.</strong> It returns <code>false</code> when an end was never added or the edge exists, and most callers ignore the result. A forgotten <code>AddEvent</code> means a missing edge, not an error.</li>
+  <li><strong>Few edges are cycle-checked, and the check needs both events present.</strong> <code>AddDependency</code> never checks; the risky AGV-assignment and eviction edges ask <code>WouldCreateCycle</code> first, which answers <code>false</code> if an end is missing. Everything else relies on the stage-end <code>GetTopologicalOrdering()</code> check, which says <em>that</em> there is a cycle, not which edge closed it. Dump the graph with <code>debug/printdags</code> (<a href="#doc-build-test-debug">Build, test and debug</a>).</li>
+  <li><strong>Lookups assume membership.</strong> <code>GetEvent</code>, <code>GetNode</code>, <code>GetInEdges</code> and <code>GetOutEdges</code> throw <code>std::invalid_argument</code> for an out-of-range vertex, and nothing in <code>Plan()</code> catches it.</li>
+  <li><strong>Replays are repeated, not cached.</strong> Each job method copies <code>initial_state</code> and replays the whole DAG, and some AGV-assignment helpers replay from scratch per event. Simple and correct; the cost grows with the square of the number of events.</li>
+</ul>
+
+<h2 data-num id="bg-schedulecontext-the-per-call-workspace"><code>PlanContext</code>: the per-call workspace</h2>
+<p><code>DiscreteGarageState</code> describes the garage; <code>PlanContext</code> describes <strong>one planning attempt</strong>: the garage it started from, the events planned so far, the jobs they belong to, and the maps that link them. It is a <code>struct</code> of public fields in <code>include/scheduler/plan_context.hpp</code> (namespace <code>volley::scheduler</code>) with a few helper methods, and it enforces no invariants. <code>Plan()</code> creates one per call and frees it on return; every stage receives the same <code>PlanContextSPtr</code>. Renamed from: <code>ScheduleContext</code>.</p>
+<figure id="bg-fig-61_schedule_context_anatomy">
+  <img src="figures/61_schedule_context_anatomy.svg" alt="PlanContext anatomy">
+  <figcaption><code>PlanContext</code>, field by field. Left: <code>Plan()</code> owns the <code>shared_ptr</code> and hands the same pointer to every stage. Centre: the fields in groups, and the helper methods. Right: the types the fields hold. The bookkeeping maps hold <code>shared_ptr</code>s to events that also live in <code>event_dag</code>.</figcaption>
+</figure>
+
+<h3 data-num id="bg-the-definition-annotated">The fields</h3>
+<p>One line per field, grouped, in declaration order within each group.</p>
+<table>
+  <thead>
+    <tr><th>Group</th><th>Field</th><th>Type</th><th>Set by</th><th>Read by</th><th>Meaning</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>identity</td><td><code>request_id</code></td><td><code>interfaces::msg::Guid</code></td><td>constructor</td><td><code>PrintDagIfEnabled</code></td><td>Names DAG dumps only</td></tr>
+    <tr><td rowspan="3">fixed inputs</td><td><code>initial_state</code></td><td><code>DiscreteGarageState</code></td><td>constructor (moved in)</td><td>every stage</td><td>The validated snapshot with the running schedule reserved. Never changed: stages copy it and replay</td></tr>
+    <tr><td><code>start_time</code></td><td><code>motion_planner::Interval::Timepoint</code></td><td>constructor, from <code>now</code></td><td><code>PlanMotions</code></td><td>Time zero of every trajectory</td></tr>
+    <tr><td><code>keep_out_masks</code></td><td><code>unordered_map&lt;CollisionEntityId_t, TraversabilityMask></code></td><td><code>Plan()</code>, <code>BuildKeepOutMasks</code></td><td>through <code>FindKeepOutMask</code>: job methods, <code>ValidateMoveDestinationAndPath</code></td><td>Where each footprint may never go in this plan (<a class="ref" href="#bg-disabledness-filters-the-keep-out-map">section 4.3</a>)</td></tr>
+    <tr><td rowspan="2">request policy</td><td><code>unassignable_agvs</code></td><td><code>unordered_set&lt;uint16_t></code></td><td><code>Plan()</code>, from the request</td><td><code>AssignAgvs</code>, <code>MoveAgvsUnderTrays</code></td><td>AGVs that get no tray moves and are not hidden under trays</td></tr>
+    <tr><td><code>unevictable_agvs</code></td><td><code>unordered_set&lt;uint16_t></code></td><td><code>Plan()</code>, from the request</td><td>tray assignment</td><td>AGVs never evicted</td></tr>
+    <tr><td rowspan="2">the plan</td><td><code>event_dag</code></td><td><code>EventDag</code></td><td>job methods, tray and AGV assignment, <code>RemoveRedundantEdges</code></td><td>every later stage</td><td>The plan itself</td></tr>
+    <tr><td><code>scheduled_jobs</code></td><td><code>vector&lt;interfaces::msg::ScheduledJobData></code></td><td><code>AddScheduledJob</code>; <code>node_indices</code> by <code>WriteJobActionIndices</code></td><td><code>ExpandJob</code> (its size is the next job index), <code>BuildActionDagFromMotions</code>, the response loop</td><td>Entry k is the job whose events have job index k</td></tr>
+    <tr><td rowspan="3">bookkeeping</td><td><code>last_event_by_entity</code></td><td><code>unordered_map&lt;GarageEntityId, ScheduleEventSPtr></code></td><td><code>ChainAfterLastEntityEvent</code> (job expansion; tray assignment for evictions)</td><td>the same, and <code>OrderAfterBayAndChargerEvents</code></td><td>The last event added for each asset</td></tr>
+    <tr><td><code>first_event_by_tray</code></td><td><code>unordered_map&lt;uint16_t, ScheduleEventSPtr></code></td><td>tray assignment (<code>ChainTrayEvent</code>)</td><td>AGV assignment (<code>OrderAfterTraysOnPath</code>)</td><td>The first move of each tray that moves</td></tr>
+    <tr><td><code>agv_evictions</code></td><td><code>unordered_set&lt;ScheduleEventSPtr></code></td><td>tray assignment</td><td>AGV assignment</td><td>AGV moves that clear a tray destination; AGV assignment sets their source to the AGV's actual pose when it applies them</td></tr>
+  </tbody>
+</table>
+
+<p>The three maps in the bookkeeping group, and <code>scheduled_jobs</code>, link events to each other and to jobs. They are valid only at certain stages, and they are where most mistakes are made. The next subsections cover them.</p>
+
+<h3 data-num id="bg-schedulecontext-in-depth-job-indices-and-bookkeeping-maps">Helper methods</h3>
+
+<p><code>PlanContext</code> has five methods. Three add edges while jobs are expanded; the Task planning tab explains the edge rules (<a class="ref bare" href="#bg-where-the-edges-come-from">section 0</a>).</p>
+<pre><code class="language-cpp">// include/scheduler/plan_context.hpp (inside PlanContext)
+void AddScheduledJob(const interfaces::msg::SchedulerJob&amp; job) { scheduled_jobs.emplace_back().job = job; }
+
+void ChainAfterLastEntityEvent(const interfaces::msg::GarageEntityId&amp; entity, const ScheduleEventSPtr&amp; event) {
+  auto&amp; last_event = last_event_by_entity[entity];
+  if(last_event != nullptr) {
+    event_dag.AddDependency(last_event, event);
+  }
+  last_event = event;
+}
+
+/// Adds `event` and chains it after its entity's last event; a tray move without a tray yet has no entity
+/// and is only added.
+void AddChainedEvent(const ScheduleEventSPtr&amp; event) {
+  event_dag.AddEvent(event);
+  if(const auto entity = event->GetGarageEntityId()) {
+    ChainAfterLastEntityEvent(*entity, event);
+  }
+}
+
+void OrderAfterJobLeafEvents(const ScheduleEventSPtr&amp; event) {
+  for(const auto&amp; leaf : event_dag.GetLeafEvents()) {
+    if(leaf != event &amp;&amp; leaf->GetJobIndex() == event->GetJobIndex()) {
+      event_dag.AddDependency(leaf, event);
+    }
+  }
+}
+
+[[nodiscard]] stdx::Expected&lt;std::reference_wrapper&lt;const motion_planner::TraversabilityMask>>
+FindKeepOutMask(CollisionEntityId_t collision_id) const;   // fails instead of inserting an empty mask
+</code></pre>
+<p><code>ChainAfterLastEntityEvent</code> and <code>OrderAfterJobLeafEvents</code> assume the event is already in <code>event_dag</code>; if it is not, <code>AddDependency</code> returns <code>false</code> and the edge is lost. <code>AddChainedEvent</code> adds the event first, which removes that trap for the chain rule. Renamed from: <code>UpdateLastEntityEvent</code>, <code>UpdateLeafDependencies</code>.</p>
+
+<h3 id="bg-scheduled_jobs-in-detail"><code>scheduled_jobs</code> and the job index</h3>
+<p><code>ctx->scheduled_jobs</code> holds <strong>only the jobs that expanded</strong>, in request order; failed jobs go straight to <code>response.scheduled_jobs</code>. Because <code>ExpandJob</code> passes <code>ctx->scheduled_jobs.size()</code> as the job index and the job is appended only on success, <code>scheduled_jobs[k]</code> is the job whose events carry job index k. Four places rely on that: job methods stamp every event (and nested calls such as the repark inside a retrieve pass the same index down); <code>OrderAfterJobLeafEvents</code> links only leaves of the same index; tray assignment builds blocker moves with the root move's index, so blockers report as part of the job they unblock; and <code>BuildActionDagFromMotions</code> labels each action with <code>scheduled_jobs[event->GetJobIndex()].job.guid</code>.</p>
+<figure id="bg-fig-69_scheduled_jobs">
+  <img src="figures/69_scheduled_jobs.svg" alt="scheduled_jobs through one Plan() call">
+  <figcaption>Four pending jobs through one <code>Plan()</code> call. Each job method gets <code>job_index = ctx->scheduled_jobs.size()</code> and adds its events to <code>ctx->event_dag</code>; on success the job is pushed onto <code>ctx->scheduled_jobs</code>, on failure (B) the context is restored and <code>MakeFailedJob</code> pushes the job onto <code>response.scheduled_jobs</code>. C gets the index B had, and B leaves no events behind. After the loop, actions are labelled through <code>scheduled_jobs[event->GetJobIndex()]</code>, <code>WriteJobActionIndices</code> fills <code>node_indices</code>, and the final loop appends each planned job after the failures.</figcaption>
+</figure>
+<p>A failed job's index is reused by the next job. That is safe only because the job loop restores the context copied before the failed job, so no event with the reused index is left behind.</p>
+
+<h3 id="bg-last_entity_event-in-detail"><code>last_event_by_entity</code></h3>
+<p>For each AGV, tray, bay and VECS, the last event added that touches it. Its one purpose is the chain rule: a new event for asset X waits for whatever X was last asked to do, even by another job, so two jobs that both move tray T19 cannot run in either order. Keys come from <code>event->GetGarageEntityId()</code>. Entries only move forward. <code>OrderAfterBayAndChargerEvents</code> also reads the bay's or VECS's entry to order a tray move into it, without moving the entry.</p>
+<figure id="bg-fig-70_last_entity_event">
+  <img src="figures/70_last_entity_event.svg" alt="last_event_by_entity during job expansion">
+  <figcaption>The six events of the topological-ordering example, added in order: for each, the chain lookup (an edge only when the key is already in the map), the same-job leaf edges, the bay edge, and the map afterwards. Solid edges come from <code>ChainAfterLastEntityEvent</code>, dashed from <code>OrderAfterJobLeafEvents</code>, dotted from <code>OrderAfterBayAndChargerEvents</code>. Only the chain rule links the two T19 moves of jobs 1 and 2.</figcaption>
+</figure>
+<p><strong>Do not trust it after job expansion.</strong> Tray assignment's blocker moves and AGV assignment's moves do not update it (only tray assignment's AGV evictions do). Those stages keep their own maps instead (<code>last_event_by_tray</code> in <code>TrayAssignmentState</code>, <code>last_event_by_agv</code> in <code>AgvAssignmentState</code>), built as they walk the DAG.</p>
+
+<h3 id="bg-first_tray_event-in-detail"><code>first_event_by_tray</code></h3>
+<p>For each tray that moves at all, the first move that takes it off the node it started on. It is the hand-off from tray assignment to AGV assignment and answers one question: when is this tray gone from its starting node? It is empty until tray assignment runs. Tray assignment writes it in one file-local helper that every tray move it processes goes through:</p>
+<pre><code class="language-cpp">// src/tray_assignment.cpp (file-local)
+void ChainTrayEvent(PlanContext&amp; ctx, TrayAssignmentState&amp; state, uint16_t tray_id, const ScheduleEventSPtr&amp; event) {
+  if(const auto it = state.last_event_by_tray.find(tray_id); it != state.last_event_by_tray.end()) {
+    ctx.event_dag.AddDependency(it->second, event);   // a later move of the same tray: chain it
+  }
+  else {
+    ctx.first_event_by_tray[tray_id] = event;          // the first move of this tray in the plan
+  }
+  state.last_event_by_tray[tray_id] = event;
+}
+</code></pre>
+<p>AGV assignment reads it in <code>OrderAfterTraysOnPath</code>: for each node on the AGV's route to its tray where a tray started (in <code>initial_state</code>), the approach waits for that tray's first move, unless the edge would close a cycle. Three details:</p>
+<figure id="bg-fig-71_first_tray_event">
+  <img src="figures/71_first_tray_event.svg" alt="first_event_by_tray: why the first move">
+  <figcaption>Left: tray assignment records each tray's first move (m1 for T15, m2 for T17); T15's second move m3 is chained after m1 but does not change the map. Right: AGV-1 carries T15 out (m1), drives through P15 to fetch X, and later carries T15 again (m3). Waiting for the first move is correct. Waiting for the last move would add m3 → approach while AGV-1's own chain has approach → … → m3: a cycle.</figcaption>
+</figure>
+<ul>
+  <li><strong>Only starting nodes count.</strong> A tray that moves <em>onto</em> the route later is not covered; if that makes the route impossible, <code>ValidateEventSequence</code> rejects the plan.</li>
+  <li><strong>The first move, not the last,</strong> because the AGV that must wait may be the one that moves the tray again later (the figure).</li>
+  <li><strong>The cycle check asks about the root event.</strong> The approach has no children yet when the edge is added, so <code>WouldCreateCycle(first, approach)</code> would always say “safe”; the code asks about the tray move the approach leads to.</li>
+</ul>
+
+<h3 id="bg-life-cycle-across-one-plan-call">Life cycle across one <code>Plan()</code> call</h3>
+<p>The figure maps fields against the stages of <code>Plan()</code> (<a class="ref" href="#bg-one-plan-call-step-by-step">section 3</a>; its columns group some of the steps there): read along a row for one field's life, down a column for what one step reads and changes. <code>event_dag</code> is the only field every step from job expansion to the response touches.</p>
+<figure id="bg-fig-62_schedule_context_lifecycle">
+  <img src="figures/62_schedule_context_lifecycle.svg" alt="PlanContext lifecycle">
+  <figcaption>Which step of <code>Plan()</code> touches which field. <code>last_event_by_entity</code> is used during job expansion, <code>first_event_by_tray</code> connects tray and AGV assignment, and <code>scheduled_jobs</code> is written during job expansion, given its <code>node_indices</code> when the action graph is built and copied into the response.</figcaption>
+</figure>
+
+<h3 id="bg-gotchas-1">Gotchas</h3>
+<ul>
+  <li><strong><code>last_event_by_entity</code> is stale after job expansion</strong> (except for evictions). Use the stage's own map.</li>
+  <li><strong><code>first_event_by_tray</code> is empty until tray assignment.</strong> A job method that read it would find nothing.</li>
+  <li><strong>Read <code>keep_out_masks</code> through <code>FindKeepOutMask</code>.</strong> Entries exist only for the AGV, the bare tray and each loaded-tray footprint in <code>initial_state</code>. <code>operator[]</code> would insert a default mask for a missing footprint, and a mask whose tables do not cover the graph reads unknown vertices and edges as disabled.</li>
+  <li><strong>Nothing is <code>const</code> and nothing is private.</strong> Any function with the pointer can change <code>initial_state</code> or <code>scheduled_jobs</code>; only convention prevents it.</li>
+  <li><strong>A failure leaves partial changes, except in job expansion.</strong> A failed expansion is undone by restoring the copied context. A stage that fails halfway leaves <code>event_dag</code> partly edited; <code>Plan()</code> then fails every job and discards the context.</li>
+</ul>
+
+<h2 data-num id="pc-what-to-remember">What to remember</h2>
+<ul>
+  <li><code>success = false</code> means only “invalid base state”. Every other failure is in <code>scheduled_jobs[i].job.state</code> and <code>note</code>.</li>
+  <li><code>Plan()</code> is one linear function: validate, reserve, expand jobs one by one, assign trays, assign AGVs, check put-away, reduce, check, plan motions, build actions, respond. A failure after expansion fails every remaining job.</li>
+  <li>The running schedule is reserved through the <code>disabled</code> flags, so the new plan shares no asset with it; today the running schedule is always empty.</li>
+  <li>Events are checked deltas. <code>ApplyTo</code> returns <code>stdx::Result</code>; <code>ApplyEvent</code> checks before it mutates; a failed replay spoils the state.</li>
+  <li><code>ctx->event_dag</code> is the plan. Never remove a vertex from it; copies share events; <code>AddDependency</code> does not check for cycles.</li>
+  <li>In <code>PlanContext</code>, <code>scheduled_jobs[k]</code> is the job of job index k; <code>last_event_by_entity</code> is for job expansion; <code>first_event_by_tray</code> is for AGV assignment.</li>
+</ul>
+
+<h2 data-num id="pc-where-the-tests-are">Where the tests are</h2>
+<table>
+  <thead>
+    <tr><th>What</th><th>Tests</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Node start-up and parameters</td><td><code>scheduler/test/src/scheduler_ros_tests.cpp</code> (<code>SchedulerRos.NamesEveryMissingParameter</code>, <code>RejectsUnknownLayout</code>, …)</td></tr>
+    <tr><td>Base-state validation</td><td><code>scheduler/test/src/utils/base_state_validation_tests.cpp</code></td></tr>
+    <tr><td><code>PlanContext</code> helpers, bay readiness ratio</td><td><code>scheduler/test/src/stages/scheduler_state_tests.cpp</code></td></tr>
+    <tr><td>Whole <code>Plan()</code> calls, job by job</td><td><code>scheduler/test/src/jobs/*_tests.cpp</code> and the scenario files under <code>scheduler/test/scenarios/</code> (<a href="#doc-build-test-debug">Build, test and debug</a>)</td></tr>
+    <tr><td>Events and the event DAG</td><td><code>planner_core/test/schedule_events_tests.cpp</code>, <code>planner_core/test/event_dag_tests.cpp</code> (<code>EventDagTests.ReduceRejectsCycle</code>, <code>UnknownVertexThrows</code>, …)</td></tr>
+  </tbody>
+</table>

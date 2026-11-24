@@ -10,9 +10,9 @@ Doc 02-layout-file.html. Conventions, each checked against the snapshots:
   snapshots): x along the long side in the heading (locomote) direction, y to the left, z up.
   forward f(theta) = (-sin theta, cos theta), left = (-cos theta, -sin theta), p_G = p_node + R(theta + pi/2) p_B.
 * Helper frame P = B rotated by -90 deg (x_P out of the right side, y_P forward), p_G = p_node + R(theta) p_P:
-  the frame of tape_layout.cpp, pose_graph.cpp slot names, collision_geometry and polygon_utils.
-* Rotation sign: boost rotate_transformer turns clockwise for positive angles (polygon_utils.cpp comment);
-  CreateRectangularPolygon and BayOdpEntity::PolyAtPose pass -heading, CollisionEntity::PolyAtPose passes
+  the frame of tape_layout.cpp, pose_graph.cpp slot names and collision_geometry.
+* Rotation sign: boost rotate_transformer turns clockwise for positive angles (Boost.Geometry convention);
+  BayOdpEntity::PolyAtPose passes -heading, CollisionEntity::PolyAtPose passes
   +heading. Same rectangle at multiples of 90 deg, mirrored otherwise (read from the code).
 
 kAgvLength / kAgvWidth (common/constants.hpp) are not in the snapshots: the AGV is the house schematic
@@ -216,7 +216,7 @@ def agv_coordinate_frames():
         "y_P = +x_B, and a payload window's length_m also lies along y_P. Pecos check: at heading 90 the AGV's long "
         "axis and the XL window's 5.791 m lie along world x, the long side of stall P5.",
         "A sign inconsistency, read from the code and not observed. boost's rotate_transformer turns clockwise "
-        "for positive angles. CreateRectangularPolygon and BayOdpEntity pass -heading (net counter-clockwise, "
+        "for positive angles. BayOdpEntity::PolyAtPose passes -heading (net counter-clockwise, "
         "correct); CollisionEntity::PolyAtPose passes +heading (net clockwise). At a hypothetical heading 45 the "
         "collision-table footprint of an AGV or payload would point north-east instead of north-west. At multiples "
         "of 90 deg, all Pecos uses, the centred rectangles coincide.",
@@ -561,11 +561,7 @@ def agv_coordinate_frames():
             "AgvEntity::BasePoly   = RectangleFromSize(kAgvLength, kAgvWidth);",
             "PayloadEntity::BasePoly = RectangleFromSize(window.length_m, window.width_m);",
             "  // -> kAgvLength and length_m lie along y_P = +x_B",
-            "// src/polygon_utils.cpp CalcOverlappingSizedPoses:",
-            "// NOTE: Everything is a crab, so our parking window lengths are our pose widths.",
-            "CreateRectangularPolygon(x, y, heading, window.width_m, window.length_m);",
-            "  // length_along_heading = width_m: 'heading' here means x_P",
-        ], w=PW, size=10, hl=(3, 4, 7), hl_col=C_P)
+        ], w=PW, size=10, hl=(3, 4), hl_col=C_P)
         text_block(d, RX, c1.y1 + 12, PW, [
             ("kAgvLength, kAgvWidth and kTray* live in common/constants.hpp, which is not in the snapshots: the AGV "
              "is drawn as the 2.2 x 1.1 m schematic.", T.muted, 400, "sans"),
@@ -577,7 +573,7 @@ def agv_coordinate_frames():
         bx = panel_box(d, RX, PT, PW, 290, "")
         sc = 26
         for i, (title, sub, phi, col, ok) in enumerate((
-                ("counter-clockwise (intended)", "rotate(-heading):|CreateRectangularPolygon, BayOdpEntity", 45,
+                ("counter-clockwise (intended)", "Rotate(-heading):|BayOdpEntity::PolyAtPose", 45,
                  C_B, True),
                 ("clockwise", "Rotate(+heading):|CollisionEntity::PolyAtPose", -45, C_BAD, False))):
             cx, cy = RX + 140 + i * 290, PT + 148
@@ -602,20 +598,19 @@ def agv_coordinate_frames():
         d.text(RX + PW / 2, PT + 38, "hypothetical heading 45 deg (Pecos has none); dashed: the other result",
                size=10.5, fill=T.muted, anchor="middle")
         c1 = code(d, RX, bx.y1 + 14, [
-            "// src/polygon_utils.cpp CreateRectangularPolygon",
-            "// Note that boost rotates clockwise, and our headings are counter-clockwise.",
-            "rotate_transformer<degree, double, 2, 2> rotate(-heading_deg);",
+            "// include/common_ros/collision_geometry.hpp ComparableGeometry::Rotate",
+            "rotate_transformer<degree, double, 2, 2> rotate(degree);   // Boost: clockwise",
             "// src/collision_geometry.cpp BayOdpEntity::PolyAtPose",
             "return poly.Rotate(-1 * heading_opt.value()).Translate(node.x, node.y);",
             "// include/common_ros/collision_geometry.hpp CollisionEntity::PolyAtPose",
             "return poly.Rotate(pose.heading).Translate(node.x, node.y);   // AGV, tray, payload",
-        ], w=PW, size=10, hl=(6,), hl_col=C_BAD)
+        ], w=PW, size=10, hl=(5,), hl_col=C_BAD)
         note(d, RX, c1.y1 + 14, PW,
              "Read from the code, not observed. A centred rectangle is unchanged by a half turn, so turning by "
              "+90 or -90 gives the same footprint: at 0, 90, -90 and 180 the clockwise call is harmless, and Pecos "
              "uses only those. At any other heading the collision-table footprints of the AGV, tray and payload "
-             "would be the mirror image (about the y axis) of the ones polygon_utils builds for overlapping sized "
-             "poses. A fix: Rotate(-pose.heading) in CollisionEntity::PolyAtPose.",
+             "would be the mirror image (about the y axis) of the intended ones, while the bay ODP turns the "
+             "intended way. A fix: Rotate(-pose.heading) in CollisionEntity::PolyAtPose.",
              title="Issue: CollisionEntity::PolyAtPose turns clockwise", accent=C_BAD, size=11)
 
     # step 7 --------------------------------------------------------------------------
@@ -665,8 +660,6 @@ def agv_coordinate_frames():
          "P", (K4,)),
         ("collision_geometry.hpp / .cpp", "RectangleFromSize(width, length): length on x; AGV, tray, payload "
          "BasePoly; PolyAtPose Rotate(+heading)", "P, net CW", (K5, K6)),
-        ("src/polygon_utils.cpp", "CreateRectangularPolygon rotate(-heading_deg); CalcOverlappingSizedPoses: "
-         "length_along_heading = width_m", "P, CCW", (K5, K6)),
         ("common/constants.hpp  (not in the snapshots)", "kAgvLength, kAgvWidth, kTray*: sizes only; drawn here as "
          "a 2.2 x 1.1 m schematic", "-", (K5,)),
     ]

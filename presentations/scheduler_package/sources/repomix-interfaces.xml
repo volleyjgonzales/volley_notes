@@ -49,16 +49,32 @@ agv_interfaces/
 bay_interfaces/
   include/
     bay_interfaces/
+      services.hpp
       topics.hpp
   msg/
     IoLinkSensors.msg
     LoadCells.msg
+    Radar.msg
     VehicleProxSensor.msg
   srv/
     PatronLightControl.srv
   CMakeLists.txt
   package.xml
+external_interfaces/
+  examples/
+    registry_garage_state.json
+  schemas/
+    registry_garage_state.schema
+  test/
+    test_cpp_gen.cpp
+    test_external_interfaces_py_gen.py
+  CMakeLists.txt
+  package.xml
 interfaces/
+  include/
+    interfaces/
+      services.hpp
+      topics.hpp
   msg/
     Accel.msg
     ActionNode.msg
@@ -195,6 +211,11 @@ interfaces/
 vrc_interfaces/
   action/
     VrcMove.action
+  include/
+    vrc_interfaces/
+      actions.hpp
+      namespace.hpp
+      topics.hpp
   msg/
     GateReport.msg
     GateState.msg
@@ -301,14 +322,37 @@ volley_ament_auto_package()
 </package>
 </file>
 
+<file path="bay_interfaces/include/bay_interfaces/services.hpp">
+#pragma once
+
+#include <rclcppx/service.hpp>
+#include <std_srvs/srv/set_bool.hpp>
+#include <std_srvs/srv/trigger.hpp>
+
+#include "bay_interfaces/srv/patron_light_control.hpp"
+
+namespace bay_interfaces {
+
+inline constexpr volley::rclcppx::Service<std_srvs::srv::Trigger> kResetHardwareService {
+    .name = "reset_hardware"};
+inline constexpr volley::rclcppx::Service<srv::PatronLightControl> kPatronLightControlService {
+    .name = "patron_light_control"};
+/// Opens (true) or closes (false) a bay door, served under the door's name.
+inline constexpr volley::rclcppx::Service<std_srvs::srv::SetBool> kDoorOpenService {.name = "open"};
+
+}  // namespace bay_interfaces
+</file>
+
 <file path="bay_interfaces/include/bay_interfaces/topics.hpp">
 #pragma once
 
 #include <rclcppx/qos.hpp>
 #include <rclcppx/topic.hpp>
+#include <std_msgs/msg/string.hpp>
 
 #include "bay_interfaces/msg/io_link_sensors.hpp"
 #include "bay_interfaces/msg/load_cells.hpp"
+#include "bay_interfaces/msg/radar.hpp"
 #include "bay_interfaces/msg/vehicle_prox_sensor.hpp"
 
 namespace bay_interfaces {
@@ -326,6 +370,17 @@ inline constexpr volley::rclcppx::Topic<msg::LoadCells> kLoadCellsTopic {
 inline constexpr volley::rclcppx::Topic<msg::VehicleProxSensor> kVehicleProxSensorTopic {
     .name = "vehicle_prox_sensor",
     .qos = volley::rclcppx::kQoSProfileBestEffort,
+};
+
+inline constexpr volley::rclcppx::Topic<msg::Radar> kRadarTopic {
+    .name = "radar",
+    .qos = volley::rclcppx::kQoSProfileBestEffort,
+};
+
+/// JSON guidance payload sent to the guidance display, republished for debugging.
+inline constexpr volley::rclcppx::Topic<std_msgs::msg::String> kGuidancePayloadDebugTopic {
+    .name = "guidance/debug/guidance_payload",
+    .qos = volley::rclcppx::kQoSProfileReliable,
 };
 
 }  // namespace bay_interfaces
@@ -376,6 +431,14 @@ std_msgs/Header header
 # Mass in kg for the four load cell corners.
 # Array index matches ordering in `bay::LoadCellId`
 float32[4] mass
+</file>
+
+<file path="bay_interfaces/msg/Radar.msg">
+std_msgs/Header header
+
+# Bay radar safety signal, read from the bay PLC.
+bool valid    # false when the PLC input could not be read
+bool tripped  # true when the signal reports a detection in its zone. Forced true when valid is false.
 </file>
 
 <file path="bay_interfaces/msg/VehicleProxSensor.msg">
@@ -447,6 +510,7 @@ volley_ament_auto_package()
 
   <depend>rclcppx</depend>
   <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
 
   <exec_depend>rosidl_default_runtime</exec_depend>
 
@@ -456,6 +520,662 @@ volley_ament_auto_package()
     <build_type>ament_cmake</build_type>
   </export>
 </package>
+</file>
+
+<file path="external_interfaces/examples/registry_garage_state.json">
+{
+  "timestamp": "2026-11-04T19:45:12.345Z",
+  "agvs": {
+    "1": {
+      "state": 5,
+      "pose": {
+        "node_id": 14,
+        "heading": 90
+      },
+      "lift": true,
+      "tray_id": 3,
+      "disabled": false
+    },
+    "2": {
+      "state": 5,
+      "pose": {
+        "node_id": 22,
+        "heading": -90
+      },
+      "lift": false,
+      "tray_id": 0,
+      "disabled": false
+    },
+    "3": {
+      "state": 4,
+      "pose": {
+        "node_id": 31,
+        "heading": 0
+      },
+      "lift": false,
+      "tray_id": 0,
+      "disabled": true
+    }
+  },
+  "bays": {
+    "1": {
+      "state": 3,
+      "disabled": false
+    },
+    "2": {
+      "state": 5,
+      "disabled": false
+    },
+    "3": {
+      "state": 8,
+      "disabled": true
+    }
+  },
+  "vexen": {
+    "1": {
+      "state": 4,
+      "disabled": false
+    },
+    "2": {
+      "state": 2,
+      "disabled": false
+    }
+  },
+  "vrcs": {
+    "1": {
+      "state": 1,
+      "gates": [
+        {
+          "floor": 1,
+          "state": 1
+        },
+        {
+          "floor": 2,
+          "state": 0
+        },
+        {
+          "floor": 3,
+          "state": 0
+        }
+      ],
+      "current_floor": 1,
+      "requested_floor": 1
+    },
+    "2": {
+      "state": 2,
+      "gates": [
+        {
+          "floor": 1,
+          "state": 0
+        },
+        {
+          "floor": 2,
+          "state": 0
+        },
+        {
+          "floor": 3,
+          "state": 0
+        }
+      ],
+      "current_floor": 1,
+      "requested_floor": 3
+    }
+  },
+  "trays": {
+    "1": {
+      "pose": {
+        "node_id": 5,
+        "heading": 90
+      },
+      "agv_id": 0,
+      "payload_id": "00000000-0000-0000-0000-000000000000",
+      "disabled": false
+    },
+    "2": {
+      "pose": {
+        "node_id": 6,
+        "heading": -90
+      },
+      "agv_id": 0,
+      "payload_id": "A81D5E02-7B45-11F1-8C71-0242AC100302",
+      "disabled": false
+    },
+    "3": {
+      "pose": {
+        "node_id": 14,
+        "heading": 90
+      },
+      "agv_id": 1,
+      "payload_id": "3F2A9C1E-7B44-11F1-9D3A-0242AC100302",
+      "disabled": false
+    },
+    "4": {
+      "pose": {
+        "node_id": 40,
+        "heading": 90
+      },
+      "agv_id": 0,
+      "payload_id": "5C9E4B77-7B46-11F1-B2F0-0242AC100302",
+      "disabled": false
+    },
+    "5": {
+      "pose": {
+        "node_id": 41,
+        "heading": -90
+      },
+      "agv_id": 0,
+      "payload_id": "00000000-0000-0000-0000-000000000000",
+      "disabled": true
+    }
+  },
+  "payloads": {
+    "3F2A9C1E-7B44-11F1-9D3A-0242AC100302": {
+      "mass_kg": 1450.5,
+      "length_m": 4.9,
+      "width_m": 1.9,
+      "height_m": 1.5,
+      "ev_charge_requested": false,
+      "tray_id": 3,
+      "reciprocal_to_tray": false,
+      "charging": false
+    },
+    "A81D5E02-7B45-11F1-8C71-0242AC100302": {
+      "mass_kg": 2100.0,
+      "length_m": 5.1,
+      "width_m": 2.0,
+      "height_m": 1.8,
+      "ev_charge_requested": false,
+      "tray_id": 2,
+      "reciprocal_to_tray": true,
+      "charging": false
+    },
+    "5C9E4B77-7B46-11F1-B2F0-0242AC100302": {
+      "mass_kg": 2350.0,
+      "length_m": 4.8,
+      "width_m": 1.95,
+      "height_m": 1.6,
+      "ev_charge_requested": true,
+      "tray_id": 4,
+      "reciprocal_to_tray": false,
+      "charging": true
+    }
+  },
+  "nodes": {
+    "27": {
+      "disabled": true
+    },
+    "28": {
+      "disabled": true
+    }
+  }
+}
+</file>
+
+<file path="external_interfaces/schemas/registry_garage_state.schema">
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "registry_garage_state",
+  "description": "JSON form of the ROS DiscreteGarageState that is mergeable using RFC 7396 (JSON Merge Patch). Validates the full document after merging, not individual patches.",
+  "type": "object",
+  "required": [
+    "timestamp",
+    "agvs",
+    "bays",
+    "vexen",
+    "vrcs",
+    "trays",
+    "payloads",
+    "nodes"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$",
+      "description": "Timestamp in ISO 8601 format.",
+      "examples": ["2026-11-04T19:45:12.345Z"]
+    },
+    "agvs": {
+      "type": "object",
+      "description": "AGV discrete state keyed by AGV id.",
+      "propertyNames": { "$ref": "#/$defs/entity_id" },
+      "additionalProperties": { "$ref": "#/$defs/agv" }
+    },
+    "bays": {
+      "type": "object",
+      "description": "Bay discrete state keyed by bay id.",
+      "propertyNames": { "$ref": "#/$defs/entity_id" },
+      "additionalProperties": { "$ref": "#/$defs/bay" }
+    },
+    "vexen": {
+      "type": "object",
+      "description": "VECS discrete state keyed by VECS id.",
+      "propertyNames": { "$ref": "#/$defs/entity_id" },
+      "additionalProperties": { "$ref": "#/$defs/vecs" }
+    },
+    "vrcs": {
+      "type": "object",
+      "description": "VRC discrete state keyed by VRC id.",
+      "propertyNames": { "$ref": "#/$defs/entity_id" },
+      "additionalProperties": { "$ref": "#/$defs/vrc" }
+    },
+    "trays": {
+      "type": "object",
+      "description": "Tray discrete state keyed by tray id.",
+      "propertyNames": { "$ref": "#/$defs/entity_id" },
+      "additionalProperties": { "$ref": "#/$defs/tray" }
+    },
+    "payloads": {
+      "type": "object",
+      "description": "Payload discrete state keyed by payload GUID.",
+      "propertyNames": { "$ref": "#/$defs/guid" },
+      "additionalProperties": { "$ref": "#/$defs/payload" }
+    },
+    "nodes": {
+      "type": "object",
+      "description": "Garage node state keyed by node id. A node that is not listed is enabled. To enable a node, set its disabled to false.",
+      "propertyNames": { "$ref": "#/$defs/node_id" },
+      "additionalProperties": { "$ref": "#/$defs/node" }
+    }
+  },
+  "$defs": {
+    "state": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 255,
+      "description": "uint8 state value of a ROS message constant."
+    },
+    "uint16_key": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-4]|65535)$",
+      "description": "Decimal uint16 (0-65535) without leading zeros, used as an object key. It is a string because JSON object keys must be strings. It is a key, not an array index or number, because Merge Patch replaces arrays wholesale instead of merging them by element, which would let one writer overwrite another's entities."
+    },
+    "entity_id": {
+      "allOf": [
+        { "$ref": "#/$defs/uint16_key" },
+        { "not": { "const": "0" } }
+      ],
+      "description": "Entity id used as an object key (1-65535). 0 is reserved to mean 'none' in id-valued fields, so it is not a valid key."
+    },
+    "float32_measurement": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 3.4028235e38,
+      "description": "Non-negative physical measurement that fits in a float32."
+    },
+    "floor": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535,
+      "description": "Floor number (uint16)."
+    },
+    "id_or_none": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535,
+      "description": "uint16 entity id, where 0 means 'none'."
+    },
+    "node": {
+      "type": "object",
+      "required": ["disabled"],
+      "additionalProperties": false,
+      "properties": {
+        "disabled": { "type": "boolean", "description": "If true, the node is disabled." }
+      }
+    },
+    "node_id": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,8}|[1-3][0-9]{9}|4[0-1][0-9]{8}|42[0-8][0-9]{7}|429[0-3][0-9]{6}|4294[0-8][0-9]{5}|42949[0-5][0-9]{4}|429496[0-6][0-9]{3}|4294967[0-1][0-9]{2}|42949672[0-8][0-9]|429496729[0-4]|4294967295)$",
+      "description": "Decimal uint32 garage node id (0-4294967295) without leading zeros."
+    },
+    "guid": {
+      "type": "string",
+      "pattern": "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$",
+      "description": "Canonical UPPERCASE 8-4-4-4-12 GUID string, matching existing garage state files. Uppercase is required so that the same GUID always produces the same merge key. Not necessarily RFC 4122 shaped: placeholder payloads use ids like 00000000-0006-0000-0000-000000000000. In tray.payload_id the zero GUID (all zeros) means 'none'."
+    },
+    "pose": {
+      "type": "object",
+      "required": ["node_id", "heading"],
+      "additionalProperties": false,
+      "properties": {
+        "node_id": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "heading": {
+          "type": "integer",
+          "minimum": -179,
+          "maximum": 180,
+          "description": "Degrees relative to garage local north, increasing counter-clockwise."
+        }
+      }
+    },
+    "agv": {
+      "type": "object",
+      "required": ["state", "pose", "lift", "tray_id", "disabled"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/state",
+          "description": "Top-level vehicle state, an AgvReport STATE_* value."
+        },
+        "pose": { "$ref": "#/$defs/pose" },
+        "lift": { "type": "boolean", "description": "True if the AGV's lift is raised." },
+        "tray_id": {
+          "$ref": "#/$defs/id_or_none",
+          "description": "Id of the tray this AGV is carrying, or 0 if none."
+        },
+        "disabled": { "type": "boolean" }
+      }
+    },
+    "bay": {
+      "type": "object",
+      "required": ["state", "disabled"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/state",
+          "description": "Bay state, a BayReport STATE_* value."
+        },
+        "disabled": { "type": "boolean" }
+      }
+    },
+    "vecs": {
+      "type": "object",
+      "required": ["state", "disabled"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/state",
+          "description": "VECS state, a VecsReport value."
+        },
+        "disabled": { "type": "boolean" }
+      }
+    },
+    "vrc": {
+      "type": "object",
+      "required": ["state", "gates", "current_floor", "requested_floor"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/state",
+          "description": "VRC state, a VrcState STATE_* value."
+        },
+        "gates": {
+          "type": "array",
+          "description": "Gate report for each floor. This is an array on purpose, so a merge replaces it as a whole. The entire VRC state shifts together, so it does not need a nested merge.",
+          "items": {
+            "type": "object",
+            "required": ["floor", "state"],
+            "additionalProperties": false,
+            "properties": {
+              "floor": { "$ref": "#/$defs/floor" },
+              "state": {
+                "$ref": "#/$defs/state",
+                "description": "Fall protection gate state, a GateState STATE_* value."
+              }
+            }
+          }
+        },
+        "current_floor": {
+          "$ref": "#/$defs/floor",
+          "description": "If IDLE, the current floor. Otherwise the last floor the VRC was idle on or passed."
+        },
+        "requested_floor": {
+          "$ref": "#/$defs/floor",
+          "description": "If MOVING, the floor being moved to. Otherwise equal to current_floor."
+        }
+      }
+    },
+    "tray": {
+      "type": "object",
+      "required": ["pose", "agv_id", "payload_id", "disabled"],
+      "additionalProperties": false,
+      "properties": {
+        "pose": { "$ref": "#/$defs/pose" },
+        "agv_id": {
+          "$ref": "#/$defs/id_or_none",
+          "description": "Id of the AGV carrying this tray, or 0 if none."
+        },
+        "payload_id": {
+          "$ref": "#/$defs/guid",
+          "description": "GUID of the payload on this tray, or the zero GUID if empty."
+        },
+        "disabled": { "type": "boolean" }
+      }
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "mass_kg",
+        "length_m",
+        "width_m",
+        "height_m",
+        "ev_charge_requested",
+        "tray_id",
+        "reciprocal_to_tray",
+        "charging"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "mass_kg": { "$ref": "#/$defs/float32_measurement", "description": "Mass in kg." },
+        "length_m": { "$ref": "#/$defs/float32_measurement" },
+        "width_m": { "$ref": "#/$defs/float32_measurement" },
+        "height_m": { "$ref": "#/$defs/float32_measurement" },
+        "ev_charge_requested": { "type": "boolean" },
+        "tray_id": {
+          "$ref": "#/$defs/id_or_none",
+          "description": "Id of the tray this payload is on, or 0 if none."
+        },
+        "reciprocal_to_tray": {
+          "type": "boolean",
+          "description": "If true, the payload is reciprocal to the tray it is on."
+        },
+        "charging": {
+          "type": "boolean",
+          "description": "If true, the payload should not be moved."
+        }
+      }
+    }
+  }
+}
+</file>
+
+<file path="external_interfaces/test/test_cpp_gen.cpp">
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <nlohmann/json.hpp>
+#include <string>
+
+#include "external_interfaces/registry_garage_state.hpp"
+
+namespace registry_garage_state = external_interfaces::registry_garage_state;
+using json = nlohmann::json;
+
+namespace {
+
+json LoadExample(const std::string& name) {
+  std::ifstream file(std::filesystem::path(EXAMPLES_DIR) / name);
+  return json::parse(file);
+}
+
+}  // namespace
+
+TEST(RegistryGarageState, ExampleRoundTrip) {
+  const json example = LoadExample("registry_garage_state.json");
+
+  const auto parsed = registry_garage_state::Parse(example);
+  ASSERT_TRUE(parsed.has_value()) << parsed.error();
+
+  EXPECT_EQ(json(parsed.value()), example);
+}
+
+TEST(RegistryGarageState, ParseRejectsInvalidPayload) {
+  json example = LoadExample("registry_garage_state.json");
+  example.erase("timestamp");
+
+  EXPECT_FALSE(registry_garage_state::Parse(example).has_value());
+}
+</file>
+
+<file path="external_interfaces/test/test_external_interfaces_py_gen.py">
+"""Tests for the generated pydantic models."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+EXAMPLES_DIR = Path(os.environ["EXAMPLES_DIR"])
+
+
+def test_registry_garage_state_example_round_trip() -> None:
+    from external_interfaces.registry_garage_state import RegistryGarageState
+
+    example = (EXAMPLES_DIR / "registry_garage_state.json").read_text()
+
+    state = RegistryGarageState.model_validate_json(example)
+
+    assert json.loads(state.model_dump_json()) == json.loads(example)
+
+
+def test_registry_garage_state_rejects_invalid_payload() -> None:
+    from external_interfaces.registry_garage_state import RegistryGarageState
+
+    with pytest.raises(ValidationError):
+        RegistryGarageState.model_validate_json("{}")
+</file>
+
+<file path="external_interfaces/CMakeLists.txt">
+cmake_minimum_required(VERSION 3.28)
+project(external_interfaces)
+
+find_package(volley_cmake REQUIRED)
+volley_package()
+
+json_schema_generate_interfaces()
+
+if(BUILD_TESTING)
+  volley_add_gtest(test_cpp_gen test/test_cpp_gen.cpp LINK_LIBRARIES ${PROJECT_NAME}_cpp)
+  target_compile_definitions(test_cpp_gen PRIVATE EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
+
+  ament_add_pytest_test(test_py_gen test/test_external_interfaces_py_gen.py ENV EXAMPLES_DIR=${CMAKE_CURRENT_SOURCE_DIR}/examples)
+endif()
+
+volley_ament_auto_package(
+  INSTALL_TO_SHARE
+  schemas
+)
+</file>
+
+<file path="external_interfaces/package.xml">
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>external_interfaces</name>
+  <version>0.0.1</version>
+  <description>Interface definitions for clients outside of the Volley stack</description>
+  <maintainer email="sw@volleyautomation.com">Volley Automation</maintainer>
+
+  <license>proprietary</license>
+
+  <buildtool_depend>volley_cmake</buildtool_depend>
+
+  <build_depend>json_schema_generator</build_depend>
+
+  <build_export_depend>json_schema_generator</build_export_depend>
+
+  <depend>stdx</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
+</file>
+
+<file path="interfaces/include/interfaces/services.hpp">
+#pragma once
+
+#include <rclcppx/service.hpp>
+#include <std_srvs/srv/trigger.hpp>
+
+#include "interfaces/srv/bay_command.hpp"
+#include "interfaces/srv/set_payload_info.hpp"
+#include "interfaces/srv/set_u_int8.hpp"
+
+namespace interfaces {
+
+inline constexpr volley::rclcppx::Service<srv::SetUInt8> kLiftMoveService {.name = "move"};
+inline constexpr volley::rclcppx::Service<srv::BayCommand> kBayCommandService {.name = "command"};
+inline constexpr volley::rclcppx::Service<srv::SetPayloadInfo> kBayConfirmInsertService {
+    .name = "confirm_insert"};
+inline constexpr volley::rclcppx::Service<std_srvs::srv::Trigger> kBayConfirmRetrieveService {
+    .name = "confirm_retrieve"};
+inline constexpr volley::rclcppx::Service<std_srvs::srv::Trigger> kBayFaultResetService {
+    .name = "fault_reset"};
+
+}  // namespace interfaces
+</file>
+
+<file path="interfaces/include/interfaces/topics.hpp">
+#pragma once
+
+#include <rclcppx/qos.hpp>
+#include <rclcppx/topic.hpp>
+
+#include "interfaces/msg/bay_report.hpp"
+#include "interfaces/msg/dispatch_report.hpp"
+#include "interfaces/msg/door_report.hpp"
+#include "interfaces/msg/lift_report.hpp"
+#include "interfaces/msg/odp_observer.hpp"
+#include "interfaces/msg/vehicle_bay_pose.hpp"
+#include "interfaces/msg/version_info.hpp"
+
+namespace interfaces {
+
+inline constexpr volley::rclcppx::Topic<msg::LiftReport> kLiftReportTopic {
+    .name = "report",
+    .qos = volley::rclcppx::kQoSProfileReliable,
+};
+
+inline constexpr volley::rclcppx::Topic<msg::BayReport> kBayReportTopic {
+    .name = "report",
+    .qos = volley::rclcppx::kQoSProfileReliable,
+};
+
+inline constexpr volley::rclcppx::Topic<msg::VehicleBayPose> kVehicleBayPoseTopic {
+    .name = "vehicle_pose",
+    .qos = volley::rclcppx::kQoSProfileReliable,
+};
+
+inline constexpr volley::rclcppx::Topic<msg::VersionInfo> kVersionInfoTopic {
+    .name = "version_info",
+    .qos = volley::rclcppx::kQoSProfileReliable,
+};
+
+inline constexpr volley::rclcppx::Topic<msg::OdpObserver> kOdpObserverTopic {
+    .name = "observer",
+    .qos = volley::rclcppx::kQoSProfileReliable,
+};
+
+inline constexpr volley::rclcppx::Topic<msg::DoorReport> kDoorReportTopic {
+    .name = "report",
+    .qos = volley::rclcppx::kQoSProfileReliable,
+};
+
+inline constexpr volley::rclcppx::Topic<msg::DispatchReport> kDispatchReportTopic {
+    .name = "report",
+    .qos = volley::rclcppx::kQoSProfileReliable,
+};
+
+}  // namespace interfaces
 </file>
 
 <file path="interfaces/msg/Accel.msg">
@@ -1461,6 +2181,9 @@ SchedulerJob[]       planned_jobs    # jobs that will be completed during execut
 SchedulerJob[]       active_jobs     # jobs that have actions in the base schedule but will not be completed
                                      # by the base schedule
 SchedulerJob[]       pending_jobs    # jobs that need to be planned
+uint16[]             unassignable_agvs  # No tray moves or CleanGarage hiding (e.g. battery too low).
+                                        # Eviction can still move one to another free charger.
+uint16[]             unevictable_agvs   # Never moved by eviction (e.g. battery too low for the drive)
 </file>
 
 <file path="interfaces/msg/PlanResponse.msg">
@@ -2219,6 +2942,9 @@ rosidl_generate_interfaces(
     vrc_interfaces
 )
 
+rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} rosidl_typesupport_cpp)
+volley_verify_headers(DIRECTORY include LINK_LIBRARIES ${cpp_typesupport_target})
+
 ament_export_dependencies(rosidl_default_runtime)
 
 volley_ament_auto_package()
@@ -2238,7 +2964,9 @@ volley_ament_auto_package()
   <buildtool_depend>volley_cmake</buildtool_depend>
 
   <depend>geometry_msgs</depend>
+  <depend>rclcppx</depend>
   <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
   <depend>vrc_interfaces</depend>
 
   <exec_depend>rosidl_default_runtime</exec_depend>
@@ -2269,6 +2997,63 @@ string message
 # Positive distance from the lowest indexed floor in meters
 uint16 current_floor
 float32 carriage_height_m
+</file>
+
+<file path="vrc_interfaces/include/vrc_interfaces/actions.hpp">
+#pragma once
+
+#include <rclcppx/action.hpp>
+
+#include "vrc_interfaces/action/vrc_move.hpp"
+
+namespace vrc_interfaces {
+
+// Names are relative. Each VRC node is launched in namespace `/vrc/r{id}`, so they resolve to
+// `/vrc/r{id}/<name>` there. Use Namespaced() with VrcNamespace() to address a specific VRC from other nodes.
+
+inline constexpr volley::rclcppx::Action<action::VrcMove> kVrcMoveAction {.name = "move"};
+
+}  // namespace vrc_interfaces
+</file>
+
+<file path="vrc_interfaces/include/vrc_interfaces/namespace.hpp">
+#pragma once
+
+#include <cstdint>
+#include <format>
+#include <string>
+
+namespace vrc_interfaces {
+
+/// @return The namespace VRC @p vrc_id is launched in, e.g. `/vrc/r2`.
+/// @note Must match the namespace the VRC launch files give each VRC node. Pass it to
+///       `volley::rclcppx::Namespaced()` to address a specific VRC's topics and actions from other nodes.
+inline std::string VrcNamespace(std::uint16_t vrc_id) {
+  return std::format("/vrc/r{}", vrc_id);
+}
+
+}  // namespace vrc_interfaces
+</file>
+
+<file path="vrc_interfaces/include/vrc_interfaces/topics.hpp">
+#pragma once
+
+#include <rclcppx/qos.hpp>
+#include <rclcppx/topic.hpp>
+
+#include "vrc_interfaces/msg/vrc_report.hpp"
+
+namespace vrc_interfaces {
+
+// Names are relative. Each VRC node is launched in namespace `/vrc/r{id}`, so they resolve to
+// `/vrc/r{id}/<name>` there. Use Namespaced() with VrcNamespace() to address a specific VRC from other nodes.
+
+inline constexpr volley::rclcppx::Topic<msg::VrcReport> kVrcReportTopic {
+    .name = "report",
+    .qos = volley::rclcppx::kQoSProfileReliable,
+};
+
+}  // namespace vrc_interfaces
 </file>
 
 <file path="vrc_interfaces/msg/GateReport.msg">
@@ -2355,6 +3140,9 @@ rosidl_generate_interfaces(
     std_msgs
 )
 
+rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} rosidl_typesupport_cpp)
+volley_verify_headers(DIRECTORY include LINK_LIBRARIES ${cpp_typesupport_target})
+
 ament_export_dependencies(rosidl_default_runtime)
 
 volley_ament_auto_package()
@@ -2374,6 +3162,7 @@ volley_ament_auto_package()
   <buildtool_depend>rosidl_default_generators</buildtool_depend>
   <buildtool_depend>volley_cmake</buildtool_depend>
 
+  <depend>rclcppx</depend>
   <depend>std_msgs</depend>
 
   <exec_depend>rosidl_default_runtime</exec_depend>

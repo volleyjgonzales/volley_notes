@@ -1,10 +1,9 @@
-"""fig_sim2: sites, setups and the simulation workflow (131-138).
+"""fig_sim2: Pecos setups, site kinds and the simulation workflow (133-138).
 
-Doc 09-simulation.html. Facts from sources/repomix-launcher.xml (launch/sim.launch.py, launcher/sim_nodes.py,
+Doc 10-simulation.html. Facts from sources/repomix-launcher.xml (launch/sim.launch.py, launcher/sim_nodes.py,
 utils.py, bay_nodes.py, central_nodes.py, vecs_nodes.py, vrc_nodes.py, params/*), sources/repomix-scenario.xml
 (scenario/exercise_sim_events.py, scenario/events/*.py, scenarios/*.yaml, batch_configs/*.yaml) and
-sources/5675_pecos_combined.yaml. Site locations are inferred from the layout names (street addresses); the
-evidence is listed in the document (section "Where the layouts are").
+sources/5675_pecos_combined.yaml. Checked against main at 0c91dfda0 (2026-11-24).
 """
 from __future__ import annotations
 
@@ -19,7 +18,7 @@ from registry import figure
 from svgkit import BBox, Doc, text_width, wrap
 from theme import S, T
 
-DOC = "09-simulation.html"
+DOC = "10-simulation.html"
 ROOT = Path(__file__).resolve().parents[2]
 SIM, STACK, SCH, MACH, VIS = T.sky, T.violet, T.green, T.amber, T.teal
 
@@ -61,89 +60,6 @@ def _box(d, x, y, w, title, sub, col, rows=(), h=None, dashed=False, title_size=
 
 # --------------------------------------------------------------------------------------------------------------
 # --------------------------------------------------------------------------------------------------------------
-SITES = {
-    "Bay Area, California": [
-        ("1355 Fulton St, San Francisco", ["1355_fulton"], "operating customer garage", "public"),
-        ("576 Eccles Ave, South San Francisco", ["576_eccles", "_half", "_mini", "_no_bay", "_under_vcr",
-                                                 "_budget_sandbox", "_budget_sandbox_mini"],
-         "former test site (7 variants)", "inferred"),
-        ("415 East Grand Ave, South San Francisco", ["415_east_grand_ave"], "earlier site; default bay box",
-         "inferred"),
-    ],
-    "Denver, Colorado": [
-        ("5675 N Pecos St, Denver", ["5675_pecos_bench", "5675_pecos_sandbox_eng", "5675_pecos_sandbox_qa",
-                                     "5675_pecos_sandbox_combined"], "headquarters test facility", "public"),
-        ("vrc_sandbox (no street in the name)", ["vrc_sandbox"], "VRC test bed", "guess"),
-    ],
-    "New York": [
-        ("38 Gramercy Park East, Manhattan", ["38_gramercy"], "condominium; BLift + VRC", "public"),
-        ("550 W 21st St, Manhattan", ["550_w21st"], "condominium; batch tests", "public"),
-        ("360 W Broadway: Manhattan (SoHo)?", ["360_w_broadway"], "BLift floor spec", "guess"),
-    ],
-}
-UNPLACED = [("275_sunrise_b", "7 scenario files, no params file"), ("tiny_lot", "synthetic test layout"),
-            ("multisize", "synthetic: parking-window sizes")]
-EVID = {"public": (T.green, "named in a public source"), "inferred": (T.amber, "street + city inferred"),
-        "guess": (T.muted, "guess")}
-
-
-@figure("132_sim_sites", "Where the layouts are", DOC)
-def sim_sites():
-    d = Doc("132_sim_sites", "Where the layouts are",
-            "Every layout in the launcher's installation parameters and in the scenarios, grouped by the place "
-            "its name points to, west to east, with how sure the location is.")
-    W, gap = 340, 30
-    x = 0
-    col_bottom = 0
-    for region, sites in SITES.items():
-        d.text(x, 0, region, size=15, weight=600, fill=T.fg)
-        d.line(x, 12, x + W, 12, stroke=T.border_soft, sw=1)
-        y = 30
-        for addr, layouts, kind, ev in sites:
-            col, evtxt = EVID[ev]
-            lines = []
-            line = ""
-            for i, l in enumerate(layouts):
-                piece = (l if i == 0 or not l.startswith("_") else l) + ("  " if i < len(layouts) - 1 else "")
-                if text_width(line + piece, 11, "mono") > W - 30:
-                    lines.append(line.rstrip())
-                    line = ""
-                line += piece
-            lines.append(line.rstrip())
-            h = 64 + 17 * len(lines)
-            d.rect(x, y, W, h, rx=10, fill=T.card, stroke=col, sw=1.6 if ev != "guess" else 1.2,
-                   dash=None if ev != "guess" else "6 4")
-            d.circle(x + 16, y + 19, 5, fill=col)
-            d.text(x + 28, y + 19, addr, size=13, weight=600, fill=T.fg)
-            d.text(x + 28, y + 38, kind, size=11, fill=T.muted)
-            for i, ln in enumerate(lines):
-                d.text(x + 28, y + 58 + 17 * i, ln, size=11, family="mono", fill=T.fg2)
-            y += h + 14
-        col_bottom = max(col_bottom, y)
-        x += W + gap
-    # unplaced row
-    y = col_bottom + 18
-    d.text(0, y, "Not placed", size=15, weight=600, fill=T.fg)
-    d.line(0, y + 12, 3 * W + 2 * gap, y + 12, stroke=T.border_soft, sw=1)
-    xx = 0
-    for name, note in UNPLACED:
-        w = 3 * W / 3 + (2 * gap) / 3 - 0
-        d.rect(xx, y + 28, w - 10, 50, rx=10, fill=T.card, stroke=T.border, sw=1.2)
-        d.text(xx + 16, y + 48, name, size=12, family="mono", weight=600, fill=T.fg2)
-        d.text(xx + 16, y + 66, note, size=11, fill=T.muted)
-        xx += w + 10 - 10 + 0
-    frame(d, title="Where the layouts are",
-          subtitle="Layout names start with a street address. Four are confirmed by public sources (Volley's "
-                   "Denver headquarters, its two Manhattan projects and the operating San Francisco garage); "
-                   "the others are inferred from the street name and the company's history, and may be wrong.",
-          badge_key="inferred",
-          legend=[("dot", T.green, EVID["public"][1]), ("dot", T.amber, EVID["inferred"][1]),
-                  ("dot", T.muted, EVID["guess"][1])],
-          footnote="Layout names from launcher/params/installations and the scenario files; a leading _ abbreviates "
-                   "the first name in the card. Sources are listed in the document.")
-    return d
-
-
 # --------------------------------------------------------------------------------------------------------------
 ENG_Y, QA_Y, ALL_Y = (6.7, 14.6), (15.2, 25.3), (6.7, 25.3)
 X_RANGE = (20.0, 46.4)
@@ -161,12 +77,12 @@ def _occupancy(m: Map, scen: dict, *, agv_side=None):
         m.agv(nid, f"AGV-{a['id']}", heading=a["garage_pose"]["heading"], label_side=side)
 
 
-@figure("133_sim_pecos_setups", "The Pecos test facility as three layouts", DOC)
+@figure("133_sim_pecos_setups", "The Pecos sandboxes and the combined layout", DOC)
 def sim_pecos_setups():
-    d = Doc("133_sim_pecos_setups", "The Pecos test facility as three layouts",
-            "Plan view of the Pecos layout. The sandbox_eng and sandbox_qa sections are separate layouts; "
-            "sandbox_combined is both. Each panel shows the occupancy of that layout's full_start_in_auto "
-            "scenario file.")
+    d = Doc("133_sim_pecos_setups", "The Pecos sandboxes and the combined layout",
+            "Plan view of the Pecos test floor. 5675_pecos_sandbox_eng and 5675_pecos_sandbox_qa are separate "
+            "layouts; 5675_pecos_combined is both. Each panel shows the occupancy of that layout's "
+            "full_start_in_auto scenario file.")
     s = 21
     W = (X_RANGE[1] - X_RANGE[0]) * s
     panels = [
@@ -174,7 +90,7 @@ def sim_pecos_setups():
          "bay B7, stalls P2 P3 P5 P6, charger C10"),
         ("5675_pecos_sandbox_qa", "5675_pecos_sandbox_qa_full_start_in_auto", 0, None, QA_Y,
          "bay B21, stalls P15-P24, chargers C14 C16"),
-        ("5675_pecos_sandbox_combined", "5675_pecos_sandbox_combined_full_start_in_auto", W + 70, 40, ALL_Y,
+        ("5675_pecos_combined", "5675_pecos_combined_full_start_in_auto", W + 70, 40, ALL_Y,
          "both sections, joined by edge W8-W13"),
     ]
     y_left = 40
@@ -201,10 +117,11 @@ def sim_pecos_setups():
     for i, (k, v) in enumerate(rows):
         d.text(xr, yb + i * 20, k, size=11, family="mono", weight=600, fill=SIM)
         d.text(xr + 196, yb + i * 20, v, size=11, fill=T.fg2)
-    frame(d, title="The Pecos test facility as three layouts",
-          subtitle="The Denver test floor is described once (5675_pecos_combined.yaml, two YAML sections) and "
-                   "simulated as three layouts: each sandbox alone, or both together. Node ids are shared, so a "
-                   "scenario for one sandbox uses the same P, W and B numbers as the combined layout.",
+    frame(d, title="The Pecos sandboxes and the combined layout",
+          subtitle="Three of the six Pecos layout files: each sandbox alone, and both joined by the edge W8-W13. "
+                   "The files share node ids and coordinates, so a scenario for one sandbox uses the same P, W and "
+                   "B numbers as the combined layout. Not drawn: 5675_pecos_bench (part of the eng sandbox), "
+                   "5675_pecos_showcase (a BLift zone on two floors) and 5675_pecos_all (combined + showcase).",
           badge_key="yaml+scenario",
           legend=[("box", T.sky, "stall (Parking)"), ("box", T.blue, "customer bay"), ("box", T.amber, "tray"),
                   ("box", T.pink, "vehicle on a tray"), ("box", T.green, "AGV (heading 90 = facing -x)")],
@@ -217,9 +134,9 @@ def sim_pecos_setups():
 @figure("134_sim_site_archetypes", "Two kinds of site: a bay at grade, and a bay on a VRC", DOC)
 def sim_site_archetypes():
     d = Doc("134_sim_site_archetypes", "Two kinds of site",
-            "Side elevations, schematic. Left: a single-floor garage whose customer bay is a node of the "
-            "parking floor (Pecos). Right: a BLift site, where the bay carriage is also a VRC that takes the "
-            "tray between the street-level motor court and the parking floor (38 Gramercy).")
+            "Side elevations, schematic. Left: a garage whose customer bay is a node of the parking floor (the "
+            "Pecos sandboxes). Right: a BLift site, where the bay carriage is also a VRC stop that takes the "
+            "tray between the motor court and the parking floor (38 Gramercy).")
     G = 260
 
     def floor_slab(x0, x1, y, label):
@@ -238,7 +155,7 @@ def sim_site_archetypes():
         d.rect(x, y - 14, w, 14, rx=4, fill=T.tint(T.green, 0.3, T.bg), stroke=T.green, sw=1.4)
 
     # ---- A: bay at grade
-    d.text(0, 0, "A · bay at grade (Pecos; one floor in the layout)", size=13.5, weight=600, fill=T.fg)
+    d.text(0, 0, "A · bay at grade (Pecos sandboxes and combined)", size=13.5, weight=600, fill=T.fg)
     floor_slab(0, 520, G, "floor 0")
     # bay
     d.rect(10, G - 120, 170, 120, fill=T.tint(T.teal, 0.08, T.bg), stroke=T.teal, sw=1.4, dash="6 4")
@@ -261,7 +178,7 @@ def sim_site_archetypes():
         d.text(0, G + 40 + i * 19, r, size=11.5, family="mono" if i == 0 else "sans", fill=T.fg2)
     # ---- B: BLift
     X = 640
-    d.text(X, 0, "B · BLift: the bay is a VRC stop (38 Gramercy, 360 W Broadway)", size=13.5, weight=600,
+    d.text(X, 0, "B · BLift: the bay is a VRC stop (38 Gramercy, 360 W Broadway, Pecos showcase)", size=13.5, weight=600,
            fill=T.fg)
     top, bot = G - 150, G
     floor_slab(X + 120, X + 520, top, "floor 1: motor court")
@@ -289,20 +206,20 @@ def sim_site_archetypes():
     d.arrowhead((X + 200, bot - 30), (X + 118, bot - 30), kind="filled", color=T.green, size=9)
     rowsB = ["launcher: bay::BliftStateMachineComponent",
              "  + bay::VrcLiftBridgeComponent (/vrc/r<id>/report -> /lift/l<bay>/report)",
-             "  + /vrc/r<id>/manager (vrc sim driver: floors, z, speed, doors)",
+             "  + /vrc/r<id>/manager (VRC state machine, mock hardware driver)",
              "params: bay.floor_spec = 38_gramercy_blift"]
     for i, r in enumerate(rowsB):
         d.text(X, G + 40 + i * 19, r, size=11.5, family="mono", fill=T.fg2)
     frame(d, title="Two kinds of site: a bay at grade, and a bay on a VRC",
           subtitle="The launcher chooses the bay state machine from the node type. A Bay node gets the standard "
-                   "machine; a BLift node gets the BLift machine, a bridge to its VRC, and the VRC's simulated "
-                   "driver. The planner's VRC support is described in the Layout file tab.",
+                   "machine; a BLift node gets the BLift machine and a bridge to its VRC, and every vrcs entry gets "
+                   "a VRC node. The scheduler, not the bay, commands the VRC.",
           badge_key="schematic",
           legend=[("box", T.blue, "bay"), ("box", T.violet, "VRC"), ("box", T.amber, "tray"),
                   ("box", T.pink, "vehicle"), ("box", T.green, "AGV")],
-          footnote="38 Gramercy: per the comment in params_38_gramercy.yaml, the BLift is node 26 and VRC 1 takes "
-                   "the vehicle from floor 1 to floor 0. The layouts of the New York sites are not in the "
-                   "snapshots, so the floor plan is not drawn.")
+          footnote="38 Gramercy (params_38_gramercy.yaml): the BLift is node 26 and VRC 1 takes the vehicle from "
+                   "floor 1 to floor 0. 550_w21st, not drawn, has a plain bay and a VRC that carries AGVs "
+                   "between five floors.")
     return d
 
 
@@ -379,8 +296,8 @@ def sim_two_runners():
 @figure("137_sim_scenario_families", "The per-site scenario family", DOC)
 def sim_scenario_families():
     d = Doc("137_sim_scenario_families", "The per-site scenario family",
-            "The start files and events files every site gets, and how they pair: an empty garage is filled, a "
-            "full garage is drained, a single manual AGV visits every node.")
+            "The start files and events files a site gets, and how they pair: an empty garage is filled, a "
+            "full garage is drained; the single-AGV and no-op files are for driving by hand and for system tests.")
     # start files (left), events files (right), resulting state
     def start(x, y, name, rows, col=T.fg2):
         return _box(d, x, y, 340, name, None, col, rows, h=48 + 18 * len(rows), kind="file", tag="start file",
@@ -399,10 +316,8 @@ def sim_scenario_families():
                                                            "wait_for_job_completion"])
     s3 = start(0, 300, "<site>_single_agv_start_in_manual", ["AGV-1 only, no trays", "mode 2 (manual) at 0.5 s",
                                                             "no auto planner"])
-    e3 = events(420, 300, "<site>_events_move_each_node", ["wait_for_any_non_busy_agv,", "move_agv to each node,",
-                                                          "done_events_wait_jobs_end_..."], col=T.red, dashed=True)
     s4 = start(0, 440, "<site>_empty_no_op  /  _full_no_op", ["events: []", "Dispatch stays STOPPED"], col=T.fg2)
-    for a, b, lab in ((s1, e1, "+"), (s2, e2, "+"), (s3, e3, "+")):
+    for a, b, lab in ((s1, e1, "+"), (s2, e2, "+")):
         connect(d, [(a.x1, a.cy), (b.x0, a.cy)], kind="line", color=T.border, sw=1.4)
         d.circle((a.x1 + b.x0) / 2, a.cy, 11, fill=T.bg, stroke=T.border, sw=1.2)
         d.text((a.x1 + b.x0) / 2, a.cy + 1, lab, size=14, weight=600, fill=T.fg2, anchor="middle")
@@ -410,29 +325,30 @@ def sim_scenario_families():
     rx = 820
     r1 = _box(d, rx, e1.y0, 260, "garage full", "every stall holds a vehicle", T.fg2, h=60)
     r2 = _box(d, rx, e2.y0, 260, "garage empty", "every vehicle retrieved", T.fg2, h=60)
-    r3 = _box(d, rx, e3.y0, 260, "not runnable today", "exerciser: Unknown event type", T.red, h=60)
-    r4 = _box(d, rx, s4.y0, 260, "for inspection", "RViz / Foxglove; drive by hand", T.fg2, h=60)
+    r3 = _box(d, rx, s3.y0, 260, "driven by hand", "manual mode; send actions yourself", T.fg2, h=60)
+    r4 = _box(d, rx, s4.y0, 260, "start of a system test", "the test script sends the events", T.fg2, h=60)
     for a, b in ((e1, r1), (e2, r2)):
         connect(d, [(a.x1, a.y0 + 30), (b.x0, a.y0 + 30)], kind="assoc", color=T.border, sw=1.5)
-    connect(d, [(e3.x1, e3.y0 + 30), (r3.x0, e3.y0 + 30)], kind="assoc", color=T.red, sw=1.4, dash="5 4")
+    connect(d, [(s3.x1, s3.y0 + 30), (r3.x0, s3.y0 + 30)], kind="assoc", color=T.fg2, sw=1.4)
     connect(d, [(s4.x1, s4.y0 + 30), (r4.x0, s4.y0 + 30)], kind="assoc", color=T.fg2, sw=1.4)
     # fill <-> drain loop
     connect(d, [(r1.cx, r1.y1), (r1.cx, r2.y0)], kind="assoc", color=T.muted, sw=1.2, dash="4 4",
             label="same vehicles: drain undoes fill", label_at=(r1.cx, (r1.y1 + r2.y0) / 2))
     # batch note
     yb = r4.y1 + 30
-    d.rect(0, yb, 1080, 58, rx=10, fill=T.card, stroke=T.red, sw=1.2, dash="6 4")
+    d.rect(0, yb, 1080, 58, rx=10, fill=T.card, stroke=T.border, sw=1.2, dash="6 4")
     d.text(14, yb + 22, "batch_configs/standardized_tests/pecos_sandbox_qa.yaml: scenario <site>_empty_start_in_auto, "
                         "events 3 x <site>_events_fill_and_drain", size=11.5, family="mono", fill=T.fg2)
-    d.text(14, yb + 42, "No *_events_fill_and_drain file is among the scenario files: the standardized test refers "
-                        "to a file that is not there.", size=11.5, fill=T.red)
+    d.text(14, yb + 42, "Cloud runs read their events files from S3; *_events_fill_and_drain is not in the "
+                        "repository's scenario folder.", size=11.5, fill=T.fg2)
     frame(d, title="The per-site scenario family",
-          subtitle="Each site gets the same set of files. Start files carry the layout, the initial state and "
-                   "timed set-up events; events files carry the workload and are fed by exercise_sim_events. "
-                   "Pecos sandbox_eng, sandbox_qa and sandbox_combined (and 275_sunrise_b) follow this pattern.",
+          subtitle="Start files carry the layout, the initial state and timed set-up events; events files carry "
+                   "the workload and are fed by exercise_sim_events. 38_gramercy, 175_e82nd, 275_sunrise_b, "
+                   "360_w_broadway, 550_w21st and the Pecos eng, qa and combined layouts have a family; not every "
+                   "site has every file.",
           badge_key="as-built",
           legend=[("icon:file", T.muted, "file in scenario/scenarios"), ("box", T.fg2, "file or resulting state"),
-                  ("dashbox", T.red, "broken or missing")])
+                  ("dashbox", T.border, "cloud batch configuration")])
     return d
 
 
@@ -445,21 +361,22 @@ def sim_workflow():
     N = T.fg2
     steps = [
         ("Choose the layout", "the map; Layout file tab", "file",
-         ["ros2 run launcher layout_plotter \\", "  <layout> -o map.png --show", "-> a picture with every node id"]),
+         ["ros2 run launcher layout_plotter \\", "  <layout> -o map.png [--show]", "-> a picture with every node id"]),
         ("Write or pick a scenario", "scenario/scenarios/*.yaml", "file",
          ["layout, AGVs and trays on node ids,", "set-up events, parameter overrides"]),
         ("Launch", "terminal 1; keeps running", "terminal",
          ["ros2 launch launcher sim.launch.py \\", "  scenario:=<file>.yaml", "  real_time_factor:=4"]),
         ("Drive it", "terminal 2; optional", "terminal",
-         ["ros2 run scenario exercise_sim_events \\", "  -l <layout> -e <events file>",
+         ["ros2 run scenario exercise_sim_events \\", "  -l <layout> -e <events name>",
           "or one event: section Recipes"]),
         ("Watch", "while it runs", "eye",
          ["RViz or Foxglove (vis:=true, default)", "ros2 topic echo /sim/report", "pause: real_time_factor 0"]),
         ("Collect", "after the run", "record",
          ["record_artifacts:=true -> mcap file of", "  every topic, ~/.ros/artifacts/<UTC>/sim",
           "exerciser: /tmp/sim_results/", "  events_summary.csv"]),
-        ("Compare", "Checking the refactor", "gear",
-         ["replay the recorded plan calls", "compare KPIs with the baseline runs", "bagplay.launch.py bagfile:=<dir>"]),
+        ("Check", "Checking a scheduler change", "gear",
+         ["system tests: launch_test <test>.py", "compare exerciser CSVs between builds",
+          "bagplay.launch.py bagfile:=<dir>"]),
     ]
     W, H, gx = 330, 138, 26
     for i, (t, sub, ik, rows) in enumerate(steps):
@@ -486,12 +403,12 @@ def sim_workflow():
              "terminal 2 feeds work into the running simulation.",
              "Steps 6-7 use what the run left behind.",
              "A batch configuration repeats steps 3-4 for a list of",
-             "events files; the program that reads it is not in the snapshots."]
+             "events files in AWS Batch (sim_metrics/aws_batch_cli.py)."]
     for k, n in enumerate(notes):
         d.text(x, y + 20 + 18 * k, n, size=11, fill=T.muted)
     frame(d, title="Running a simulation, end to end",
           subtitle="Prepare the files, launch the stack in one terminal, optionally feed it work from a second, "
-                   "watch, and keep the recording. The same steps serve exploration by hand and the refactor checks.",
+                   "watch, and keep the recording. The same steps serve exploration by hand and checking a change.",
           badge_key="as-built",
           legend=[("icon:file", N, "file to read or write"), ("icon:terminal", N, "command in a terminal"),
                   ("icon:eye", N, "watch"), ("icon:record", N, "recording"), ("icon:gear", N, "analysis")])
