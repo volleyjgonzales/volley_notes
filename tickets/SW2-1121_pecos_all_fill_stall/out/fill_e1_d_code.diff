@@ -1,0 +1,95 @@
+diff --git a/src/planner/scheduler/src/tray_assignment.cpp b/src/planner/scheduler/src/tray_assignment.cpp
+index 457af2159..55d591233 100644
+--- a/src/planner/scheduler/src/tray_assignment.cpp
++++ b/src/planner/scheduler/src/tray_assignment.cpp
+@@ -358,6 +358,12 @@ stdx::Result Scheduler::AssignTrays(PlanContextSPtr ctx) const {
+             return registered;
+           }
+         }
++        // Its destination too: an earlier root tray may still have to pass through it.
++        if(const auto ordered = OrderAfterPriorOccupants(
++               *ctx, state, unblock_move->GetDestination().value(), collision_id, unblock_move);
++            !ordered) {
++          return ordered;
++        }
+ 
+         if(const auto registered = state.occupancy_history.AddOccupant(
+                source_pose, common::EnumInteger(CollisionEntityId::TRAY), unblock_move, true);
+@@ -408,6 +414,14 @@ stdx::Result Scheduler::AssignTrays(PlanContextSPtr ctx) const {
+         !registered) {
+       return registered;
+     }
++    // The poses the tray passes through, so a later tray parks on them only after it has gone by.
++    for(auto it = root_tray_it; it != root_path.end(); ++it) {
++      const auto pose = motion_graph_.GetPoseFromVertex(it->first.vert).value();
++      if(const auto registered = state.occupancy_history.AddOccupant(pose, root_tray_collision_id, event, true);
++          !registered) {
++        return registered;
++      }
++    }
+ 
+     if(const auto applied = ApplyToWorkingState(*event, state.working_state); !applied) {
+       return applied;
+@@ -453,8 +467,15 @@ stdx::Result Scheduler::AssignEmptyTrayToMove(
+   BlockingTrayState start_state;
+   start_state.vert = source_vertex_opt.value();
+ 
+-  const auto path_filter =
+-      BuildImmobileTrayFilter(common::EnumInteger(CollisionEntityId::TRAY), working_state, {});
++  // A tray in another bay is not up for grabs: an earlier fill in the same plan may have just put it there.
++  std::set<uint16_t> trays_in_other_bays;
++  for(const auto& [tray_id, tray] : working_state.GetTrays()) {
++    if(working_state.HasBay(tray.pose.node_id) && tray.pose.node_id != move.GetDestination()->node_id) {
++      trays_in_other_bays.insert(tray_id);
++    }
++  }
++  const auto path_filter = BuildImmobileTrayFilter(
++      common::EnumInteger(CollisionEntityId::TRAY), working_state, trays_in_other_bays);
+ 
+   EmptyTraySearchEnvironment empty_search_env(
+       motion_graph_, collision_table_, working_state, cost_model_, path_filter);
+diff --git a/src/planner/scheduler/test/src/jobs/bay_job_tests.cpp b/src/planner/scheduler/test/src/jobs/bay_job_tests.cpp
+index a28c945c3..274ee4b7b 100644
+--- a/src/planner/scheduler/test/src/jobs/bay_job_tests.cpp
++++ b/src/planner/scheduler/test/src/jobs/bay_job_tests.cpp
+@@ -1,5 +1,7 @@
+ #include <gtest/gtest.h>
+ 
++#include <algorithm>
++
+ #include <interfaces/msg/action_node.hpp>
+ #include <interfaces/msg/bay_command.hpp>
+ #include <interfaces/msg/scheduler_job.hpp>
+@@ -121,6 +123,32 @@ TEST(BayJob, ReadyForInsert) {
+       interfaces::msg::BayCommand::COMMAND_TYPE_TRANSITION_TO_INSERT, last_node.bay_command.command_type);
+ }
+ 
++TEST(BayJob, RebalanceReadiesTwoBaysNearFull) {
++  const auto run = scenarios::Plan();
++  EXPECT_TRUE(run.response.success) << run.response.message;
++  ASSERT_EQ(1u, run.response.scheduled_jobs.size());
++  EXPECT_EQ(interfaces::msg::SchedulerJob::STATE_EXECUTING, run.response.scheduled_jobs[0].job.state)
++      << run.response.scheduled_jobs[0].job.note;
++  const auto is_transition_to_insert = [](const interfaces::msg::ActionNode& node) {
++    return node.type == interfaces::msg::ActionNode::TYPE_BAY_COMMAND &&
++           node.bay_command.command_type == interfaces::msg::BayCommand::COMMAND_TYPE_TRANSITION_TO_INSERT;
++  };
++  EXPECT_EQ(2, std::ranges::count_if(run.response.schedule.nodes, is_transition_to_insert));
++}
++
++TEST(BayJob, RebalanceParksBlockingTrayAfterEmptyTrayLeaves) {
++  const auto run = scenarios::Plan();
++  EXPECT_TRUE(run.response.success) << run.response.message;
++  ASSERT_EQ(1u, run.response.scheduled_jobs.size());
++  EXPECT_EQ(interfaces::msg::SchedulerJob::STATE_EXECUTING, run.response.scheduled_jobs[0].job.state)
++      << run.response.scheduled_jobs[0].job.note;
++  const auto is_transition_to_insert = [](const interfaces::msg::ActionNode& node) {
++    return node.type == interfaces::msg::ActionNode::TYPE_BAY_COMMAND &&
++           node.bay_command.command_type == interfaces::msg::BayCommand::COMMAND_TYPE_TRANSITION_TO_INSERT;
++  };
++  EXPECT_EQ(2, std::ranges::count_if(run.response.schedule.nodes, is_transition_to_insert));
++}
++
+ TEST(BayJob, Deterministic) {
+   scenarios::ExpectDeterministic();
+ }

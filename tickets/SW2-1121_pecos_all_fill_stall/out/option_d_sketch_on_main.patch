@@ -1,0 +1,28 @@
+--- a/src/planner/scheduler/src/tray_assignment.cpp
++++ b/src/planner/scheduler/src/tray_assignment.cpp
+@@ -358,6 +358,11 @@
+             return registered;
+           }
+         }
++        if(const auto ordered = OrderAfterPriorOccupants(
++               *ctx, state, unblock_move->GetDestination().value(), collision_id, unblock_move);
++            !ordered) {
++          return ordered;
++        }
+ 
+         if(const auto registered = state.occupancy_history.AddOccupant(
+                source_pose, common::EnumInteger(CollisionEntityId::TRAY), unblock_move, true);
+@@ -408,6 +413,13 @@
+         !registered) {
+       return registered;
+     }
++    for(auto it = root_tray_it; it != root_path.end(); ++it) {
++      const auto pose = motion_graph_.GetPoseFromVertex(it->first.vert).value();
++      if(const auto registered = state.occupancy_history.AddOccupant(pose, root_tray_collision_id, event, true);
++          !registered) {
++        return registered;
++      }
++    }
+ 
+     if(const auto applied = ApplyToWorkingState(*event, state.working_state); !applied) {
+       return applied;

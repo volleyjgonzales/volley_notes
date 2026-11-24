@@ -1,0 +1,11 @@
+test: BayJob.TmpEp2
+description: TMP SW2-1121 episode 2 (log id 070449D59E00), INSERT b21 with a REBALANCE in one request.
+initial_state: 5675_pecos_all/tmp_ep2
+scheduler:
+  target_insert_ready_bay_fraction: 0.5
+request:
+  jobs:
+  - type: INSERT
+    bay_id: 21
+    payload: 00000000-0000-0000-0000-000000000027
+  - type: REBALANCE_GARAGE

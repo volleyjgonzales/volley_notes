@@ -1,0 +1,113 @@
+agvs:
+- id: 1
+  state: 4  # stopped
+  pose: {node_id: 8, heading: 90}
+trays:
+- id: 1
+  pose: {node_id: 2, heading: 90}
+  payload_id: 00000000-0000-0000-0000-000000000001
+- id: 2
+  pose: {node_id: 3, heading: 90}
+  payload_id: 00000000-0000-0000-0000-000000000002
+- id: 3
+  pose: {node_id: 5, heading: 90}
+  payload_id: 00000000-0000-0000-0000-000000000003
+- id: 4
+  pose: {node_id: 6, heading: 90}
+  payload_id: 00000000-0000-0000-0000-000000000004
+- id: 5
+  pose: {node_id: 15, heading: 90}
+  payload_id: 00000000-0000-0000-0000-000000000005
+- id: 6
+  pose: {node_id: 17, heading: 90}
+  payload_id: 00000000-0000-0000-0000-000000000006
+- id: 7
+  pose: {node_id: 19, heading: 90}
+  payload_id: 00000000-0000-0000-0000-000000000007
+- id: 8
+  pose: {node_id: 20, heading: 90}
+  payload_id: 00000000-0000-0000-0000-000000000008
+- id: 9
+  pose: {node_id: 23, heading: 90}
+  payload_id: 00000000-0000-0000-0000-000000000009
+- id: 10
+  pose: {node_id: 24, heading: 90}
+  payload_id: 00000000-0000-0000-0000-000000000010
+- id: 11
+  pose: {node_id: 21, heading: 90}
+bays:
+- id: 7
+  state: 3  # ready to insert
+- id: 21
+  state: 2  # ready to retrieve
+payloads:
+- payload:
+    id: 00000000-0000-0000-0000-000000000001
+    mass: 1000.0
+    length_m: 5.181
+    width_m: 2.2088
+    height_m: 1.5
+  tray_id: 1
+- payload:
+    id: 00000000-0000-0000-0000-000000000002
+    mass: 1000.0
+    length_m: 5.181
+    width_m: 2.2088
+    height_m: 1.5
+  tray_id: 2
+- payload:
+    id: 00000000-0000-0000-0000-000000000003
+    mass: 1000.0
+    length_m: 5.181
+    width_m: 2.2088
+    height_m: 1.5
+  tray_id: 3
+- payload:
+    id: 00000000-0000-0000-0000-000000000004
+    mass: 1000.0
+    length_m: 5.181
+    width_m: 2.2088
+    height_m: 1.5
+  tray_id: 4
+- payload:
+    id: 00000000-0000-0000-0000-000000000005
+    mass: 1000.0
+    length_m: 5.181
+    width_m: 2.2088
+    height_m: 1.5
+  tray_id: 5
+- payload:
+    id: 00000000-0000-0000-0000-000000000006
+    mass: 1000.0
+    length_m: 5.181
+    width_m: 2.2088
+    height_m: 1.5
+  tray_id: 6
+- payload:
+    id: 00000000-0000-0000-0000-000000000007
+    mass: 1000.0
+    length_m: 5.181
+    width_m: 2.2088
+    height_m: 1.5
+  tray_id: 7
+- payload:
+    id: 00000000-0000-0000-0000-000000000008
+    mass: 1000.0
+    length_m: 5.181
+    width_m: 2.2088
+    height_m: 1.5
+  tray_id: 8
+- payload:
+    id: 00000000-0000-0000-0000-000000000009
+    mass: 1000.0
+    length_m: 5.181
+    width_m: 2.2088
+    height_m: 1.5
+  tray_id: 9
+- payload:
+    id: 00000000-0000-0000-0000-000000000010
+    mass: 1000.0
+    length_m: 5.181
+    width_m: 2.2088
+    height_m: 1.5
+  tray_id: 10

@@ -1,0 +1,8 @@
+test: BayJob.TmpTwoBaysA
+description: TMP SW2-1121 Justin's two-bay case.
+initial_state: 5675_pecos_combined/tmp_full_empty_tray_in_b21_b7_ready_to_retrieve
+scheduler:
+  target_insert_ready_bay_fraction: 0.5
+request:
+  jobs:
+  - type: REBALANCE_GARAGE
