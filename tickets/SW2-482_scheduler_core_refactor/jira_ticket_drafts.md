@@ -315,8 +315,9 @@ pipeline's structure is enforced, not just intended. No behaviour change.
 
 #### Scope
 
-- A folder and library target each for job expansion, validation, motion planning and the action
-  graph, next to tray assignment's.
+- A folder and library target each for validation, motion planning and the action graph, next to
+  tray assignment's. Job expansion's library comes from SW2-1353; this ticket adds it to the boundary
+  check. (Applied to Jira 2026-11-23.)
 - Motion planning: `PlanMotions` becomes a free function.
 - Action graph: the builders in the anonymous namespace and `InsertVrcActionsIntoDag` move into
   the library, with narrower inputs than the whole plan context.
@@ -352,9 +353,11 @@ change, apart from failures being returned.
 #### Scope
 
 - `agv_assignment` folder, library and test target, in the layout of `tray_assignment`.
-- The cost functions as pure functions: `ComputeAgvAssignmentCost`, `ComputeTravelDuration`,
-  `ComputeAgvPickupDuration`, `ComputeAgvLiftDuration`, `ComputeAgvMoveDuration` and the edge
-  costs.
+- The cost functions as pure functions: `ComputeAgvAssignmentCost`, `ComputeAgvPickupDuration`,
+  `ComputeAgvLiftDuration`, `ComputeAgvMoveDuration` and the edge costs. `ComputeTravelDuration` and
+  the unoccupied-charger search are already free in the shared scheduler library (SW2-1353): the
+  module calls them, and the forwarding `Scheduler::ComputeTravelDuration` member is deleted.
+  (Applied to Jira 2026-11-23.)
 - An entry point that still writes the event DAG (`SolveInPlace(input, event_dag)`), so the stage
   moves without a new interface.
 - `stdx::Result` / `stdx::Expected` in place of the four `throw std::runtime_error` in
