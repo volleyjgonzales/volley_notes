@@ -1,0 +1,614 @@
+<!doctype html>
+<!-- Source of collision_table_design.html. Edit this file, then run: python3 scripts/build_design_doc.py
+     Each "fig:NAME" comment marker below is replaced by figures/NAME.svg, drawn by that script. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Collision table design</title>
+<meta name="description" content="Design of SW2-1350 (PR #1098): the collision table stored as flat index lists, cached in a binary file named after its identity.">
+<style>
+/*FONTS*/
+:root {
+  color-scheme: light;
+  --bg: #FFFFFF; --bg-deep: #F1F5F9; --card: #F8FAFC; --line: #CBD5E1; --line-strong: #94A3B8;
+  --fg: #0F172A; --fg2: #334155; --muted: #64748B;
+  --green: #15803D; --sky: #0369A1; --violet: #6D28D9; --amber: #B45309; --red: #B91C1C; --old: #64748B;
+  --sans: 'IBM Plex Sans', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 var(--sans); }
+.layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 48px; max-width: 1360px; margin: 0 auto;
+  padding: 40px 32px 96px; }
+nav.toc { position: sticky; top: 24px; align-self: start; max-height: calc(100vh - 48px); overflow: auto;
+  font-size: 14px; border-right: 1px solid var(--line); padding-right: 20px; }
+nav.toc .label { font: 600 11px/1 var(--mono); letter-spacing: .08em; color: var(--muted); text-transform: uppercase;
+  margin: 4px 0 12px; }
+nav.toc ol { list-style: none; margin: 0; padding: 0; counter-reset: s; }
+nav.toc li { counter-increment: s; margin: 0; }
+nav.toc a { display: block; padding: 4px 0; color: var(--fg2); text-decoration: none; }
+nav.toc a::before { content: counter(s) ". "; color: var(--muted); font-variant-numeric: tabular-nums; }
+nav.toc a:hover { color: var(--sky); }
+main { min-width: 0; }
+.prose { max-width: 820px; }
+header.title { margin-bottom: 28px; }
+header.title .eyebrow { font: 600 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--green); }
+h1 { font-size: 34px; line-height: 1.2; margin: 10px 0 12px; font-weight: 600; letter-spacing: -.01em; }
+h2 { font-size: 24px; line-height: 1.3; margin: 56px 0 12px; padding-top: 18px; border-top: 1px solid var(--line);
+  font-weight: 600; }
+h2 .n { color: var(--muted); font-weight: 500; margin-right: 6px; }
+h3 { font-size: 18px; margin: 30px 0 8px; font-weight: 600; }
+p { margin: 0 0 14px; }
+.meta { color: var(--muted); font-size: 14px; }
+.meta code { font-size: 13px; }
+a { color: var(--sky); }
+code { font: 0.88em/1.4 var(--mono); background: var(--bg-deep); border: 1px solid #E2E8F0; border-radius: 4px;
+  padding: 0 4px; overflow-wrap: anywhere; }
+pre { font: 13px/1.55 var(--mono); background: var(--bg-deep); border: 1px solid var(--line); border-radius: 8px;
+  padding: 14px 16px; overflow-x: auto; }
+pre code { background: none; border: 0; padding: 0; white-space: pre; }
+ul, ol { margin: 0 0 14px; padding-left: 22px; }
+li { margin: 4px 0; }
+strong { font-weight: 600; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 12px; margin: 18px 0 22px; }
+.tile { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; background: var(--card); }
+.tile .k { font-size: 13px; color: var(--muted); }
+.tile .v { font: 600 21px/1.25 var(--sans); margin-top: 6px; }
+.tile .v .from { color: var(--old); font-weight: 500; font-size: 16px; }
+.tile .v .to { color: var(--green); }
+.tile .s { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+table { border-collapse: collapse; width: 100%; margin: 8px 0 18px; font-size: 14.5px; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; color: var(--fg2); background: var(--bg-deep); border-bottom: 1px solid var(--line-strong); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td .good { color: var(--green); font-weight: 600; }
+.table-wrap { overflow-x: auto; }
+.callout { border-left: 3px solid var(--sky); background: #F0F9FF; padding: 12px 16px; border-radius: 0 8px 8px 0;
+  margin: 16px 0 20px; }
+.callout.warn { border-color: var(--amber); background: #FFFBEB; }
+.callout.ok { border-color: var(--green); background: #F0FDF4; }
+.callout p:last-child, .callout ul:last-child { margin-bottom: 0; }
+figure { margin: 24px 0 30px; }
+.fig-canvas { position: relative; border: 1px solid var(--line); border-radius: 12px; background: #fff; padding: 6px;
+  overflow-x: auto; }
+.fig-canvas svg { display: block; margin: 0 auto; }
+.fig-file { position: absolute; right: 10px; top: 8px; font: 11px/1 var(--mono); color: var(--muted);
+  text-decoration: none; opacity: 0; transition: opacity .15s; }
+.fig-canvas:hover .fig-file { opacity: 1; }
+figcaption { font-size: 14px; color: var(--fg2); margin-top: 10px; max-width: 900px; }
+figcaption b { color: var(--fg); }
+.pill { display: inline-block; font: 600 11px/1 var(--mono); padding: 4px 7px; border-radius: 999px; vertical-align: 2px; }
+.pill.done { color: var(--green); background: #DCFCE7; }
+.pill.not { color: var(--old); background: #E2E8F0; }
+.pill.est { color: var(--amber); background: #FEF3C7; }
+dl.defs { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 10px 0 18px; }
+dl.defs dt { font: 600 14px/1.6 var(--mono); color: var(--fg); }
+dl.defs dd { margin: 0; }
+footer { margin-top: 64px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 16px; }
+@media (max-width: 980px) {
+  .layout { grid-template-columns: 1fr; gap: 0; padding: 24px 16px 64px; }
+  nav.toc { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line);
+    padding: 0 0 16px; margin-bottom: 8px; }
+  h1 { font-size: 27px; }
+  dl.defs { grid-template-columns: 1fr; }
+}
+@media print { nav.toc { display: none; } .layout { display: block; } .fig-canvas { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="toc" aria-label="Contents">
+  <div class="label">Contents</div>
+  <ol>
+    <li><a href="#summary">Summary</a></li>
+    <li><a href="#answers">What the table answers</a></li>
+    <li><a href="#lookup">Lookup or on the fly</a></li>
+    <li><a href="#before">What was wrong on main</a></li>
+    <li><a href="#memory">The table in memory</a></li>
+    <li><a href="#generator">How the table is built</a></li>
+    <li><a href="#identity">The cache file's identity</a></li>
+    <li><a href="#format">The file format</a></li>
+    <li><a href="#startup">Start-up, saving and pruning</a></li>
+    <li><a href="#correctness">Why the answers are unchanged</a></li>
+    <li><a href="#results">Results</a></li>
+    <li><a href="#changes">Behaviour and API changes</a></li>
+    <li><a href="#later">Left for later</a></li>
+    <li><a href="#sources">Sources</a></li>
+  </ol>
+</nav>
+<main>
+<header class="title prose">
+  <div class="eyebrow">SW2-1350 · design</div>
+  <h1>Collision table: flat index lists and a binary cache file</h1>
+  <p class="meta">PR <a href="https://github.com/VolleyAutomation/volley/pull/1098">VolleyAutomation/volley#1098</a>,
+  branch <code>jmg/SW2-1350/collision-table-flat</code> at <code>57091c75c</code> (open on 2026-11-24).
+  Study and measurements: <code>findings.md</code> in this folder. Written 2026-11-24.</p>
+</header>
+
+<section id="summary" class="prose">
+<h2><span class="n">1</span>Summary</h2>
+<p>The scheduler and central each load a <em>collision table</em> at start-up: for every pose and move in the
+garage, which poses and moves an AGV, tray, tray legs, bay door or payload would collide with. The table on
+<code>main</code> was right but expensive: nested hash maps in memory and one large JSON file on disk. This change
+keeps every answer and replaces how the table is stored, cached and built.</p>
+<div class="tiles">
+  <div class="tile"><div class="k">Memory kept per process, Arkona</div>
+    <div class="v"><span class="from">763 MB</span> → <span class="to">26 MB</span></div></div>
+  <div class="tile"><div class="k">Load at start-up, Arkona</div>
+    <div class="v"><span class="from">11.5 s</span> → <span class="to">0.18 s</span></div>
+    <div class="s">peak 7.7 GB → 46 MB</div></div>
+  <div class="tile"><div class="k">Cache file, Arkona</div>
+    <div class="v"><span class="from">651 MB</span> → <span class="to">27 MB</span></div></div>
+  <div class="tile"><div class="k">Build without a cache, Arkona</div>
+    <div class="v"><span class="from">100 s</span> → <span class="to">9.5 s</span></div>
+    <div class="s">peak 13 GB → 0.3 GB</div></div>
+  <div class="tile"><div class="k">CI <code>colcon test</code>, scheduler</div>
+    <div class="v"><span class="from">211 s</span> → <span class="to">16 s</span></div>
+    <div class="s">whole PR run 19.8–22.5 → 17.3 min</div></div>
+</div>
+<p>Four ideas carry the design:</p>
+<ol>
+  <li><strong>Dense indices and flat lists.</strong> Poses and edges get numbers in graph order. Every list the
+  table can return lives in one packed <code>uint16</code> array; an offset array says where each list starts.
+  A query computes its list's number and returns two views; nothing is copied (<a href="#memory">section 5</a>).</li>
+  <li><strong>Footprints placed once, candidates picked first.</strong> The generator computes each footprint
+  once per location and compares only locations whose floors and enclosing circles allow a collision
+  (<a href="#generator">section 6</a>).</li>
+  <li><strong>A file named after what the table is computed from.</strong> A 64-bit hash of every placed
+  footprint, location and version names the cache file, so a change to the AGV or tray dimensions gives a new
+  file (<a href="#identity">section 7</a>).</li>
+  <li><strong>The cache is optional.</strong> A missing, damaged, foreign or unreadable file, or an unusable
+  cache folder, only means that the table is built. The file is checked in full before any of it is used and
+  published by rename (<a href="#startup">section 9</a>).</li>
+</ol>
+<div class="callout ok"><p><strong>Unchanged:</strong> which pairs collide. The table matches a brute-force
+reference table on all 24 layouts in <code>site_config</code>, and the scheduler suite passes with
+<code>SCHEDULER_CHECK_RECORDINGS=1</code> and no recording changes (<a href="#correctness">section 10</a>).</p></div>
+</section>
+
+<section id="answers" class="prose">
+<h2><span class="n">2</span>What the table answers</h2>
+<p>A <strong>resource</strong> is something with a footprint: <code>BAY_ODP</code> (the bay door's opening),
+<code>TRAY_LEGS</code>, <code>TRAY</code>, <code>AGV</code>, and one <code>PAYLOAD</code> per parking window of
+the layout. Arkona has 10 windows, so 15 resources. A <strong>location</strong> is a pose (a node and a heading,
+one per garage-graph vertex) or an edge (a directed pair of poses, one per graph edge). A footprint has one shape per location and no time: at a pose it is the resource's
+rectangle; on an edge it is the convex hull of the rectangle at both ends, which for a straight move at one heading is
+exactly the area swept during the move; for a turn in place it is a 32-sided circle as wide as the rectangle's
+diagonal.</p>
+<p>The table answers two kinds of query, each with a reference (resource, location) and a candidate resource:</p>
+<dl class="defs">
+  <dt>list</dt><dd>every pose and every edge where the candidate resource would collide with the reference.
+  This is what most heavy users ask.</dd>
+  <dt>pair</dt><dd>yes or no for one candidate location.</dd>
+</dl>
+</section>
+<figure>
+  <!-- fig:01_what_the_table_answers -->
+  <figcaption><b>Figure 1.</b> A toy layout with real footprint sizes (tray 14 ft × 7 ft, AGV 157.5 in × 73.5 in)
+  and a tray at P1. Cards 1 to 3 each ask a pair question about one AGV location and show the shape the table
+  uses for it; card 4 asks the list question, whose answer contains every location of cards 1 and 2 that
+  collides. Card 3 is illustrative, since the toy layout has no turn edges. The build script computes every
+  answer with the table's rule (the shapes overlap); figure 4 reuses this layout.</figcaption>
+</figure>
+<section class="prose">
+<p>Who asks what, on <code>main</code> before this change (<code>findings.md</code>, section 2):</p>
+<div class="table-wrap"><table>
+  <tr><th>Caller</th><th>Kind</th><th>What it asks</th></tr>
+  <tr><td>SIPP set-up, <code>AgvPlanner::AvoidMotionIn</code></td><td>list</td><td>for each committed motion and
+  planned footprint, every pose and edge to block in the safe-interval table</td></tr>
+  <tr><td><code>BuildTraversabilityMask(s)</code>, <code>BuildKeepOutMasks</code></td><td>list</td><td>per tray, AGV,
+  bay and disabled node: everything a footprint may not occupy; called from ten places in the scheduler</td></tr>
+  <tr><td><code>GarageOccupancyChecker::AddOccupant</code></td><td>list</td><td>action-graph ordering, tray-assignment
+  occupancy, central's safety checker</td></tr>
+  <tr><td><code>AreMotionsColliding</code>, <code>FindCollisions</code>, <code>GetCollisionFreeStart</code></td>
+  <td>pair</td><td>timeline validation, motion against motion</td></tr>
+  <tr><td>Tray path search neighbours</td><td>pair</td><td>every placed tray against every expanded edge</td></tr>
+  <tr><td>Tray and AGV assignment, <code>IsOverlappingIllegalPose</code></td><td>pair</td><td>pose against pose</td></tr>
+</table></div>
+<p>The SIPP search loop itself reads only its safe-interval table and masks. It never calls the collision
+table, so this change does not touch the long Arkona route searches (SW2-1317, SW2-1318).</p>
+</section>
+
+<section id="lookup" class="prose">
+<h2><span class="n">3</span>Lookup or on the fly</h2>
+<p>The study first asked whether a precomputed table is worth having at all, or whether collisions should be
+computed when asked. The answer depends on the kind of query:</p>
+<ul>
+  <li><strong>Pair queries</strong> on the fly, with each footprint cached per location, cost 31 to 370 ns on
+  Arkona. That beat <code>main</code>'s table (950 to 1,310 ns), but only because <code>main</code> copied a whole
+  hash set on every call. A table read without the copy is faster still.</li>
+  <li><strong>List queries</strong> on the fly would have to test every candidate location: about 35 µs with a
+  broad phase and 90 µs without, against 0.8 µs on <code>main</code> and about 30 ns for a flat list. SIPP
+  set-up, mask building and the occupancy checker ask only list queries.</li>
+</ul>
+<p>So the table stays, and the work is in its implementation.</p>
+</section>
+<figure>
+  <!-- fig:02_lookup_vs_on_the_fly -->
+  <figcaption><b>Figure 2.</b> Cost of one query on Arkona (510 poses, 1,336 edges, 15 resources), log scale.
+  Study benchmark on random keys, single thread, <code>-O2 -g</code> with asserts. "This PR" was re-measured at
+  <code>4dbd843ea</code> over three runs; the others are from the study (<code>findings.md</code>, section 3).
+  List queries on the fly are estimates from measured parts: 1,846 candidate locations at 31 ns plus about
+  124 polygon tests at 0.28 µs. Hover a bar for its value.</figcaption>
+</figure>
+<section class="prose">
+<p>The options the study weighed, and what this change did with each:</p>
+<div class="table-wrap"><table>
+  <tr><th>Option</th><th>Gain</th><th>Cost or risk</th><th>Here</th></tr>
+  <tr><td>A. Stop copying in <code>Query</code></td><td>pair 1,250 → about 370 ns</td><td>none; same data</td>
+  <td><span class="pill done">folded into B</span></td></tr>
+  <tr><td>B. Flat lists and a binary cache</td><td>memory, load, peak, lookups; closes the stale-cache hazard</td>
+  <td>enumeration order changes from hash order to graph order</td><td><span class="pill done">done</span></td></tr>
+  <tr><td>C. Faster generator</td><td>rebuild 100 s → 9.5 s</td><td>must give the same answers</td>
+  <td><span class="pill done">done</span></td></tr>
+  <tr><td>D. No cache file, build at every start</td><td>no file to keep right</td><td>9.5 s at every Arkona start</td>
+  <td><span class="pill not">not done</span></td></tr>
+  <tr><td>E. Fully on the fly</td><td>no table at all</td><td>list queries 40 to 100 times slower than <code>main</code></td>
+  <td><span class="pill not">not done</span></td></tr>
+  <tr><td>F. Compute each list on first use</td><td>no start-up cost</td><td>locking in a shared <code>const</code> table;
+  latency inside plan requests</td><td><span class="pill not">not done</span></td></tr>
+  <tr><td>G. Deduplicate lists</td><td>about 1 MB on Arkona (1,468 distinct of 415,350 lists)</td><td>another
+  indirection; 26 MB is already small</td><td><span class="pill not">later, if needed</span></td></tr>
+  <tr><td>Bit matrix</td><td>pair query 9 ns</td><td>96 MB on Arkona; list queries would scan rows</td>
+  <td><span class="pill not">not done</span></td></tr>
+</table></div>
+</section>
+
+<section id="before" class="prose">
+<h2><span class="n">4</span>What was wrong on main</h2>
+<ul>
+  <li><strong>Copies.</strong> Every pair query copied a whole <code>unordered_set</code> before searching it, and
+  signalled "no entry" by catching <code>std::out_of_range</code>. Every list query returned both sets by value.</li>
+  <li><strong>Size.</strong> Four maps of maps of maps of sets, one heap node per entry, both directions stored:
+  763 MB per process on Arkona, about 1.5 GB for scheduler and central together.</li>
+  <li><strong>Load.</strong> The cache was one JSON file (651 MB for Arkona) parsed whole with
+  <code>nlohmann::json::parse</code>: 11.5 s and a 7.7 GB peak per process. Every scheduler test binary paid
+  about 5 s for the 275_sunrise_b table (SW2-1222).</li>
+  <li><strong>Build.</strong> Every polygon was rebuilt inside the innermost loop over all pairs: 100 s and a 13 GB
+  peak on Arkona.</li>
+  <li><strong>Stale tables.</strong> The file was named after the md5 of the layout YAML only. The footprint sizes
+  live in the code, so changing them kept loading the old table (SW2-1351; PR #1073 is such a change). A comment
+  edit in the YAML, on the other hand, forced a full rebuild.</li>
+  <li><strong>Unsafe file handling.</strong> The file was written in place, not renamed into place, and old files
+  were pruned by name prefix, so <code>576_eccles</code> also counted and deleted <code>576_eccles_half</code> files.</li>
+</ul>
+</section>
+
+<section id="memory" class="prose">
+<h2><span class="n">5</span>The table in memory</h2>
+<p>The constructor numbers the poses (from the graph's vertices) and then the edges (from its edges) in graph
+order. A pose or edge that appears twice gets one number: 38_gramercy's graph holds one edge twice, and the
+hash sets on <code>main</code> listed it once too. Two hash maps, <code>pose_indices_</code> and
+<code>edge_indices_</code>, turn a <code>Pose</code> or <code>Edge</code> back into its number.</p>
+</section>
+<figure>
+  <!-- fig:03_storage_before_after -->
+  <figcaption><b>Figure 3.</b> The same relation in two layouts. Left: one of the four nested maps on
+  <code>main</code>. Right: the members that replace them. R resources, L = P + E locations; sizes are for
+  Arkona.</figcaption>
+</figure>
+<section class="prose">
+<p>A key is (reference resource <em>r</em>, reference location <em>l</em>, candidate resource <em>c</em>). It
+owns two lists, one of poses and one of edges, because a list query returns them separately and each holds
+indices into its own array. The lists are laid out with the reference resource outermost, then the reference
+location (poses first, then edges), then the candidate resource. List number <em>n</em> is
+<code>collision_indices_[list_offsets_[n], list_offsets_[n + 1])</code>; one extra offset ends the last list.</p>
+<pre><code>pose list = 2 · ((r · L + l) · R + c)        // l of an edge is P + its edge index
+edge list = pose list + 1
+offsets   = 2 · R · L · R + 1                // Arkona: 830,701 × 4 B = 3.3 MB
+entries   = number of colliding (key, location) pairs   // Arkona: 11,751,128 × 2 B = 23.5 MB</code></pre>
+</section>
+<figure>
+  <!-- fig:04_list_addressing -->
+  <figcaption><b>Figure 4.</b> The query of figure 1, step by step. The offsets and indices are those the toy
+  layout would have; <em>o</em> is wherever list 576 starts.</figcaption>
+</figure>
+<section class="prose">
+<h3>Queries</h3>
+<ul>
+  <li><strong>List query</strong>: one hash lookup for the reference location, the list number, two offsets.
+  It returns <code>CollisionLocations { PoseView poses; EdgeView edges; }</code>. A view holds a pointer to
+  <code>poses_</code> or <code>edges_</code> and a <code>std::span</code> of indices; its forward iterator
+  dereferences to the <code>Pose</code> or <code>Edge</code>. Views expire when the table is moved, assigned or
+  destroyed. About 25 to 32 ns per call, against 797 ns on <code>main</code>.</li>
+  <li><strong>Pair query</strong>: the same list, the candidate's index from the other hash map, then
+  <code>std::ranges::binary_search</code>. Lists are sorted by construction. 127 to 150 ns with a collision, 90
+  to 106 ns without, on Arkona.</li>
+  <li><strong>Unknown keys</strong>: an unknown resource or location collides with nothing: empty views,
+  <code>false</code>. No exceptions.</li>
+</ul>
+<p>Callers did not change, except for one parameter type in <code>traversability_mask.cpp</code>: they bind
+<code>auto [poses, edges]</code> and loop or <code>insert(begin, end)</code>. Lists now come in graph order, where
+<code>main</code> gave hash order; the callers only insert into sets or subtract intervals, and the recordings
+confirm that order does not change any plan.</p>
+<h3>Limits</h3>
+<div class="table-wrap"><table>
+  <tr><th>What</th><th class="num">Limit</th><th>Why</th></tr>
+  <tr><td>Resources</td><td class="num">256</td><td><code>CollisionEntityId_t</code> is 8 bits</td></tr>
+  <tr><td>Poses, and separately edges</td><td class="num">65,536</td><td>indices are <code>uint16_t</code></td></tr>
+  <tr><td>Offsets (2 · R · L · R + 1)</td><td class="num">2<sup>28</sup></td><td>1 GiB of offsets</td></tr>
+  <tr><td>Entries</td><td class="num">2<sup>32</sup> − 1</td><td>offsets are <code>uint32_t</code></td></tr>
+</table></div>
+<p><code>CollisionTable::CheckSize</code> checks these before any index is given out; above them the
+constructor throws with a message naming the layout. Arkona uses 15 resources, 510 poses, 1,336 edges and
+830,701 offsets.</p>
+</section>
+
+<section id="generator" class="prose">
+<h2><span class="n">6</span>How the table is built</h2>
+<p>The generator applies the same rules as <code>main</code>, in the same order, but does the expensive work
+once and skips pairs that cannot collide.</p>
+</section>
+<figure>
+  <!-- fig:05_generator -->
+  <figcaption><b>Figure 5.</b> The stages of <code>BuildLists</code> and the constructor work before it
+  (<code>collision_table.cpp</code>). Stages 5 to 7 run for every key.</figcaption>
+</figure>
+<section class="prose">
+<p>The broad phase (stage 5) relies on one property, checked while building: every footprint at a location
+shares that location's centre (a pose's node, or an edge's midpoint). One circle of the largest radius then
+encloses all of them, and if two enclosing circles do not meet, no pair of footprints at those two locations
+can meet either. The prefilter therefore drops no colliding pair.</p>
+</section>
+<figure>
+  <!-- fig:06_candidate_tests -->
+  <figcaption><b>Figure 6.</b> The three tests, schematic. Panels 2 and 3 use the real tray and AGV sizes; the
+  case in panel 3, top, is why the circle test alone would not do.</figcaption>
+</figure>
+<section class="prose">
+<h3>Rules kept exactly</h3>
+<ul>
+  <li><strong>Floors:</strong> two locations can collide when they share a floor (either end of an edge counts),
+  or when both are on a VRC.</li>
+  <li><strong>Bay door:</strong> placed only at bay poses, never on an edge, and never tested against another bay
+  door.</li>
+  <li><strong>Circle before shape:</strong> the bounding-circle test is part of the rule, not only a shortcut:
+  the turn polygon is buffered past its circle and the legs' radius is an approximation, so dropping it could
+  add pairs. On 550_w21st no pair depends on it (measured).</li>
+  <li><strong>Edges exchanged:</strong> when the reference is an edge, an edge candidate also collides if the
+  test passes with the two edges exchanged. <code>main</code> wrote these reciprocal entries; the review found
+  no pair on tiny_lot, 550_w21st or 38_gramercy where only the exchanged test is true. It stays so that the
+  answers match bit for bit; changing it would be a separate, re-recorded change.</li>
+</ul>
+<h3>Why it is faster</h3>
+<p>On Arkona, <code>main</code> went through all 766,736,100 ordered pairs of (resource, location) cells,
+rebuilt the polygons inside that innermost loop, stored the results in nested maps and wrote them as JSON. The new generator
+places 27,690 footprints (15 resources × 1,846 locations) once, compares enclosing circles to choose
+candidates, and appends straight into the two arrays. Cold start: <strong>100 s and 13 GB → 9.5 s and
+0.3 GB</strong>. With the binary cache but the old generator it took 71.8 s, so most of the gain is the
+generator, not the file.</p>
+</section>
+
+<section id="identity" class="prose">
+<h2><span class="n">7</span>The cache file's identity</h2>
+<p>The file is <code>~/.cache/volley/&lt;layout&gt;_collision_table_&lt;identity&gt;.bin</code>. The identity is a
+64-bit FNV-1a hash of what the generator consumes, computed from the footprints already placed for the build,
+so a start with a cached file still places them (0.09 s in all for 275_sunrise_b).</p>
+</section>
+<figure>
+  <!-- fig:07_identity -->
+  <figcaption><b>Figure 7.</b> The hash inputs in the order <code>ComputeIdentity</code> adds them. Shape vertices
+  are hashed as raw doubles, so the identity follows any change to the footprints, layout positions or graph.</figcaption>
+</figure>
+<section class="prose">
+<ul>
+  <li><strong>Footprint changes give a new file.</strong> This closes the hazard of SW2-1351 for the new format:
+  a change to <code>kAgvLength</code>, <code>kTrayWidth</code> or the leg positions (PR #1073) changes every
+  placed footprint, hence the name. Tests <code>NamesFileAfterFootprints</code> and
+  <code>NamesFileAfterNodePositions</code>.</li>
+  <li><strong>Unrelated YAML edits keep the file.</strong> The layout file's md5 is no longer part of the name
+  (test <code>KeepsFileForUnrelatedEdit</code>).</li>
+  <li><strong>Rule changes need a hand bump.</strong> The hash sees inputs, not code. Raise
+  <code>kCollisionRulesVersion</code> in <code>collision_table.cpp</code> whenever a collision rule or the shape
+  code changes; otherwise old files keep giving the old answers.</li>
+  <li><strong>Platform differences only cost a rebuild.</strong> A compiler, flag or library change that moves a
+  vertex by one bit gives another name, hence another file. <code>BOOST_VERSION</code> is hashed for the same
+  reason.</li>
+  <li><strong>FNV-1a is not cryptographic.</strong> It does not need to be: the header also carries the
+  resource, pose, edge and offset counts, and they must all match.</li>
+</ul>
+</section>
+
+<section id="format" class="prose">
+<h2><span class="n">8</span>The file format</h2>
+<p>The file is the two arrays as they sit in memory, behind a fixed header and followed by a checksum.</p>
+</section>
+<figure>
+  <!-- fig:08_file_layout -->
+  <figcaption><b>Figure 8.</b> <code>collision_table_cache.cpp</code>, format version 1. Native little-endian,
+  enforced by a <code>static_assert</code>.</figcaption>
+</figure>
+<section class="prose">
+<p><strong>Why a hand-written format and not a serialisation library.</strong> Only this code reads the file.
+The checks that matter (right table, undamaged, safe to index) are specific to this table, whatever library
+frames the bytes: a library would still need the identity comparison, the bounds checks of figure 10 and the
+atomic publication. The format is a few dozen lines, adds no dependency, and lets the reader put each array
+straight into the vector that keeps it. <code>common_ros</code> drops its <code>nlohmann_json</code> dependency.</p>
+</section>
+
+<section id="startup" class="prose">
+<h2><span class="n">9</span>Start-up, saving and pruning</h2>
+<p>The constructor never depends on the cache. Every cache function returns an error value
+(<code>stdx::Expected</code>, <code>stdx::Result</code>) rather than throwing, and the constructor logs each outcome
+once with the file's path.</p>
+</section>
+<figure>
+  <!-- fig:09_startup_flow -->
+  <figcaption><b>Figure 9.</b> The paths through the <code>CollisionTable</code> constructor. <code>Load</code>
+  returns lists, no lists (no file) or an error (an unusable file); only the first skips the build.</figcaption>
+</figure>
+<figure>
+  <!-- fig:10_load_checks -->
+  <figcaption><b>Figure 10.</b> <code>collision_table_cache::Load</code>, in order. The strings are the reasons
+  logged in <code>WARN Cached collision table &lt;file&gt; is not used: &lt;reason&gt;</code>. The file is opened
+  once and read through the same descriptor, so it cannot be swapped between the checks.</figcaption>
+</figure>
+<section class="prose">
+<h3>Saving</h3>
+<ul>
+  <li>The directory is created only when saving; resolving the path does no I/O.</li>
+  <li><code>mkstemp</code> creates <code>&lt;file&gt;.tmp.XXXXXX</code> next to the target, the header, arrays and
+  checksum are written with mode 0644, and the file is renamed over the target. A reader sees the previous file
+  or the whole new one. On a cold start scheduler and central may both build and both rename; either file is
+  correct, and the test <code>ReadersSeeOneWholeFile</code> runs writers against a reader.</li>
+  <li>A failed save logs a warning, removes the temporary file and keeps the table in memory.</li>
+</ul>
+<h3>Pruning</h3>
+<ul>
+  <li>After a save, keep the 5 newest <code>.bin</code> files of the layout and remove the layout's temporary files
+  older than an hour. Best effort: a failure is a warning.</li>
+  <li>Only regular files whose names match the exact grammar count:
+  <code>&lt;layout&gt;_collision_table_</code> + 16 lower-case hex digits + <code>.bin</code>. Another layout whose
+  name starts with this one's is never touched, nor are symbolic links.</li>
+</ul>
+<h3>CI</h3>
+<p><code>.github/actions/collision-table-cache</code> syncs <code>*.bin</code> with the shared S3 prefix in place of
+<code>*.json</code> and uploads without <code>--size-only</code>, since a new table can have the size of an old one.
+Pull request runs use the shared cache; runs on <code>main</code> and release branches do not, so they always build
+their tables.</p>
+</section>
+
+<section id="correctness" class="prose">
+<h2><span class="n">10</span>Why the answers are unchanged</h2>
+<p>Recorded plans must not change, so the new table has to return exactly the old relation, quirks included.
+Evidence, strongest first:</p>
+<ol>
+  <li><strong>A brute-force reference.</strong> <code>test/reference_collision_table.hpp</code> keeps the old
+  rules as plain loops: each footprint placed once, every pair compared, no prefilter, no flat lists. It stays
+  in the test tree as the oracle.
+  <ul>
+    <li><code>CollisionTableComparison.ListsEveryCollisionAlike</code>: every list equal as a set to the
+    reference, nothing listed twice. <code>ListsInGraphOrder</code>: lists are sorted.</li>
+    <li><code>CollisionTablePairComparison.AnswersEveryPairAlike</code>: every pair query, on tiny_lot.</li>
+    <li>Default layouts: tiny_lot, 550_w21st and 38_gramercy. With
+    <code>COLLISION_TABLE_COMPARE_ALL_LAYOUTS=1</code>, all of them. Every table is built in an empty directory,
+    so the test checks the generator, never a cached file.</li>
+    <li>All 24 real layouts passed by name, the seven large ones in a non-sanitised build
+    (203_arkona_court 112 s, 275_sunrise_b 49 s).</li>
+  </ul></li>
+  <li><strong>Byte-identical files.</strong> The new generator wrote the same <code>.bin</code> bytes as the
+  previous generator behind the same file format, for 550_w21st, 275_sunrise_b and 203_arkona_court.</li>
+  <li><strong>An independent check in the study.</strong> The study benchmark compared every ordered pair of
+  (resource, location) cells of the flat table with its own on-the-fly implementation: 766,736,100 pairs on
+  Arkona, 0 mismatches, the 768 exchanged edge entries preserved.</li>
+  <li><strong>Plans.</strong> common_ros 264, motion_planner 89, scheduler 149, scheduler_advanced_tests 7 and
+  central 222 tests pass with <code>SCHEDULER_CHECK_RECORDINGS=1</code>, with no recording change. All 12
+  system-test groups pass on CI.</li>
+</ol>
+<p>The cache has 19 tests in <code>collision_table_cache_tests.cpp</code>: what was saved loads back, a missing
+file, damaged files (truncated, a flipped byte, extra bytes, empty), a hand-written file, other formats and
+other tables, invalid lists behind a valid checksum, more entries than fit, a FIFO at the path, a failed save
+that leaves no temporary file, pruning by file time, readers racing writers, and six tests through the
+constructor (reuse, rebuild over a damaged file, no usable directory, an unrelated YAML edit, changed
+footprints, moved nodes).</p>
+<div class="callout warn"><p><strong>Two system-test defects surfaced.</strong> Faster start-up changed the order
+in which processes come up. (1) The test helper sent its first event to the simulator before the simulator
+offered its service, and ignored the failed request; the slow JSON load used to hide it. It now waits for the
+service and checks each request. (2) <code>system_start_with_lift_up</code> read lift positions from a snapshot
+that never carries them, so it checked nothing; it now reads the AGV reports. Details:
+<code>lift_up_startup_race.md</code>.</p></div>
+</section>
+
+<section id="results" class="prose">
+<h2><span class="n">11</span>Results</h2>
+<p>Local, study benchmark. Load is the constructor with a cached file (it still places the footprints for the
+identity); build is the constructor without one. Arkona is an archived copy of <code>203_arkona_court</code>,
+since the layout is not on <code>main</code>.</p>
+<div class="table-wrap"><table>
+  <tr><th>Layout</th><th>Measure</th><th class="num">Before</th><th class="num">After</th></tr>
+  <tr><td rowspan="5">203_arkona_court<br><span class="meta">510 poses, 1,336 edges</span></td>
+    <td>Cache file</td><td class="num">651 MB</td><td class="num"><span class="good">27 MB</span></td></tr>
+  <tr><td>Load</td><td class="num">11.5 s</td><td class="num"><span class="good">0.18 s</span></td></tr>
+  <tr><td>Peak memory while loading</td><td class="num">7.7 GB</td><td class="num"><span class="good">46 MB</span></td></tr>
+  <tr><td>Memory kept</td><td class="num">763 MB</td><td class="num"><span class="good">26 MB</span></td></tr>
+  <tr><td>Build without a cache, peak</td><td class="num">100 s, 13 GB</td><td class="num"><span class="good">9.5 s, 0.3 GB</span></td></tr>
+  <tr><td rowspan="3">275_sunrise_b</td>
+    <td>Cache file</td><td class="num">294 MB</td><td class="num"><span class="good">12 MB</span></td></tr>
+  <tr><td>Load, peak, kept</td><td class="num">4.9 s, 3.4 GB, 326 MB</td><td class="num"><span class="good">0.09 s, 31 MB, 12 MB</span></td></tr>
+  <tr><td>Build without a cache</td><td class="num">not measured</td><td class="num">6.7 s</td></tr>
+  <tr><td>550_w21st</td><td>Cache file, load</td><td class="num">9.6 MB, 0.18 s</td><td class="num"><span class="good">0.4 MB, 0.006 s</span></td></tr>
+</table></div>
+</section>
+<figure>
+  <!-- fig:11_ci_test_steps -->
+  <figcaption><b>Figure 11.</b> CI <code>colcon test</code> step per package. Before: three recent runs of two
+  other PR branches (45269037760, 45254232263, 45251610380). After: run 45298306505 of this branch, with the
+  tables already in the shared cache. The local run of the five affected packages went from 2 min 55 s to
+  about 30 s.</figcaption>
+</figure>
+<section class="prose">
+<ul>
+  <li><strong>Whole PR run:</strong> 19.8 to 22.5 min before, 17.3 min after.</li>
+  <li><strong>Cold tables:</strong> a run that builds its tables first took 65 s for common_ros (35.7 s of it one
+  576_eccles test) and 36 s for the scheduler. Runs on <code>main</code> are of that kind.</li>
+  <li><strong>This PR's own runs</strong> also had a longer build (the changed header is included by about 90
+  sources, so the compiler cache missed) and longer static analysis (it lints the changed lines). Neither
+  carries over to <code>main</code> after the merge.</li>
+  <li><strong>Lookups</strong> are noisy on random keys; the three re-measured runs gave pair 127 to 150 ns with a
+  collision and list 25 to 32 ns on Arkona. An earlier run measured 154 to 231 ns under concurrent load and did
+  not reproduce.</li>
+</ul>
+</section>
+
+<section id="changes" class="prose">
+<h2><span class="n">12</span>Behaviour and API changes</h2>
+<ul>
+  <li>List queries return <code>CollisionLocations</code> (two views) in graph order, in place of copies of hash
+  sets.</li>
+  <li>JSON tables are no longer read: the first start with this change builds each table. Old <code>.json</code>
+  files stay until deleted.</li>
+  <li>The table holds at most 256 resources, 65,536 poses, 65,536 edges and 2<sup>28</sup> offsets, and fails
+  with a message above that.</li>
+  <li>Static <code>GetCacheFilePath(name, md5)</code> became static <code>GetCacheDirectory()</code> and member
+  <code>GetCacheFilePath()</code>. The constructor takes an optional cache directory (the tests use it in place
+  of changing <code>HOME</code>). <code>CheckSize</code> is new.</li>
+  <li>Code is split: shapes stay in <code>collision_geometry.cpp</code>, the table is in
+  <code>collision_table.cpp</code>, the file in <code>collision_table_cache.{hpp,cpp}</code>. The class declaration
+  stays in <code>collision_geometry.hpp</code>. The table keeps a <code>const GarageGraph*</code> and no logger.</li>
+  <li>The collision test binaries time out after 300 s, not 3,000 s.</li>
+  <li>The generator's per-vertex progress and per-collision debug log lines are gone.</li>
+</ul>
+</section>
+
+<section id="later" class="prose">
+<h2><span class="n">13</span>Left for later</h2>
+<ul>
+  <li><strong>The exchanged edge test.</strong> Kept to match <code>main</code>; it is never decisive on the three
+  layouts searched. Removing it, or confirming it, is its own change with re-recording.</li>
+  <li><strong>Circle test semantics.</strong> Whether the circle test should stay part of the rule. Not checked on
+  Arkona.</li>
+  <li><strong>38_gramercy's duplicate edge.</strong> Whether <code>GarageGraph</code> should reject or collapse
+  parallel edges.</li>
+  <li><strong>A table-only header.</strong> <code>collision_geometry.hpp</code> pulls <code>boost/geometry.hpp</code>
+  into every source that only needs the table; only the occupancy checker and tests use the shapes.</li>
+  <li><strong>Deduplicated lists,</strong> if 26 MB per process ever matters (about 1 MB on Arkona).</li>
+  <li><strong>The S3 cache never deletes old files.</strong> A lifecycle rule on the bucket would.</li>
+  <li><strong>SW2-1351</strong> now matters only for the JSON format on <code>main</code> until this merges.</li>
+</ul>
+</section>
+
+<section id="sources" class="prose">
+<h2><span class="n">14</span>Sources</h2>
+<ul>
+  <li>Code, at <code>57091c75c</code> of <code>jmg/SW2-1350/collision-table-flat</code>:
+  <code>src/common_ros/include/common_ros/collision_geometry.hpp</code>,
+  <code>src/common_ros/src/collision_table.cpp</code>,
+  <code>src/common_ros/include/common_ros/collision_table_cache.hpp</code>,
+  <code>src/common_ros/src/collision_table_cache.cpp</code>, and the tests
+  <code>collision_table_comparison_tests.cpp</code>, <code>collision_table_cache_tests.cpp</code>,
+  <code>reference_collision_table.hpp</code>.</li>
+  <li>This folder: <code>findings.md</code> (study, measurements, implementation log), <code>pr_body.md</code>,
+  <code>ticket.md</code> (SW2-1350), <code>ticket_cache_key.md</code> (SW2-1351),
+  <code>lift_up_startup_race.md</code>, and the benchmark in <code>scripts/</code>.</li>
+  <li>Figures: <code>scripts/build_design_doc.py</code> draws <code>figures/*.svg</code> with the
+  <code>presentations/scheduler_package</code> SVG kit and builds this page from
+  <code>design_doc.src.html</code>.</li>
+</ul>
+</section>
+<footer>SW2-1350 design notes · volley_notes · 2026-11-24</footer>
+</main>
+</div>
+</body>
+</html>
