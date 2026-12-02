@@ -31,9 +31,13 @@ ALIASES = {
     r"v_i": r"v_f",
     r"\delta_i": r"\delta_f",
     r"\mathbf{w}_i": r"\mathbf{w}_f",
-    r"\Delta e_i": r"\Delta e_k",
-    r"e_l": r"e_f",
-    r"e_t": r"e_b",
+    r"e_{y,k}": r"e_y",
+    r"e_{y,k-1}": r"e_y",
+    r"e_{y,i}": r"e_y",
+    r"e_{\theta,k}": r"e_\theta",
+    r"\Delta e_{y,i}": r"\Delta e_{y,k}",
+    r"e_{y,l}": r"e_{y,f}",
+    r"e_{y,t}": r"e_{y,b}",
 }
 # Too short to pick out of a longer expression; matched only when they stand alone.
 EXACT_ONLY = {"k", "n"}
@@ -105,7 +109,10 @@ class Glossary:
                                                       if t in self.by_key]:
             if key in EXACT_ONLY:
                 continue
-            left = r"(?<![A-Za-z\\_^])" if len(key) == 1 else r"(?<![A-Za-z\\])"
+            if key.startswith("\\"):
+                left = ""  # a TeX command cannot be the tail of another symbol
+            else:
+                left = r"(?<![A-Za-z\\_^])" if len(key) == 1 else r"(?<![A-Za-z\\])"
             if key[-1].isalpha():
                 # may carry a tick or order index, never another letter or a named subscript
                 right = r"(?![A-Za-z])(?!_(?!k\b|i\b|n\b|\{k|\{i|\{n|\{\())"
@@ -121,7 +128,7 @@ class Glossary:
         if t in self.by_key:
             return [self.by_key[t]]
         work = re.sub(r"\\(text|operatorname|begin|end)\{[^}]*\}", lambda m: " " * len(m.group(0)), tex)
-        work = re.sub(r"\\d?frac\{d(\\mathbf\{x\})\}\{d[st]\}",
+        work = re.sub(r"\\d?frac\{d(\\mathbf\{e\})\}\{d[st]\}",
                       lambda m: m.group(1).center(len(m.group(0))), work)
         found = {}
         for pat, idx in pats:
@@ -149,7 +156,7 @@ def parse_glossary(protected, store, md, restore):
         if head[0] != "Symbol":
             continue
         for row in cells[2:]:
-            keys = [re.sub(r"\(\\theta\)$", "", store.inline[int(n)]) for n in PLACE_I.findall(row[0])]
+            keys = [re.sub(r"\(\\alpha\)$", "", store.inline[int(n)]) for n in PLACE_I.findall(row[0])]
             if not keys:
                 continue
             fields = [(h, restore(md.renderInline(c), link=False)) for h, c in zip(head[1:], row[1:]) if c]

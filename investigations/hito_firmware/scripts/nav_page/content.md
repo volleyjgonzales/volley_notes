@@ -63,8 +63,8 @@ Each tick in `Step_Run` `[v]`:
 
 **Conventions:**
 
-- Scalars are lowercase italic: $e$, $k_p$.
-- Vectors are bold lowercase, always columns: $\mathbf{x}$.
+- Scalars are lowercase italic: $e_y$, $k_p$.
+- Vectors are bold lowercase, always columns: $\mathbf{e}$.
 - Matrices are bold uppercase: $\mathbf{K}_p$.
 - Each vector and matrix is given with its dimension, such as $\mathbb{R}^2$ or $\mathbb{R}^{2 \times 2}$.
 - A subscript $k$ is the tick index of the navigation timer. Where it is omitted, the value is the current tick's.
@@ -76,13 +76,19 @@ Each tick in `Step_Run` `[v]`:
 
 **Two meanings of the subscripts $f$ and $b$:**
 
-- On **errors** ($e_f$, $e_b$) they mean the leading and trailing tape sensor in the direction of travel. The
+- On **errors** ($e_{y,f}$, $e_{y,b}$) they mean the leading and trailing tape sensor in the direction of travel. The
   physical sensors swap roles with the travel mode (`:602-633`).
 - On **wheels** ($\mathbf{w}_f$, $v_f$, $\delta_f$ and the $b$ versions) they mean the physical front and back
   wheel, which never swap.
 
-**$e$ is a scalar, not a vector.** It is one number, the lateral offset in mm. $\Delta e_k$ and $\Delta e_{max}$ are
-scalars too. The error vector is $\mathbf{x} = [e, \psi]^\top$, and $e$ is its first entry.
+**The error is named by axis.** The error vector is bold, $\mathbf{e} = [e_y, e_\theta]^\top$: where the body is
+relative to the edge frame, sideways and in heading. Its entries are scalars in italics: $e_y$ in mm and $e_\theta$ in
+degrees. $e_{y,f}$ and $e_{y,b}$ are the same lateral error taken at the leading and the trailing sensor, and
+$\Delta e_{y,k}$ and $\Delta e_{y,max}$ are scalars too.
+
+**The error is the actual pose minus the reference.** $e_y$ is positive when the body is to the left of the tape,
+looking along the travel direction, and $e_\theta$ is positive when the body is turned counter-clockwise from the
+edge. Control texts often use the opposite sign (reference minus actual).
 
 ### Parameters: configured or hardcoded
 
@@ -91,12 +97,12 @@ All config keys are under `INavMagDS` in `iconfig.yaml` unless noted, and are lo
 | Symbol | Unit | Meaning | Source | Sample value |
 |---|---|---|---|---|
 | $t_s$ | s | Tick period | Hardcoded, `NAV_TIME_SETP` (`:99`), in ms | 0.02 |
-| $k_p$ | 1/mm | Proportional gain on $e$ | Key `kp` | 0.005 |
-| $k_d$ | 1/mm | Derivative gain on $\Delta e_k$ | Key `kd` | 0.006 |
-| $k_a$ | 1/deg | Proportional gain on $\psi$ | Key `ka` | 0.08 |
-| $\Delta e_{max}$ | mm | Largest change in $e$ per tick passed to the derivative term | Key `max_delta_diff` → `m_max_delta_diff` (`:3382`). Member default 5 (`:343`). AGV 16's file also has 8 (read 2026-12-01). | 8 |
-| $c_{d,max}$ | none | Limit on the lateral correction | Hardcoded, `dis_influence_factor` (`:396`). No config key. | 0.4 |
-| $c_{\psi,max}$ | none | Limit on the heading correction | Hardcoded, `angle_influence_factor` (`:395`). No config key. | 0.3 |
+| $k_p$ | 1/mm | Proportional gain on $e_y$ | Key `kp` | 0.005 |
+| $k_d$ | 1/mm | Derivative gain on $\Delta e_{y,k}$ | Key `kd` | 0.006 |
+| $k_a$ | 1/deg | Proportional gain on $e_\theta$ | Key `ka` | 0.08 |
+| $\Delta e_{y,max}$ | mm | Largest change in $e_y$ per tick passed to the derivative term | Key `max_delta_diff` → `m_max_delta_diff` (`:3382`). Member default 5 (`:343`). AGV 16's file also has 8 (read 2026-12-01). | 8 |
+| $c_{y,max}$ | none | Limit on the lateral correction | Hardcoded, `dis_influence_factor` (`:396`). No config key. | 0.4 |
+| $c_{\theta,max}$ | none | Limit on the heading correction | Hardcoded, `angle_influence_factor` (`:395`). No config key. | 0.3 |
 | $m_{max}$ | mm | Largest offset a sensor can report, either side of its centre | Sensor hardware (CNS-MGS-160N manual). Not in the code or the config. | 75 |
 | $T_m$ | s | Time between two frames from one tape sensor | A setting inside the sensor ("CAN broadcast time"). Not in the code or the config. | 0.01 on AGV 16, from a CAN log |
 | $g$ | mm | Offset added to a sensor's reading | Key `gain` under each sensor in `MagSensor` (`iElement/src/hinson_mgs.cpp:198`) | 0 |
@@ -125,15 +131,15 @@ All config keys are under `INavMagDS` in `iconfig.yaml` unless noted, and are lo
 | $\tilde{m}$ | mm | A reading as the driver stores it: $m_n$, or 0 when $z_n = 0$ | `data_cache[]` in the sensor driver |
 | $\bar{m}$ | mm | A sensor's reading after the driver's filter and offset. $\bar{m}_k$ is the value at tick $k$. | Output of `getCenterData` |
 | $\bar{z}$ | none | "On tape" as navigation gets it: 1 only if all five frames in the window saw tape | Return value of `getCenterData`; `on_tap_f`, `on_tap_b` |
-| $e_f$ | mm | Tape offset at the leading sensor: its $\bar{m}$ | `m_dis_diff[0]` |
-| $e_b$ | mm | Tape offset at the trailing sensor: its $\bar{m}$, negated | `m_dis_diff[1]` |
-| $e$ | mm | Lateral offset of the body centre from the tape, measured along the sensor bars (a scalar) | `rt_bs.normal` |
-| $y_c$ | mm | True perpendicular distance of the body centre from the tape centre line, positive to the left of travel. Not computed by the code; $e = y_c / \cos\psi$. | |
-| $\psi$ | deg | Heading error of the body relative to the tape | `m_angle_diff` |
-| $\Delta e_k$ | mm | Change in $e$ since the last tick, after its limit (a scalar) | `delta_dis_diff` |
-| $r_d$, $r_\psi$ | none | Lateral and heading corrections before their limits | |
-| $c_d$ | none | Lateral correction after its limit, as a fraction of $v$ | `dis_adj_v` |
-| $c_\psi$ | none | Heading correction after its limit, as a fraction of $v$ | `vf`, `vb` |
+| $e_{y,f}$ | mm | Tape offset at the leading sensor: its $\bar{m}$ | `m_dis_diff[0]` |
+| $e_{y,b}$ | mm | Tape offset at the trailing sensor: its $\bar{m}$, negated | `m_dis_diff[1]` |
+| $e_y$ | mm | Lateral error: how far the body centre is to the left of the tape, measured along the sensor bars (a scalar) | `rt_bs.normal` |
+| $y_c$ | mm | True perpendicular distance of the body centre from the tape centre line, positive to the left of travel. Not computed by the code; $e_y = y_c / \cos e_\theta$. | |
+| $e_\theta$ | deg | Heading error: the body's heading minus the edge's heading, counter-clockwise positive | `m_angle_diff` |
+| $\Delta e_{y,k}$ | mm | Change in $e_y$ since the last tick, after its limit (a scalar) | `delta_dis_diff` |
+| $r_y$, $r_\theta$ | none | Lateral and heading corrections before their limits | |
+| $c_y$ | none | Lateral correction after its limit, as a fraction of $v$ | `dis_adj_v` |
+| $c_\theta$ | none | Heading correction after its limit, as a fraction of $v$ | `vf`, `vb` |
 | $\beta$ | deg | Travel direction in the body frame: 0 forward, 180 backward, 90 leftside, −90 rightside | `m_angle_base` |
 | $v$ | mm/s | Ramped travel speed of the body, never negative | `m_last_run_ctrl_speed` |
 | $v_{edge}$ | mm/s | Speed the edge asks for | `m_cur_path->max_speed` |
@@ -152,12 +158,12 @@ All config keys are under `INavMagDS` in `iconfig.yaml` unless noted, and are lo
 
 | Symbol | Dimension | Entries | Meaning |
 |---|---|---|---|
-| $\mathbf{y}$ | $\mathbb{R}^2$ | $[e_f, e_b]^\top$ | Measurement: the two tape offsets |
-| $\mathbf{x}$ | $\mathbb{R}^2$ | $[e, \psi]^\top$ | Tracking error: lateral offset and heading error |
-| $\mathbf{r}$ | $\mathbb{R}^2$ | $[r_d, r_\psi]^\top$ | Corrections before their limits |
-| $\mathbf{c}$ | $\mathbb{R}^2$ | $[c_d, c_\psi]^\top$ | Corrections after their limits |
-| $\mathbf{d}(\theta)$ | $\mathbb{R}^2$ | $[\cos\theta, \sin\theta]^\top$ | Unit vector at angle $\theta$ in the body frame |
-| $\mathbf{e}_2$ | $\mathbb{R}^2$ | $[0, 1]^\top$ | Unit vector along the body's $+y$ axis |
+| $\mathbf{y}$ | $\mathbb{R}^2$ | $[e_{y,f}, e_{y,b}]^\top$ | Measurement: the two tape offsets |
+| $\mathbf{e}$ | $\mathbb{R}^2$ | $[e_y, e_\theta]^\top$ | Tracking error: lateral offset and heading error |
+| $\mathbf{r}$ | $\mathbb{R}^2$ | $[r_y, r_\theta]^\top$ | Corrections before their limits |
+| $\mathbf{c}$ | $\mathbb{R}^2$ | $[c_y, c_\theta]^\top$ | Corrections after their limits |
+| $\mathbf{d}(\alpha)$ | $\mathbb{R}^2$ | $[\cos\alpha, \sin\alpha]^\top$ | Unit vector at angle $\alpha$ in the body frame |
+| $\hat{\mathbf{y}}$ | $\mathbb{R}^2$ | $[0, 1]^\top$ | Unit vector along the body's $+y$ axis |
 | $\mathbf{w}_f$, $\mathbf{w}_b$ | $\mathbb{R}^2$ | $[w_{i,1}, w_{i,2}]^\top$ | Velocity wanted at the front and back wheel, in the body frame, as a fraction of $v$ |
 | $\mathbf{u}$ | $\mathbb{R}^4$ | $[v_f, \delta_f, v_b, \delta_b]^\top$ | Input vector: what is sent to the two wheel drives each tick |
 
@@ -202,7 +208,7 @@ How each entry is computed is in step 5 of the tracking law, and how large each 
 - **Travel mode:** forward, backward, leftside or rightside, from the edge's orientation (`getMainPathMoveMode`,
   `:511`). It sets $\beta$ (`calc_angle_base`, `:942`).
 
-### How $e_f$ and $e_b$ are obtained
+### How $e_{y,f}$ and $e_{y,b}$ are obtained
 
 `[v]`, from `iElement/src/hinson_mgs.cpp` and `calc_diff` (`:2007`).
 
@@ -274,7 +280,7 @@ not the tick index $k$.
    readings as the errors, the trailing one negated:
 
    ```math
-   \boxed{\; e_f = \bar{m}_{lead}, \qquad e_b = -\bar{m}_{trail} \;}
+   \boxed{\; e_{y,f} = \bar{m}_{lead}, \qquad e_{y,b} = -\bar{m}_{trail} \;}
    ```
 
    where *lead* and *trail* are the sensors at the leading and trailing end in the direction of travel
@@ -352,8 +358,8 @@ what the driver does. Each frame therefore carries one number and two status byt
 | $m_n$, what the sensor sends | Whole numbers from $-m_{max}$ to $m_{max}$: 151 values with the sample $m_{max}$, and 0 when the tape is centred under the bar | mm |
 | $\tilde{m}_n$, what the driver stores | $m_n$, or 0 for a "no tape" frame | mm |
 | $\bar{m}$, after the filter and offset | Multiples of ⅓ from $-m_{max} + g$ to $m_{max} + g$ | mm |
-| $e_f$, $e_b$ | The same as $\bar{m}$ | mm |
-| $e$ | Multiples of ⅙ from $-m_{max}$ to $m_{max}$, when $g = 0$ | mm |
+| $e_{y,f}$, $e_{y,b}$ | The same as $\bar{m}$ | mm |
+| $e_y$ | Multiples of ⅙ from $-m_{max}$ to $m_{max}$, when $g = 0$ | mm |
 
 - **The unit is millimetres** `[i]`. The driver applies no scale factor and the code never names a unit. Millimetres
   follows from the manual (±75 mm to 1 mm) and from how the value is used: it is combined directly with lengths in
@@ -381,48 +387,48 @@ what the driver does. Each frame therefore carries one number and two status byt
 | Frame | Origin | Axes | What is expressed in it |
 |---|---|---|---|
 | Map | A fixed point on the floor, from `map.json` | $x_{map}$ and $y_{map}$ of the node coordinates | The reported pose. Each edge runs at its own heading in this frame. |
-| Edge | The start node of the current edge | $x_e$ along the edge toward its end node, $y_e$ to the left of it | Progress $s$ along $x_e$, and the true lateral offset $y_c$ and heading $\psi$ of the body |
+| Edge | The start node of the current edge | $x_e$ along the edge toward its end node, $y_e$ to the left of it | Progress $s$ along $x_e$, and the true lateral offset $y_c$ and heading $e_\theta$ of the body |
 | AGV | The body centre | $x$ forward, $y$ to the left | Sensor and wheel positions, the travel direction $\beta$, and the wheel velocities $\mathbf{w}_f$, $\mathbf{w}_b$ |
 
-The edge frame is used here to explain the error. The code does not name it; it keeps only $s$, $e$ and $\psi$. When
+The edge frame is used here to explain the error. The code does not name it; it keeps only $s$, $e_y$ and $e_\theta$. When
 the travel mode is not forward, the AGV's $x$ axis does not point along $x_e$: the travel direction $\beta$ does.
 
 <!-- widget: error-geometry -->
 
-The error $\mathbf{x} \in \mathbb{R}^2$ is computed from the measurement $\mathbf{y} \in \mathbb{R}^2$ (`:2084`)
+The error $\mathbf{e} \in \mathbb{R}^2$ is computed from the measurement $\mathbf{y} \in \mathbb{R}^2$ (`:2084`)
 `[v]`:
 
 ```math
-\mathbf{y} = \begin{bmatrix} e_f \\ e_b \end{bmatrix},
+\mathbf{y} = \begin{bmatrix} e_{y,f} \\ e_{y,b} \end{bmatrix},
 \qquad
-\mathbf{x} = \begin{bmatrix} e \\ \psi \end{bmatrix}
-= \begin{bmatrix} \tfrac{1}{2}(e_f + e_b) \\ \operatorname{atan2}(e_f - e_b,\ \ell) \end{bmatrix}
+\mathbf{e} = \begin{bmatrix} e_y \\ e_\theta \end{bmatrix}
+= \begin{bmatrix} \tfrac{1}{2}(e_{y,f} + e_{y,b}) \\ \operatorname{atan2}(e_{y,f} - e_{y,b},\ \ell) \end{bmatrix}
 ```
 
-- **$e$** is the average of the two offsets: how far the body centre is from the tape.
-- **$\psi$** comes from their difference over the sensor spacing: if the leading end is further off the tape than
+- **$e_y$** is the average of the two offsets: how far the body centre is from the tape.
+- **$e_\theta$** comes from their difference over the sensor spacing: if the leading end is further off the tape than
   the trailing end, the body is turned relative to the tape.
 
 **Is the geometry right?** Yes, for a straight tape `[i]`. Put the body centre a perpendicular distance $y_c$ to
-the left of the tape centre line and turn the body by $\psi$. Each bar lies at right angles to the travel axis,
+the left of the tape centre line and turn the body by $e_\theta$. Each bar lies at right angles to the travel axis,
 $\ell / 2$ ahead of or behind the centre, so the tape crosses the two bars at
 
 ```math
-e_f = \frac{y_c + \tfrac{\ell}{2} \sin\psi}{\cos\psi},
+e_{y,f} = \frac{y_c + \tfrac{\ell}{2} \sin e_\theta}{\cos e_\theta},
 \qquad
-e_b = \frac{y_c - \tfrac{\ell}{2} \sin\psi}{\cos\psi}
+e_{y,b} = \frac{y_c - \tfrac{\ell}{2} \sin e_\theta}{\cos e_\theta}
 ```
 
 Putting these into the two formulas of the code gives
 
 ```math
-\tfrac{1}{2}(e_f + e_b) = \frac{y_c}{\cos\psi},
+\tfrac{1}{2}(e_{y,f} + e_{y,b}) = \frac{y_c}{\cos e_\theta},
 \qquad
-\operatorname{atan2}(e_f - e_b,\ \ell) = \operatorname{atan2}(\ell \tan\psi,\ \ell) = \psi
+\operatorname{atan2}(e_{y,f} - e_{y,b},\ \ell) = \operatorname{atan2}(\ell \tan e_\theta,\ \ell) = e_\theta
 ```
 
 - **The heading is exact.**
-- **The lateral error is $y_c / \cos\psi$,** the offset measured along the bars, not the perpendicular distance
+- **The lateral error is $y_c / \cos e_\theta$,** the offset measured along the bars, not the perpendicular distance
   $y_c$. Inside the sensors' range the two differ by at most 0.02 mm when driving and 0.06 mm when strafing, with
   the sample values.
 - **Checked numerically** in all four travel modes, with the sensor positions from the layout figure: 80,000 random
@@ -430,7 +436,7 @@ Putting these into the two formulas of the code gives
 - **What it relies on:** the tape is straight between the two sensors; each bar is at right angles to the travel
   axis; and the two sensors are $\ell / 2$ either side of the body centre. The sample $\ell$ values are exactly
   twice the sensor distances in the layout drawing (2 × 1227 and 2 × 747 mm).
-- **The minus sign in $e_b$** is right if the two sensors of a pair count in opposite directions. The debug note
+- **The minus sign in $e_{y,b}$** is right if the two sensors of a pair count in opposite directions. The debug note
   recorded that for the left and right pair on AGV 16: −47 and +54 for the same position. It was not confirmed for
   the front and back pair.
 - **Resolution:** one millimetre of difference between the two readings is $\arctan(1 / \ell)$ of heading: 0.023°
@@ -441,61 +447,61 @@ Putting these into the two formulas of the code gives
 `calc_ctrl_decision` (`:1636-1765`) `[v]`.
 
 **Step 1: how fast the lateral error is changing** (`:1668-1673`). This is the input to the derivative term in
-step 2. $\Delta e_k$ is a scalar: the change in the lateral offset $e$ since the last tick, held within
-$\pm\Delta e_{max}$ so that one jump in a sensor reading cannot produce a large correction:
+step 2. $\Delta e_{y,k}$ is a scalar: the change in the lateral offset $e_y$ since the last tick, held within
+$\pm\Delta e_{y,max}$ so that one jump in a sensor reading cannot produce a large correction:
 
 ```math
-\Delta e_k =
+\Delta e_{y,k} =
 \begin{cases}
-\Delta e_{max} & \text{if } e_k - e_{k-1} > \Delta e_{max} \\
-e_k - e_{k-1} & \text{if } -\Delta e_{max} \le e_k - e_{k-1} \le \Delta e_{max} \\
--\Delta e_{max} & \text{if } e_k - e_{k-1} < -\Delta e_{max}
+\Delta e_{y,max} & \text{if } e_{y,k} - e_{y,k-1} > \Delta e_{y,max} \\
+e_{y,k} - e_{y,k-1} & \text{if } -\Delta e_{y,max} \le e_{y,k} - e_{y,k-1} \le \Delta e_{y,max} \\
+-\Delta e_{y,max} & \text{if } e_{y,k} - e_{y,k-1} < -\Delta e_{y,max}
 \end{cases}
 ```
 
 **Step 2: the corrections before their limits** (`:1679`, `:1691`). The lateral correction has a
-proportional and a derivative term, and the derivative term uses $\Delta e_k$ from step 1. The heading correction is
+proportional and a derivative term, and the derivative term uses $\Delta e_{y,k}$ from step 1. The heading correction is
 proportional only:
 
 ```math
-r_d = k_p\, e_k + k_d\, \Delta e_k, \qquad r_\psi = -k_a\, \psi_k
+r_y = k_p\, e_{y,k} + k_d\, \Delta e_{y,k}, \qquad r_\theta = -k_a\, e_{\theta,k}
 ```
 
 The same two lines in matrix form, with $\mathbf{r}_k \in \mathbb{R}^2$ and
 $\mathbf{K}_p, \mathbf{K}_d \in \mathbb{R}^{2 \times 2}$:
 
 ```math
-\mathbf{r}_k = \begin{bmatrix} r_d \\ r_\psi \end{bmatrix}
-= \mathbf{K}_p \begin{bmatrix} e_k \\ \psi_k \end{bmatrix}
-+ \mathbf{K}_d \begin{bmatrix} \Delta e_k \\ 0 \end{bmatrix},
+\mathbf{r}_k = \begin{bmatrix} r_y \\ r_\theta \end{bmatrix}
+= \mathbf{K}_p \begin{bmatrix} e_{y,k} \\ e_{\theta,k} \end{bmatrix}
++ \mathbf{K}_d \begin{bmatrix} \Delta e_{y,k} \\ 0 \end{bmatrix},
 \qquad
 \mathbf{K}_p = \begin{bmatrix} k_p & 0 \\ 0 & -k_a \end{bmatrix},
 \qquad
 \mathbf{K}_d = \begin{bmatrix} k_d & 0 \\ 0 & 0 \end{bmatrix}
 ```
 
-- **The first vector is the error** $\mathbf{x}_k$.
-- **The second vector is the derivative input.** Its first entry is $\Delta e_k$ from step 1. Its second entry is 0
-  because the code has no derivative term on heading. It is not $\mathbf{x}_k - \mathbf{x}_{k-1}$: the lateral entry
+- **The first vector is the error** $\mathbf{e}_k$.
+- **The second vector is the derivative input.** Its first entry is $\Delta e_{y,k}$ from step 1. Its second entry is 0
+  because the code has no derivative term on heading. It is not $\mathbf{e}_k - \mathbf{e}_{k-1}$: the lateral entry
   is limited and the heading entry is dropped.
 - **Both matrices are diagonal:** the lateral correction uses only the lateral error, and the heading correction
   only the heading error.
 
-**Step 3: the limits** (`:1681-1682`, `:1692-1698`). $\mathbf{c} = [c_d, c_\psi]^\top \in \mathbb{R}^2$:
+**Step 3: the limits** (`:1681-1682`, `:1692-1698`). $\mathbf{c} = [c_y, c_\theta]^\top \in \mathbb{R}^2$:
 
 ```math
-c_d =
+c_y =
 \begin{cases}
-c_{d,max} & \text{if } r_d > c_{d,max} \\
-r_d & \text{if } -c_{d,max} \le r_d \le c_{d,max} \\
--c_{d,max} & \text{if } r_d < -c_{d,max}
+c_{y,max} & \text{if } r_y > c_{y,max} \\
+r_y & \text{if } -c_{y,max} \le r_y \le c_{y,max} \\
+-c_{y,max} & \text{if } r_y < -c_{y,max}
 \end{cases}
 \qquad
-c_\psi =
+c_\theta =
 \begin{cases}
-c_{\psi,max} & \text{if } r_\psi > c_{\psi,max} \\
-r_\psi & \text{if } -c_{\psi,max} \le r_\psi \le c_{\psi,max} \\
--c_{\psi,max} & \text{if } r_\psi < -c_{\psi,max}
+c_{\theta,max} & \text{if } r_\theta > c_{\theta,max} \\
+r_\theta & \text{if } -c_{\theta,max} \le r_\theta \le c_{\theta,max} \\
+-c_{\theta,max} & \text{if } r_\theta < -c_{\theta,max}
 \end{cases}
 ```
 
@@ -503,33 +509,33 @@ r_\psi & \text{if } -c_{\psi,max} \le r_\psi \le c_{\psi,max} \\
 the sum of three vectors in the body frame:
 
 ```math
-\mathbf{w}_f = \mathbf{d}(\beta) + c_d\, \mathbf{d}(\beta - \psi - 90^\circ) + c_\psi\, \mathbf{e}_2
+\mathbf{w}_f = \mathbf{d}(\beta) + c_y\, \mathbf{d}(\beta - e_\theta - 90^\circ) + c_\theta\, \hat{\mathbf{y}}
 ```
 
 ```math
-\mathbf{w}_b = \mathbf{d}(\beta) + c_d\, \mathbf{d}(\beta - \psi - 90^\circ) - c_\psi\, \mathbf{e}_2
+\mathbf{w}_b = \mathbf{d}(\beta) + c_y\, \mathbf{d}(\beta - e_\theta - 90^\circ) - c_\theta\, \hat{\mathbf{y}}
 ```
 
 | Term | What it is |
 |---|---|
 | $\mathbf{d}(\beta)$ | Travel: a unit vector along the travel direction, the same on both wheels |
-| $c_d \mathbf{d}(\beta - \psi - 90^\circ)$ | Slide: a push at right angles to the tape, the same on both wheels |
-| $\pm c_\psi \mathbf{e}_2$ | Rotate: opposite sideways pushes on the two wheels, which turn the body about its centre |
+| $c_y \mathbf{d}(\beta - e_\theta - 90^\circ)$ | Slide: a push at right angles to the tape, the same on both wheels |
+| $\pm c_\theta \hat{\mathbf{y}}$ | Rotate: opposite sideways pushes on the two wheels, which turn the body about its centre |
 
 The same thing as one product, with the mixing matrix $\mathbf{B} \in \mathbb{R}^{4 \times 3}$:
 
 ```math
 \begin{bmatrix} \mathbf{w}_f \\ \mathbf{w}_b \end{bmatrix}
-= \mathbf{B} \begin{bmatrix} 1 \\ c_d \\ c_\psi \end{bmatrix},
+= \mathbf{B} \begin{bmatrix} 1 \\ c_y \\ c_\theta \end{bmatrix},
 \qquad
 \mathbf{B} =
 \begin{bmatrix}
-\mathbf{d}(\beta) & \mathbf{d}(\beta - \psi - 90^\circ) & \mathbf{e}_2 \\
-\mathbf{d}(\beta) & \mathbf{d}(\beta - \psi - 90^\circ) & -\mathbf{e}_2
+\mathbf{d}(\beta) & \mathbf{d}(\beta - e_\theta - 90^\circ) & \hat{\mathbf{y}} \\
+\mathbf{d}(\beta) & \mathbf{d}(\beta - e_\theta - 90^\circ) & -\hat{\mathbf{y}}
 \end{bmatrix}
 ```
 
-If the two wheels were at different distances from the centre, the nearer wheel's $c_\psi$ would be scaled by the
+If the two wheels were at different distances from the centre, the nearer wheel's $c_\theta$ would be scaled by the
 ratio of the distances (`:1689-1712`). The sample config gives both the same $\rho$.
 
 **Step 5: the input vector** (`:1736-1762`). $v$ is the travel speed of the body for this tick. It comes from the
@@ -566,32 +572,32 @@ units of $v$. Its travel term has length 1, so with no correction the wheel roll
 a second component, and the wheel then has to move diagonally: its speed is the length of the sum of the components,
 which is the square root of the sum of their squares.
 
-Writing step 4 out for the two cases, with $\psi$ small:
+Writing step 4 out for the two cases, with $e_\theta$ small:
 
 | Case | $\mathbf{w}_f$ | $\mathbf{w}_b$ |
 |---|---|---|
-| Driving forward, $\beta = 0^\circ$ | $[1, c_\psi - c_d]^\top$ | $[1, -c_\psi - c_d]^\top$ |
-| Strafing left, $\beta = 90^\circ$ | $[c_d, 1 + c_\psi]^\top$ | $[c_d, 1 - c_\psi]^\top$ |
+| Driving forward, $\beta = 0^\circ$ | $[1, c_\theta - c_y]^\top$ | $[1, -c_\theta - c_y]^\top$ |
+| Strafing left, $\beta = 90^\circ$ | $[c_y, 1 + c_\theta]^\top$ | $[c_y, 1 - c_\theta]^\top$ |
 
 - **Driving:** the 1 is along the travel direction, and both corrections are sideways. The front wheel's speed is
-  $v \sqrt{1 + (c_\psi - c_d)^2}$ and its steering angle is $\arctan(c_\psi - c_d)$.
+  $v \sqrt{1 + (c_\theta - c_y)^2}$ and its steering angle is $\arctan(c_\theta - c_y)$.
 - **Strafing:** the travel direction is the body's $y$ axis, so the 1 is in the second entry. The rotation term
-  $c_\psi$ lies along the travel direction and changes the two wheels' speeds in opposite senses. The slide term
-  $c_d$ is at right angles to it. The front wheel's speed is $v \sqrt{c_d^2 + (1 + c_\psi)^2}$.
+  $c_\theta$ lies along the travel direction and changes the two wheels' speeds in opposite senses. The slide term
+  $c_y$ is at right angles to it. The front wheel's speed is $v \sqrt{c_y^2 + (1 + c_\theta)^2}$.
 
 The largest values, when both corrections are at their limits with the signs that add:
 
 | | Driving forward or backward | Strafing | With the sample values |
 |---|---|---|---|
-| Wheel speed | $v \sqrt{1 + (c_{d,max} + c_{\psi,max})^2}$ | $v \sqrt{c_{d,max}^2 + (1 + c_{\psi,max})^2}$ | $1.22 v$ and $1.36 v$ |
-| Steering angle away from its base | $\arctan(c_{d,max} + c_{\psi,max})$ | $\arctan\big(c_{d,max} / (1 - c_{\psi,max})\big)$ | 35.0° and 29.7° |
+| Wheel speed | $v \sqrt{1 + (c_{y,max} + c_{\theta,max})^2}$ | $v \sqrt{c_{y,max}^2 + (1 + c_{\theta,max})^2}$ | $1.22 v$ and $1.36 v$ |
+| Steering angle away from its base | $\arctan(c_{y,max} + c_{\theta,max})$ | $\arctan\big(c_{y,max} / (1 - c_{\theta,max})\big)$ | 35.0° and 29.7° |
 
 - **The speed caps apply to $v$, not to the wheels.** A wheel can roll faster than $v_{max}$ by the factors above
   while a correction is active.
 - **The steering angle when strafing must stay inside the driver's limit:**
 
   ```math
-  90^\circ + \arctan\!\left(\frac{c_{d,max}}{1 - c_{\psi,max}}\right) \le \delta_{max}
+  90^\circ + \arctan\!\left(\frac{c_{y,max}}{1 - c_{\theta,max}}\right) \le \delta_{max}
   ```
 
   With the sample values this is 119.7° against 120°.
@@ -600,33 +606,33 @@ The largest values, when both corrections are at their limits with the signs tha
 either side, so with $g = 0$:
 
 ```math
-\lvert e \rvert \le m_{max},
+\lvert e_y \rvert \le m_{max},
 \qquad
-\lvert \psi \rvert \le \arctan\!\left(\frac{2\, m_{max}}{\ell}\right)
+\lvert e_\theta \rvert \le \arctan\!\left(\frac{2\, m_{max}}{\ell}\right)
 ```
 
 | Quantity | Largest value | With the sample values |
 |---|---|---|
-| $r_d$ | $k_p\, m_{max} + k_d\, \Delta e_{max}$ | 0.423 against $c_{d,max}$ = 0.4 |
-| $\psi$, driving | $\arctan(2 m_{max} / \ell)$ | 3.50° |
-| $\psi$, strafing | $\arctan(2 m_{max} / \ell)$ | 5.73° |
-| $r_\psi$, driving | $k_a \arctan(2 m_{max} / \ell)$ | 0.280 against $c_{\psi,max}$ = 0.3 |
-| $r_\psi$, strafing | $k_a \arctan(2 m_{max} / \ell)$ | 0.459 against $c_{\psi,max}$ = 0.3 |
+| $r_y$ | $k_p\, m_{max} + k_d\, \Delta e_{y,max}$ | 0.423 against $c_{y,max}$ = 0.4 |
+| $e_\theta$, driving | $\arctan(2 m_{max} / \ell)$ | 3.50° |
+| $e_\theta$, strafing | $\arctan(2 m_{max} / \ell)$ | 5.73° |
+| $r_\theta$, driving | $k_a \arctan(2 m_{max} / \ell)$ | 0.280 against $c_{\theta,max}$ = 0.3 |
+| $r_\theta$, strafing | $k_a \arctan(2 m_{max} / \ell)$ | 0.459 against $c_{\theta,max}$ = 0.3 |
 
 - **The lateral limit is almost out of reach.** The proportional term alone gives at most $k_p m_{max}$ (0.375). The
-  limit engages only beyond $(c_{d,max} - k_d \Delta e_{max}) / k_p$ (70.4 mm) while the error is still growing at
-  $\Delta e_{max}$ per tick.
-- **The heading limit cannot be reached when driving**, and is reached when strafing beyond $c_{\psi,max} / k_a$
+  limit engages only beyond $(c_{y,max} - k_d \Delta e_{y,max}) / k_p$ (70.4 mm) while the error is still growing at
+  $\Delta e_{y,max}$ per tick.
+- **The heading limit cannot be reached when driving**, and is reached when strafing beyond $c_{\theta,max} / k_a$
   (3.75°).
 - **The largest values in the table above are therefore upper bounds.** When driving, the heading correction stays
-  below $c_{\psi,max}$.
+  below $c_{\theta,max}$.
 
 **The two travel cases look different at the wheels:**
 
-| | Lateral correction $c_d$ becomes | Heading correction $c_\psi$ becomes |
+| | Lateral correction $c_y$ becomes | Heading correction $c_\theta$ becomes |
 |---|---|---|
 | Forward / backward | The same steering angle on both wheels | Opposite steering angles |
-| Strafing | The same steering angle on both wheels, away from 90° | A speed difference, $v(1 + c_\psi)$ and $v(1 - c_\psi)$ |
+| Strafing | The same steering angle on both wheels, away from 90° | A speed difference, $v(1 + c_\theta)$ and $v(1 - c_\theta)$ |
 
 The block comment at `:1650-1652` describes the heading correction as a steering-angle change that must be kept
 small when strafing. For this wheel layout the code does the opposite: when strafing, the heading correction is a
@@ -634,25 +640,25 @@ speed difference, and it is the lateral correction that uses the steering range.
 
 ## What the law does to the body
 
-The body slides sideways at $v c_d$ and yaws at $v c_\psi / \rho$ (in rad/s), independently `[i]`.
+The body slides sideways at $v c_y$ and yaws at $v c_\theta / \rho$ (in rad/s), independently `[i]`.
 
 **Without correction**, per mm travelled, a heading error turns into lateral error, because the travel vector
-follows the body axis and not the tape. **With correction**, the slide reduces $e$ and the rotation reduces $\psi$.
-For small $\psi$, with $\mathbf{F}, \mathbf{G} \in \mathbb{R}^{2 \times 2}$:
+follows the body axis and not the tape. **With correction**, the slide reduces $e_y$ and the rotation reduces $e_\theta$.
+For small $e_\theta$, with $\mathbf{F}, \mathbf{G} \in \mathbb{R}^{2 \times 2}$:
 
 ```math
-\frac{d\mathbf{x}}{ds} \approx \mathbf{F}\, \mathbf{x} + \mathbf{G}\, \mathbf{c},
+\frac{d\mathbf{e}}{ds} \approx \mathbf{F}\, \mathbf{e} + \mathbf{G}\, \mathbf{c},
 \qquad
 \mathbf{F} = \begin{bmatrix} 0 & \dfrac{\pi}{180} \\ 0 & 0 \end{bmatrix},
 \qquad
 \mathbf{G} = \begin{bmatrix} -1 & 0 \\ 0 & \dfrac{180}{\pi \rho} \end{bmatrix}
 ```
 
-Away from the limits, and ignoring the small derivative term, $\mathbf{c} = \mathbf{K}_p \mathbf{x}$, so with
+Away from the limits, and ignoring the small derivative term, $\mathbf{c} = \mathbf{K}_p \mathbf{e}$, so with
 $\mathbf{A} \in \mathbb{R}^{2 \times 2}$:
 
 ```math
-\frac{d\mathbf{x}}{ds} \approx \mathbf{A}\, \mathbf{x},
+\frac{d\mathbf{e}}{ds} \approx \mathbf{A}\, \mathbf{e},
 \qquad
 \mathbf{A} = \mathbf{F} + \mathbf{G}\mathbf{K}_p
 = \begin{bmatrix} -k_p & \dfrac{\pi}{180} \\ 0 & -\dfrac{180\, k_a}{\pi \rho} \end{bmatrix}
@@ -668,7 +674,7 @@ $\mathbf{A} \in \mathbb{R}^{2 \times 2}$:
 Because $\mathbf{c}$ is a fraction of $v$, the response is fixed per distance travelled, not per second. In time:
 
 ```math
-\frac{d\mathbf{x}}{dt} \approx v\, \mathbf{A}\, \mathbf{x},
+\frac{d\mathbf{e}}{dt} \approx v\, \mathbf{A}\, \mathbf{e},
 \qquad
 \text{time constants } \frac{1}{k_p\, v} \ \text{ and } \ \frac{\pi \rho}{180\, k_a\, v}
 ```
@@ -686,8 +692,8 @@ Other consequences `[i]`:
 
 | Quantity | Expression | With the sample values |
 |---|---|---|
-| Lateral offset at which $c_d$ reaches its limit | $c_{d,max} / k_p$ | 80 mm, more than a sensor can report |
-| Heading error at which $c_\psi$ reaches its limit | $c_{\psi,max} / k_a$ | 3.75° |
+| Lateral offset at which $c_y$ reaches its limit | $c_{y,max} / k_p$ | 80 mm, more than a sensor can report |
+| Heading error at which $c_\theta$ reaches its limit | $c_{\theta,max} / k_a$ | 3.75° |
 | Lead added by the derivative term | $k_d t_s / k_p$ | 24 ms, so it does little |
 | Standing lateral error per degree of steering zero offset (there is no integral term) | $\pi / (180 k_p)$ | 3.5 mm |
 
@@ -762,7 +768,7 @@ v_{cruise} & \text{otherwise}
   increment above 100 mm in one tick is discarded; the 100 is hardcoded (`:1922-1925`).
 - **Tags:** the start tag sets $s$ to 0; the end tag sets it to the edge length minus $d_{tag}$ (`:1968-1980`).
 - **Pose:** $s$ is placed on the edge's line, arc or Bezier curve, and the heading is taken from the edge
-  (`:2301-2328`). The tape error $\mathbf{x}$ is not part of the reported pose.
+  (`:2301-2328`). The tape error $\mathbf{e}$ is not part of the reported pose.
 
 **Guards** `[v]`:
 
@@ -778,12 +784,12 @@ wheel in the direction of travel. Each wheel steers from the tape offset at its 
 trailing wheel's speed is scaled so both wheels have the same speed along the body axis:
 
 ```math
-\delta_i = -(k_{p,arc}\, e_i + k_{d,arc}\, \Delta e_i) \quad \text{for } i \in \{l, t\},
+\delta_i = -(k_{p,arc}\, e_{y,i} + k_{d,arc}\, \Delta e_{y,i}) \quad \text{for } i \in \{l, t\},
 \qquad
 v_l = v, \qquad v_t = v \left\lvert \frac{\cos\delta_l}{\cos\delta_t} \right\rvert
 ```
 
-$e_l = e_f$ and $e_t = e_b$, and each $\Delta e_i$ is limited to $\pm\Delta e_{max}$ as in step 1. A wheel whose
+$e_{y,l} = e_{y,f}$ and $e_{y,t} = e_{y,b}$, and each $\Delta e_{y,i}$ is limited to $\pm\Delta e_{y,max}$ as in step 1. A wheel whose
 sensor is off the tape holds its last angle. There is no limit on $\delta_i$ other than the driver's
 $\pm\delta_{max}$.
 
@@ -808,7 +814,7 @@ Relevant to requirements 7.4 and 7.5 (gains by speed and load):
 - **Tracking gains are fixed.** $\mathbf{K}_p$ and $\mathbf{K}_d$ do not depend on speed, load or travel direction
   `[v]`.
 - **Only the cap $v_{max}$ varies**, by travel mode and by the loaded boolean.
-- **The correction limits $c_{d,max}$ and $c_{\psi,max}$ cannot be changed without a rebuild.**
+- **The correction limits $c_{y,max}$ and $c_{\theta,max}$ cannot be changed without a rebuild.**
 - **`max_pos_bias` is loaded but never used** (`:3339`).
 - **`m_s_Dec_k_Param` is computed and then commented out of the deceleration formulas** (`:1607`, `:1609`, `:1627`).
 
@@ -821,7 +827,7 @@ The first point is stated in the code. The rest are inferences `[i]`.
   stays parallel to the tape while it corrects.
 - **Corrections scaled by speed.** One gain set gives the same path shape at every speed. The cost is that the loop
   gets faster in time as speed rises, with no allowance for steering lag.
-- **The limits protect the steering range.** With the hardcoded $c_{d,max}$ and $c_{\psi,max}$, the strafing worst
+- **The limits protect the steering range.** With the hardcoded $c_{y,max}$ and $c_{\theta,max}$, the strafing worst
   case is 0.3° inside $\delta_{max}$. The two values look chosen for that.
 - **No integral term.** Sliding sideways makes the error a pure integral of the command, so proportional control
   reaches zero on a straight tape with ideal wheels.
@@ -832,8 +838,8 @@ The first point is stated in the code. The rest are inferences `[i]`.
 
 ## Open questions
 
-- Do the signs in `calc_diff` and the limits $c_{d,max}$ and $c_{\psi,max}$ behave as described on the vehicle? A
-  log of $\mathbf{x}$ and $\mathbf{u}$ on a straight edge would settle it.
+- Do the signs in `calc_diff` and the limits $c_{y,max}$ and $c_{\theta,max}$ behave as described on the vehicle? A
+  log of $\mathbf{e}$ and $\mathbf{u}$ on a straight edge would settle it.
 - How fast do the steering axes respond? With the sample values the loop's time constant at 1000 mm/s is about
   0.2 s, which may be close to the steering lag.
 - What values does each vehicle's `iconfig.yaml` hold for the parameters above?

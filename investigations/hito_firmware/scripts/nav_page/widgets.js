@@ -475,7 +475,7 @@
       inner.appendChild(bg); inner.appendChild(use); inner.appendChild(dim); inner.appendChild(hit);
       var ring = S('circle', { r: LR, class: 'f-none s-primary', 'stroke-width': 2 });
       var cap = S('text', { 'text-anchor': 'middle', class: 'strong', 'font-size': 11.5 });
-      var val = subLabel('e', i ? 'b' : 'f', 13);
+      var val = subLabel('e', i ? 'y,b' : 'y,f', 13);
       [inner, ring, cap, val].forEach(function (e) { svg.appendChild(e); });
       return { lead: lead, bg: bg, use: use, dim: dim, hit: hit, ring: ring, cap: cap, val: val };
     });
@@ -484,12 +484,12 @@
       '<span><span class="sw" style="color:var(--red)"></span>' + sy('x') + ' axis of a frame</span>' +
       '<span><span class="sw" style="color:var(--green)"></span>' + sy('y') + ' axis of a frame</span>' +
       '<span><span class="sw" style="color:var(--accent)"></span>offsets: ' + sy('y', 'c') + ' at the centre, ' +
-      sy('e', 'f') + ' and ' + sy('e', 'b') + ' in the enlargements</span>' +
+      sy('e', 'y,f') + ' and ' + sy('e', 'y,b') + ' in the enlargements</span>' +
       '<span><span class="sw" style="color:var(--tape);border-top-width:6px"></span>tape</span>' }));
 
     var sY = slider({ label: 'Body centre left of the tape, ' + sy('y', 'c'), min: -75, max: 75, step: 1, value: st.yc, unit: 'mm',
                       on: function (x) { st.yc = x; draw(); } });
-    var sP = slider({ label: 'Body turned from the tape, ' + sy('ψ'), min: -6, max: 6, step: 0.1, value: st.psi, digits: 1,
+    var sP = slider({ label: 'Body turned from the tape, ' + sy('e', 'θ'), min: -6, max: 6, step: 0.1, value: st.psi, digits: 1,
                       unit: '°', on: function (x) { st.psi = x; draw(); } });
     fig.appendChild(H('div', { class: 'controls' }, [
       select('Travel mode', [['forward', 'Forward'], ['backward', 'Backward'], ['leftside', 'Leftside (strafe)'],
@@ -589,13 +589,13 @@
       var ef = r[0].shown, eb = r[1].shown, e = (ef + eb) / 2, psiC = deg(Math.atan2(ef - eb, ell));
       var out = Math.abs(r[0].e) > MMAX || Math.abs(r[1].e) > MMAX;
       table.innerHTML =
-        '<tr><td>Set here, in the edge frame</td><td>' + sy('y', 'c') + ' = ' + fmt(st.yc, 1) + ' mm</td><td>' + sy('ψ') + ' = ' + fmt(st.psi, 2) + '°</td></tr>' +
-        '<tr><td>Offsets along the two bars</td><td>' + sy('e', 'f') + ' = ' + signed(ef, 2) + ' mm</td><td>' + sy('e', 'b') + ' = ' + signed(eb, 2) + ' mm' +
+        '<tr><td>Set here, in the edge frame</td><td>' + sy('y', 'c') + ' = ' + fmt(st.yc, 1) + ' mm</td><td>' + sy('e', 'θ') + ' = ' + fmt(st.psi, 2) + '°</td></tr>' +
+        '<tr><td>Offsets along the two bars</td><td>' + sy('e', 'y,f') + ' = ' + signed(ef, 2) + ' mm</td><td>' + sy('e', 'y,b') + ' = ' + signed(eb, 2) + ' mm' +
           (out ? '<span class="badge warn">beyond ±75 mm: a sensor loses the tape</span>' : '') + '</td></tr>' +
         '<tr><td>Readings the driver returns</td><td><i>m̄</i><sub>lead</sub> = ' + signed(ef, 2) + ' mm</td><td><i>m̄</i><sub>trail</sub> = ' + signed(-eb, 2) + ' mm</td></tr>' +
-        '<tr><td>Formula: ' + sy('e') + ' = ½(' + sy('e', 'f') + ' + ' + sy('e', 'b') + ')</td><td>' + sy('e') + ' = ' + fmt(e, 3) + ' mm</td><td>' + sy('e') + ' − ' + sy('y', 'c') + ' = ' +
+        '<tr><td>Formula: ' + sy('e', 'y') + ' = ½(' + sy('e', 'y,f') + ' + ' + sy('e', 'y,b') + ')</td><td>' + sy('e', 'y') + ' = ' + fmt(e, 3) + ' mm</td><td>' + sy('e', 'y') + ' − ' + sy('y', 'c') + ' = ' +
           signed(e - st.yc, 3) + ' mm</td></tr>' +
-        '<tr><td>Formula: ' + sy('ψ') + ' = atan2(' + sy('e', 'f') + ' − ' + sy('e', 'b') + ', ' + sy('ℓ') + ')</td><td>' + sy('ψ') + ' = ' + fmt(psiC, 3) + '°</td><td>difference = ' +
+        '<tr><td>Formula: ' + sy('e', 'θ') + ' = atan2(' + sy('e', 'y,f') + ' − ' + sy('e', 'y,b') + ', ' + sy('ℓ') + ')</td><td>' + sy('e', 'θ') + ' = ' + fmt(psiC, 3) + '°</td><td>difference = ' +
           signed(psiC - st.psi, 3) + '°</td></tr>' +
         '<tr><td>Sensor spacing</td><td>' + sy('ℓ') + ' = ' + ell + ' mm</td><td>' + m.lead + ' and ' + m.trail + ' sensors</td></tr>';
     }
@@ -653,7 +653,7 @@
       t.val = val;
       return t;
     }
-    var dotLbl = [offLbl('f'), offLbl('b')];
+    var dotLbl = [offLbl('y,f'), offLbl('y,b')];
     dots.concat(dotLbl).forEach(function (d) { svg.appendChild(d); });
     function wheelParts(name) {
       var g = S('g'), rect = S('rect', { x: -24, y: -9, width: 48, height: 18, rx: 4, class: 'f-ink', opacity: 0.85 });
@@ -674,16 +674,16 @@
     fig.appendChild(svg);
     fig.appendChild(H('div', { class: 'legend', html:
       '<span><span class="sw" style="border-top-style:dashed;color:var(--muted)"></span>travel, <b>d</b>(' + sy('β') + ')</span>' +
-      '<span><span class="sw" style="color:var(--primary)"></span>slide, ' + sy('c', 'd') + ' <b>d</b>(' + sy('β') + ' − ' + sy('ψ') + ' − 90°)</span>' +
-      '<span><span class="sw" style="color:var(--accent)"></span>rotate, ±' + sy('c', 'ψ') + ' <b>e</b><sub>2</sub></span>' +
+      '<span><span class="sw" style="color:var(--primary)"></span>slide, ' + sy('c', 'y') + ' <b>d</b>(' + sy('β') + ' − ' + sy('e', 'θ') + ' − 90°)</span>' +
+      '<span><span class="sw" style="color:var(--accent)"></span>rotate, ±' + sy('c', 'θ') + ' <b>ŷ</b></span>' +
       '<span><span class="sw" style="color:var(--ink)"></span>sum, <b>w</b><sub>f</sub> and <b>w</b><sub>b</sub></span>' +
       '<span><span class="sw" style="color:var(--tape);border-top-width:6px"></span>tape</span>' }));
 
-    var sEf = slider({ label: 'Offset at the leading sensor, ' + sy('e', 'f'), min: -75, max: 75, step: 1, value: st.ef,
+    var sEf = slider({ label: 'Offset at the leading sensor, ' + sy('e', 'y,f'), min: -75, max: 75, step: 1, value: st.ef,
                        unit: 'mm', on: function (x) { st.ef = x; draw(); } });
-    var sEb = slider({ label: 'Offset at the trailing sensor, ' + sy('e', 'b'), min: -75, max: 75, step: 1, value: st.eb,
+    var sEb = slider({ label: 'Offset at the trailing sensor, ' + sy('e', 'y,b'), min: -75, max: 75, step: 1, value: st.eb,
                        unit: 'mm', on: function (x) { st.eb = x; draw(); } });
-    var sDe = slider({ label: 'Change in ' + sy('e') + ' since the last tick, before its limit', min: -20, max: 20,
+    var sDe = slider({ label: 'Change in ' + sy('e', 'y') + ' since the last tick, before its limit', min: -20, max: 20,
                        step: 0.5, value: st.de, digits: 1, unit: 'mm', on: function (x) { st.de = x; draw(); } });
     var sV = slider({ label: 'Travel speed, ' + sy('v'), min: 0, max: 1000, step: 10, value: st.v, unit: 'mm/s',
                       on: function (x) { st.v = x; draw(); } });
@@ -713,7 +713,7 @@
     var det = H('details', { class: 'params' }, [H('summary', {}, 'Parameters (sample config values)')]);
     var grid = H('div', { class: 'controls' });
     [['kp', sy('k', 'p') + ', 1/mm', 0.001], ['kd', sy('k', 'd') + ', 1/mm', 0.001], ['ka', sy('k', 'a') + ', 1/deg', 0.01],
-     ['demax', 'Δ' + sy('e', 'max') + ', mm', 1], ['cdmax', sy('c', 'd,max'), 0.05], ['cpmax', sy('c', 'ψ,max'), 0.05],
+     ['demax', 'Δ' + sy('e', 'y,max') + ', mm', 1], ['cdmax', sy('c', 'y,max'), 0.05], ['cpmax', sy('c', 'θ,max'), 0.05],
      ['lfb', sy('ℓ') + ' driving, mm', 1], ['llr', sy('ℓ') + ' strafing, mm', 1], ['rho', sy('ρ') + ', mm', 1],
      ['dmax', sy('δ', 'max') + ', deg', 1]].forEach(function (p) {
       var id = 'tlp-' + p[0], inp = H('input', { type: 'number', id: id, step: p[2], value: P[p[0]] });
@@ -785,11 +785,11 @@
       });
       function clampNote(d) { return Math.abs(d) > P.dmax ? '<span class="badge warn">driver clamps to ±' + P.dmax + '°</span>' : ''; }
       table.innerHTML =
-        '<tr><td>Measurement <b>y</b></td><td>' + sy('e', 'f') + ' = ' + st.ef + ' mm</td><td>' + sy('e', 'b') + ' = ' + st.eb + ' mm</td></tr>' +
-        '<tr><td>Error <b>x</b></td><td>' + sy('e') + ' = ' + fmt(e, 1) + ' mm</td><td>' + sy('ψ') + ' = ' + fmt(psi, 2) + '°</td></tr>' +
-        '<tr><td>Step 1</td><td>Δ' + sy('e', 'k') + ' = ' + fmt(de, 1) + ' mm' + lim(de !== st.de) + '</td><td></td></tr>' +
-        '<tr><td>Step 2, before limits <b>r</b></td><td>' + sy('r', 'd') + ' = ' + fmt(rd, 3) + '</td><td>' + sy('r', 'ψ') + ' = ' + fmt(rp, 3) + '</td></tr>' +
-        '<tr><td>Step 3, after limits <b>c</b></td><td>' + sy('c', 'd') + ' = ' + fmt(cd, 3) + lim(cd !== rd) + '</td><td>' + sy('c', 'ψ') + ' = ' + fmt(cp, 3) + lim(cp !== rp) + '</td></tr>' +
+        '<tr><td>Measurement <b>y</b></td><td>' + sy('e', 'y,f') + ' = ' + st.ef + ' mm</td><td>' + sy('e', 'y,b') + ' = ' + st.eb + ' mm</td></tr>' +
+        '<tr><td>Error <b>e</b></td><td>' + sy('e', 'y') + ' = ' + fmt(e, 1) + ' mm</td><td>' + sy('e', 'θ') + ' = ' + fmt(psi, 2) + '°</td></tr>' +
+        '<tr><td>Step 1</td><td>Δ' + sy('e', 'y,k') + ' = ' + fmt(de, 1) + ' mm' + lim(de !== st.de) + '</td><td></td></tr>' +
+        '<tr><td>Step 2, before limits <b>r</b></td><td>' + sy('r', 'y') + ' = ' + fmt(rd, 3) + '</td><td>' + sy('r', 'θ') + ' = ' + fmt(rp, 3) + '</td></tr>' +
+        '<tr><td>Step 3, after limits <b>c</b></td><td>' + sy('c', 'y') + ' = ' + fmt(cd, 3) + lim(cd !== rd) + '</td><td>' + sy('c', 'θ') + ' = ' + fmt(cp, 3) + lim(cp !== rp) + '</td></tr>' +
         '<tr><td>Step 4, wheel velocity ÷ ' + sy('v') + '</td><td><b>w</b><sub>f</sub> = [' + fmt(w.f[0], 3) + ', ' + fmt(w.f[1], 3) + ']</td><td><b>w</b><sub>b</sub> = [' + fmt(w.b[0], 3) + ', ' + fmt(w.b[1], 3) + ']</td></tr>' +
         '<tr><td>Step 5, front wheel</td><td>' + sy('v', 'f') + ' = ' + fmt(u.f.v, 0) + ' mm/s</td><td>' + sy('δ', 'f') + ' = ' + fmt(u.f.d, 1) + '°' + clampNote(u.f.d) + '</td></tr>' +
         '<tr><td>Step 5, back wheel</td><td>' + sy('v', 'b') + ' = ' + fmt(u.b.v, 0) + ' mm/s</td><td>' + sy('δ', 'b') + ' = ' + fmt(u.b.d, 1) + '°' + clampNote(u.b.d) + '</td></tr>';
