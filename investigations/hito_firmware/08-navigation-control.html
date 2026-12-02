@@ -214,6 +214,8 @@ details.params summary { cursor: pointer; color: var(--primary); }
 .s-border { stroke: var(--border); } .f-card { fill: var(--card); } .f-faint { fill: var(--faint); }
 .s-tape { stroke: var(--tape); } .f-tape { fill: var(--tape); }
 .s-red { stroke: var(--red); } .f-red { fill: var(--red); }
+.s-slate { stroke: var(--slate); } .f-slate { fill: var(--slate); }
+svg text.f-red { fill: var(--red); } svg text.f-green { fill: var(--green); }
 .s-green { stroke: var(--green); } .f-green { fill: var(--green); }
 .f-none { fill: none; }
 svg text { font-family: var(--sans); font-size: 12px; fill: var(--muted); }
@@ -371,8 +373,8 @@ edge, and a trapezoidal ramp sets the speed. All of it is one class, <code>INavM
 <p><strong>Conventions:</strong></p>
 <ul>
 <li>Scalars are lowercase italic: <span class="mi" data-syms="32" tabindex="0">\(e\)</span>, <span class="mi" data-syms="1" tabindex="0">\(k_p\)</span>.</li>
-<li>Vectors are bold lowercase, always columns: <span class="mi" data-syms="52" tabindex="0">\(\mathbf{x}\)</span>.</li>
-<li>Matrices are bold uppercase: <span class="mi" data-syms="59" tabindex="0">\(\mathbf{K}_p\)</span>.</li>
+<li>Vectors are bold lowercase, always columns: <span class="mi" data-syms="53" tabindex="0">\(\mathbf{x}\)</span>.</li>
+<li>Matrices are bold uppercase: <span class="mi" data-syms="60" tabindex="0">\(\mathbf{K}_p\)</span>.</li>
 <li>Each vector and matrix is given with its dimension, such as <span class="mi">\(\mathbb{R}^2\)</span> or <span class="mi">\(\mathbb{R}^{2 \times 2}\)</span>.</li>
 <li>A subscript <span class="mi" data-syms="22" tabindex="0">\(k\)</span> is the tick index of the navigation timer. Where it is omitted, the value is the current tick's.</li>
 <li>A subscript <span class="mi" data-syms="23" tabindex="0">\(n\)</span> counts the frames from one tape sensor, which arrive on their own clock. A subscript in
@@ -385,11 +387,11 @@ parentheses, as in <span class="mi" data-syms="27" tabindex="0">\(\tilde{m}_{(2)
 <ul>
 <li>On <strong>errors</strong> (<span class="mi" data-syms="30" tabindex="0">\(e_f\)</span>, <span class="mi" data-syms="31" tabindex="0">\(e_b\)</span>) they mean the leading and trailing tape sensor in the direction of travel. The
 physical sensors swap roles with the travel mode (<code>:602-633</code>).</li>
-<li>On <strong>wheels</strong> (<span class="mi" data-syms="57" tabindex="0">\(\mathbf{w}_f\)</span>, <span class="mi" data-syms="46" tabindex="0">\(v_f\)</span>, <span class="mi" data-syms="47" tabindex="0">\(\delta_f\)</span> and the <span class="mi">\(b\)</span> versions) they mean the physical front and back
+<li>On <strong>wheels</strong> (<span class="mi" data-syms="58" tabindex="0">\(\mathbf{w}_f\)</span>, <span class="mi" data-syms="47" tabindex="0">\(v_f\)</span>, <span class="mi" data-syms="48" tabindex="0">\(\delta_f\)</span> and the <span class="mi">\(b\)</span> versions) they mean the physical front and back
 wheel, which never swap.</li>
 </ul>
-<p><strong><span class="mi" data-syms="32" tabindex="0">\(e\)</span> is a scalar, not a vector.</strong> It is one number, the lateral offset in mm. <span class="mi" data-syms="34" tabindex="0">\(\Delta e_k\)</span> and <span class="mi" data-syms="4" tabindex="0">\(\Delta e_{max}\)</span> are
-scalars too. The error vector is <span class="mi" data-syms="52,32,33" tabindex="0">\(\mathbf{x} = [e, \psi]^\top\)</span>, and <span class="mi" data-syms="32" tabindex="0">\(e\)</span> is its first entry.</p>
+<p><strong><span class="mi" data-syms="32" tabindex="0">\(e\)</span> is a scalar, not a vector.</strong> It is one number, the lateral offset in mm. <span class="mi" data-syms="35" tabindex="0">\(\Delta e_k\)</span> and <span class="mi" data-syms="4" tabindex="0">\(\Delta e_{max}\)</span> are
+scalars too. The error vector is <span class="mi" data-syms="53,32,34" tabindex="0">\(\mathbf{x} = [e, \psi]^\top\)</span>, and <span class="mi" data-syms="32" tabindex="0">\(e\)</span> is its first entry.</p>
 <h3 id="parameters-configured-or-hardcoded">Parameters: configured or hardcoded</h3>
 <p>All config keys are under <code>INavMagDS</code> in <code>iconfig.yaml</code> unless noted, and are loaded in <code>loadParam</code> (<code>:3309</code>) <span class="mark mark-v" title="Verified: the cited lines were re-read by hand">verified</span>.</p>
 <div class="table-wrap"><table>
@@ -420,14 +422,14 @@ scalars too. The error vector is <span class="mi" data-syms="52,32,33" tabindex=
 <tr>
 <td><span class="mi" data-syms="2" tabindex="0">\(k_d\)</span></td>
 <td>1/mm</td>
-<td>Derivative gain on <span class="mi" data-syms="34" tabindex="0">\(\Delta e_k\)</span></td>
+<td>Derivative gain on <span class="mi" data-syms="35" tabindex="0">\(\Delta e_k\)</span></td>
 <td>Key <code>kd</code></td>
 <td>0.006</td>
 </tr>
 <tr>
 <td><span class="mi" data-syms="3" tabindex="0">\(k_a\)</span></td>
 <td>1/deg</td>
-<td>Proportional gain on <span class="mi" data-syms="33" tabindex="0">\(\psi\)</span></td>
+<td>Proportional gain on <span class="mi" data-syms="34" tabindex="0">\(\psi\)</span></td>
 <td>Key <code>ka</code></td>
 <td>0.08</td>
 </tr>
@@ -633,113 +635,119 @@ scalars too. The error vector is <span class="mi" data-syms="52,32,33" tabindex=
 <tr>
 <td><span class="mi" data-syms="32" tabindex="0">\(e\)</span></td>
 <td>mm</td>
-<td>Lateral offset of the body centre from the tape (a scalar)</td>
+<td>Lateral offset of the body centre from the tape, measured along the sensor bars (a scalar)</td>
 <td><code>rt_bs.normal</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="33" tabindex="0">\(\psi\)</span></td>
+<td><span class="mi" data-syms="33" tabindex="0">\(y_c\)</span></td>
+<td>mm</td>
+<td>True perpendicular distance of the body centre from the tape centre line, positive to the left of travel. Not computed by the code; <span class="mi" data-syms="32,33" tabindex="0">\(e = y_c / \cos\psi\)</span>.</td>
+<td></td>
+</tr>
+<tr>
+<td><span class="mi" data-syms="34" tabindex="0">\(\psi\)</span></td>
 <td>deg</td>
 <td>Heading error of the body relative to the tape</td>
 <td><code>m_angle_diff</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="34" tabindex="0">\(\Delta e_k\)</span></td>
+<td><span class="mi" data-syms="35" tabindex="0">\(\Delta e_k\)</span></td>
 <td>mm</td>
 <td>Change in <span class="mi" data-syms="32" tabindex="0">\(e\)</span> since the last tick, after its limit (a scalar)</td>
 <td><code>delta_dis_diff</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="35" tabindex="0">\(r_d\)</span>, <span class="mi" data-syms="35" tabindex="0">\(r_\psi\)</span></td>
+<td><span class="mi" data-syms="36" tabindex="0">\(r_d\)</span>, <span class="mi" data-syms="36" tabindex="0">\(r_\psi\)</span></td>
 <td>none</td>
 <td>Lateral and heading corrections before their limits</td>
 <td></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="36" tabindex="0">\(c_d\)</span></td>
+<td><span class="mi" data-syms="37" tabindex="0">\(c_d\)</span></td>
 <td>none</td>
-<td>Lateral correction after its limit, as a fraction of <span class="mi" data-syms="39" tabindex="0">\(v\)</span></td>
+<td>Lateral correction after its limit, as a fraction of <span class="mi" data-syms="40" tabindex="0">\(v\)</span></td>
 <td><code>dis_adj_v</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="37" tabindex="0">\(c_\psi\)</span></td>
+<td><span class="mi" data-syms="38" tabindex="0">\(c_\psi\)</span></td>
 <td>none</td>
-<td>Heading correction after its limit, as a fraction of <span class="mi" data-syms="39" tabindex="0">\(v\)</span></td>
+<td>Heading correction after its limit, as a fraction of <span class="mi" data-syms="40" tabindex="0">\(v\)</span></td>
 <td><code>vf</code>, <code>vb</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="38" tabindex="0">\(\beta\)</span></td>
+<td><span class="mi" data-syms="39" tabindex="0">\(\beta\)</span></td>
 <td>deg</td>
 <td>Travel direction in the body frame: 0 forward, 180 backward, 90 leftside, −90 rightside</td>
 <td><code>m_angle_base</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="39" tabindex="0">\(v\)</span></td>
+<td><span class="mi" data-syms="40" tabindex="0">\(v\)</span></td>
 <td>mm/s</td>
 <td>Ramped travel speed of the body, never negative</td>
 <td><code>m_last_run_ctrl_speed</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="40" tabindex="0">\(v_{edge}\)</span></td>
+<td><span class="mi" data-syms="41" tabindex="0">\(v_{edge}\)</span></td>
 <td>mm/s</td>
 <td>Speed the edge asks for</td>
 <td><code>m_cur_path-&gt;max_speed</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="41" tabindex="0">\(v_{cruise}\)</span></td>
+<td><span class="mi" data-syms="42" tabindex="0">\(v_{cruise}\)</span></td>
 <td>mm/s</td>
 <td>Cruise speed for the edge, after the caps</td>
 <td><code>m_run_speed_limit</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="42" tabindex="0">\(v_{lim}\)</span></td>
+<td><span class="mi" data-syms="43" tabindex="0">\(v_{lim}\)</span></td>
 <td>mm/s</td>
 <td>Speed the ramp is heading for this tick</td>
 <td><code>current_speed_limit</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="43" tabindex="0">\(v_{end}\)</span></td>
+<td><span class="mi" data-syms="44" tabindex="0">\(v_{end}\)</span></td>
 <td>mm/s</td>
 <td>Speed wanted at the end of the edge</td>
 <td><code>m_end_part_speed_limit</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="44" tabindex="0">\(d\)</span></td>
+<td><span class="mi" data-syms="45" tabindex="0">\(d\)</span></td>
 <td>mm</td>
 <td>Remaining distance at which braking starts</td>
 <td><code>m_decelerate_distance</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="45" tabindex="0">\(s\)</span></td>
+<td><span class="mi" data-syms="46" tabindex="0">\(s\)</span></td>
 <td>mm</td>
 <td>Distance travelled along the current edge</td>
 <td><code>m_segment_mileage</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="46" tabindex="0">\(v_f\)</span>, <span class="mi" data-syms="46" tabindex="0">\(v_b\)</span></td>
+<td><span class="mi" data-syms="47" tabindex="0">\(v_f\)</span>, <span class="mi" data-syms="47" tabindex="0">\(v_b\)</span></td>
 <td>mm/s</td>
 <td>Drive speed commanded to the front and back wheel</td>
 <td><code>ctrl_decision_f[0]</code>, <code>ctrl_decision_b[0]</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="47" tabindex="0">\(\delta_f\)</span>, <span class="mi" data-syms="47" tabindex="0">\(\delta_b\)</span></td>
+<td><span class="mi" data-syms="48" tabindex="0">\(\delta_f\)</span>, <span class="mi" data-syms="48" tabindex="0">\(\delta_b\)</span></td>
 <td>deg</td>
 <td>Steering angle commanded to the front and back wheel</td>
 <td><code>ctrl_decision_f[1]</code>, <code>ctrl_decision_b[1]</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="48" tabindex="0">\(\omega\)</span></td>
+<td><span class="mi" data-syms="49" tabindex="0">\(\omega\)</span></td>
 <td>deg/s</td>
 <td>Yaw rate during rotation in place</td>
 <td><code>m_last_turn_ctrl_speed</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="49" tabindex="0">\(\Delta s_f\)</span>, <span class="mi" data-syms="49" tabindex="0">\(\Delta s_b\)</span></td>
+<td><span class="mi" data-syms="50" tabindex="0">\(\Delta s_f\)</span>, <span class="mi" data-syms="50" tabindex="0">\(\Delta s_b\)</span></td>
 <td>mm</td>
 <td>Distance each wheel rolled in one tick</td>
 <td><code>steer_rt_pos_dev[0]</code>, <code>[1]</code></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="50" tabindex="0">\(\Delta\theta\)</span></td>
+<td><span class="mi" data-syms="51" tabindex="0">\(\Delta\theta\)</span></td>
 <td>rad</td>
 <td>Body rotation in one tick during rotation in place</td>
 <td><code>real_angle</code> (stored in degrees)</td>
@@ -758,51 +766,51 @@ scalars too. The error vector is <span class="mi" data-syms="52,32,33" tabindex=
 </thead>
 <tbody>
 <tr>
-<td><span class="mi" data-syms="51" tabindex="0">\(\mathbf{y}\)</span></td>
+<td><span class="mi" data-syms="52" tabindex="0">\(\mathbf{y}\)</span></td>
 <td><span class="mi">\(\mathbb{R}^2\)</span></td>
 <td><span class="mi" data-syms="30,31" tabindex="0">\([e_f, e_b]^\top\)</span></td>
 <td>Measurement: the two tape offsets</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="52" tabindex="0">\(\mathbf{x}\)</span></td>
+<td><span class="mi" data-syms="53" tabindex="0">\(\mathbf{x}\)</span></td>
 <td><span class="mi">\(\mathbb{R}^2\)</span></td>
-<td><span class="mi" data-syms="32,33" tabindex="0">\([e, \psi]^\top\)</span></td>
+<td><span class="mi" data-syms="32,34" tabindex="0">\([e, \psi]^\top\)</span></td>
 <td>Tracking error: lateral offset and heading error</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="53" tabindex="0">\(\mathbf{r}\)</span></td>
+<td><span class="mi" data-syms="54" tabindex="0">\(\mathbf{r}\)</span></td>
 <td><span class="mi">\(\mathbb{R}^2\)</span></td>
-<td><span class="mi" data-syms="35" tabindex="0">\([r_d, r_\psi]^\top\)</span></td>
+<td><span class="mi" data-syms="36" tabindex="0">\([r_d, r_\psi]^\top\)</span></td>
 <td>Corrections before their limits</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="54" tabindex="0">\(\mathbf{c}\)</span></td>
+<td><span class="mi" data-syms="55" tabindex="0">\(\mathbf{c}\)</span></td>
 <td><span class="mi">\(\mathbb{R}^2\)</span></td>
-<td><span class="mi" data-syms="36,37" tabindex="0">\([c_d, c_\psi]^\top\)</span></td>
+<td><span class="mi" data-syms="37,38" tabindex="0">\([c_d, c_\psi]^\top\)</span></td>
 <td>Corrections after their limits</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="55" tabindex="0">\(\mathbf{d}(\theta)\)</span></td>
+<td><span class="mi" data-syms="56" tabindex="0">\(\mathbf{d}(\theta)\)</span></td>
 <td><span class="mi">\(\mathbb{R}^2\)</span></td>
 <td><span class="mi">\([\cos\theta, \sin\theta]^\top\)</span></td>
 <td>Unit vector at angle <span class="mi">\(\theta\)</span> in the body frame</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="56" tabindex="0">\(\mathbf{e}_2\)</span></td>
+<td><span class="mi" data-syms="57" tabindex="0">\(\mathbf{e}_2\)</span></td>
 <td><span class="mi">\(\mathbb{R}^2\)</span></td>
 <td><span class="mi">\([0, 1]^\top\)</span></td>
 <td>Unit vector along the body's <span class="mi">\(+y\)</span> axis</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="57" tabindex="0">\(\mathbf{w}_f\)</span>, <span class="mi" data-syms="57" tabindex="0">\(\mathbf{w}_b\)</span></td>
+<td><span class="mi" data-syms="58" tabindex="0">\(\mathbf{w}_f\)</span>, <span class="mi" data-syms="58" tabindex="0">\(\mathbf{w}_b\)</span></td>
 <td><span class="mi">\(\mathbb{R}^2\)</span></td>
 <td><span class="mi">\([w_{i,1}, w_{i,2}]^\top\)</span></td>
-<td>Velocity wanted at the front and back wheel, in the body frame, as a fraction of <span class="mi" data-syms="39" tabindex="0">\(v\)</span></td>
+<td>Velocity wanted at the front and back wheel, in the body frame, as a fraction of <span class="mi" data-syms="40" tabindex="0">\(v\)</span></td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="58" tabindex="0">\(\mathbf{u}\)</span></td>
+<td><span class="mi" data-syms="59" tabindex="0">\(\mathbf{u}\)</span></td>
 <td><span class="mi">\(\mathbb{R}^4\)</span></td>
-<td><span class="mi" data-syms="46,47" tabindex="0">\([v_f, \delta_f, v_b, \delta_b]^\top\)</span></td>
+<td><span class="mi" data-syms="47,48" tabindex="0">\([v_f, \delta_f, v_b, \delta_b]^\top\)</span></td>
 <td>Input vector: what is sent to the two wheel drives each tick</td>
 </tr>
 </tbody>
@@ -818,39 +826,39 @@ scalars too. The error vector is <span class="mi" data-syms="52,32,33" tabindex=
 </thead>
 <tbody>
 <tr>
-<td><span class="mi" data-syms="59" tabindex="0">\(\mathbf{K}_p\)</span></td>
+<td><span class="mi" data-syms="60" tabindex="0">\(\mathbf{K}_p\)</span></td>
 <td><span class="mi">\(\mathbb{R}^{2 \times 2}\)</span></td>
 <td>Proportional gains, diagonal</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="60" tabindex="0">\(\mathbf{K}_d\)</span></td>
+<td><span class="mi" data-syms="61" tabindex="0">\(\mathbf{K}_d\)</span></td>
 <td><span class="mi">\(\mathbb{R}^{2 \times 2}\)</span></td>
 <td>Derivative gains; only the lateral entry is non-zero</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="61" tabindex="0">\(\mathbf{B}\)</span></td>
+<td><span class="mi" data-syms="62" tabindex="0">\(\mathbf{B}\)</span></td>
 <td><span class="mi">\(\mathbb{R}^{4 \times 3}\)</span></td>
 <td>Mixing matrix: turns travel, slide and rotate into the two wheel velocities</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="62" tabindex="0">\(\mathbf{F}\)</span></td>
+<td><span class="mi" data-syms="63" tabindex="0">\(\mathbf{F}\)</span></td>
 <td><span class="mi">\(\mathbb{R}^{2 \times 2}\)</span></td>
 <td>How the error changes per mm travelled with no correction</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="63" tabindex="0">\(\mathbf{G}\)</span></td>
+<td><span class="mi" data-syms="64" tabindex="0">\(\mathbf{G}\)</span></td>
 <td><span class="mi">\(\mathbb{R}^{2 \times 2}\)</span></td>
 <td>How the corrections change the error per mm travelled</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="64" tabindex="0">\(\mathbf{A}\)</span></td>
+<td><span class="mi" data-syms="65" tabindex="0">\(\mathbf{A}\)</span></td>
 <td><span class="mi">\(\mathbb{R}^{2 \times 2}\)</span></td>
-<td>Closed loop: <span class="mi" data-syms="64,62,63,59" tabindex="0">\(\mathbf{A} = \mathbf{F} + \mathbf{G}\mathbf{K}_p\)</span></td>
+<td>Closed loop: <span class="mi" data-syms="65,63,64,60" tabindex="0">\(\mathbf{A} = \mathbf{F} + \mathbf{G}\mathbf{K}_p\)</span></td>
 </tr>
 </tbody>
 </table></div>
 <h3 id="the-input-vector-entry-by-entry">The input vector, entry by entry</h3>
-<p><span class="mi" data-syms="58,46,47" tabindex="0">\(\mathbf{u} = [v_f, \delta_f, v_b, \delta_b]^\top \in \mathbb{R}^4\)</span> is the only output of the navigation to the
+<p><span class="mi" data-syms="59,47,48" tabindex="0">\(\mathbf{u} = [v_f, \delta_f, v_b, \delta_b]^\top \in \mathbb{R}^4\)</span> is the only output of the navigation to the
 drives (<code>:3291-3292</code>) <span class="mark mark-v" title="Verified: the cited lines were re-read by hand">verified</span>.</p>
 <div class="table-wrap"><table>
 <thead>
@@ -864,27 +872,27 @@ drives (<code>:3291-3292</code>) <span class="mark mark-v" title="Verified: the 
 <tbody>
 <tr>
 <td>1</td>
-<td><span class="mi" data-syms="46" tabindex="0">\(v_f\)</span></td>
+<td><span class="mi" data-syms="47" tabindex="0">\(v_f\)</span></td>
 <td>mm/s</td>
 <td>Rolling speed of the front wheel along the direction it is steered to. Positive in forward and leftside travel, negative in backward and rightside travel.</td>
 </tr>
 <tr>
 <td>2</td>
-<td><span class="mi" data-syms="47" tabindex="0">\(\delta_f\)</span></td>
+<td><span class="mi" data-syms="48" tabindex="0">\(\delta_f\)</span></td>
 <td>deg</td>
 <td>Steering angle of the front wheel in the body frame. 0° points along the body's forward axis and 90° along its <span class="mi">\(+y\)</span> axis.</td>
 </tr>
 <tr>
 <td>3</td>
-<td><span class="mi" data-syms="46" tabindex="0">\(v_b\)</span></td>
+<td><span class="mi" data-syms="47" tabindex="0">\(v_b\)</span></td>
 <td>mm/s</td>
-<td>Rolling speed of the back wheel, same convention as <span class="mi" data-syms="46" tabindex="0">\(v_f\)</span></td>
+<td>Rolling speed of the back wheel, same convention as <span class="mi" data-syms="47" tabindex="0">\(v_f\)</span></td>
 </tr>
 <tr>
 <td>4</td>
-<td><span class="mi" data-syms="47" tabindex="0">\(\delta_b\)</span></td>
+<td><span class="mi" data-syms="48" tabindex="0">\(\delta_b\)</span></td>
 <td>deg</td>
-<td>Steering angle of the back wheel, same convention as <span class="mi" data-syms="47" tabindex="0">\(\delta_f\)</span></td>
+<td>Steering angle of the back wheel, same convention as <span class="mi" data-syms="48" tabindex="0">\(\delta_f\)</span></td>
 </tr>
 </tbody>
 </table></div>
@@ -895,7 +903,7 @@ drives (<code>:3291-3292</code>) <span class="mark mark-v" title="Verified: the 
 <code>Steer_B_Run_Dir</code>, both −1 in the sample config).</li>
 <li><strong>In the driver</strong>, each angle is clamped to <span class="mi">\(\pm\delta_{max}\)</span> without reporting it
 (<code>iElement/src/tongyi_steer_wheel.cpp:34-37</code>) <span class="mark mark-v" title="Verified: the cited lines were re-read by hand">verified</span>.</li>
-<li><strong>When <span class="mi" data-syms="39" tabindex="0">\(v = 0\)</span></strong>, both speeds are set to 0 and both angles keep their last values (<code>:1753-1759</code>).</li>
+<li><strong>When <span class="mi" data-syms="40" tabindex="0">\(v = 0\)</span></strong>, both speeds are set to 0 and both angles keep their last values (<code>:1753-1759</code>).</li>
 </ul>
 <h2 id="vehicle-and-measurements">Vehicle and measurements</h2>
 <ul>
@@ -904,7 +912,7 @@ centre.</li>
 <li><strong>Sensors:</strong> four tape sensors. Forward and backward travel use the front / back pair; strafing uses the left /
 right pair. The pair and its spacing <span class="mi" data-syms="10" tabindex="0">\(\ell\)</span> are chosen in <code>initModeRelatedParams</code> (<code>:592</code>) <span class="mark mark-v" title="Verified: the cited lines were re-read by hand">verified</span>.</li>
 <li><strong>Travel mode:</strong> forward, backward, leftside or rightside, from the edge's orientation (<code>getMainPathMoveMode</code>,
-<code>:511</code>). It sets <span class="mi" data-syms="38" tabindex="0">\(\beta\)</span> (<code>calc_angle_base</code>, <code>:942</code>).</li>
+<code>:511</code>). It sets <span class="mi" data-syms="39" tabindex="0">\(\beta\)</span> (<code>calc_angle_base</code>, <code>:942</code>).</li>
 </ul>
 <h3 id="how-e_f-and-e_b-are-obtained">How <span class="mi" data-syms="30" tabindex="0">\(e_f\)</span> and <span class="mi" data-syms="31" tabindex="0">\(e_b\)</span> are obtained</h3>
 <p><span class="mark mark-v" title="Verified: the cited lines were re-read by hand">verified</span>, from <code>iElement/src/hinson_mgs.cpp</code> and <code>calc_diff</code> (<code>:2007</code>).</p>
@@ -1171,50 +1179,110 @@ way, so a sensor that has lost the tape reads as &quot;no error at this end&quot
 <li><strong>The arc law does use the flag:</strong> a wheel whose sensor is off the tape holds its last angle (<code>:1776-1777</code>).</li>
 </ul>
 <h3 id="from-the-measurement-to-the-error">From the measurement to the error</h3>
-<p>The error <span class="mi" data-syms="52" tabindex="0">\(\mathbf{x} \in \mathbb{R}^2\)</span> is computed from the measurement <span class="mi" data-syms="51" tabindex="0">\(\mathbf{y} \in \mathbb{R}^2\)</span> (<code>:2084</code>)
+<p><strong>Three frames are involved.</strong> All are right-handed, seen from above, with angles counter-clockwise:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Frame</th>
+<th>Origin</th>
+<th>Axes</th>
+<th>What is expressed in it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Map</td>
+<td>A fixed point on the floor, from <code>map.json</code></td>
+<td><span class="mi">\(x_{map}\)</span> and <span class="mi">\(y_{map}\)</span> of the node coordinates</td>
+<td>The reported pose. Each edge runs at its own heading in this frame.</td>
+</tr>
+<tr>
+<td>Edge</td>
+<td>The start node of the current edge</td>
+<td><span class="mi">\(x_e\)</span> along the edge toward its end node, <span class="mi">\(y_e\)</span> to the left of it</td>
+<td>Progress <span class="mi" data-syms="46" tabindex="0">\(s\)</span> along <span class="mi">\(x_e\)</span>, and the true lateral offset <span class="mi" data-syms="33" tabindex="0">\(y_c\)</span> and heading <span class="mi" data-syms="34" tabindex="0">\(\psi\)</span> of the body</td>
+</tr>
+<tr>
+<td>AGV</td>
+<td>The body centre</td>
+<td><span class="mi">\(x\)</span> forward, <span class="mi">\(y\)</span> to the left</td>
+<td>Sensor and wheel positions, the travel direction <span class="mi" data-syms="39" tabindex="0">\(\beta\)</span>, and the wheel velocities <span class="mi" data-syms="58" tabindex="0">\(\mathbf{w}_f\)</span>, <span class="mi" data-syms="58" tabindex="0">\(\mathbf{w}_b\)</span></td>
+</tr>
+</tbody>
+</table></div>
+<p>The edge frame is used here to explain the error. The code does not name it; it keeps only <span class="mi" data-syms="46" tabindex="0">\(s\)</span>, <span class="mi" data-syms="32" tabindex="0">\(e\)</span> and <span class="mi" data-syms="34" tabindex="0">\(\psi\)</span>. When
+the travel mode is not forward, the AGV's <span class="mi">\(x\)</span> axis does not point along <span class="mi">\(x_e\)</span>: the travel direction <span class="mi" data-syms="39" tabindex="0">\(\beta\)</span> does.</p>
+<figure class="widget" data-widget="error-geometry"><noscript>This figure needs JavaScript.</noscript></figure>
+<p>The error <span class="mi" data-syms="53" tabindex="0">\(\mathbf{x} \in \mathbb{R}^2\)</span> is computed from the measurement <span class="mi" data-syms="52" tabindex="0">\(\mathbf{y} \in \mathbb{R}^2\)</span> (<code>:2084</code>)
 <span class="mark mark-v" title="Verified: the cited lines were re-read by hand">verified</span>:</p>
 <div class="eq"><div class="eq-math">\[\mathbf{y} = \begin{bmatrix} e_f \\ e_b \end{bmatrix},
 \qquad
 \mathbf{x} = \begin{bmatrix} e \\ \psi \end{bmatrix}
-= \begin{bmatrix} \tfrac{1}{2}(e_f + e_b) \\ \operatorname{atan2}(e_f - e_b,\ \ell) \end{bmatrix}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="51"><span class="mi">\(\mathbf{y}\)</span></button><button type="button" class="chip" data-sym="30"><span class="mi">\(e_f\)</span></button><button type="button" class="chip" data-sym="31"><span class="mi">\(e_b\)</span></button><button type="button" class="chip" data-sym="52"><span class="mi">\(\mathbf{x}\)</span></button><button type="button" class="chip" data-sym="32"><span class="mi">\(e\)</span></button><button type="button" class="chip" data-sym="33"><span class="mi">\(\psi\)</span></button><button type="button" class="chip" data-sym="10"><span class="mi">\(\ell\)</span></button></div></div>
+= \begin{bmatrix} \tfrac{1}{2}(e_f + e_b) \\ \operatorname{atan2}(e_f - e_b,\ \ell) \end{bmatrix}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="52"><span class="mi">\(\mathbf{y}\)</span></button><button type="button" class="chip" data-sym="30"><span class="mi">\(e_f\)</span></button><button type="button" class="chip" data-sym="31"><span class="mi">\(e_b\)</span></button><button type="button" class="chip" data-sym="53"><span class="mi">\(\mathbf{x}\)</span></button><button type="button" class="chip" data-sym="32"><span class="mi">\(e\)</span></button><button type="button" class="chip" data-sym="34"><span class="mi">\(\psi\)</span></button><button type="button" class="chip" data-sym="10"><span class="mi">\(\ell\)</span></button></div></div>
 <ul>
 <li><strong><span class="mi" data-syms="32" tabindex="0">\(e\)</span></strong> is the average of the two offsets: how far the body centre is from the tape.</li>
-<li><strong><span class="mi" data-syms="33" tabindex="0">\(\psi\)</span></strong> comes from their difference over the sensor spacing: if the leading end is further off the tape than
+<li><strong><span class="mi" data-syms="34" tabindex="0">\(\psi\)</span></strong> comes from their difference over the sensor spacing: if the leading end is further off the tape than
 the trailing end, the body is turned relative to the tape.</li>
+</ul>
+<p><strong>Is the geometry right?</strong> Yes, for a straight tape <span class="mark mark-i" title="Inferred: a conclusion drawn from the code; it needs a test">inferred</span>. Put the body centre a perpendicular distance <span class="mi" data-syms="33" tabindex="0">\(y_c\)</span> to
+the left of the tape centre line and turn the body by <span class="mi" data-syms="34" tabindex="0">\(\psi\)</span>. Each bar lies at right angles to the travel axis,
+<span class="mi" data-syms="10" tabindex="0">\(\ell / 2\)</span> ahead of or behind the centre, so the tape crosses the two bars at</p>
+<div class="eq"><div class="eq-math">\[e_f = \frac{y_c + \tfrac{\ell}{2} \sin\psi}{\cos\psi},
+\qquad
+e_b = \frac{y_c - \tfrac{\ell}{2} \sin\psi}{\cos\psi}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="30"><span class="mi">\(e_f\)</span></button><button type="button" class="chip" data-sym="33"><span class="mi">\(y_c\)</span></button><button type="button" class="chip" data-sym="10"><span class="mi">\(\ell\)</span></button><button type="button" class="chip" data-sym="31"><span class="mi">\(e_b\)</span></button></div></div>
+<p>Putting these into the two formulas of the code gives</p>
+<div class="eq"><div class="eq-math">\[\tfrac{1}{2}(e_f + e_b) = \frac{y_c}{\cos\psi},
+\qquad
+\operatorname{atan2}(e_f - e_b,\ \ell) = \operatorname{atan2}(\ell \tan\psi,\ \ell) = \psi\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="30"><span class="mi">\(e_f\)</span></button><button type="button" class="chip" data-sym="31"><span class="mi">\(e_b\)</span></button><button type="button" class="chip" data-sym="33"><span class="mi">\(y_c\)</span></button><button type="button" class="chip" data-sym="10"><span class="mi">\(\ell\)</span></button><button type="button" class="chip" data-sym="34"><span class="mi">\(\psi\)</span></button></div></div>
+<ul>
+<li><strong>The heading is exact.</strong></li>
+<li><strong>The lateral error is <span class="mi" data-syms="33" tabindex="0">\(y_c / \cos\psi\)</span>,</strong> the offset measured along the bars, not the perpendicular distance
+<span class="mi" data-syms="33" tabindex="0">\(y_c\)</span>. Inside the sensors' range the two differ by at most 0.02 mm when driving and 0.06 mm when strafing, with
+the sample values.</li>
+<li><strong>Checked numerically</strong> in all four travel modes, with the sensor positions from the layout figure: 80,000 random
+poses, and both identities held to rounding error.</li>
+<li><strong>What it relies on:</strong> the tape is straight between the two sensors; each bar is at right angles to the travel
+axis; and the two sensors are <span class="mi" data-syms="10" tabindex="0">\(\ell / 2\)</span> either side of the body centre. The sample <span class="mi" data-syms="10" tabindex="0">\(\ell\)</span> values are exactly
+twice the sensor distances in the layout drawing (2 × 1227 and 2 × 747 mm).</li>
+<li><strong>The minus sign in <span class="mi" data-syms="31" tabindex="0">\(e_b\)</span></strong> is right if the two sensors of a pair count in opposite directions. The debug note
+recorded that for the left and right pair on AGV 16: −47 and +54 for the same position. It was not confirmed for
+the front and back pair.</li>
+<li><strong>Resolution:</strong> one millimetre of difference between the two readings is <span class="mi" data-syms="10" tabindex="0">\(\arctan(1 / \ell)\)</span> of heading: 0.023°
+driving and 0.038° strafing, with the sample values.</li>
 </ul>
 <h2 id="tracking-law-on-straight-edges">Tracking law on straight edges</h2>
 <p><code>calc_ctrl_decision</code> (<code>:1636-1765</code>) <span class="mark mark-v" title="Verified: the cited lines were re-read by hand">verified</span>.</p>
 <p><strong>Step 1: how fast the lateral error is changing</strong> (<code>:1668-1673</code>). This is the input to the derivative term in
-step 2. <span class="mi" data-syms="34" tabindex="0">\(\Delta e_k\)</span> is a scalar: the change in the lateral offset <span class="mi" data-syms="32" tabindex="0">\(e\)</span> since the last tick, held within
+step 2. <span class="mi" data-syms="35" tabindex="0">\(\Delta e_k\)</span> is a scalar: the change in the lateral offset <span class="mi" data-syms="32" tabindex="0">\(e\)</span> since the last tick, held within
 <span class="mi">\(\pm\Delta e_{max}\)</span> so that one jump in a sensor reading cannot produce a large correction:</p>
 <div class="eq"><div class="eq-math">\[\Delta e_k =
 \begin{cases}
 \Delta e_{max} &amp; \text{if } e_k - e_{k-1} &gt; \Delta e_{max} \\
 e_k - e_{k-1} &amp; \text{if } -\Delta e_{max} \le e_k - e_{k-1} \le \Delta e_{max} \\
 -\Delta e_{max} &amp; \text{if } e_k - e_{k-1} &lt; -\Delta e_{max}
-\end{cases}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="34"><span class="mi">\(\Delta e_k\)</span></button><button type="button" class="chip" data-sym="4"><span class="mi">\(\Delta e_{max}\)</span></button><button type="button" class="chip" data-sym="32"><span class="mi">\(e\)</span></button></div></div>
+\end{cases}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="35"><span class="mi">\(\Delta e_k\)</span></button><button type="button" class="chip" data-sym="4"><span class="mi">\(\Delta e_{max}\)</span></button><button type="button" class="chip" data-sym="32"><span class="mi">\(e\)</span></button></div></div>
 <p><strong>Step 2: the corrections before their limits</strong> (<code>:1679</code>, <code>:1691</code>). The lateral correction has a
-proportional and a derivative term, and the derivative term uses <span class="mi" data-syms="34" tabindex="0">\(\Delta e_k\)</span> from step 1. The heading correction is
+proportional and a derivative term, and the derivative term uses <span class="mi" data-syms="35" tabindex="0">\(\Delta e_k\)</span> from step 1. The heading correction is
 proportional only:</p>
-<div class="eq"><div class="eq-math">\[r_d = k_p\, e_k + k_d\, \Delta e_k, \qquad r_\psi = -k_a\, \psi_k\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="35"><span class="mi">\(r_d\)</span>, <span class="mi">\(r_\psi\)</span></button><button type="button" class="chip" data-sym="1"><span class="mi">\(k_p\)</span></button><button type="button" class="chip" data-sym="32"><span class="mi">\(e\)</span></button><button type="button" class="chip" data-sym="2"><span class="mi">\(k_d\)</span></button><button type="button" class="chip" data-sym="34"><span class="mi">\(\Delta e_k\)</span></button><button type="button" class="chip" data-sym="3"><span class="mi">\(k_a\)</span></button><button type="button" class="chip" data-sym="33"><span class="mi">\(\psi\)</span></button></div></div>
-<p>The same two lines in matrix form, with <span class="mi" data-syms="53" tabindex="0">\(\mathbf{r}_k \in \mathbb{R}^2\)</span> and
-<span class="mi" data-syms="59,60" tabindex="0">\(\mathbf{K}_p, \mathbf{K}_d \in \mathbb{R}^{2 \times 2}\)</span>:</p>
+<div class="eq"><div class="eq-math">\[r_d = k_p\, e_k + k_d\, \Delta e_k, \qquad r_\psi = -k_a\, \psi_k\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="36"><span class="mi">\(r_d\)</span>, <span class="mi">\(r_\psi\)</span></button><button type="button" class="chip" data-sym="1"><span class="mi">\(k_p\)</span></button><button type="button" class="chip" data-sym="32"><span class="mi">\(e\)</span></button><button type="button" class="chip" data-sym="2"><span class="mi">\(k_d\)</span></button><button type="button" class="chip" data-sym="35"><span class="mi">\(\Delta e_k\)</span></button><button type="button" class="chip" data-sym="3"><span class="mi">\(k_a\)</span></button><button type="button" class="chip" data-sym="34"><span class="mi">\(\psi\)</span></button></div></div>
+<p>The same two lines in matrix form, with <span class="mi" data-syms="54" tabindex="0">\(\mathbf{r}_k \in \mathbb{R}^2\)</span> and
+<span class="mi" data-syms="60,61" tabindex="0">\(\mathbf{K}_p, \mathbf{K}_d \in \mathbb{R}^{2 \times 2}\)</span>:</p>
 <div class="eq"><div class="eq-math">\[\mathbf{r}_k = \begin{bmatrix} r_d \\ r_\psi \end{bmatrix}
 = \mathbf{K}_p \begin{bmatrix} e_k \\ \psi_k \end{bmatrix}
 + \mathbf{K}_d \begin{bmatrix} \Delta e_k \\ 0 \end{bmatrix},
 \qquad
 \mathbf{K}_p = \begin{bmatrix} k_p &amp; 0 \\ 0 &amp; -k_a \end{bmatrix},
 \qquad
-\mathbf{K}_d = \begin{bmatrix} k_d &amp; 0 \\ 0 &amp; 0 \end{bmatrix}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="53"><span class="mi">\(\mathbf{r}\)</span></button><button type="button" class="chip" data-sym="35"><span class="mi">\(r_d\)</span>, <span class="mi">\(r_\psi\)</span></button><button type="button" class="chip" data-sym="59"><span class="mi">\(\mathbf{K}_p\)</span></button><button type="button" class="chip" data-sym="32"><span class="mi">\(e\)</span></button><button type="button" class="chip" data-sym="33"><span class="mi">\(\psi\)</span></button><button type="button" class="chip" data-sym="60"><span class="mi">\(\mathbf{K}_d\)</span></button><button type="button" class="chip" data-sym="34"><span class="mi">\(\Delta e_k\)</span></button><button type="button" class="chip" data-sym="1"><span class="mi">\(k_p\)</span></button><button type="button" class="chip" data-sym="3"><span class="mi">\(k_a\)</span></button><button type="button" class="chip" data-sym="2"><span class="mi">\(k_d\)</span></button></div></div>
+\mathbf{K}_d = \begin{bmatrix} k_d &amp; 0 \\ 0 &amp; 0 \end{bmatrix}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="54"><span class="mi">\(\mathbf{r}\)</span></button><button type="button" class="chip" data-sym="36"><span class="mi">\(r_d\)</span>, <span class="mi">\(r_\psi\)</span></button><button type="button" class="chip" data-sym="60"><span class="mi">\(\mathbf{K}_p\)</span></button><button type="button" class="chip" data-sym="32"><span class="mi">\(e\)</span></button><button type="button" class="chip" data-sym="34"><span class="mi">\(\psi\)</span></button><button type="button" class="chip" data-sym="61"><span class="mi">\(\mathbf{K}_d\)</span></button><button type="button" class="chip" data-sym="35"><span class="mi">\(\Delta e_k\)</span></button><button type="button" class="chip" data-sym="1"><span class="mi">\(k_p\)</span></button><button type="button" class="chip" data-sym="3"><span class="mi">\(k_a\)</span></button><button type="button" class="chip" data-sym="2"><span class="mi">\(k_d\)</span></button></div></div>
 <ul>
-<li><strong>The first vector is the error</strong> <span class="mi" data-syms="52" tabindex="0">\(\mathbf{x}_k\)</span>.</li>
-<li><strong>The second vector is the derivative input.</strong> Its first entry is <span class="mi" data-syms="34" tabindex="0">\(\Delta e_k\)</span> from step 1. Its second entry is 0
-because the code has no derivative term on heading. It is not <span class="mi" data-syms="52" tabindex="0">\(\mathbf{x}_k - \mathbf{x}_{k-1}\)</span>: the lateral entry
+<li><strong>The first vector is the error</strong> <span class="mi" data-syms="53" tabindex="0">\(\mathbf{x}_k\)</span>.</li>
+<li><strong>The second vector is the derivative input.</strong> Its first entry is <span class="mi" data-syms="35" tabindex="0">\(\Delta e_k\)</span> from step 1. Its second entry is 0
+because the code has no derivative term on heading. It is not <span class="mi" data-syms="53" tabindex="0">\(\mathbf{x}_k - \mathbf{x}_{k-1}\)</span>: the lateral entry
 is limited and the heading entry is dropped.</li>
 <li><strong>Both matrices are diagonal:</strong> the lateral correction uses only the lateral error, and the heading correction
 only the heading error.</li>
 </ul>
-<p><strong>Step 3: the limits</strong> (<code>:1681-1682</code>, <code>:1692-1698</code>). <span class="mi" data-syms="54,36,37" tabindex="0">\(\mathbf{c} = [c_d, c_\psi]^\top \in \mathbb{R}^2\)</span>:</p>
+<p><strong>Step 3: the limits</strong> (<code>:1681-1682</code>, <code>:1692-1698</code>). <span class="mi" data-syms="55,37,38" tabindex="0">\(\mathbf{c} = [c_d, c_\psi]^\top \in \mathbb{R}^2\)</span>:</p>
 <div class="eq"><div class="eq-math">\[c_d =
 \begin{cases}
 c_{d,max} &amp; \text{if } r_d &gt; c_{d,max} \\
@@ -1227,11 +1295,11 @@ c_\psi =
 c_{\psi,max} &amp; \text{if } r_\psi &gt; c_{\psi,max} \\
 r_\psi &amp; \text{if } -c_{\psi,max} \le r_\psi \le c_{\psi,max} \\
 -c_{\psi,max} &amp; \text{if } r_\psi &lt; -c_{\psi,max}
-\end{cases}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="36"><span class="mi">\(c_d\)</span></button><button type="button" class="chip" data-sym="5"><span class="mi">\(c_{d,max}\)</span></button><button type="button" class="chip" data-sym="35"><span class="mi">\(r_d\)</span>, <span class="mi">\(r_\psi\)</span></button><button type="button" class="chip" data-sym="37"><span class="mi">\(c_\psi\)</span></button><button type="button" class="chip" data-sym="6"><span class="mi">\(c_{\psi,max}\)</span></button></div></div>
-<p><strong>Step 4: the velocity wanted at each wheel</strong> (<code>:1720-1734</code>). <span class="mi" data-syms="57" tabindex="0">\(\mathbf{w}_f, \mathbf{w}_b \in \mathbb{R}^2\)</span> are each
+\end{cases}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="37"><span class="mi">\(c_d\)</span></button><button type="button" class="chip" data-sym="5"><span class="mi">\(c_{d,max}\)</span></button><button type="button" class="chip" data-sym="36"><span class="mi">\(r_d\)</span>, <span class="mi">\(r_\psi\)</span></button><button type="button" class="chip" data-sym="38"><span class="mi">\(c_\psi\)</span></button><button type="button" class="chip" data-sym="6"><span class="mi">\(c_{\psi,max}\)</span></button></div></div>
+<p><strong>Step 4: the velocity wanted at each wheel</strong> (<code>:1720-1734</code>). <span class="mi" data-syms="58" tabindex="0">\(\mathbf{w}_f, \mathbf{w}_b \in \mathbb{R}^2\)</span> are each
 the sum of three vectors in the body frame:</p>
-<div class="eq"><div class="eq-math">\[\mathbf{w}_f = \mathbf{d}(\beta) + c_d\, \mathbf{d}(\beta - \psi - 90^\circ) + c_\psi\, \mathbf{e}_2\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="57"><span class="mi">\(\mathbf{w}_f\)</span>, <span class="mi">\(\mathbf{w}_b\)</span></button><button type="button" class="chip" data-sym="55"><span class="mi">\(\mathbf{d}(\theta)\)</span></button><button type="button" class="chip" data-sym="38"><span class="mi">\(\beta\)</span></button><button type="button" class="chip" data-sym="36"><span class="mi">\(c_d\)</span></button><button type="button" class="chip" data-sym="33"><span class="mi">\(\psi\)</span></button><button type="button" class="chip" data-sym="37"><span class="mi">\(c_\psi\)</span></button><button type="button" class="chip" data-sym="56"><span class="mi">\(\mathbf{e}_2\)</span></button></div></div>
-<div class="eq"><div class="eq-math">\[\mathbf{w}_b = \mathbf{d}(\beta) + c_d\, \mathbf{d}(\beta - \psi - 90^\circ) - c_\psi\, \mathbf{e}_2\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="57"><span class="mi">\(\mathbf{w}_f\)</span>, <span class="mi">\(\mathbf{w}_b\)</span></button><button type="button" class="chip" data-sym="55"><span class="mi">\(\mathbf{d}(\theta)\)</span></button><button type="button" class="chip" data-sym="38"><span class="mi">\(\beta\)</span></button><button type="button" class="chip" data-sym="36"><span class="mi">\(c_d\)</span></button><button type="button" class="chip" data-sym="33"><span class="mi">\(\psi\)</span></button><button type="button" class="chip" data-sym="37"><span class="mi">\(c_\psi\)</span></button><button type="button" class="chip" data-sym="56"><span class="mi">\(\mathbf{e}_2\)</span></button></div></div>
+<div class="eq"><div class="eq-math">\[\mathbf{w}_f = \mathbf{d}(\beta) + c_d\, \mathbf{d}(\beta - \psi - 90^\circ) + c_\psi\, \mathbf{e}_2\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="58"><span class="mi">\(\mathbf{w}_f\)</span>, <span class="mi">\(\mathbf{w}_b\)</span></button><button type="button" class="chip" data-sym="56"><span class="mi">\(\mathbf{d}(\theta)\)</span></button><button type="button" class="chip" data-sym="39"><span class="mi">\(\beta\)</span></button><button type="button" class="chip" data-sym="37"><span class="mi">\(c_d\)</span></button><button type="button" class="chip" data-sym="34"><span class="mi">\(\psi\)</span></button><button type="button" class="chip" data-sym="38"><span class="mi">\(c_\psi\)</span></button><button type="button" class="chip" data-sym="57"><span class="mi">\(\mathbf{e}_2\)</span></button></div></div>
+<div class="eq"><div class="eq-math">\[\mathbf{w}_b = \mathbf{d}(\beta) + c_d\, \mathbf{d}(\beta - \psi - 90^\circ) - c_\psi\, \mathbf{e}_2\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="58"><span class="mi">\(\mathbf{w}_f\)</span>, <span class="mi">\(\mathbf{w}_b\)</span></button><button type="button" class="chip" data-sym="56"><span class="mi">\(\mathbf{d}(\theta)\)</span></button><button type="button" class="chip" data-sym="39"><span class="mi">\(\beta\)</span></button><button type="button" class="chip" data-sym="37"><span class="mi">\(c_d\)</span></button><button type="button" class="chip" data-sym="34"><span class="mi">\(\psi\)</span></button><button type="button" class="chip" data-sym="38"><span class="mi">\(c_\psi\)</span></button><button type="button" class="chip" data-sym="57"><span class="mi">\(\mathbf{e}_2\)</span></button></div></div>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -1241,20 +1309,20 @@ the sum of three vectors in the body frame:</p>
 </thead>
 <tbody>
 <tr>
-<td><span class="mi" data-syms="55,38" tabindex="0">\(\mathbf{d}(\beta)\)</span></td>
+<td><span class="mi" data-syms="56,39" tabindex="0">\(\mathbf{d}(\beta)\)</span></td>
 <td>Travel: a unit vector along the travel direction, the same on both wheels</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="36,55,38,33" tabindex="0">\(c_d \mathbf{d}(\beta - \psi - 90^\circ)\)</span></td>
+<td><span class="mi" data-syms="37,56,39,34" tabindex="0">\(c_d \mathbf{d}(\beta - \psi - 90^\circ)\)</span></td>
 <td>Slide: a push at right angles to the tape, the same on both wheels</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="37,56" tabindex="0">\(\pm c_\psi \mathbf{e}_2\)</span></td>
+<td><span class="mi" data-syms="38,57" tabindex="0">\(\pm c_\psi \mathbf{e}_2\)</span></td>
 <td>Rotate: opposite sideways pushes on the two wheels, which turn the body about its centre</td>
 </tr>
 </tbody>
 </table></div>
-<p>The same thing as one product, with the mixing matrix <span class="mi" data-syms="61" tabindex="0">\(\mathbf{B} \in \mathbb{R}^{4 \times 3}\)</span>:</p>
+<p>The same thing as one product, with the mixing matrix <span class="mi" data-syms="62" tabindex="0">\(\mathbf{B} \in \mathbb{R}^{4 \times 3}\)</span>:</p>
 <div class="eq"><div class="eq-math">\[\begin{bmatrix} \mathbf{w}_f \\ \mathbf{w}_b \end{bmatrix}
 = \mathbf{B} \begin{bmatrix} 1 \\ c_d \\ c_\psi \end{bmatrix},
 \qquad
@@ -1262,58 +1330,58 @@ the sum of three vectors in the body frame:</p>
 \begin{bmatrix}
 \mathbf{d}(\beta) &amp; \mathbf{d}(\beta - \psi - 90^\circ) &amp; \mathbf{e}_2 \\
 \mathbf{d}(\beta) &amp; \mathbf{d}(\beta - \psi - 90^\circ) &amp; -\mathbf{e}_2
-\end{bmatrix}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="57"><span class="mi">\(\mathbf{w}_f\)</span>, <span class="mi">\(\mathbf{w}_b\)</span></button><button type="button" class="chip" data-sym="61"><span class="mi">\(\mathbf{B}\)</span></button><button type="button" class="chip" data-sym="36"><span class="mi">\(c_d\)</span></button><button type="button" class="chip" data-sym="37"><span class="mi">\(c_\psi\)</span></button><button type="button" class="chip" data-sym="55"><span class="mi">\(\mathbf{d}(\theta)\)</span></button><button type="button" class="chip" data-sym="38"><span class="mi">\(\beta\)</span></button><button type="button" class="chip" data-sym="33"><span class="mi">\(\psi\)</span></button><button type="button" class="chip" data-sym="56"><span class="mi">\(\mathbf{e}_2\)</span></button></div></div>
-<p>If the two wheels were at different distances from the centre, the nearer wheel's <span class="mi" data-syms="37" tabindex="0">\(c_\psi\)</span> would be scaled by the
+\end{bmatrix}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="58"><span class="mi">\(\mathbf{w}_f\)</span>, <span class="mi">\(\mathbf{w}_b\)</span></button><button type="button" class="chip" data-sym="62"><span class="mi">\(\mathbf{B}\)</span></button><button type="button" class="chip" data-sym="37"><span class="mi">\(c_d\)</span></button><button type="button" class="chip" data-sym="38"><span class="mi">\(c_\psi\)</span></button><button type="button" class="chip" data-sym="56"><span class="mi">\(\mathbf{d}(\theta)\)</span></button><button type="button" class="chip" data-sym="39"><span class="mi">\(\beta\)</span></button><button type="button" class="chip" data-sym="34"><span class="mi">\(\psi\)</span></button><button type="button" class="chip" data-sym="57"><span class="mi">\(\mathbf{e}_2\)</span></button></div></div>
+<p>If the two wheels were at different distances from the centre, the nearer wheel's <span class="mi" data-syms="38" tabindex="0">\(c_\psi\)</span> would be scaled by the
 ratio of the distances (<code>:1689-1712</code>). The sample config gives both the same <span class="mi" data-syms="11" tabindex="0">\(\rho\)</span>.</p>
-<p><strong>Step 5: the input vector</strong> (<code>:1736-1762</code>). <span class="mi" data-syms="39" tabindex="0">\(v\)</span> is the travel speed of the body for this tick. It comes from the
+<p><strong>Step 5: the input vector</strong> (<code>:1736-1762</code>). <span class="mi" data-syms="40" tabindex="0">\(v\)</span> is the travel speed of the body for this tick. It comes from the
 speed ramp in <a href="#speed-planning">Speed planning</a> and does not depend on the tracking error. For each wheel
 <span class="mi">\(i \in \{f, b\}\)</span>:</p>
 <div class="eq"><div class="eq-math">\[v_i = v\, \lVert \mathbf{w}_i \rVert, \qquad \delta_i = \operatorname{atan2}(w_{i,2},\ w_{i,1}),
 \qquad
-\mathbf{u} = \begin{bmatrix} v_f \\ \delta_f \\ v_b \\ \delta_b \end{bmatrix} \in \mathbb{R}^4\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="46"><span class="mi">\(v_f\)</span>, <span class="mi">\(v_b\)</span></button><button type="button" class="chip" data-sym="39"><span class="mi">\(v\)</span></button><button type="button" class="chip" data-sym="57"><span class="mi">\(\mathbf{w}_f\)</span>, <span class="mi">\(\mathbf{w}_b\)</span></button><button type="button" class="chip" data-sym="47"><span class="mi">\(\delta_f\)</span>, <span class="mi">\(\delta_b\)</span></button><button type="button" class="chip" data-sym="58"><span class="mi">\(\mathbf{u}\)</span></button></div></div>
-<p>For backward and rightside travel the code then negates <span class="mi" data-syms="46" tabindex="0">\(v_i\)</span> and adds 180° to <span class="mi" data-syms="47" tabindex="0">\(\delta_i\)</span>:</p>
+\mathbf{u} = \begin{bmatrix} v_f \\ \delta_f \\ v_b \\ \delta_b \end{bmatrix} \in \mathbb{R}^4\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="47"><span class="mi">\(v_f\)</span>, <span class="mi">\(v_b\)</span></button><button type="button" class="chip" data-sym="40"><span class="mi">\(v\)</span></button><button type="button" class="chip" data-sym="58"><span class="mi">\(\mathbf{w}_f\)</span>, <span class="mi">\(\mathbf{w}_b\)</span></button><button type="button" class="chip" data-sym="48"><span class="mi">\(\delta_f\)</span>, <span class="mi">\(\delta_b\)</span></button><button type="button" class="chip" data-sym="59"><span class="mi">\(\mathbf{u}\)</span></button></div></div>
+<p>For backward and rightside travel the code then negates <span class="mi" data-syms="47" tabindex="0">\(v_i\)</span> and adds 180° to <span class="mi" data-syms="48" tabindex="0">\(\delta_i\)</span>:</p>
 <div class="eq"><div class="eq-math">\[(v_i,\ \delta_i) \leftarrow
 \begin{cases}
 (-v_i,\ \delta_i + 180^\circ) &amp; \text{if the mode is backward or rightside} \\
 (v_i,\ \delta_i) &amp; \text{if the mode is forward or leftside}
-\end{cases}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="46"><span class="mi">\(v_f\)</span>, <span class="mi">\(v_b\)</span></button><button type="button" class="chip" data-sym="47"><span class="mi">\(\delta_f\)</span>, <span class="mi">\(\delta_b\)</span></button></div></div>
+\end{cases}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="47"><span class="mi">\(v_f\)</span>, <span class="mi">\(v_b\)</span></button><button type="button" class="chip" data-sym="48"><span class="mi">\(\delta_f\)</span>, <span class="mi">\(\delta_b\)</span></button></div></div>
 <p>The steering angle therefore stays near 0° (forward, backward) or 90° (strafing), and the sign of the wheel speed
 gives the direction.</p>
 <figure class="widget" data-widget="tracking-law"><noscript>This figure needs JavaScript.</noscript></figure>
 <h3 id="how-large-the-wheel-commands-get">How large the wheel commands get</h3>
 <p><span class="mark mark-i" title="Inferred: a conclusion drawn from the code; it needs a test">inferred</span>, derived from step 4.</p>
-<p><strong>Why the wheel speed is <span class="mi" data-syms="39,57" tabindex="0">\(v \lVert \mathbf{w}_i \rVert\)</span>.</strong> <span class="mi" data-syms="57" tabindex="0">\(\mathbf{w}_i\)</span> is the velocity wanted at the wheel, in
-units of <span class="mi" data-syms="39" tabindex="0">\(v\)</span>. Its travel term has length 1, so with no correction the wheel rolls at exactly <span class="mi" data-syms="39" tabindex="0">\(v\)</span>. A correction adds
+<p><strong>Why the wheel speed is <span class="mi" data-syms="40,58" tabindex="0">\(v \lVert \mathbf{w}_i \rVert\)</span>.</strong> <span class="mi" data-syms="58" tabindex="0">\(\mathbf{w}_i\)</span> is the velocity wanted at the wheel, in
+units of <span class="mi" data-syms="40" tabindex="0">\(v\)</span>. Its travel term has length 1, so with no correction the wheel rolls at exactly <span class="mi" data-syms="40" tabindex="0">\(v\)</span>. A correction adds
 a second component, and the wheel then has to move diagonally: its speed is the length of the sum of the components,
 which is the square root of the sum of their squares.</p>
-<p>Writing step 4 out for the two cases, with <span class="mi" data-syms="33" tabindex="0">\(\psi\)</span> small:</p>
+<p>Writing step 4 out for the two cases, with <span class="mi" data-syms="34" tabindex="0">\(\psi\)</span> small:</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
 <th>Case</th>
-<th><span class="mi" data-syms="57" tabindex="0">\(\mathbf{w}_f\)</span></th>
-<th><span class="mi" data-syms="57" tabindex="0">\(\mathbf{w}_b\)</span></th>
+<th><span class="mi" data-syms="58" tabindex="0">\(\mathbf{w}_f\)</span></th>
+<th><span class="mi" data-syms="58" tabindex="0">\(\mathbf{w}_b\)</span></th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Driving forward, <span class="mi" data-syms="38" tabindex="0">\(\beta = 0^\circ\)</span></td>
-<td><span class="mi" data-syms="37,36" tabindex="0">\([1, c_\psi - c_d]^\top\)</span></td>
-<td><span class="mi" data-syms="37,36" tabindex="0">\([1, -c_\psi - c_d]^\top\)</span></td>
+<td>Driving forward, <span class="mi" data-syms="39" tabindex="0">\(\beta = 0^\circ\)</span></td>
+<td><span class="mi" data-syms="38,37" tabindex="0">\([1, c_\psi - c_d]^\top\)</span></td>
+<td><span class="mi" data-syms="38,37" tabindex="0">\([1, -c_\psi - c_d]^\top\)</span></td>
 </tr>
 <tr>
-<td>Strafing left, <span class="mi" data-syms="38" tabindex="0">\(\beta = 90^\circ\)</span></td>
-<td><span class="mi" data-syms="36,37" tabindex="0">\([c_d, 1 + c_\psi]^\top\)</span></td>
-<td><span class="mi" data-syms="36,37" tabindex="0">\([c_d, 1 - c_\psi]^\top\)</span></td>
+<td>Strafing left, <span class="mi" data-syms="39" tabindex="0">\(\beta = 90^\circ\)</span></td>
+<td><span class="mi" data-syms="37,38" tabindex="0">\([c_d, 1 + c_\psi]^\top\)</span></td>
+<td><span class="mi" data-syms="37,38" tabindex="0">\([c_d, 1 - c_\psi]^\top\)</span></td>
 </tr>
 </tbody>
 </table></div>
 <ul>
 <li><strong>Driving:</strong> the 1 is along the travel direction, and both corrections are sideways. The front wheel's speed is
-<span class="mi" data-syms="39,37,36" tabindex="0">\(v \sqrt{1 + (c_\psi - c_d)^2}\)</span> and its steering angle is <span class="mi" data-syms="37,36" tabindex="0">\(\arctan(c_\psi - c_d)\)</span>.</li>
+<span class="mi" data-syms="40,38,37" tabindex="0">\(v \sqrt{1 + (c_\psi - c_d)^2}\)</span> and its steering angle is <span class="mi" data-syms="38,37" tabindex="0">\(\arctan(c_\psi - c_d)\)</span>.</li>
 <li><strong>Strafing:</strong> the travel direction is the body's <span class="mi">\(y\)</span> axis, so the 1 is in the second entry. The rotation term
-<span class="mi" data-syms="37" tabindex="0">\(c_\psi\)</span> lies along the travel direction and changes the two wheels' speeds in opposite senses. The slide term
-<span class="mi" data-syms="36" tabindex="0">\(c_d\)</span> is at right angles to it. The front wheel's speed is <span class="mi" data-syms="39,36,37" tabindex="0">\(v \sqrt{c_d^2 + (1 + c_\psi)^2}\)</span>.</li>
+<span class="mi" data-syms="38" tabindex="0">\(c_\psi\)</span> lies along the travel direction and changes the two wheels' speeds in opposite senses. The slide term
+<span class="mi" data-syms="37" tabindex="0">\(c_d\)</span> is at right angles to it. The front wheel's speed is <span class="mi" data-syms="40,37,38" tabindex="0">\(v \sqrt{c_d^2 + (1 + c_\psi)^2}\)</span>.</li>
 </ul>
 <p>The largest values, when both corrections are at their limits with the signs that add:</p>
 <div class="table-wrap"><table>
@@ -1328,9 +1396,9 @@ which is the square root of the sum of their squares.</p>
 <tbody>
 <tr>
 <td>Wheel speed</td>
-<td><span class="mi" data-syms="39,5,6" tabindex="0">\(v \sqrt{1 + (c_{d,max} + c_{\psi,max})^2}\)</span></td>
-<td><span class="mi" data-syms="39,5,6" tabindex="0">\(v \sqrt{c_{d,max}^2 + (1 + c_{\psi,max})^2}\)</span></td>
-<td><span class="mi" data-syms="39" tabindex="0">\(1.22 v\)</span> and <span class="mi" data-syms="39" tabindex="0">\(1.36 v\)</span></td>
+<td><span class="mi" data-syms="40,5,6" tabindex="0">\(v \sqrt{1 + (c_{d,max} + c_{\psi,max})^2}\)</span></td>
+<td><span class="mi" data-syms="40,5,6" tabindex="0">\(v \sqrt{c_{d,max}^2 + (1 + c_{\psi,max})^2}\)</span></td>
+<td><span class="mi" data-syms="40" tabindex="0">\(1.22 v\)</span> and <span class="mi" data-syms="40" tabindex="0">\(1.36 v\)</span></td>
 </tr>
 <tr>
 <td>Steering angle away from its base</td>
@@ -1342,7 +1410,7 @@ which is the square root of the sum of their squares.</p>
 </table></div>
 <ul>
 <li>
-<p><strong>The speed caps apply to <span class="mi" data-syms="39" tabindex="0">\(v\)</span>, not to the wheels.</strong> A wheel can roll faster than <span class="mi" data-syms="14" tabindex="0">\(v_{max}\)</span> by the factors above
+<p><strong>The speed caps apply to <span class="mi" data-syms="40" tabindex="0">\(v\)</span>, not to the wheels.</strong> A wheel can roll faster than <span class="mi" data-syms="14" tabindex="0">\(v_{max}\)</span> by the factors above
 while a correction is active.</p>
 </li>
 <li>
@@ -1355,7 +1423,7 @@ while a correction is active.</p>
 either side, so with <span class="mi" data-syms="9" tabindex="0">\(g = 0\)</span>:</p>
 <div class="eq"><div class="eq-math">\[\lvert e \rvert \le m_{max},
 \qquad
-\lvert \psi \rvert \le \arctan\!\left(\frac{2\, m_{max}}{\ell}\right)\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="32"><span class="mi">\(e\)</span></button><button type="button" class="chip" data-sym="7"><span class="mi">\(m_{max}\)</span></button><button type="button" class="chip" data-sym="33"><span class="mi">\(\psi\)</span></button><button type="button" class="chip" data-sym="10"><span class="mi">\(\ell\)</span></button></div></div>
+\lvert \psi \rvert \le \arctan\!\left(\frac{2\, m_{max}}{\ell}\right)\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="32"><span class="mi">\(e\)</span></button><button type="button" class="chip" data-sym="7"><span class="mi">\(m_{max}\)</span></button><button type="button" class="chip" data-sym="34"><span class="mi">\(\psi\)</span></button><button type="button" class="chip" data-sym="10"><span class="mi">\(\ell\)</span></button></div></div>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -1366,27 +1434,27 @@ either side, so with <span class="mi" data-syms="9" tabindex="0">\(g = 0\)</span
 </thead>
 <tbody>
 <tr>
-<td><span class="mi" data-syms="35" tabindex="0">\(r_d\)</span></td>
+<td><span class="mi" data-syms="36" tabindex="0">\(r_d\)</span></td>
 <td><span class="mi" data-syms="1,7,2,4" tabindex="0">\(k_p\, m_{max} + k_d\, \Delta e_{max}\)</span></td>
 <td>0.423 against <span class="mi" data-syms="5" tabindex="0">\(c_{d,max}\)</span> = 0.4</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="33" tabindex="0">\(\psi\)</span>, driving</td>
+<td><span class="mi" data-syms="34" tabindex="0">\(\psi\)</span>, driving</td>
 <td><span class="mi" data-syms="7,10" tabindex="0">\(\arctan(2 m_{max} / \ell)\)</span></td>
 <td>3.50°</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="33" tabindex="0">\(\psi\)</span>, strafing</td>
+<td><span class="mi" data-syms="34" tabindex="0">\(\psi\)</span>, strafing</td>
 <td><span class="mi" data-syms="7,10" tabindex="0">\(\arctan(2 m_{max} / \ell)\)</span></td>
 <td>5.73°</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="35" tabindex="0">\(r_\psi\)</span>, driving</td>
+<td><span class="mi" data-syms="36" tabindex="0">\(r_\psi\)</span>, driving</td>
 <td><span class="mi" data-syms="3,7,10" tabindex="0">\(k_a \arctan(2 m_{max} / \ell)\)</span></td>
 <td>0.280 against <span class="mi" data-syms="6" tabindex="0">\(c_{\psi,max}\)</span> = 0.3</td>
 </tr>
 <tr>
-<td><span class="mi" data-syms="35" tabindex="0">\(r_\psi\)</span>, strafing</td>
+<td><span class="mi" data-syms="36" tabindex="0">\(r_\psi\)</span>, strafing</td>
 <td><span class="mi" data-syms="3,7,10" tabindex="0">\(k_a \arctan(2 m_{max} / \ell)\)</span></td>
 <td>0.459 against <span class="mi" data-syms="6" tabindex="0">\(c_{\psi,max}\)</span> = 0.3</td>
 </tr>
@@ -1406,8 +1474,8 @@ below <span class="mi" data-syms="6" tabindex="0">\(c_{\psi,max}\)</span>.</li>
 <thead>
 <tr>
 <th></th>
-<th>Lateral correction <span class="mi" data-syms="36" tabindex="0">\(c_d\)</span> becomes</th>
-<th>Heading correction <span class="mi" data-syms="37" tabindex="0">\(c_\psi\)</span> becomes</th>
+<th>Lateral correction <span class="mi" data-syms="37" tabindex="0">\(c_d\)</span> becomes</th>
+<th>Heading correction <span class="mi" data-syms="38" tabindex="0">\(c_\psi\)</span> becomes</th>
 </tr>
 </thead>
 <tbody>
@@ -1419,7 +1487,7 @@ below <span class="mi" data-syms="6" tabindex="0">\(c_{\psi,max}\)</span>.</li>
 <tr>
 <td>Strafing</td>
 <td>The same steering angle on both wheels, away from 90°</td>
-<td>A speed difference, <span class="mi" data-syms="39,37" tabindex="0">\(v(1 + c_\psi)\)</span> and <span class="mi" data-syms="39,37" tabindex="0">\(v(1 - c_\psi)\)</span></td>
+<td>A speed difference, <span class="mi" data-syms="40,38" tabindex="0">\(v(1 + c_\psi)\)</span> and <span class="mi" data-syms="40,38" tabindex="0">\(v(1 - c_\psi)\)</span></td>
 </tr>
 </tbody>
 </table></div>
@@ -1427,25 +1495,25 @@ below <span class="mi" data-syms="6" tabindex="0">\(c_{\psi,max}\)</span>.</li>
 small when strafing. For this wheel layout the code does the opposite: when strafing, the heading correction is a
 speed difference, and it is the lateral correction that uses the steering range.</p>
 <h2 id="what-the-law-does-to-the-body">What the law does to the body</h2>
-<p>The body slides sideways at <span class="mi" data-syms="39,36" tabindex="0">\(v c_d\)</span> and yaws at <span class="mi" data-syms="39,37,11" tabindex="0">\(v c_\psi / \rho\)</span> (in rad/s), independently <span class="mark mark-i" title="Inferred: a conclusion drawn from the code; it needs a test">inferred</span>.</p>
+<p>The body slides sideways at <span class="mi" data-syms="40,37" tabindex="0">\(v c_d\)</span> and yaws at <span class="mi" data-syms="40,38,11" tabindex="0">\(v c_\psi / \rho\)</span> (in rad/s), independently <span class="mark mark-i" title="Inferred: a conclusion drawn from the code; it needs a test">inferred</span>.</p>
 <p><strong>Without correction</strong>, per mm travelled, a heading error turns into lateral error, because the travel vector
-follows the body axis and not the tape. <strong>With correction</strong>, the slide reduces <span class="mi" data-syms="32" tabindex="0">\(e\)</span> and the rotation reduces <span class="mi" data-syms="33" tabindex="0">\(\psi\)</span>.
-For small <span class="mi" data-syms="33" tabindex="0">\(\psi\)</span>, with <span class="mi" data-syms="62,63" tabindex="0">\(\mathbf{F}, \mathbf{G} \in \mathbb{R}^{2 \times 2}\)</span>:</p>
+follows the body axis and not the tape. <strong>With correction</strong>, the slide reduces <span class="mi" data-syms="32" tabindex="0">\(e\)</span> and the rotation reduces <span class="mi" data-syms="34" tabindex="0">\(\psi\)</span>.
+For small <span class="mi" data-syms="34" tabindex="0">\(\psi\)</span>, with <span class="mi" data-syms="63,64" tabindex="0">\(\mathbf{F}, \mathbf{G} \in \mathbb{R}^{2 \times 2}\)</span>:</p>
 <div class="eq"><div class="eq-math">\[\frac{d\mathbf{x}}{ds} \approx \mathbf{F}\, \mathbf{x} + \mathbf{G}\, \mathbf{c},
 \qquad
 \mathbf{F} = \begin{bmatrix} 0 &amp; \dfrac{\pi}{180} \\ 0 &amp; 0 \end{bmatrix},
 \qquad
-\mathbf{G} = \begin{bmatrix} -1 &amp; 0 \\ 0 &amp; \dfrac{180}{\pi \rho} \end{bmatrix}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="52"><span class="mi">\(\mathbf{x}\)</span></button><button type="button" class="chip" data-sym="62"><span class="mi">\(\mathbf{F}\)</span></button><button type="button" class="chip" data-sym="63"><span class="mi">\(\mathbf{G}\)</span></button><button type="button" class="chip" data-sym="54"><span class="mi">\(\mathbf{c}\)</span></button><button type="button" class="chip" data-sym="11"><span class="mi">\(\rho\)</span></button></div></div>
-<p>Away from the limits, and ignoring the small derivative term, <span class="mi" data-syms="54,59,52" tabindex="0">\(\mathbf{c} = \mathbf{K}_p \mathbf{x}\)</span>, so with
-<span class="mi" data-syms="64" tabindex="0">\(\mathbf{A} \in \mathbb{R}^{2 \times 2}\)</span>:</p>
+\mathbf{G} = \begin{bmatrix} -1 &amp; 0 \\ 0 &amp; \dfrac{180}{\pi \rho} \end{bmatrix}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="53"><span class="mi">\(\mathbf{x}\)</span></button><button type="button" class="chip" data-sym="63"><span class="mi">\(\mathbf{F}\)</span></button><button type="button" class="chip" data-sym="64"><span class="mi">\(\mathbf{G}\)</span></button><button type="button" class="chip" data-sym="55"><span class="mi">\(\mathbf{c}\)</span></button><button type="button" class="chip" data-sym="11"><span class="mi">\(\rho\)</span></button></div></div>
+<p>Away from the limits, and ignoring the small derivative term, <span class="mi" data-syms="55,60,53" tabindex="0">\(\mathbf{c} = \mathbf{K}_p \mathbf{x}\)</span>, so with
+<span class="mi" data-syms="65" tabindex="0">\(\mathbf{A} \in \mathbb{R}^{2 \times 2}\)</span>:</p>
 <div class="eq"><div class="eq-math">\[\frac{d\mathbf{x}}{ds} \approx \mathbf{A}\, \mathbf{x},
 \qquad
 \mathbf{A} = \mathbf{F} + \mathbf{G}\mathbf{K}_p
-= \begin{bmatrix} -k_p &amp; \dfrac{\pi}{180} \\ 0 &amp; -\dfrac{180\, k_a}{\pi \rho} \end{bmatrix}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="52"><span class="mi">\(\mathbf{x}\)</span></button><button type="button" class="chip" data-sym="64"><span class="mi">\(\mathbf{A}\)</span></button><button type="button" class="chip" data-sym="62"><span class="mi">\(\mathbf{F}\)</span></button><button type="button" class="chip" data-sym="63"><span class="mi">\(\mathbf{G}\)</span></button><button type="button" class="chip" data-sym="59"><span class="mi">\(\mathbf{K}_p\)</span></button><button type="button" class="chip" data-sym="1"><span class="mi">\(k_p\)</span></button><button type="button" class="chip" data-sym="3"><span class="mi">\(k_a\)</span></button><button type="button" class="chip" data-sym="11"><span class="mi">\(\rho\)</span></button></div></div>
+= \begin{bmatrix} -k_p &amp; \dfrac{\pi}{180} \\ 0 &amp; -\dfrac{180\, k_a}{\pi \rho} \end{bmatrix}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="53"><span class="mi">\(\mathbf{x}\)</span></button><button type="button" class="chip" data-sym="65"><span class="mi">\(\mathbf{A}\)</span></button><button type="button" class="chip" data-sym="63"><span class="mi">\(\mathbf{F}\)</span></button><button type="button" class="chip" data-sym="64"><span class="mi">\(\mathbf{G}\)</span></button><button type="button" class="chip" data-sym="60"><span class="mi">\(\mathbf{K}_p\)</span></button><button type="button" class="chip" data-sym="1"><span class="mi">\(k_p\)</span></button><button type="button" class="chip" data-sym="3"><span class="mi">\(k_a\)</span></button><button type="button" class="chip" data-sym="11"><span class="mi">\(\rho\)</span></button></div></div>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th>Entry of <span class="mi" data-syms="64" tabindex="0">\(\mathbf{A}\)</span></th>
+<th>Entry of <span class="mi" data-syms="65" tabindex="0">\(\mathbf{A}\)</span></th>
 <th>Unit</th>
 <th>Meaning</th>
 <th>With the sample values</th>
@@ -1478,15 +1546,15 @@ For small <span class="mi" data-syms="33" tabindex="0">\(\psi\)</span>, with <sp
 </tr>
 </tbody>
 </table></div>
-<p>Because <span class="mi" data-syms="54" tabindex="0">\(\mathbf{c}\)</span> is a fraction of <span class="mi" data-syms="39" tabindex="0">\(v\)</span>, the response is fixed per distance travelled, not per second. In time:</p>
+<p>Because <span class="mi" data-syms="55" tabindex="0">\(\mathbf{c}\)</span> is a fraction of <span class="mi" data-syms="40" tabindex="0">\(v\)</span>, the response is fixed per distance travelled, not per second. In time:</p>
 <div class="eq"><div class="eq-math">\[\frac{d\mathbf{x}}{dt} \approx v\, \mathbf{A}\, \mathbf{x},
 \qquad
-\text{time constants } \frac{1}{k_p\, v} \ \text{ and } \ \frac{\pi \rho}{180\, k_a\, v}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="52"><span class="mi">\(\mathbf{x}\)</span></button><button type="button" class="chip" data-sym="39"><span class="mi">\(v\)</span></button><button type="button" class="chip" data-sym="64"><span class="mi">\(\mathbf{A}\)</span></button><button type="button" class="chip" data-sym="1"><span class="mi">\(k_p\)</span></button><button type="button" class="chip" data-sym="11"><span class="mi">\(\rho\)</span></button><button type="button" class="chip" data-sym="3"><span class="mi">\(k_a\)</span></button></div></div>
-<p>With the sample values both are about <span class="mi" data-syms="39" tabindex="0">\(200 / v\)</span> seconds:</p>
+\text{time constants } \frac{1}{k_p\, v} \ \text{ and } \ \frac{\pi \rho}{180\, k_a\, v}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="53"><span class="mi">\(\mathbf{x}\)</span></button><button type="button" class="chip" data-sym="40"><span class="mi">\(v\)</span></button><button type="button" class="chip" data-sym="65"><span class="mi">\(\mathbf{A}\)</span></button><button type="button" class="chip" data-sym="1"><span class="mi">\(k_p\)</span></button><button type="button" class="chip" data-sym="11"><span class="mi">\(\rho\)</span></button><button type="button" class="chip" data-sym="3"><span class="mi">\(k_a\)</span></button></div></div>
+<p>With the sample values both are about <span class="mi" data-syms="40" tabindex="0">\(200 / v\)</span> seconds:</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th>Travel speed <span class="mi" data-syms="39" tabindex="0">\(v\)</span></th>
+<th>Travel speed <span class="mi" data-syms="40" tabindex="0">\(v\)</span></th>
 <th>Time constant</th>
 </tr>
 </thead>
@@ -1520,12 +1588,12 @@ For small <span class="mi" data-syms="33" tabindex="0">\(\psi\)</span>, with <sp
 </thead>
 <tbody>
 <tr>
-<td>Lateral offset at which <span class="mi" data-syms="36" tabindex="0">\(c_d\)</span> reaches its limit</td>
+<td>Lateral offset at which <span class="mi" data-syms="37" tabindex="0">\(c_d\)</span> reaches its limit</td>
 <td><span class="mi" data-syms="5,1" tabindex="0">\(c_{d,max} / k_p\)</span></td>
 <td>80 mm, more than a sensor can report</td>
 </tr>
 <tr>
-<td>Heading error at which <span class="mi" data-syms="37" tabindex="0">\(c_\psi\)</span> reaches its limit</td>
+<td>Heading error at which <span class="mi" data-syms="38" tabindex="0">\(c_\psi\)</span> reaches its limit</td>
 <td><span class="mi" data-syms="6,3" tabindex="0">\(c_{\psi,max} / k_a\)</span></td>
 <td>3.75°</td>
 </tr>
@@ -1550,15 +1618,15 @@ For small <span class="mi" data-syms="33" tabindex="0">\(\psi\)</span>, with <sp
 \min(v_k + a_{acc}\, t_s,\ v_{lim}) &amp; \text{if } v_k &lt; v_{lim} \\
 \max(v_k - a_{dec}\, t_s,\ v_{lim}) &amp; \text{if } v_k &gt; v_{lim} \\
 v_k &amp; \text{if } v_k = v_{lim}
-\end{cases}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="39"><span class="mi">\(v\)</span></button><button type="button" class="chip" data-sym="15"><span class="mi">\(a_{acc}\)</span></button><button type="button" class="chip" data-sym="0"><span class="mi">\(t_s\)</span></button><button type="button" class="chip" data-sym="42"><span class="mi">\(v_{lim}\)</span></button><button type="button" class="chip" data-sym="16"><span class="mi">\(a_{dec}\)</span></button></div></div>
+\end{cases}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="40"><span class="mi">\(v\)</span></button><button type="button" class="chip" data-sym="15"><span class="mi">\(a_{acc}\)</span></button><button type="button" class="chip" data-sym="0"><span class="mi">\(t_s\)</span></button><button type="button" class="chip" data-sym="43"><span class="mi">\(v_{lim}\)</span></button><button type="button" class="chip" data-sym="16"><span class="mi">\(a_{dec}\)</span></button></div></div>
 <p><strong>The cruise speed for the edge</strong> (<code>:1337-1354</code>). An edge with no speed uses the unloaded driving cap as
-<span class="mi" data-syms="40" tabindex="0">\(v_{edge}\)</span>:</p>
+<span class="mi" data-syms="41" tabindex="0">\(v_{edge}\)</span>:</p>
 <div class="eq"><div class="eq-math">\[v_{cruise} =
 \begin{cases}
 v_{min} &amp; \text{if } v_{edge} &lt; v_{min} \\
 v_{edge} &amp; \text{if } v_{min} \le v_{edge} \le v_{max} \\
 v_{max} &amp; \text{if } v_{edge} &gt; v_{max}
-\end{cases}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="41"><span class="mi">\(v_{cruise}\)</span></button><button type="button" class="chip" data-sym="13"><span class="mi">\(v_{min}\)</span></button><button type="button" class="chip" data-sym="40"><span class="mi">\(v_{edge}\)</span></button><button type="button" class="chip" data-sym="14"><span class="mi">\(v_{max}\)</span></button></div></div>
+\end{cases}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="42"><span class="mi">\(v_{cruise}\)</span></button><button type="button" class="chip" data-sym="13"><span class="mi">\(v_{min}\)</span></button><button type="button" class="chip" data-sym="41"><span class="mi">\(v_{edge}\)</span></button><button type="button" class="chip" data-sym="14"><span class="mi">\(v_{max}\)</span></button></div></div>
 <p><strong>The cap <span class="mi" data-syms="14" tabindex="0">\(v_{max}\)</span></strong> depends on travel mode and load (<code>:1348-1351</code>):</p>
 <div class="table-wrap"><table>
 <thead>
@@ -1583,8 +1651,8 @@ v_{max} &amp; \text{if } v_{edge} &gt; v_{max}
 </table></div>
 <p>Loaded is one boolean, true when the lift is at the top (<code>GalaxyBattleShip/project.cpp:573-580</code>, set in
 <code>GalaxyBattleShip/MixLiftUnit.cpp:703</code>, <code>:987</code>).</p>
-<p><strong>The limit <span class="mi" data-syms="42" tabindex="0">\(v_{lim}\)</span> the ramp heads for.</strong> <span class="mi" data-syms="43" tabindex="0">\(v_{end}\)</span> is <span class="mi" data-syms="13" tabindex="0">\(v_{min}\)</span> before a stop, or the next edge's speed when
-passing through. Braking starts when the remaining distance is below <span class="mi" data-syms="44" tabindex="0">\(d\)</span> (<code>:1479</code>, <code>:1525</code>):</p>
+<p><strong>The limit <span class="mi" data-syms="43" tabindex="0">\(v_{lim}\)</span> the ramp heads for.</strong> <span class="mi" data-syms="44" tabindex="0">\(v_{end}\)</span> is <span class="mi" data-syms="13" tabindex="0">\(v_{min}\)</span> before a stop, or the next edge's speed when
+passing through. Braking starts when the remaining distance is below <span class="mi" data-syms="45" tabindex="0">\(d\)</span> (<code>:1479</code>, <code>:1525</code>):</p>
 <div class="eq"><div class="eq-math">\[d = \frac{v}{a_{dec}} \cdot \frac{v + v_{end}}{2},
 \qquad
 v_{lim} =
@@ -1592,15 +1660,15 @@ v_{lim} =
 0 &amp; \text{if the vehicle is in the stop or brake state} \\
 v_{end} &amp; \text{if braking has started} \\
 v_{cruise} &amp; \text{otherwise}
-\end{cases}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="44"><span class="mi">\(d\)</span></button><button type="button" class="chip" data-sym="39"><span class="mi">\(v\)</span></button><button type="button" class="chip" data-sym="16"><span class="mi">\(a_{dec}\)</span></button><button type="button" class="chip" data-sym="43"><span class="mi">\(v_{end}\)</span></button><button type="button" class="chip" data-sym="42"><span class="mi">\(v_{lim}\)</span></button><button type="button" class="chip" data-sym="41"><span class="mi">\(v_{cruise}\)</span></button></div></div>
+\end{cases}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="45"><span class="mi">\(d\)</span></button><button type="button" class="chip" data-sym="40"><span class="mi">\(v\)</span></button><button type="button" class="chip" data-sym="16"><span class="mi">\(a_{dec}\)</span></button><button type="button" class="chip" data-sym="44"><span class="mi">\(v_{end}\)</span></button><button type="button" class="chip" data-sym="43"><span class="mi">\(v_{lim}\)</span></button><button type="button" class="chip" data-sym="42"><span class="mi">\(v_{cruise}\)</span></button></div></div>
 <ul>
-<li><strong><span class="mi" data-syms="44" tabindex="0">\(d\)</span> is longer than the exact distance</strong> <span class="mi" data-syms="39,43,16" tabindex="0">\((v^2 - v_{end}^2) / (2 a_{dec})\)</span>. With the sample values, from
+<li><strong><span class="mi" data-syms="45" tabindex="0">\(d\)</span> is longer than the exact distance</strong> <span class="mi" data-syms="40,44,16" tabindex="0">\((v^2 - v_{end}^2) / (2 a_{dec})\)</span>. With the sample values, from
 1000 mm/s to <span class="mi" data-syms="13" tabindex="0">\(v_{min}\)</span>: 4458 mm against 4146 mm.</li>
-<li><strong>Final approach:</strong> the last <span class="mi" data-syms="18" tabindex="0">\(d_{stop}\)</span> before a stop runs at <span class="mi" data-syms="13" tabindex="0">\(v_{min}\)</span>. Before a stop, <span class="mi" data-syms="44" tabindex="0">\(d\)</span> is measured to the
+<li><strong>Final approach:</strong> the last <span class="mi" data-syms="18" tabindex="0">\(d_{stop}\)</span> before a stop runs at <span class="mi" data-syms="13" tabindex="0">\(v_{min}\)</span>. Before a stop, <span class="mi" data-syms="45" tabindex="0">\(d\)</span> is measured to the
 start of that approach.</li>
 <li><strong>Stop:</strong> when the end tag has been seen and less than <span class="mi" data-syms="19" tabindex="0">\(d_{pre}\)</span> remains, the phase changes to <code>Step_Over</code> and the
 speed ramps to zero at <span class="mi" data-syms="17" tabindex="0">\(a_{stop}\)</span> (<code>calc_stop_speed</code>, <code>:1618</code>).</li>
-<li><strong>External limit:</strong> <code>dynamic_aim_speed</code>, set through <code>resetSpeed</code> (<code>:2465</code>), lowers <span class="mi" data-syms="42" tabindex="0">\(v_{lim}\)</span> further (<code>:1590</code>).
+<li><strong>External limit:</strong> <code>dynamic_aim_speed</code>, set through <code>resetSpeed</code> (<code>:2465</code>), lowers <span class="mi" data-syms="43" tabindex="0">\(v_{lim}\)</span> further (<code>:1590</code>).
 Its callers were not traced here.</li>
 <li><strong>Stop or brake state:</strong> the deceleration is multiplied by <code>stop_level</code>; a negative level sets the speed to zero
 at once (<code>:1434-1438</code>, <code>:1607</code>).</li>
@@ -1608,11 +1676,11 @@ at once (<code>:1434-1438</code>, <code>:1607</code>).</li>
 <figure class="widget" data-widget="speed-ramp"><noscript>This figure needs JavaScript.</noscript></figure>
 <h2 id="progress-along-the-edge">Progress along the edge</h2>
 <ul>
-<li><strong>Distance:</strong> each tick adds <span class="mi" data-syms="49" tabindex="0">\(\tfrac{1}{2}\lvert \Delta s_f + \Delta s_b \rvert\)</span> to <span class="mi" data-syms="45" tabindex="0">\(s\)</span> (<code>:1242</code>, <code>:2294</code>). An
+<li><strong>Distance:</strong> each tick adds <span class="mi" data-syms="50" tabindex="0">\(\tfrac{1}{2}\lvert \Delta s_f + \Delta s_b \rvert\)</span> to <span class="mi" data-syms="46" tabindex="0">\(s\)</span> (<code>:1242</code>, <code>:2294</code>). An
 increment above 100 mm in one tick is discarded; the 100 is hardcoded (<code>:1922-1925</code>).</li>
-<li><strong>Tags:</strong> the start tag sets <span class="mi" data-syms="45" tabindex="0">\(s\)</span> to 0; the end tag sets it to the edge length minus <span class="mi" data-syms="20" tabindex="0">\(d_{tag}\)</span> (<code>:1968-1980</code>).</li>
-<li><strong>Pose:</strong> <span class="mi" data-syms="45" tabindex="0">\(s\)</span> is placed on the edge's line, arc or Bezier curve, and the heading is taken from the edge
-(<code>:2301-2328</code>). The tape error <span class="mi" data-syms="52" tabindex="0">\(\mathbf{x}\)</span> is not part of the reported pose.</li>
+<li><strong>Tags:</strong> the start tag sets <span class="mi" data-syms="46" tabindex="0">\(s\)</span> to 0; the end tag sets it to the edge length minus <span class="mi" data-syms="20" tabindex="0">\(d_{tag}\)</span> (<code>:1968-1980</code>).</li>
+<li><strong>Pose:</strong> <span class="mi" data-syms="46" tabindex="0">\(s\)</span> is placed on the edge's line, arc or Bezier curve, and the heading is taken from the edge
+(<code>:2301-2328</code>). The tape error <span class="mi" data-syms="53" tabindex="0">\(\mathbf{x}\)</span> is not part of the reported pose.</li>
 </ul>
 <p><strong>Guards</strong> <span class="mark mark-v" title="Verified: the cited lines were re-read by hand">verified</span>:</p>
 <ul>
@@ -1627,19 +1695,19 @@ wheel in the direction of travel. Each wheel steers from the tape offset at its 
 trailing wheel's speed is scaled so both wheels have the same speed along the body axis:</p>
 <div class="eq"><div class="eq-math">\[\delta_i = -(k_{p,arc}\, e_i + k_{d,arc}\, \Delta e_i) \quad \text{for } i \in \{l, t\},
 \qquad
-v_l = v, \qquad v_t = v \left\lvert \frac{\cos\delta_l}{\cos\delta_t} \right\rvert\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="47"><span class="mi">\(\delta_f\)</span>, <span class="mi">\(\delta_b\)</span></button><button type="button" class="chip" data-sym="21"><span class="mi">\(k_{p,arc}\)</span>, <span class="mi">\(k_{d,arc}\)</span></button><button type="button" class="chip" data-sym="32"><span class="mi">\(e\)</span></button><button type="button" class="chip" data-sym="34"><span class="mi">\(\Delta e_k\)</span></button><button type="button" class="chip" data-sym="39"><span class="mi">\(v\)</span></button></div></div>
-<p><span class="mi" data-syms="30" tabindex="0">\(e_l = e_f\)</span> and <span class="mi" data-syms="31" tabindex="0">\(e_t = e_b\)</span>, and each <span class="mi" data-syms="34" tabindex="0">\(\Delta e_i\)</span> is limited to <span class="mi">\(\pm\Delta e_{max}\)</span> as in step 1. A wheel whose
-sensor is off the tape holds its last angle. There is no limit on <span class="mi" data-syms="47" tabindex="0">\(\delta_i\)</span> other than the driver's
+v_l = v, \qquad v_t = v \left\lvert \frac{\cos\delta_l}{\cos\delta_t} \right\rvert\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="48"><span class="mi">\(\delta_f\)</span>, <span class="mi">\(\delta_b\)</span></button><button type="button" class="chip" data-sym="21"><span class="mi">\(k_{p,arc}\)</span>, <span class="mi">\(k_{d,arc}\)</span></button><button type="button" class="chip" data-sym="32"><span class="mi">\(e\)</span></button><button type="button" class="chip" data-sym="35"><span class="mi">\(\Delta e_k\)</span></button><button type="button" class="chip" data-sym="40"><span class="mi">\(v\)</span></button></div></div>
+<p><span class="mi" data-syms="30" tabindex="0">\(e_l = e_f\)</span> and <span class="mi" data-syms="31" tabindex="0">\(e_t = e_b\)</span>, and each <span class="mi" data-syms="35" tabindex="0">\(\Delta e_i\)</span> is limited to <span class="mi">\(\pm\Delta e_{max}\)</span> as in step 1. A wheel whose
+sensor is off the tape holds its last angle. There is no limit on <span class="mi" data-syms="48" tabindex="0">\(\delta_i\)</span> other than the driver's
 <span class="mi">\(\pm\delta_{max}\)</span>.</p>
 <h2 id="rotation-in-place">Rotation in place</h2>
 <p><code>preprocess_preTurnCtrl</code> (<code>:1001</code>) <span class="mark mark-v" title="Verified: the cited lines were re-read by hand">verified</span>:</p>
 <ol>
 <li>Stop and wait for both encoders to be still.</li>
 <li>Turn both wheels tangent to the circle about the body centre.</li>
-<li>Drive them in opposite directions at a rolling speed of <span class="mi" data-syms="11,48" tabindex="0">\(\rho \omega \pi / 180\)</span>, where <span class="mi" data-syms="48" tabindex="0">\(\omega\)</span> follows its own
+<li>Drive them in opposite directions at a rolling speed of <span class="mi" data-syms="11,49" tabindex="0">\(\rho \omega \pi / 180\)</span>, where <span class="mi" data-syms="49" tabindex="0">\(\omega\)</span> follows its own
 ramp (<code>calc_turn_speed</code>, <code>:823</code>): accelerate, decelerate, then hold a minimum rate near the target.</li>
 <li>The angle turned is integrated from the encoders:
-<span class="mi" data-syms="50,49,11" tabindex="0">\(\Delta\theta = \tfrac{1}{2}(\Delta s_b / \rho - \Delta s_f / \rho)\)</span>.</li>
+<span class="mi" data-syms="51,50,11" tabindex="0">\(\Delta\theta = \tfrac{1}{2}(\Delta s_b / \rho - \Delta s_f / \rho)\)</span>.</li>
 <li>Within key <code>pre_stop_angle</code> of the target (sample 2°), each wheel stops when its sensor finds the new tape near
 its centre. If the tape is not found, the turn stops key <code>allow_turn_incream</code> past the target (sample 25°).</li>
 <li>Turn the wheels back to the base angle for the next edge.</li>
@@ -1647,7 +1715,7 @@ its centre. If the tape is not found, the turn stops key <code>allow_turn_increa
 <h2 id="what-does-not-vary">What does not vary</h2>
 <p>Relevant to requirements 7.4 and 7.5 (gains by speed and load):</p>
 <ul>
-<li><strong>Tracking gains are fixed.</strong> <span class="mi" data-syms="59" tabindex="0">\(\mathbf{K}_p\)</span> and <span class="mi" data-syms="60" tabindex="0">\(\mathbf{K}_d\)</span> do not depend on speed, load or travel direction
+<li><strong>Tracking gains are fixed.</strong> <span class="mi" data-syms="60" tabindex="0">\(\mathbf{K}_p\)</span> and <span class="mi" data-syms="61" tabindex="0">\(\mathbf{K}_d\)</span> do not depend on speed, load or travel direction
 <span class="mark mark-v" title="Verified: the cited lines were re-read by hand">verified</span>.</li>
 <li><strong>Only the cap <span class="mi" data-syms="14" tabindex="0">\(v_{max}\)</span> varies</strong>, by travel mode and by the loaded boolean.</li>
 <li><strong>The correction limits <span class="mi" data-syms="5" tabindex="0">\(c_{d,max}\)</span> and <span class="mi" data-syms="6" tabindex="0">\(c_{\psi,max}\)</span> cannot be changed without a rebuild.</strong></li>
@@ -1668,13 +1736,13 @@ case is 0.3° inside <span class="mi" data-syms="12" tabindex="0">\(\delta_{max}
 reaches zero on a straight tape with ideal wheels.</li>
 <li><strong>Tape, tags and encoders.</strong> Tape gives only sideways position, so tags supply the absolute position along the
 edge, and the slow final approach absorbs the tag detection delay.</li>
-<li><strong>One vector formula for four directions.</strong> Only <span class="mi" data-syms="38" tabindex="0">\(\beta\)</span> and the sensor pair change, which is why strafing and
+<li><strong>One vector formula for four directions.</strong> Only <span class="mi" data-syms="39" tabindex="0">\(\beta\)</span> and the sensor pair change, which is why strafing and
 driving share gains.</li>
 </ul>
 <h2 id="open-questions">Open questions</h2>
 <ul>
 <li>Do the signs in <code>calc_diff</code> and the limits <span class="mi" data-syms="5" tabindex="0">\(c_{d,max}\)</span> and <span class="mi" data-syms="6" tabindex="0">\(c_{\psi,max}\)</span> behave as described on the vehicle? A
-log of <span class="mi" data-syms="52" tabindex="0">\(\mathbf{x}\)</span> and <span class="mi" data-syms="58" tabindex="0">\(\mathbf{u}\)</span> on a straight edge would settle it.</li>
+log of <span class="mi" data-syms="53" tabindex="0">\(\mathbf{x}\)</span> and <span class="mi" data-syms="59" tabindex="0">\(\mathbf{u}\)</span> on a straight edge would settle it.</li>
 <li>How fast do the steering axes respond? With the sample values the loop's time constant at 1000 mm/s is about
 0.2 s, which may be close to the steering lag.</li>
 <li>What values does each vehicle's <code>iconfig.yaml</code> hold for the parameters above?</li>
@@ -1691,12 +1759,12 @@ strips?</li>
 
 <aside id="glossary" aria-label="Symbol lookup" hidden>
   <div class="g-top">
-    <strong>Symbols</strong><span class="g-count">65</span>
+    <strong>Symbols</strong><span class="g-count">66</span>
     <button type="button" id="gloss-close" class="btn">Close</button>
   </div>
   <input id="g-search" type="search" placeholder="Search a symbol, meaning, config key or code name"
          aria-label="Search symbols">
-  <div id="g-list"><section class="g-group"><h3>Parameters</h3><article class="g-entry" id="g-0" data-search="t_s s tick period hardcoded,  nav_time_setp  ( :99 ), in ms 0.02"><div class="g-head"><span class="g-sym"><span class="mi">\(t_s\)</span></span><span class="g-tag">Parameter · s</span></div><dl><dt>Meaning</dt><dd>Tick period</dd><dt>Source</dt><dd>Hardcoded, <code>NAV_TIME_SETP</code> (<code>:99</code>), in ms</dd><dt>Sample value</dt><dd>0.02</dd></dl></article><article class="g-entry" id="g-1" data-search="k_p 1/mm proportional gain on  \(e\)  key  kp  0.005"><div class="g-head"><span class="g-sym"><span class="mi">\(k_p\)</span></span><span class="g-tag">Parameter · 1/mm</span></div><dl><dt>Meaning</dt><dd>Proportional gain on <span class="mi">\(e\)</span></dd><dt>Source</dt><dd>Key <code>kp</code></dd><dt>Sample value</dt><dd>0.005</dd></dl></article><article class="g-entry" id="g-2" data-search="k_d 1/mm derivative gain on  \(\delta e_k\)  key  kd  0.006"><div class="g-head"><span class="g-sym"><span class="mi">\(k_d\)</span></span><span class="g-tag">Parameter · 1/mm</span></div><dl><dt>Meaning</dt><dd>Derivative gain on <span class="mi">\(\Delta e_k\)</span></dd><dt>Source</dt><dd>Key <code>kd</code></dd><dt>Sample value</dt><dd>0.006</dd></dl></article><article class="g-entry" id="g-3" data-search="k_a 1/deg proportional gain on  \(\psi\)  key  ka  0.08"><div class="g-head"><span class="g-sym"><span class="mi">\(k_a\)</span></span><span class="g-tag">Parameter · 1/deg</span></div><dl><dt>Meaning</dt><dd>Proportional gain on <span class="mi">\(\psi\)</span></dd><dt>Source</dt><dd>Key <code>ka</code></dd><dt>Sample value</dt><dd>0.08</dd></dl></article><article class="g-entry" id="g-4" data-search="\delta e_{max} mm largest change in  \(e\)  per tick passed to the derivative term key  max_delta_diff  →  m_max_delta_diff  ( :3382 ). member default 5 ( :343 ). agv 16&#x27;s file also has 8 (read 2026-12-01). 8"><div class="g-head"><span class="g-sym"><span class="mi">\(\Delta e_{max}\)</span></span><span class="g-tag">Parameter · mm</span></div><dl><dt>Meaning</dt><dd>Largest change in <span class="mi">\(e\)</span> per tick passed to the derivative term</dd><dt>Source</dt><dd>Key <code>max_delta_diff</code> → <code>m_max_delta_diff</code> (<code>:3382</code>). Member default 5 (<code>:343</code>). AGV 16's file also has 8 (read 2026-12-01).</dd><dt>Sample value</dt><dd>8</dd></dl></article><article class="g-entry" id="g-5" data-search="c_{d,max} none limit on the lateral correction hardcoded,  dis_influence_factor  ( :396 ). no config key. 0.4"><div class="g-head"><span class="g-sym"><span class="mi">\(c_{d,max}\)</span></span><span class="g-tag">Parameter · none</span></div><dl><dt>Meaning</dt><dd>Limit on the lateral correction</dd><dt>Source</dt><dd>Hardcoded, <code>dis_influence_factor</code> (<code>:396</code>). No config key.</dd><dt>Sample value</dt><dd>0.4</dd></dl></article><article class="g-entry" id="g-6" data-search="c_{\psi,max} none limit on the heading correction hardcoded,  angle_influence_factor  ( :395 ). no config key. 0.3"><div class="g-head"><span class="g-sym"><span class="mi">\(c_{\psi,max}\)</span></span><span class="g-tag">Parameter · none</span></div><dl><dt>Meaning</dt><dd>Limit on the heading correction</dd><dt>Source</dt><dd>Hardcoded, <code>angle_influence_factor</code> (<code>:395</code>). No config key.</dd><dt>Sample value</dt><dd>0.3</dd></dl></article><article class="g-entry" id="g-7" data-search="m_{max} mm largest offset a sensor can report, either side of its centre sensor hardware (cns-mgs-160n manual). not in the code or the config. 75"><div class="g-head"><span class="g-sym"><span class="mi">\(m_{max}\)</span></span><span class="g-tag">Parameter · mm</span></div><dl><dt>Meaning</dt><dd>Largest offset a sensor can report, either side of its centre</dd><dt>Source</dt><dd>Sensor hardware (CNS-MGS-160N manual). Not in the code or the config.</dd><dt>Sample value</dt><dd>75</dd></dl></article><article class="g-entry" id="g-8" data-search="t_m s time between two frames from one tape sensor a setting inside the sensor (&amp;quot;can broadcast time&amp;quot;). not in the code or the config. 0.01 on agv 16, from a can log"><div class="g-head"><span class="g-sym"><span class="mi">\(T_m\)</span></span><span class="g-tag">Parameter · s</span></div><dl><dt>Meaning</dt><dd>Time between two frames from one tape sensor</dd><dt>Source</dt><dd>A setting inside the sensor (&quot;CAN broadcast time&quot;). Not in the code or the config.</dd><dt>Sample value</dt><dd>0.01 on AGV 16, from a CAN log</dd></dl></article><article class="g-entry" id="g-9" data-search="g mm offset added to a sensor&#x27;s reading key  gain  under each sensor in  magsensor  ( ielement/src/hinson_mgs.cpp:198 ) 0"><div class="g-head"><span class="g-sym"><span class="mi">\(g\)</span></span><span class="g-tag">Parameter · mm</span></div><dl><dt>Meaning</dt><dd>Offset added to a sensor's reading</dd><dt>Source</dt><dd>Key <code>gain</code> under each sensor in <code>MagSensor</code> (<code>iElement/src/hinson_mgs.cpp:198</code>)</dd><dt>Sample value</dt><dd>0</dd></dl></article><article class="g-entry" id="g-10" data-search="\ell mm distance between the two sensors in use key  mgs_distance_fb  driving,  mgs_distance_lr  strafing 2454, 1494"><div class="g-head"><span class="g-sym"><span class="mi">\(\ell\)</span></span><span class="g-tag">Parameter · mm</span></div><dl><dt>Meaning</dt><dd>Distance between the two sensors in use</dd><dt>Source</dt><dd>Key <code>mgs_distance_fb</code> driving, <code>mgs_distance_lr</code> strafing</dd><dt>Sample value</dt><dd>2454, 1494</dd></dl></article><article class="g-entry" id="g-11" data-search="\rho mm distance of each wheel from the body centre keys  auto_f_rho ,  auto_b_rho  876"><div class="g-head"><span class="g-sym"><span class="mi">\(\rho\)</span></span><span class="g-tag">Parameter · mm</span></div><dl><dt>Meaning</dt><dd>Distance of each wheel from the body centre</dd><dt>Source</dt><dd>Keys <code>auto_f_rho</code>, <code>auto_b_rho</code></dd><dt>Sample value</dt><dd>876</dd></dl></article><article class="g-entry" id="g-12" data-search="\delta_{max} deg steering limit applied in the wheel driver keys  min_angle ,  max_angle  under each  tongyisteerwheelii  wheel 120"><div class="g-head"><span class="g-sym"><span class="mi">\(\delta_{max}\)</span></span><span class="g-tag">Parameter · deg</span></div><dl><dt>Meaning</dt><dd>Steering limit applied in the wheel driver</dd><dt>Source</dt><dd>Keys <code>min_angle</code>, <code>max_angle</code> under each <code>TongYiSteerWheelII</code> wheel</dd><dt>Sample value</dt><dd>120</dd></dl></article><article class="g-entry" id="g-13" data-search="v_{min} mm/s lowest travel speed while moving key  run_min_speed  70"><div class="g-head"><span class="g-sym"><span class="mi">\(v_{min}\)</span></span><span class="g-tag">Parameter · mm/s</span></div><dl><dt>Meaning</dt><dd>Lowest travel speed while moving</dd><dt>Source</dt><dd>Key <code>run_min_speed</code></dd><dt>Sample value</dt><dd>70</dd></dl></article><article class="g-entry" id="g-14" data-search="v_{max} mm/s cap on travel speed, by travel mode and load four keys, see  speed planning  200 to 1000"><div class="g-head"><span class="g-sym"><span class="mi">\(v_{max}\)</span></span><span class="g-tag">Parameter · mm/s</span></div><dl><dt>Meaning</dt><dd>Cap on travel speed, by travel mode and load</dd><dt>Source</dt><dd>Four keys, see <a href="#speed-planning">Speed planning</a></dd><dt>Sample value</dt><dd>200 to 1000</dd></dl></article><article class="g-entry" id="g-15" data-search="a_{acc} mm/s² acceleration of the ramp key  run_speed_acc , in mm/s per ms 200"><div class="g-head"><span class="g-sym"><span class="mi">\(a_{acc}\)</span></span><span class="g-tag">Parameter · mm/s²</span></div><dl><dt>Meaning</dt><dd>Acceleration of the ramp</dd><dt>Source</dt><dd>Key <code>run_speed_acc</code>, in mm/s per ms</dd><dt>Sample value</dt><dd>200</dd></dl></article><article class="g-entry" id="g-16" data-search="a_{dec} mm/s² deceleration of the ramp key  run_speed_dec , in mm/s per ms 120"><div class="g-head"><span class="g-sym"><span class="mi">\(a_{dec}\)</span></span><span class="g-tag">Parameter · mm/s²</span></div><dl><dt>Meaning</dt><dd>Deceleration of the ramp</dd><dt>Source</dt><dd>Key <code>run_speed_dec</code>, in mm/s per ms</dd><dt>Sample value</dt><dd>120</dd></dl></article><article class="g-entry" id="g-17" data-search="a_{stop} mm/s² deceleration of the final stop key  run_speed_dec_over , in mm/s per ms 500"><div class="g-head"><span class="g-sym"><span class="mi">\(a_{stop}\)</span></span><span class="g-tag">Parameter · mm/s²</span></div><dl><dt>Meaning</dt><dd>Deceleration of the final stop</dd><dt>Source</dt><dd>Key <code>run_speed_dec_over</code>, in mm/s per ms</dd><dt>Sample value</dt><dd>500</dd></dl></article><article class="g-entry" id="g-18" data-search="d_{stop} mm length of the slow final approach before a stop key  run_stop_region  500"><div class="g-head"><span class="g-sym"><span class="mi">\(d_{stop}\)</span></span><span class="g-tag">Parameter · mm</span></div><dl><dt>Meaning</dt><dd>Length of the slow final approach before a stop</dd><dt>Source</dt><dd>Key <code>run_stop_region</code></dd><dt>Sample value</dt><dd>500</dd></dl></article><article class="g-entry" id="g-19" data-search="d_{pre} mm remaining distance at which the final stop begins key  pre_stop_distance  10"><div class="g-head"><span class="g-sym"><span class="mi">\(d_{pre}\)</span></span><span class="g-tag">Parameter · mm</span></div><dl><dt>Meaning</dt><dd>Remaining distance at which the final stop begins</dd><dt>Source</dt><dd>Key <code>pre_stop_distance</code></dd><dt>Sample value</dt><dd>10</dd></dl></article><article class="g-entry" id="g-20" data-search="d_{tag} mm distance before the node at which the end tag is detected key  tag_pre_detect_dis  55"><div class="g-head"><span class="g-sym"><span class="mi">\(d_{tag}\)</span></span><span class="g-tag">Parameter · mm</span></div><dl><dt>Meaning</dt><dd>Distance before the node at which the end tag is detected</dd><dt>Source</dt><dd>Key <code>tag_pre_detect_dis</code></dd><dt>Sample value</dt><dd>55</dd></dl></article><article class="g-entry" id="g-21" data-search="k_{p,arc} k_{d,arc} deg/mm gains of the arc law keys  kp_arc ,  kd_arc  0.004, 0.004"><div class="g-head"><span class="g-sym"><span class="mi">\(k_{p,arc}\)</span>, <span class="mi">\(k_{d,arc}\)</span></span><span class="g-tag">Parameter · deg/mm</span></div><dl><dt>Meaning</dt><dd>Gains of the arc law</dd><dt>Source</dt><dd>Keys <code>kp_arc</code>, <code>kd_arc</code></dd><dt>Sample value</dt><dd>0.004, 0.004</dd></dl></article></section><section class="g-group"><h3>Signals</h3><article class="g-entry" id="g-22" data-search="k tick index of the navigation timer"><div class="g-head"><span class="g-sym"><span class="mi">\(k\)</span></span><span class="g-tag">Signal</span></div><dl><dt>Meaning</dt><dd>Tick index of the navigation timer</dd></dl></article><article class="g-entry" id="g-23" data-search="n index of the frames arriving from one tape sensor"><div class="g-head"><span class="g-sym"><span class="mi">\(n\)</span></span><span class="g-tag">Signal</span></div><dl><dt>Meaning</dt><dd>Index of the frames arriving from one tape sensor</dd></dl></article><article class="g-entry" id="g-24" data-search="t_n s arrival time of frame  \(n\) "><div class="g-head"><span class="g-sym"><span class="mi">\(t_n\)</span></span><span class="g-tag">Signal · s</span></div><dl><dt>Meaning</dt><dd>Arrival time of frame <span class="mi">\(n\)</span></dd></dl></article><article class="g-entry" id="g-25" data-search="m mm position of the tape centre along a sensor bar, as the sensor reports it: a whole number from  \(-m_{max}\)  to  \(m_{max}\) .  \(m_n\)  is the reading in frame  \(n\) .  center  in  dealcanframe "><div class="g-head"><span class="g-sym"><span class="mi">\(m\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>Position of the tape centre along a sensor bar, as the sensor reports it: a whole number from <span class="mi">\(-m_{max}\)</span> to <span class="mi">\(m_{max}\)</span>. <span class="mi">\(m_n\)</span> is the reading in frame <span class="mi">\(n\)</span>.</dd><dt>Code name</dt><dd><code>center</code> in <code>dealCanFrame</code></dd></dl></article><article class="g-entry" id="g-26" data-search="z none tape-seen flag of a frame: 1 if tape was seen, 0 if not.  \(z_n\)  belongs to frame  \(n\) .  lost_tap_cache[] , inverted"><div class="g-head"><span class="g-sym"><span class="mi">\(z\)</span></span><span class="g-tag">Signal · none</span></div><dl><dt>Meaning</dt><dd>Tape-seen flag of a frame: 1 if tape was seen, 0 if not. <span class="mi">\(z_n\)</span> belongs to frame <span class="mi">\(n\)</span>.</dd><dt>Code name</dt><dd><code>lost_tap_cache[]</code>, inverted</dd></dl></article><article class="g-entry" id="g-27" data-search="\tilde{m} mm a reading as the driver stores it:  \(m_n\) , or 0 when  \(z_n = 0\)   data_cache[]  in the sensor driver"><div class="g-head"><span class="g-sym"><span class="mi">\(\tilde{m}\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>A reading as the driver stores it: <span class="mi">\(m_n\)</span>, or 0 when <span class="mi">\(z_n = 0\)</span></dd><dt>Code name</dt><dd><code>data_cache[]</code> in the sensor driver</dd></dl></article><article class="g-entry" id="g-28" data-search="\bar{m} mm a sensor&#x27;s reading after the driver&#x27;s filter and offset.  \(\bar{m}_k\)  is the value at tick  \(k\) . output of  getcenterdata "><div class="g-head"><span class="g-sym"><span class="mi">\(\bar{m}\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>A sensor's reading after the driver's filter and offset. <span class="mi">\(\bar{m}_k\)</span> is the value at tick <span class="mi">\(k\)</span>.</dd><dt>Code name</dt><dd>Output of <code>getCenterData</code></dd></dl></article><article class="g-entry" id="g-29" data-search="\bar{z} none &amp;quot;on tape&amp;quot; as navigation gets it: 1 only if all five frames in the window saw tape return value of  getcenterdata ;  on_tap_f ,  on_tap_b "><div class="g-head"><span class="g-sym"><span class="mi">\(\bar{z}\)</span></span><span class="g-tag">Signal · none</span></div><dl><dt>Meaning</dt><dd>&quot;On tape&quot; as navigation gets it: 1 only if all five frames in the window saw tape</dd><dt>Code name</dt><dd>Return value of <code>getCenterData</code>; <code>on_tap_f</code>, <code>on_tap_b</code></dd></dl></article><article class="g-entry" id="g-30" data-search="e_f mm tape offset at the leading sensor: its  \(\bar{m}\)   m_dis_diff[0] "><div class="g-head"><span class="g-sym"><span class="mi">\(e_f\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>Tape offset at the leading sensor: its <span class="mi">\(\bar{m}\)</span></dd><dt>Code name</dt><dd><code>m_dis_diff[0]</code></dd></dl></article><article class="g-entry" id="g-31" data-search="e_b mm tape offset at the trailing sensor: its  \(\bar{m}\) , negated  m_dis_diff[1] "><div class="g-head"><span class="g-sym"><span class="mi">\(e_b\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>Tape offset at the trailing sensor: its <span class="mi">\(\bar{m}\)</span>, negated</dd><dt>Code name</dt><dd><code>m_dis_diff[1]</code></dd></dl></article><article class="g-entry" id="g-32" data-search="e mm lateral offset of the body centre from the tape (a scalar)  rt_bs.normal "><div class="g-head"><span class="g-sym"><span class="mi">\(e\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>Lateral offset of the body centre from the tape (a scalar)</dd><dt>Code name</dt><dd><code>rt_bs.normal</code></dd></dl></article><article class="g-entry" id="g-33" data-search="\psi deg heading error of the body relative to the tape  m_angle_diff "><div class="g-head"><span class="g-sym"><span class="mi">\(\psi\)</span></span><span class="g-tag">Signal · deg</span></div><dl><dt>Meaning</dt><dd>Heading error of the body relative to the tape</dd><dt>Code name</dt><dd><code>m_angle_diff</code></dd></dl></article><article class="g-entry" id="g-34" data-search="\delta e_k mm change in  \(e\)  since the last tick, after its limit (a scalar)  delta_dis_diff "><div class="g-head"><span class="g-sym"><span class="mi">\(\Delta e_k\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>Change in <span class="mi">\(e\)</span> since the last tick, after its limit (a scalar)</dd><dt>Code name</dt><dd><code>delta_dis_diff</code></dd></dl></article><article class="g-entry" id="g-35" data-search="r_d r_\psi none lateral and heading corrections before their limits"><div class="g-head"><span class="g-sym"><span class="mi">\(r_d\)</span>, <span class="mi">\(r_\psi\)</span></span><span class="g-tag">Signal · none</span></div><dl><dt>Meaning</dt><dd>Lateral and heading corrections before their limits</dd></dl></article><article class="g-entry" id="g-36" data-search="c_d none lateral correction after its limit, as a fraction of  \(v\)   dis_adj_v "><div class="g-head"><span class="g-sym"><span class="mi">\(c_d\)</span></span><span class="g-tag">Signal · none</span></div><dl><dt>Meaning</dt><dd>Lateral correction after its limit, as a fraction of <span class="mi">\(v\)</span></dd><dt>Code name</dt><dd><code>dis_adj_v</code></dd></dl></article><article class="g-entry" id="g-37" data-search="c_\psi none heading correction after its limit, as a fraction of  \(v\)   vf ,  vb "><div class="g-head"><span class="g-sym"><span class="mi">\(c_\psi\)</span></span><span class="g-tag">Signal · none</span></div><dl><dt>Meaning</dt><dd>Heading correction after its limit, as a fraction of <span class="mi">\(v\)</span></dd><dt>Code name</dt><dd><code>vf</code>, <code>vb</code></dd></dl></article><article class="g-entry" id="g-38" data-search="\beta deg travel direction in the body frame: 0 forward, 180 backward, 90 leftside, −90 rightside  m_angle_base "><div class="g-head"><span class="g-sym"><span class="mi">\(\beta\)</span></span><span class="g-tag">Signal · deg</span></div><dl><dt>Meaning</dt><dd>Travel direction in the body frame: 0 forward, 180 backward, 90 leftside, −90 rightside</dd><dt>Code name</dt><dd><code>m_angle_base</code></dd></dl></article><article class="g-entry" id="g-39" data-search="v mm/s ramped travel speed of the body, never negative  m_last_run_ctrl_speed "><div class="g-head"><span class="g-sym"><span class="mi">\(v\)</span></span><span class="g-tag">Signal · mm/s</span></div><dl><dt>Meaning</dt><dd>Ramped travel speed of the body, never negative</dd><dt>Code name</dt><dd><code>m_last_run_ctrl_speed</code></dd></dl></article><article class="g-entry" id="g-40" data-search="v_{edge} mm/s speed the edge asks for  m_cur_path-&amp;gt;max_speed "><div class="g-head"><span class="g-sym"><span class="mi">\(v_{edge}\)</span></span><span class="g-tag">Signal · mm/s</span></div><dl><dt>Meaning</dt><dd>Speed the edge asks for</dd><dt>Code name</dt><dd><code>m_cur_path-&gt;max_speed</code></dd></dl></article><article class="g-entry" id="g-41" data-search="v_{cruise} mm/s cruise speed for the edge, after the caps  m_run_speed_limit "><div class="g-head"><span class="g-sym"><span class="mi">\(v_{cruise}\)</span></span><span class="g-tag">Signal · mm/s</span></div><dl><dt>Meaning</dt><dd>Cruise speed for the edge, after the caps</dd><dt>Code name</dt><dd><code>m_run_speed_limit</code></dd></dl></article><article class="g-entry" id="g-42" data-search="v_{lim} mm/s speed the ramp is heading for this tick  current_speed_limit "><div class="g-head"><span class="g-sym"><span class="mi">\(v_{lim}\)</span></span><span class="g-tag">Signal · mm/s</span></div><dl><dt>Meaning</dt><dd>Speed the ramp is heading for this tick</dd><dt>Code name</dt><dd><code>current_speed_limit</code></dd></dl></article><article class="g-entry" id="g-43" data-search="v_{end} mm/s speed wanted at the end of the edge  m_end_part_speed_limit "><div class="g-head"><span class="g-sym"><span class="mi">\(v_{end}\)</span></span><span class="g-tag">Signal · mm/s</span></div><dl><dt>Meaning</dt><dd>Speed wanted at the end of the edge</dd><dt>Code name</dt><dd><code>m_end_part_speed_limit</code></dd></dl></article><article class="g-entry" id="g-44" data-search="d mm remaining distance at which braking starts  m_decelerate_distance "><div class="g-head"><span class="g-sym"><span class="mi">\(d\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>Remaining distance at which braking starts</dd><dt>Code name</dt><dd><code>m_decelerate_distance</code></dd></dl></article><article class="g-entry" id="g-45" data-search="s mm distance travelled along the current edge  m_segment_mileage "><div class="g-head"><span class="g-sym"><span class="mi">\(s\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>Distance travelled along the current edge</dd><dt>Code name</dt><dd><code>m_segment_mileage</code></dd></dl></article><article class="g-entry" id="g-46" data-search="v_f v_b mm/s drive speed commanded to the front and back wheel  ctrl_decision_f[0] ,  ctrl_decision_b[0] "><div class="g-head"><span class="g-sym"><span class="mi">\(v_f\)</span>, <span class="mi">\(v_b\)</span></span><span class="g-tag">Signal · mm/s</span></div><dl><dt>Meaning</dt><dd>Drive speed commanded to the front and back wheel</dd><dt>Code name</dt><dd><code>ctrl_decision_f[0]</code>, <code>ctrl_decision_b[0]</code></dd></dl></article><article class="g-entry" id="g-47" data-search="\delta_f \delta_b deg steering angle commanded to the front and back wheel  ctrl_decision_f[1] ,  ctrl_decision_b[1] "><div class="g-head"><span class="g-sym"><span class="mi">\(\delta_f\)</span>, <span class="mi">\(\delta_b\)</span></span><span class="g-tag">Signal · deg</span></div><dl><dt>Meaning</dt><dd>Steering angle commanded to the front and back wheel</dd><dt>Code name</dt><dd><code>ctrl_decision_f[1]</code>, <code>ctrl_decision_b[1]</code></dd></dl></article><article class="g-entry" id="g-48" data-search="\omega deg/s yaw rate during rotation in place  m_last_turn_ctrl_speed "><div class="g-head"><span class="g-sym"><span class="mi">\(\omega\)</span></span><span class="g-tag">Signal · deg/s</span></div><dl><dt>Meaning</dt><dd>Yaw rate during rotation in place</dd><dt>Code name</dt><dd><code>m_last_turn_ctrl_speed</code></dd></dl></article><article class="g-entry" id="g-49" data-search="\delta s_f \delta s_b mm distance each wheel rolled in one tick  steer_rt_pos_dev[0] ,  [1] "><div class="g-head"><span class="g-sym"><span class="mi">\(\Delta s_f\)</span>, <span class="mi">\(\Delta s_b\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>Distance each wheel rolled in one tick</dd><dt>Code name</dt><dd><code>steer_rt_pos_dev[0]</code>, <code>[1]</code></dd></dl></article><article class="g-entry" id="g-50" data-search="\delta\theta rad body rotation in one tick during rotation in place  real_angle  (stored in degrees)"><div class="g-head"><span class="g-sym"><span class="mi">\(\Delta\theta\)</span></span><span class="g-tag">Signal · rad</span></div><dl><dt>Meaning</dt><dd>Body rotation in one tick during rotation in place</dd><dt>Code name</dt><dd><code>real_angle</code> (stored in degrees)</dd></dl></article></section><section class="g-group"><h3>Vectors</h3><article class="g-entry" id="g-51" data-search="\mathbf{y}  \(\mathbb{r}^2\)   \([e_f, e_b]^\top\)  measurement: the two tape offsets"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{y}\)</span></span><span class="g-tag">Vector · <span class="mi">\(\mathbb{R}^2\)</span></span></div><dl><dt>Entries</dt><dd><span class="mi">\([e_f, e_b]^\top\)</span></dd><dt>Meaning</dt><dd>Measurement: the two tape offsets</dd></dl></article><article class="g-entry" id="g-52" data-search="\mathbf{x}  \(\mathbb{r}^2\)   \([e, \psi]^\top\)  tracking error: lateral offset and heading error"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{x}\)</span></span><span class="g-tag">Vector · <span class="mi">\(\mathbb{R}^2\)</span></span></div><dl><dt>Entries</dt><dd><span class="mi">\([e, \psi]^\top\)</span></dd><dt>Meaning</dt><dd>Tracking error: lateral offset and heading error</dd></dl></article><article class="g-entry" id="g-53" data-search="\mathbf{r}  \(\mathbb{r}^2\)   \([r_d, r_\psi]^\top\)  corrections before their limits"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{r}\)</span></span><span class="g-tag">Vector · <span class="mi">\(\mathbb{R}^2\)</span></span></div><dl><dt>Entries</dt><dd><span class="mi">\([r_d, r_\psi]^\top\)</span></dd><dt>Meaning</dt><dd>Corrections before their limits</dd></dl></article><article class="g-entry" id="g-54" data-search="\mathbf{c}  \(\mathbb{r}^2\)   \([c_d, c_\psi]^\top\)  corrections after their limits"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{c}\)</span></span><span class="g-tag">Vector · <span class="mi">\(\mathbb{R}^2\)</span></span></div><dl><dt>Entries</dt><dd><span class="mi">\([c_d, c_\psi]^\top\)</span></dd><dt>Meaning</dt><dd>Corrections after their limits</dd></dl></article><article class="g-entry" id="g-55" data-search="\mathbf{d}  \(\mathbb{r}^2\)   \([\cos\theta, \sin\theta]^\top\)  unit vector at angle  \(\theta\)  in the body frame"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{d}(\theta)\)</span></span><span class="g-tag">Vector · <span class="mi">\(\mathbb{R}^2\)</span></span></div><dl><dt>Entries</dt><dd><span class="mi">\([\cos\theta, \sin\theta]^\top\)</span></dd><dt>Meaning</dt><dd>Unit vector at angle <span class="mi">\(\theta\)</span> in the body frame</dd></dl></article><article class="g-entry" id="g-56" data-search="\mathbf{e}_2  \(\mathbb{r}^2\)   \([0, 1]^\top\)  unit vector along the body&#x27;s  \(+y\)  axis"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{e}_2\)</span></span><span class="g-tag">Vector · <span class="mi">\(\mathbb{R}^2\)</span></span></div><dl><dt>Entries</dt><dd><span class="mi">\([0, 1]^\top\)</span></dd><dt>Meaning</dt><dd>Unit vector along the body's <span class="mi">\(+y\)</span> axis</dd></dl></article><article class="g-entry" id="g-57" data-search="\mathbf{w}_f \mathbf{w}_b  \(\mathbb{r}^2\)   \([w_{i,1}, w_{i,2}]^\top\)  velocity wanted at the front and back wheel, in the body frame, as a fraction of  \(v\) "><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{w}_f\)</span>, <span class="mi">\(\mathbf{w}_b\)</span></span><span class="g-tag">Vector · <span class="mi">\(\mathbb{R}^2\)</span></span></div><dl><dt>Entries</dt><dd><span class="mi">\([w_{i,1}, w_{i,2}]^\top\)</span></dd><dt>Meaning</dt><dd>Velocity wanted at the front and back wheel, in the body frame, as a fraction of <span class="mi">\(v\)</span></dd></dl></article><article class="g-entry" id="g-58" data-search="\mathbf{u}  \(\mathbb{r}^4\)   \([v_f, \delta_f, v_b, \delta_b]^\top\)  input vector: what is sent to the two wheel drives each tick"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{u}\)</span></span><span class="g-tag">Vector · <span class="mi">\(\mathbb{R}^4\)</span></span></div><dl><dt>Entries</dt><dd><span class="mi">\([v_f, \delta_f, v_b, \delta_b]^\top\)</span></dd><dt>Meaning</dt><dd>Input vector: what is sent to the two wheel drives each tick</dd></dl></article></section><section class="g-group"><h3>Matrices</h3><article class="g-entry" id="g-59" data-search="\mathbf{k}_p  \(\mathbb{r}^{2 \times 2}\)  proportional gains, diagonal"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{K}_p\)</span></span><span class="g-tag">Matrix · <span class="mi">\(\mathbb{R}^{2 \times 2}\)</span></span></div><dl><dt>Meaning</dt><dd>Proportional gains, diagonal</dd></dl></article><article class="g-entry" id="g-60" data-search="\mathbf{k}_d  \(\mathbb{r}^{2 \times 2}\)  derivative gains; only the lateral entry is non-zero"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{K}_d\)</span></span><span class="g-tag">Matrix · <span class="mi">\(\mathbb{R}^{2 \times 2}\)</span></span></div><dl><dt>Meaning</dt><dd>Derivative gains; only the lateral entry is non-zero</dd></dl></article><article class="g-entry" id="g-61" data-search="\mathbf{b}  \(\mathbb{r}^{4 \times 3}\)  mixing matrix: turns travel, slide and rotate into the two wheel velocities"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{B}\)</span></span><span class="g-tag">Matrix · <span class="mi">\(\mathbb{R}^{4 \times 3}\)</span></span></div><dl><dt>Meaning</dt><dd>Mixing matrix: turns travel, slide and rotate into the two wheel velocities</dd></dl></article><article class="g-entry" id="g-62" data-search="\mathbf{f}  \(\mathbb{r}^{2 \times 2}\)  how the error changes per mm travelled with no correction"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{F}\)</span></span><span class="g-tag">Matrix · <span class="mi">\(\mathbb{R}^{2 \times 2}\)</span></span></div><dl><dt>Meaning</dt><dd>How the error changes per mm travelled with no correction</dd></dl></article><article class="g-entry" id="g-63" data-search="\mathbf{g}  \(\mathbb{r}^{2 \times 2}\)  how the corrections change the error per mm travelled"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{G}\)</span></span><span class="g-tag">Matrix · <span class="mi">\(\mathbb{R}^{2 \times 2}\)</span></span></div><dl><dt>Meaning</dt><dd>How the corrections change the error per mm travelled</dd></dl></article><article class="g-entry" id="g-64" data-search="\mathbf{a}  \(\mathbb{r}^{2 \times 2}\)  closed loop:  \(\mathbf{a} = \mathbf{f} + \mathbf{g}\mathbf{k}_p\) "><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{A}\)</span></span><span class="g-tag">Matrix · <span class="mi">\(\mathbb{R}^{2 \times 2}\)</span></span></div><dl><dt>Meaning</dt><dd>Closed loop: <span class="mi">\(\mathbf{A} = \mathbf{F} + \mathbf{G}\mathbf{K}_p\)</span></dd></dl></article></section></div>
+  <div id="g-list"><section class="g-group"><h3>Parameters</h3><article class="g-entry" id="g-0" data-search="t_s s tick period hardcoded,  nav_time_setp  ( :99 ), in ms 0.02"><div class="g-head"><span class="g-sym"><span class="mi">\(t_s\)</span></span><span class="g-tag">Parameter · s</span></div><dl><dt>Meaning</dt><dd>Tick period</dd><dt>Source</dt><dd>Hardcoded, <code>NAV_TIME_SETP</code> (<code>:99</code>), in ms</dd><dt>Sample value</dt><dd>0.02</dd></dl></article><article class="g-entry" id="g-1" data-search="k_p 1/mm proportional gain on  \(e\)  key  kp  0.005"><div class="g-head"><span class="g-sym"><span class="mi">\(k_p\)</span></span><span class="g-tag">Parameter · 1/mm</span></div><dl><dt>Meaning</dt><dd>Proportional gain on <span class="mi">\(e\)</span></dd><dt>Source</dt><dd>Key <code>kp</code></dd><dt>Sample value</dt><dd>0.005</dd></dl></article><article class="g-entry" id="g-2" data-search="k_d 1/mm derivative gain on  \(\delta e_k\)  key  kd  0.006"><div class="g-head"><span class="g-sym"><span class="mi">\(k_d\)</span></span><span class="g-tag">Parameter · 1/mm</span></div><dl><dt>Meaning</dt><dd>Derivative gain on <span class="mi">\(\Delta e_k\)</span></dd><dt>Source</dt><dd>Key <code>kd</code></dd><dt>Sample value</dt><dd>0.006</dd></dl></article><article class="g-entry" id="g-3" data-search="k_a 1/deg proportional gain on  \(\psi\)  key  ka  0.08"><div class="g-head"><span class="g-sym"><span class="mi">\(k_a\)</span></span><span class="g-tag">Parameter · 1/deg</span></div><dl><dt>Meaning</dt><dd>Proportional gain on <span class="mi">\(\psi\)</span></dd><dt>Source</dt><dd>Key <code>ka</code></dd><dt>Sample value</dt><dd>0.08</dd></dl></article><article class="g-entry" id="g-4" data-search="\delta e_{max} mm largest change in  \(e\)  per tick passed to the derivative term key  max_delta_diff  →  m_max_delta_diff  ( :3382 ). member default 5 ( :343 ). agv 16&#x27;s file also has 8 (read 2026-12-01). 8"><div class="g-head"><span class="g-sym"><span class="mi">\(\Delta e_{max}\)</span></span><span class="g-tag">Parameter · mm</span></div><dl><dt>Meaning</dt><dd>Largest change in <span class="mi">\(e\)</span> per tick passed to the derivative term</dd><dt>Source</dt><dd>Key <code>max_delta_diff</code> → <code>m_max_delta_diff</code> (<code>:3382</code>). Member default 5 (<code>:343</code>). AGV 16's file also has 8 (read 2026-12-01).</dd><dt>Sample value</dt><dd>8</dd></dl></article><article class="g-entry" id="g-5" data-search="c_{d,max} none limit on the lateral correction hardcoded,  dis_influence_factor  ( :396 ). no config key. 0.4"><div class="g-head"><span class="g-sym"><span class="mi">\(c_{d,max}\)</span></span><span class="g-tag">Parameter · none</span></div><dl><dt>Meaning</dt><dd>Limit on the lateral correction</dd><dt>Source</dt><dd>Hardcoded, <code>dis_influence_factor</code> (<code>:396</code>). No config key.</dd><dt>Sample value</dt><dd>0.4</dd></dl></article><article class="g-entry" id="g-6" data-search="c_{\psi,max} none limit on the heading correction hardcoded,  angle_influence_factor  ( :395 ). no config key. 0.3"><div class="g-head"><span class="g-sym"><span class="mi">\(c_{\psi,max}\)</span></span><span class="g-tag">Parameter · none</span></div><dl><dt>Meaning</dt><dd>Limit on the heading correction</dd><dt>Source</dt><dd>Hardcoded, <code>angle_influence_factor</code> (<code>:395</code>). No config key.</dd><dt>Sample value</dt><dd>0.3</dd></dl></article><article class="g-entry" id="g-7" data-search="m_{max} mm largest offset a sensor can report, either side of its centre sensor hardware (cns-mgs-160n manual). not in the code or the config. 75"><div class="g-head"><span class="g-sym"><span class="mi">\(m_{max}\)</span></span><span class="g-tag">Parameter · mm</span></div><dl><dt>Meaning</dt><dd>Largest offset a sensor can report, either side of its centre</dd><dt>Source</dt><dd>Sensor hardware (CNS-MGS-160N manual). Not in the code or the config.</dd><dt>Sample value</dt><dd>75</dd></dl></article><article class="g-entry" id="g-8" data-search="t_m s time between two frames from one tape sensor a setting inside the sensor (&amp;quot;can broadcast time&amp;quot;). not in the code or the config. 0.01 on agv 16, from a can log"><div class="g-head"><span class="g-sym"><span class="mi">\(T_m\)</span></span><span class="g-tag">Parameter · s</span></div><dl><dt>Meaning</dt><dd>Time between two frames from one tape sensor</dd><dt>Source</dt><dd>A setting inside the sensor (&quot;CAN broadcast time&quot;). Not in the code or the config.</dd><dt>Sample value</dt><dd>0.01 on AGV 16, from a CAN log</dd></dl></article><article class="g-entry" id="g-9" data-search="g mm offset added to a sensor&#x27;s reading key  gain  under each sensor in  magsensor  ( ielement/src/hinson_mgs.cpp:198 ) 0"><div class="g-head"><span class="g-sym"><span class="mi">\(g\)</span></span><span class="g-tag">Parameter · mm</span></div><dl><dt>Meaning</dt><dd>Offset added to a sensor's reading</dd><dt>Source</dt><dd>Key <code>gain</code> under each sensor in <code>MagSensor</code> (<code>iElement/src/hinson_mgs.cpp:198</code>)</dd><dt>Sample value</dt><dd>0</dd></dl></article><article class="g-entry" id="g-10" data-search="\ell mm distance between the two sensors in use key  mgs_distance_fb  driving,  mgs_distance_lr  strafing 2454, 1494"><div class="g-head"><span class="g-sym"><span class="mi">\(\ell\)</span></span><span class="g-tag">Parameter · mm</span></div><dl><dt>Meaning</dt><dd>Distance between the two sensors in use</dd><dt>Source</dt><dd>Key <code>mgs_distance_fb</code> driving, <code>mgs_distance_lr</code> strafing</dd><dt>Sample value</dt><dd>2454, 1494</dd></dl></article><article class="g-entry" id="g-11" data-search="\rho mm distance of each wheel from the body centre keys  auto_f_rho ,  auto_b_rho  876"><div class="g-head"><span class="g-sym"><span class="mi">\(\rho\)</span></span><span class="g-tag">Parameter · mm</span></div><dl><dt>Meaning</dt><dd>Distance of each wheel from the body centre</dd><dt>Source</dt><dd>Keys <code>auto_f_rho</code>, <code>auto_b_rho</code></dd><dt>Sample value</dt><dd>876</dd></dl></article><article class="g-entry" id="g-12" data-search="\delta_{max} deg steering limit applied in the wheel driver keys  min_angle ,  max_angle  under each  tongyisteerwheelii  wheel 120"><div class="g-head"><span class="g-sym"><span class="mi">\(\delta_{max}\)</span></span><span class="g-tag">Parameter · deg</span></div><dl><dt>Meaning</dt><dd>Steering limit applied in the wheel driver</dd><dt>Source</dt><dd>Keys <code>min_angle</code>, <code>max_angle</code> under each <code>TongYiSteerWheelII</code> wheel</dd><dt>Sample value</dt><dd>120</dd></dl></article><article class="g-entry" id="g-13" data-search="v_{min} mm/s lowest travel speed while moving key  run_min_speed  70"><div class="g-head"><span class="g-sym"><span class="mi">\(v_{min}\)</span></span><span class="g-tag">Parameter · mm/s</span></div><dl><dt>Meaning</dt><dd>Lowest travel speed while moving</dd><dt>Source</dt><dd>Key <code>run_min_speed</code></dd><dt>Sample value</dt><dd>70</dd></dl></article><article class="g-entry" id="g-14" data-search="v_{max} mm/s cap on travel speed, by travel mode and load four keys, see  speed planning  200 to 1000"><div class="g-head"><span class="g-sym"><span class="mi">\(v_{max}\)</span></span><span class="g-tag">Parameter · mm/s</span></div><dl><dt>Meaning</dt><dd>Cap on travel speed, by travel mode and load</dd><dt>Source</dt><dd>Four keys, see <a href="#speed-planning">Speed planning</a></dd><dt>Sample value</dt><dd>200 to 1000</dd></dl></article><article class="g-entry" id="g-15" data-search="a_{acc} mm/s² acceleration of the ramp key  run_speed_acc , in mm/s per ms 200"><div class="g-head"><span class="g-sym"><span class="mi">\(a_{acc}\)</span></span><span class="g-tag">Parameter · mm/s²</span></div><dl><dt>Meaning</dt><dd>Acceleration of the ramp</dd><dt>Source</dt><dd>Key <code>run_speed_acc</code>, in mm/s per ms</dd><dt>Sample value</dt><dd>200</dd></dl></article><article class="g-entry" id="g-16" data-search="a_{dec} mm/s² deceleration of the ramp key  run_speed_dec , in mm/s per ms 120"><div class="g-head"><span class="g-sym"><span class="mi">\(a_{dec}\)</span></span><span class="g-tag">Parameter · mm/s²</span></div><dl><dt>Meaning</dt><dd>Deceleration of the ramp</dd><dt>Source</dt><dd>Key <code>run_speed_dec</code>, in mm/s per ms</dd><dt>Sample value</dt><dd>120</dd></dl></article><article class="g-entry" id="g-17" data-search="a_{stop} mm/s² deceleration of the final stop key  run_speed_dec_over , in mm/s per ms 500"><div class="g-head"><span class="g-sym"><span class="mi">\(a_{stop}\)</span></span><span class="g-tag">Parameter · mm/s²</span></div><dl><dt>Meaning</dt><dd>Deceleration of the final stop</dd><dt>Source</dt><dd>Key <code>run_speed_dec_over</code>, in mm/s per ms</dd><dt>Sample value</dt><dd>500</dd></dl></article><article class="g-entry" id="g-18" data-search="d_{stop} mm length of the slow final approach before a stop key  run_stop_region  500"><div class="g-head"><span class="g-sym"><span class="mi">\(d_{stop}\)</span></span><span class="g-tag">Parameter · mm</span></div><dl><dt>Meaning</dt><dd>Length of the slow final approach before a stop</dd><dt>Source</dt><dd>Key <code>run_stop_region</code></dd><dt>Sample value</dt><dd>500</dd></dl></article><article class="g-entry" id="g-19" data-search="d_{pre} mm remaining distance at which the final stop begins key  pre_stop_distance  10"><div class="g-head"><span class="g-sym"><span class="mi">\(d_{pre}\)</span></span><span class="g-tag">Parameter · mm</span></div><dl><dt>Meaning</dt><dd>Remaining distance at which the final stop begins</dd><dt>Source</dt><dd>Key <code>pre_stop_distance</code></dd><dt>Sample value</dt><dd>10</dd></dl></article><article class="g-entry" id="g-20" data-search="d_{tag} mm distance before the node at which the end tag is detected key  tag_pre_detect_dis  55"><div class="g-head"><span class="g-sym"><span class="mi">\(d_{tag}\)</span></span><span class="g-tag">Parameter · mm</span></div><dl><dt>Meaning</dt><dd>Distance before the node at which the end tag is detected</dd><dt>Source</dt><dd>Key <code>tag_pre_detect_dis</code></dd><dt>Sample value</dt><dd>55</dd></dl></article><article class="g-entry" id="g-21" data-search="k_{p,arc} k_{d,arc} deg/mm gains of the arc law keys  kp_arc ,  kd_arc  0.004, 0.004"><div class="g-head"><span class="g-sym"><span class="mi">\(k_{p,arc}\)</span>, <span class="mi">\(k_{d,arc}\)</span></span><span class="g-tag">Parameter · deg/mm</span></div><dl><dt>Meaning</dt><dd>Gains of the arc law</dd><dt>Source</dt><dd>Keys <code>kp_arc</code>, <code>kd_arc</code></dd><dt>Sample value</dt><dd>0.004, 0.004</dd></dl></article></section><section class="g-group"><h3>Signals</h3><article class="g-entry" id="g-22" data-search="k tick index of the navigation timer"><div class="g-head"><span class="g-sym"><span class="mi">\(k\)</span></span><span class="g-tag">Signal</span></div><dl><dt>Meaning</dt><dd>Tick index of the navigation timer</dd></dl></article><article class="g-entry" id="g-23" data-search="n index of the frames arriving from one tape sensor"><div class="g-head"><span class="g-sym"><span class="mi">\(n\)</span></span><span class="g-tag">Signal</span></div><dl><dt>Meaning</dt><dd>Index of the frames arriving from one tape sensor</dd></dl></article><article class="g-entry" id="g-24" data-search="t_n s arrival time of frame  \(n\) "><div class="g-head"><span class="g-sym"><span class="mi">\(t_n\)</span></span><span class="g-tag">Signal · s</span></div><dl><dt>Meaning</dt><dd>Arrival time of frame <span class="mi">\(n\)</span></dd></dl></article><article class="g-entry" id="g-25" data-search="m mm position of the tape centre along a sensor bar, as the sensor reports it: a whole number from  \(-m_{max}\)  to  \(m_{max}\) .  \(m_n\)  is the reading in frame  \(n\) .  center  in  dealcanframe "><div class="g-head"><span class="g-sym"><span class="mi">\(m\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>Position of the tape centre along a sensor bar, as the sensor reports it: a whole number from <span class="mi">\(-m_{max}\)</span> to <span class="mi">\(m_{max}\)</span>. <span class="mi">\(m_n\)</span> is the reading in frame <span class="mi">\(n\)</span>.</dd><dt>Code name</dt><dd><code>center</code> in <code>dealCanFrame</code></dd></dl></article><article class="g-entry" id="g-26" data-search="z none tape-seen flag of a frame: 1 if tape was seen, 0 if not.  \(z_n\)  belongs to frame  \(n\) .  lost_tap_cache[] , inverted"><div class="g-head"><span class="g-sym"><span class="mi">\(z\)</span></span><span class="g-tag">Signal · none</span></div><dl><dt>Meaning</dt><dd>Tape-seen flag of a frame: 1 if tape was seen, 0 if not. <span class="mi">\(z_n\)</span> belongs to frame <span class="mi">\(n\)</span>.</dd><dt>Code name</dt><dd><code>lost_tap_cache[]</code>, inverted</dd></dl></article><article class="g-entry" id="g-27" data-search="\tilde{m} mm a reading as the driver stores it:  \(m_n\) , or 0 when  \(z_n = 0\)   data_cache[]  in the sensor driver"><div class="g-head"><span class="g-sym"><span class="mi">\(\tilde{m}\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>A reading as the driver stores it: <span class="mi">\(m_n\)</span>, or 0 when <span class="mi">\(z_n = 0\)</span></dd><dt>Code name</dt><dd><code>data_cache[]</code> in the sensor driver</dd></dl></article><article class="g-entry" id="g-28" data-search="\bar{m} mm a sensor&#x27;s reading after the driver&#x27;s filter and offset.  \(\bar{m}_k\)  is the value at tick  \(k\) . output of  getcenterdata "><div class="g-head"><span class="g-sym"><span class="mi">\(\bar{m}\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>A sensor's reading after the driver's filter and offset. <span class="mi">\(\bar{m}_k\)</span> is the value at tick <span class="mi">\(k\)</span>.</dd><dt>Code name</dt><dd>Output of <code>getCenterData</code></dd></dl></article><article class="g-entry" id="g-29" data-search="\bar{z} none &amp;quot;on tape&amp;quot; as navigation gets it: 1 only if all five frames in the window saw tape return value of  getcenterdata ;  on_tap_f ,  on_tap_b "><div class="g-head"><span class="g-sym"><span class="mi">\(\bar{z}\)</span></span><span class="g-tag">Signal · none</span></div><dl><dt>Meaning</dt><dd>&quot;On tape&quot; as navigation gets it: 1 only if all five frames in the window saw tape</dd><dt>Code name</dt><dd>Return value of <code>getCenterData</code>; <code>on_tap_f</code>, <code>on_tap_b</code></dd></dl></article><article class="g-entry" id="g-30" data-search="e_f mm tape offset at the leading sensor: its  \(\bar{m}\)   m_dis_diff[0] "><div class="g-head"><span class="g-sym"><span class="mi">\(e_f\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>Tape offset at the leading sensor: its <span class="mi">\(\bar{m}\)</span></dd><dt>Code name</dt><dd><code>m_dis_diff[0]</code></dd></dl></article><article class="g-entry" id="g-31" data-search="e_b mm tape offset at the trailing sensor: its  \(\bar{m}\) , negated  m_dis_diff[1] "><div class="g-head"><span class="g-sym"><span class="mi">\(e_b\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>Tape offset at the trailing sensor: its <span class="mi">\(\bar{m}\)</span>, negated</dd><dt>Code name</dt><dd><code>m_dis_diff[1]</code></dd></dl></article><article class="g-entry" id="g-32" data-search="e mm lateral offset of the body centre from the tape, measured along the sensor bars (a scalar)  rt_bs.normal "><div class="g-head"><span class="g-sym"><span class="mi">\(e\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>Lateral offset of the body centre from the tape, measured along the sensor bars (a scalar)</dd><dt>Code name</dt><dd><code>rt_bs.normal</code></dd></dl></article><article class="g-entry" id="g-33" data-search="y_c mm true perpendicular distance of the body centre from the tape centre line, positive to the left of travel. not computed by the code;  \(e = y_c / \cos\psi\) ."><div class="g-head"><span class="g-sym"><span class="mi">\(y_c\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>True perpendicular distance of the body centre from the tape centre line, positive to the left of travel. Not computed by the code; <span class="mi">\(e = y_c / \cos\psi\)</span>.</dd></dl></article><article class="g-entry" id="g-34" data-search="\psi deg heading error of the body relative to the tape  m_angle_diff "><div class="g-head"><span class="g-sym"><span class="mi">\(\psi\)</span></span><span class="g-tag">Signal · deg</span></div><dl><dt>Meaning</dt><dd>Heading error of the body relative to the tape</dd><dt>Code name</dt><dd><code>m_angle_diff</code></dd></dl></article><article class="g-entry" id="g-35" data-search="\delta e_k mm change in  \(e\)  since the last tick, after its limit (a scalar)  delta_dis_diff "><div class="g-head"><span class="g-sym"><span class="mi">\(\Delta e_k\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>Change in <span class="mi">\(e\)</span> since the last tick, after its limit (a scalar)</dd><dt>Code name</dt><dd><code>delta_dis_diff</code></dd></dl></article><article class="g-entry" id="g-36" data-search="r_d r_\psi none lateral and heading corrections before their limits"><div class="g-head"><span class="g-sym"><span class="mi">\(r_d\)</span>, <span class="mi">\(r_\psi\)</span></span><span class="g-tag">Signal · none</span></div><dl><dt>Meaning</dt><dd>Lateral and heading corrections before their limits</dd></dl></article><article class="g-entry" id="g-37" data-search="c_d none lateral correction after its limit, as a fraction of  \(v\)   dis_adj_v "><div class="g-head"><span class="g-sym"><span class="mi">\(c_d\)</span></span><span class="g-tag">Signal · none</span></div><dl><dt>Meaning</dt><dd>Lateral correction after its limit, as a fraction of <span class="mi">\(v\)</span></dd><dt>Code name</dt><dd><code>dis_adj_v</code></dd></dl></article><article class="g-entry" id="g-38" data-search="c_\psi none heading correction after its limit, as a fraction of  \(v\)   vf ,  vb "><div class="g-head"><span class="g-sym"><span class="mi">\(c_\psi\)</span></span><span class="g-tag">Signal · none</span></div><dl><dt>Meaning</dt><dd>Heading correction after its limit, as a fraction of <span class="mi">\(v\)</span></dd><dt>Code name</dt><dd><code>vf</code>, <code>vb</code></dd></dl></article><article class="g-entry" id="g-39" data-search="\beta deg travel direction in the body frame: 0 forward, 180 backward, 90 leftside, −90 rightside  m_angle_base "><div class="g-head"><span class="g-sym"><span class="mi">\(\beta\)</span></span><span class="g-tag">Signal · deg</span></div><dl><dt>Meaning</dt><dd>Travel direction in the body frame: 0 forward, 180 backward, 90 leftside, −90 rightside</dd><dt>Code name</dt><dd><code>m_angle_base</code></dd></dl></article><article class="g-entry" id="g-40" data-search="v mm/s ramped travel speed of the body, never negative  m_last_run_ctrl_speed "><div class="g-head"><span class="g-sym"><span class="mi">\(v\)</span></span><span class="g-tag">Signal · mm/s</span></div><dl><dt>Meaning</dt><dd>Ramped travel speed of the body, never negative</dd><dt>Code name</dt><dd><code>m_last_run_ctrl_speed</code></dd></dl></article><article class="g-entry" id="g-41" data-search="v_{edge} mm/s speed the edge asks for  m_cur_path-&amp;gt;max_speed "><div class="g-head"><span class="g-sym"><span class="mi">\(v_{edge}\)</span></span><span class="g-tag">Signal · mm/s</span></div><dl><dt>Meaning</dt><dd>Speed the edge asks for</dd><dt>Code name</dt><dd><code>m_cur_path-&gt;max_speed</code></dd></dl></article><article class="g-entry" id="g-42" data-search="v_{cruise} mm/s cruise speed for the edge, after the caps  m_run_speed_limit "><div class="g-head"><span class="g-sym"><span class="mi">\(v_{cruise}\)</span></span><span class="g-tag">Signal · mm/s</span></div><dl><dt>Meaning</dt><dd>Cruise speed for the edge, after the caps</dd><dt>Code name</dt><dd><code>m_run_speed_limit</code></dd></dl></article><article class="g-entry" id="g-43" data-search="v_{lim} mm/s speed the ramp is heading for this tick  current_speed_limit "><div class="g-head"><span class="g-sym"><span class="mi">\(v_{lim}\)</span></span><span class="g-tag">Signal · mm/s</span></div><dl><dt>Meaning</dt><dd>Speed the ramp is heading for this tick</dd><dt>Code name</dt><dd><code>current_speed_limit</code></dd></dl></article><article class="g-entry" id="g-44" data-search="v_{end} mm/s speed wanted at the end of the edge  m_end_part_speed_limit "><div class="g-head"><span class="g-sym"><span class="mi">\(v_{end}\)</span></span><span class="g-tag">Signal · mm/s</span></div><dl><dt>Meaning</dt><dd>Speed wanted at the end of the edge</dd><dt>Code name</dt><dd><code>m_end_part_speed_limit</code></dd></dl></article><article class="g-entry" id="g-45" data-search="d mm remaining distance at which braking starts  m_decelerate_distance "><div class="g-head"><span class="g-sym"><span class="mi">\(d\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>Remaining distance at which braking starts</dd><dt>Code name</dt><dd><code>m_decelerate_distance</code></dd></dl></article><article class="g-entry" id="g-46" data-search="s mm distance travelled along the current edge  m_segment_mileage "><div class="g-head"><span class="g-sym"><span class="mi">\(s\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>Distance travelled along the current edge</dd><dt>Code name</dt><dd><code>m_segment_mileage</code></dd></dl></article><article class="g-entry" id="g-47" data-search="v_f v_b mm/s drive speed commanded to the front and back wheel  ctrl_decision_f[0] ,  ctrl_decision_b[0] "><div class="g-head"><span class="g-sym"><span class="mi">\(v_f\)</span>, <span class="mi">\(v_b\)</span></span><span class="g-tag">Signal · mm/s</span></div><dl><dt>Meaning</dt><dd>Drive speed commanded to the front and back wheel</dd><dt>Code name</dt><dd><code>ctrl_decision_f[0]</code>, <code>ctrl_decision_b[0]</code></dd></dl></article><article class="g-entry" id="g-48" data-search="\delta_f \delta_b deg steering angle commanded to the front and back wheel  ctrl_decision_f[1] ,  ctrl_decision_b[1] "><div class="g-head"><span class="g-sym"><span class="mi">\(\delta_f\)</span>, <span class="mi">\(\delta_b\)</span></span><span class="g-tag">Signal · deg</span></div><dl><dt>Meaning</dt><dd>Steering angle commanded to the front and back wheel</dd><dt>Code name</dt><dd><code>ctrl_decision_f[1]</code>, <code>ctrl_decision_b[1]</code></dd></dl></article><article class="g-entry" id="g-49" data-search="\omega deg/s yaw rate during rotation in place  m_last_turn_ctrl_speed "><div class="g-head"><span class="g-sym"><span class="mi">\(\omega\)</span></span><span class="g-tag">Signal · deg/s</span></div><dl><dt>Meaning</dt><dd>Yaw rate during rotation in place</dd><dt>Code name</dt><dd><code>m_last_turn_ctrl_speed</code></dd></dl></article><article class="g-entry" id="g-50" data-search="\delta s_f \delta s_b mm distance each wheel rolled in one tick  steer_rt_pos_dev[0] ,  [1] "><div class="g-head"><span class="g-sym"><span class="mi">\(\Delta s_f\)</span>, <span class="mi">\(\Delta s_b\)</span></span><span class="g-tag">Signal · mm</span></div><dl><dt>Meaning</dt><dd>Distance each wheel rolled in one tick</dd><dt>Code name</dt><dd><code>steer_rt_pos_dev[0]</code>, <code>[1]</code></dd></dl></article><article class="g-entry" id="g-51" data-search="\delta\theta rad body rotation in one tick during rotation in place  real_angle  (stored in degrees)"><div class="g-head"><span class="g-sym"><span class="mi">\(\Delta\theta\)</span></span><span class="g-tag">Signal · rad</span></div><dl><dt>Meaning</dt><dd>Body rotation in one tick during rotation in place</dd><dt>Code name</dt><dd><code>real_angle</code> (stored in degrees)</dd></dl></article></section><section class="g-group"><h3>Vectors</h3><article class="g-entry" id="g-52" data-search="\mathbf{y}  \(\mathbb{r}^2\)   \([e_f, e_b]^\top\)  measurement: the two tape offsets"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{y}\)</span></span><span class="g-tag">Vector · <span class="mi">\(\mathbb{R}^2\)</span></span></div><dl><dt>Entries</dt><dd><span class="mi">\([e_f, e_b]^\top\)</span></dd><dt>Meaning</dt><dd>Measurement: the two tape offsets</dd></dl></article><article class="g-entry" id="g-53" data-search="\mathbf{x}  \(\mathbb{r}^2\)   \([e, \psi]^\top\)  tracking error: lateral offset and heading error"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{x}\)</span></span><span class="g-tag">Vector · <span class="mi">\(\mathbb{R}^2\)</span></span></div><dl><dt>Entries</dt><dd><span class="mi">\([e, \psi]^\top\)</span></dd><dt>Meaning</dt><dd>Tracking error: lateral offset and heading error</dd></dl></article><article class="g-entry" id="g-54" data-search="\mathbf{r}  \(\mathbb{r}^2\)   \([r_d, r_\psi]^\top\)  corrections before their limits"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{r}\)</span></span><span class="g-tag">Vector · <span class="mi">\(\mathbb{R}^2\)</span></span></div><dl><dt>Entries</dt><dd><span class="mi">\([r_d, r_\psi]^\top\)</span></dd><dt>Meaning</dt><dd>Corrections before their limits</dd></dl></article><article class="g-entry" id="g-55" data-search="\mathbf{c}  \(\mathbb{r}^2\)   \([c_d, c_\psi]^\top\)  corrections after their limits"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{c}\)</span></span><span class="g-tag">Vector · <span class="mi">\(\mathbb{R}^2\)</span></span></div><dl><dt>Entries</dt><dd><span class="mi">\([c_d, c_\psi]^\top\)</span></dd><dt>Meaning</dt><dd>Corrections after their limits</dd></dl></article><article class="g-entry" id="g-56" data-search="\mathbf{d}  \(\mathbb{r}^2\)   \([\cos\theta, \sin\theta]^\top\)  unit vector at angle  \(\theta\)  in the body frame"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{d}(\theta)\)</span></span><span class="g-tag">Vector · <span class="mi">\(\mathbb{R}^2\)</span></span></div><dl><dt>Entries</dt><dd><span class="mi">\([\cos\theta, \sin\theta]^\top\)</span></dd><dt>Meaning</dt><dd>Unit vector at angle <span class="mi">\(\theta\)</span> in the body frame</dd></dl></article><article class="g-entry" id="g-57" data-search="\mathbf{e}_2  \(\mathbb{r}^2\)   \([0, 1]^\top\)  unit vector along the body&#x27;s  \(+y\)  axis"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{e}_2\)</span></span><span class="g-tag">Vector · <span class="mi">\(\mathbb{R}^2\)</span></span></div><dl><dt>Entries</dt><dd><span class="mi">\([0, 1]^\top\)</span></dd><dt>Meaning</dt><dd>Unit vector along the body's <span class="mi">\(+y\)</span> axis</dd></dl></article><article class="g-entry" id="g-58" data-search="\mathbf{w}_f \mathbf{w}_b  \(\mathbb{r}^2\)   \([w_{i,1}, w_{i,2}]^\top\)  velocity wanted at the front and back wheel, in the body frame, as a fraction of  \(v\) "><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{w}_f\)</span>, <span class="mi">\(\mathbf{w}_b\)</span></span><span class="g-tag">Vector · <span class="mi">\(\mathbb{R}^2\)</span></span></div><dl><dt>Entries</dt><dd><span class="mi">\([w_{i,1}, w_{i,2}]^\top\)</span></dd><dt>Meaning</dt><dd>Velocity wanted at the front and back wheel, in the body frame, as a fraction of <span class="mi">\(v\)</span></dd></dl></article><article class="g-entry" id="g-59" data-search="\mathbf{u}  \(\mathbb{r}^4\)   \([v_f, \delta_f, v_b, \delta_b]^\top\)  input vector: what is sent to the two wheel drives each tick"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{u}\)</span></span><span class="g-tag">Vector · <span class="mi">\(\mathbb{R}^4\)</span></span></div><dl><dt>Entries</dt><dd><span class="mi">\([v_f, \delta_f, v_b, \delta_b]^\top\)</span></dd><dt>Meaning</dt><dd>Input vector: what is sent to the two wheel drives each tick</dd></dl></article></section><section class="g-group"><h3>Matrices</h3><article class="g-entry" id="g-60" data-search="\mathbf{k}_p  \(\mathbb{r}^{2 \times 2}\)  proportional gains, diagonal"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{K}_p\)</span></span><span class="g-tag">Matrix · <span class="mi">\(\mathbb{R}^{2 \times 2}\)</span></span></div><dl><dt>Meaning</dt><dd>Proportional gains, diagonal</dd></dl></article><article class="g-entry" id="g-61" data-search="\mathbf{k}_d  \(\mathbb{r}^{2 \times 2}\)  derivative gains; only the lateral entry is non-zero"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{K}_d\)</span></span><span class="g-tag">Matrix · <span class="mi">\(\mathbb{R}^{2 \times 2}\)</span></span></div><dl><dt>Meaning</dt><dd>Derivative gains; only the lateral entry is non-zero</dd></dl></article><article class="g-entry" id="g-62" data-search="\mathbf{b}  \(\mathbb{r}^{4 \times 3}\)  mixing matrix: turns travel, slide and rotate into the two wheel velocities"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{B}\)</span></span><span class="g-tag">Matrix · <span class="mi">\(\mathbb{R}^{4 \times 3}\)</span></span></div><dl><dt>Meaning</dt><dd>Mixing matrix: turns travel, slide and rotate into the two wheel velocities</dd></dl></article><article class="g-entry" id="g-63" data-search="\mathbf{f}  \(\mathbb{r}^{2 \times 2}\)  how the error changes per mm travelled with no correction"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{F}\)</span></span><span class="g-tag">Matrix · <span class="mi">\(\mathbb{R}^{2 \times 2}\)</span></span></div><dl><dt>Meaning</dt><dd>How the error changes per mm travelled with no correction</dd></dl></article><article class="g-entry" id="g-64" data-search="\mathbf{g}  \(\mathbb{r}^{2 \times 2}\)  how the corrections change the error per mm travelled"><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{G}\)</span></span><span class="g-tag">Matrix · <span class="mi">\(\mathbb{R}^{2 \times 2}\)</span></span></div><dl><dt>Meaning</dt><dd>How the corrections change the error per mm travelled</dd></dl></article><article class="g-entry" id="g-65" data-search="\mathbf{a}  \(\mathbb{r}^{2 \times 2}\)  closed loop:  \(\mathbf{a} = \mathbf{f} + \mathbf{g}\mathbf{k}_p\) "><div class="g-head"><span class="g-sym"><span class="mi">\(\mathbf{A}\)</span></span><span class="g-tag">Matrix · <span class="mi">\(\mathbb{R}^{2 \times 2}\)</span></span></div><dl><dt>Meaning</dt><dd>Closed loop: <span class="mi">\(\mathbf{A} = \mathbf{F} + \mathbf{G}\mathbf{K}_p\)</span></dd></dl></article></section></div>
   <p id="g-empty" hidden>No symbol matches.</p>
 </aside>
 <div id="pop" role="tooltip" hidden></div>
@@ -1904,6 +1972,84 @@ strips?</li>
   function marker(id, cls) {
     return S('marker', { id: id, viewBox: '0 0 10 10', refX: 8.5, refY: 5, markerWidth: 6, markerHeight: 6,
                          orient: 'auto-start-reverse' }, [S('path', { d: 'M0,0 L10,5 L0,10 z', class: cls })]);
+  }
+
+  // Arrowheads shared by every figure.
+  document.body.appendChild(S('svg', { width: 0, height: 0, style: 'position:absolute', 'aria-hidden': 'true' }, [
+    S('defs', {}, [marker('ah-red', 'f-red'), marker('ah-green', 'f-green'), marker('ah-ink', 'f-ink'),
+                   marker('ah-accent', 'f-accent'), marker('ah-muted', 'f-muted'), marker('ah-primary', 'f-primary')])
+  ]));
+
+  // The AGV as the layout figure draws it (hito_mag_sensors/scripts/draw_layout.py and figkit.py): white
+  // body with a blue outline, orange front bumper, two slots at the rear, a chevron pointing forward,
+  // four casters and the RFID reader. Local frame: origin at the body centre, +x forward (to the right),
+  // +y left (up). K is pixels per millimetre. Dimensions in mm.
+  var AGV = {
+    L: 3003, W: 1805, caster: [1005, 590], casterD: 200, drive: [905, 76.5], driveSize: [200, 80], rfid: 60,
+    sensLen: 193, sensDepth: 20,
+    sensors: { front: [1227, 0, 'across'], back: [-1227, 0, 'across'], left: [0, 747, 'along'], right: [0, -747, 'along'] }
+  };
+  function agvBody(K, opts) {
+    opts = opts || {};
+    var g = S('g'), L = AGV.L * K, Wd = AGV.W * K;
+    function A(o) { if (opts.fixedStroke) o['vector-effect'] = 'non-scaling-stroke'; return o; }
+    g.appendChild(S('rect', A({ x: -L / 2, y: -Wd / 2, width: L, height: Wd, rx: 8, class: 'f-card s-strong',
+                                'fill-opacity': 0.55, 'stroke-width': 2 })));
+    g.appendChild(S('rect', { x: L / 2 - 7, y: -Wd / 2 + 4, width: 7, height: Wd - 8, rx: 2, class: 'f-accent' }));
+    [-0.35, 0.35].forEach(function (dy) {
+      g.appendChild(S('line', A({ x1: -L / 2 + 8, y1: dy * Wd / 2, x2: -L / 2 + 22, y2: dy * Wd / 2, class: 's-slate',
+                                  'stroke-width': 2.5, 'stroke-linecap': 'round' })));
+    });
+    var cx = 560 * K;
+    g.appendChild(S('path', { d: 'M' + (cx - 72 * K) + ',' + (-88 * K) + ' L' + (cx + 88 * K) + ',0 L' + (cx - 72 * K) + ',' + (88 * K) + ' z',
+                              class: 'f-strong', opacity: opts.chevronOpacity === undefined ? 1 : opts.chevronOpacity }));
+    [1, -1].forEach(function (sx) {
+      [1, -1].forEach(function (sy) {
+        var x = sx * AGV.caster[0] * K, y = -sy * AGV.caster[1] * K;
+        g.appendChild(S('circle', A({ cx: x, cy: y, r: AGV.casterD * K / 2, class: 'f-faint s-slate', 'stroke-width': 1.2 })));
+        g.appendChild(S('line', A({ x1: x - 4, y1: y, x2: x + 4, y2: y, class: 's-slate', 'stroke-width': 1 })));
+        g.appendChild(S('line', A({ x1: x, y1: y - 4, x2: x, y2: y + 4, class: 's-slate', 'stroke-width': 1 })));
+      });
+    });
+    if (opts.driveWheels) {
+      [[1, 1], [-1, -1]].forEach(function (s) {
+        var wl = AGV.driveSize[0] * K, ww = AGV.driveSize[1] * K;
+        g.appendChild(S('rect', { x: s[0] * AGV.drive[0] * K - wl / 2, y: -s[1] * AGV.drive[1] * K - ww / 2, width: wl,
+                                  height: ww, rx: 3, class: 'f-ink' }));
+      });
+    }
+    var r = AGV.rfid * K;
+    g.appendChild(S('rect', A({ x: -r / 2, y: -r / 2, width: r, height: r, rx: 1, class: 'f-card s-accent', 'stroke-width': 1.6 })));
+    return g;
+  }
+  // One tape sensor bar in the AGV's local frame.
+  function agvSensor(name, K) {
+    var s = AGV.sensors[name], across = s[2] === 'across';
+    var w = (across ? AGV.sensDepth : AGV.sensLen) * K, h = (across ? AGV.sensLen : AGV.sensDepth) * K;
+    return S('rect', { x: s[0] * K - w / 2, y: -s[1] * K - h / 2, width: w, height: h, rx: 1 });
+  }
+  // A coordinate frame: red x axis, green y axis, as in the layout figure. Angles are counter-clockwise.
+  function frameTriad(parent, xLabel, yLabel) {
+    function label(parts) {
+      return S('text', { class: 'mono strong', 'font-size': 12 },
+        [S('tspan', { 'font-style': 'italic' }, [parts[0]]), S('tspan', { 'baseline-shift': 'sub', 'font-size': 9 }, [parts[1] || ''])]);
+    }
+    var x = S('line', { class: 's-red', 'stroke-width': 2.4, 'marker-end': 'url(#ah-red)' });
+    var y = S('line', { class: 's-green', 'stroke-width': 2.4, 'marker-end': 'url(#ah-green)' });
+    var o = S('circle', { r: 3.5, class: 'f-ink' }), xl = label(xLabel), yl = label(yLabel);
+    xl.setAttribute('class', 'mono strong f-red'); yl.setAttribute('class', 'mono strong f-green');
+    [x, y, o, xl, yl].forEach(function (e) { parent.appendChild(e); });
+    return {
+      set: function (ox, oy, ang, len) {
+        var c = Math.cos(ang), s = Math.sin(ang);
+        var xe = [ox + len * c, oy - len * s], ye = [ox - len * s, oy - len * c];
+        x.setAttribute('x1', ox); x.setAttribute('y1', oy); x.setAttribute('x2', xe[0]); x.setAttribute('y2', xe[1]);
+        y.setAttribute('x1', ox); y.setAttribute('y1', oy); y.setAttribute('x2', ye[0]); y.setAttribute('y2', ye[1]);
+        o.setAttribute('cx', ox); o.setAttribute('cy', oy);
+        xl.setAttribute('x', xe[0] + 9 * c - 4); xl.setAttribute('y', xe[1] - 9 * s + 4);
+        yl.setAttribute('x', ye[0] - 9 * s - 4); yl.setAttribute('y', ye[1] - 9 * c + 4);
+      }
+    };
   }
 
   // ------------------------------------------------------------------ phase flow
@@ -2168,6 +2314,203 @@ strips?</li>
       'ticks is drawn for two frames per tick, which is what a 10 ms frame period gives with the 20 ms tick.'));
   };
 
+  // ------------------------------------------------------------------ error geometry
+  W['error-geometry'] = function (fig) {
+    var MODES = {
+      forward: { beta: 0, lead: 'front', trail: 'back', pair: 'fb' },
+      backward: { beta: 180, lead: 'back', trail: 'front', pair: 'fb' },
+      leftside: { beta: 90, lead: 'left', trail: 'right', pair: 'lr' },
+      rightside: { beta: -90, lead: 'right', trail: 'left', pair: 'lr' }
+    };
+    var ELL = { fb: 2454, lr: 1494 }, MMAX = 75, TAPE = 30;
+    var K = 0.2, CX = 450, HV = 640, ZM = 5, LR = 86;
+    var st = { mode: 'forward', yc: 30, psi: 1.5, round: false };
+
+    fig.appendChild(H('h4', {}, 'From two tape readings to the error: the geometry'));
+    fig.appendChild(H('p', { class: 'lede' }, 'Set where the vehicle really is over a straight tape. The figure ' +
+      'finds where the tape crosses each sensor bar, then applies the two formulas below and compares the result ' +
+      'with what you set.'));
+
+    var svg = S('svg', { viewBox: '0 0 900 ' + HV, role: 'img',
+                         'aria-label': 'Plan view of the vehicle over the tape, with the map, edge and AGV frames and two enlarged sensors' });
+    var clip = [S('circle', { r: LR }), S('circle', { r: LR })];
+    svg.appendChild(S('defs', {}, [S('clipPath', { id: 'eg-clip-0' }, [clip[0]]), S('clipPath', { id: 'eg-clip-1' }, [clip[1]])]));
+
+    // everything that is also shown enlarged goes in the scene
+    var scene = S('g', { id: 'eg-scene' });
+    var tape = S('rect', { x: -400, width: 1700, height: TAPE * K, class: 'f-tape', opacity: 0.75 });
+    var tapeMid = S('line', { x1: -400, x2: 1300, class: 's-muted', 'stroke-width': 1, 'stroke-dasharray': '6 4',
+                              'vector-effect': 'non-scaling-stroke' });
+    var bodyG = S('g'), sens = {};
+    bodyG.appendChild(agvBody(K, { fixedStroke: true, driveWheels: true }));
+    Object.keys(AGV.sensors).forEach(function (n) { sens[n] = agvSensor(n, K); bodyG.appendChild(sens[n]); });
+    scene.appendChild(tape); scene.appendChild(tapeMid); scene.appendChild(bodyG);
+    var pts = [], cross = [];
+    for (var i = 0; i < 32; i++) {
+      var c = S('circle', { r: 3.2 * K, 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' });
+      pts.push(c); scene.appendChild(c);
+    }
+    svg.appendChild(scene);
+
+    // frames and labels, not enlarged
+    var over = S('g');
+    svg.appendChild(over);
+    var travel = S('text', { x: 884, 'text-anchor': 'end', class: 'strong' }, ['direction of travel →']);
+    var tapeLbl = S('text', { x: 884, 'text-anchor': 'end', 'font-size': 11 }, ['tape, with its centre line']);
+    function subLabel(base, sb, size) {
+      var val = S('tspan', {}, ['']);
+      var tx = S('text', { class: 'mono strong', 'font-size': size },
+        [S('tspan', { 'font-style': 'italic' }, [base]), S('tspan', { 'baseline-shift': 'sub', 'font-size': size * 0.75 }, [sb]), val]);
+      tx.val = val;
+      return tx;
+    }
+    var ycLine = S('line', { class: 's-accent', 'stroke-width': 2.4 }), ycLbl = subLabel('y', 'c', 11.5);
+    [travel, tapeLbl, ycLine, ycLbl].forEach(function (e) { over.appendChild(e); });
+    var fEdge = frameTriad(over, ['x', 'e'], ['y', 'e']), fMap = frameTriad(over, ['x', 'map'], ['y', 'map']),
+        fAgv = frameTriad(over, ['x', ''], ['y', '']);
+    var edgeCap = S('text', { 'font-size': 11 }, ['edge frame']), mapCap = S('text', { 'font-size': 11 }, ['map frame']),
+        agvCap = S('text', { 'font-size': 11, 'text-anchor': 'end' }, ['AGV frame']);
+    [edgeCap, mapCap, agvCap].forEach(function (e) { over.appendChild(e); });
+
+    // two enlargements
+    var lens = [0, 1].map(function (i) {
+      var lead = S('line', { class: 's-muted', 'stroke-width': 1.2, 'stroke-dasharray': '4 4' });
+      over.appendChild(lead);
+      var inner = S('g', { 'clip-path': 'url(#eg-clip-' + i + ')' });
+      var bg = S('circle', { r: LR, class: 'f-card' });
+      var use = S('use', { href: '#eg-scene' });
+      var dim = S('line', { class: 's-accent', 'stroke-width': 2.6, 'marker-end': 'url(#ah-accent)' });
+      var hit = S('circle', { r: 4.5, class: 'f-accent' });
+      inner.appendChild(bg); inner.appendChild(use); inner.appendChild(dim); inner.appendChild(hit);
+      var ring = S('circle', { r: LR, class: 'f-none s-primary', 'stroke-width': 2 });
+      var cap = S('text', { 'text-anchor': 'middle', class: 'strong', 'font-size': 11.5 });
+      var val = subLabel('e', i ? 'b' : 'f', 13);
+      [inner, ring, cap, val].forEach(function (e) { svg.appendChild(e); });
+      return { lead: lead, bg: bg, use: use, dim: dim, hit: hit, ring: ring, cap: cap, val: val };
+    });
+    fig.appendChild(svg);
+    fig.appendChild(H('div', { class: 'legend', html:
+      '<span><span class="sw" style="color:var(--red)"></span>' + sy('x') + ' axis of a frame</span>' +
+      '<span><span class="sw" style="color:var(--green)"></span>' + sy('y') + ' axis of a frame</span>' +
+      '<span><span class="sw" style="color:var(--accent)"></span>offsets: ' + sy('y', 'c') + ' at the centre, ' +
+      sy('e', 'f') + ' and ' + sy('e', 'b') + ' in the enlargements</span>' +
+      '<span><span class="sw" style="color:var(--tape);border-top-width:6px"></span>tape</span>' }));
+
+    var sY = slider({ label: 'Body centre left of the tape, ' + sy('y', 'c'), min: -75, max: 75, step: 1, value: st.yc, unit: 'mm',
+                      on: function (x) { st.yc = x; draw(); } });
+    var sP = slider({ label: 'Body turned from the tape, ' + sy('ψ'), min: -6, max: 6, step: 0.1, value: st.psi, digits: 1,
+                      unit: '°', on: function (x) { st.psi = x; draw(); } });
+    fig.appendChild(H('div', { class: 'controls' }, [
+      select('Travel mode', [['forward', 'Forward'], ['backward', 'Backward'], ['leftside', 'Leftside (strafe)'],
+                             ['rightside', 'Rightside (strafe)']], st.mode, function (x) { st.mode = x; draw(); }),
+      sY.el, sP.el
+    ]));
+    function preset(label, yc, psi) {
+      return H('button', { type: 'button', class: 'btn', onclick: function () {
+        st.yc = yc; st.psi = psi; sY.set(yc); sP.set(psi); draw();
+      } }, label);
+    }
+    var rnd = H('input', { type: 'checkbox', id: 'eg-round' });
+    rnd.addEventListener('change', function () { st.round = rnd.checked; draw(); });
+    fig.appendChild(H('div', { class: 'row' }, [
+      H('span', {}, 'Try:'), preset('On the tape', 0, 0), preset('Offset only', 50, 0), preset('Turned only', 0, 3),
+      preset('Both', 30, 1.5), preset('Edge of the range', 25, -2.3),
+      H('label', { for: 'eg-round' }, [rnd, ' round the readings to 1 mm, as the sensor does'])
+    ]));
+    var table = H('table', { class: 'readout' });
+    fig.appendChild(H('div', { class: 'table-wrap' }, table));
+    fig.appendChild(H('p', { class: 'note', html: 'Drawn at the scale of the tracking-law figure, with the AGV as in ' +
+      'the layout figure. The two circles are enlarged five times. The edge frame has its origin at the start ' +
+      'node of the edge, which is outside the picture; its axes are drawn on the tape. The map frame is drawn ' +
+      'turned to show that an edge can run at any heading in the map. Positive offsets are drawn to the left of ' +
+      'travel, the convention this page assumes; it was not checked on a vehicle.' }));
+
+    function setLine(l, a, b) {
+      l.setAttribute('x1', a[0]); l.setAttribute('y1', a[1]); l.setAttribute('x2', b[0]); l.setAttribute('y2', b[1]);
+    }
+    function signed(x, n) { return (x > 0 ? '+' : '') + fmt(x, n); }
+    function draw() {
+      var m = MODES[st.mode], ell = ELL[m.pair], fb = m.pair === 'fb';
+      var CY = fb ? 430 : 332, LY = fb ? 104 : 126, LX = fb ? [730, 170] : [790, 110];
+      var psi = rad(st.psi), th = psi - rad(m.beta);
+      var u = [Math.cos(psi), Math.sin(psi)], n = [-Math.sin(psi), Math.cos(psi)];
+      function SX(x) { return CX + x * K; }
+      function SY(y) { return CY - y * K; }
+
+      tape.setAttribute('y', CY - TAPE * K / 2);
+      tapeMid.setAttribute('y1', CY); tapeMid.setAttribute('y2', CY);
+      bodyG.setAttribute('transform', 'translate(' + SX(0) + ',' + SY(st.yc) + ') rotate(' + (-deg(th)) + ')');
+      Object.keys(sens).forEach(function (name) {
+        var used = name === m.lead || name === m.trail;
+        sens[name].setAttribute('class', used ? 'f-primary' : 'f-muted');
+        sens[name].setAttribute('opacity', used ? 0.55 : 0.35);
+      });
+      travel.setAttribute('y', CY - 30); tapeLbl.setAttribute('y', CY + 22);
+
+      // the two sensors in use: centre p, exact offset e along the bar, and the crossing point q
+      var r = [1, -1].map(function (sgn, i) {
+        var p = [sgn * ell / 2 * u[0], st.yc + sgn * ell / 2 * u[1]];
+        var e = p[1] / Math.cos(psi);
+        for (var j = 0; j < 16; j++) {
+          var t = -75 + 10 * j, q = [p[0] + t * n[0], p[1] + t * n[1]], on = Math.abs(q[1]) <= TAPE / 2;
+          pts[i * 16 + j].setAttribute('cx', SX(q[0])); pts[i * 16 + j].setAttribute('cy', SY(q[1]));
+          pts[i * 16 + j].setAttribute('class', on ? 'f-accent s-accent' : 'f-card s-primary');
+        }
+        return { p: p, e: e, shown: st.round ? Math.round(e) : e };
+      });
+
+      // frames
+      fAgv.set(SX(0), SY(st.yc), th, 300 * K);
+      agvCap.setAttribute('x', SX(0) - 10); agvCap.setAttribute('y', SY(st.yc) + (fb ? 24 : -14));
+      fEdge.set(40, CY, 0, 54);
+      edgeCap.setAttribute('x', 30); edgeCap.setAttribute('y', CY + 38);
+      fMap.set(58, HV - 58, rad(-25), 54);
+      mapCap.setAttribute('x', 30); mapCap.setAttribute('y', HV - 14);
+      setLine(ycLine, [SX(0) + 0.01, CY], [SX(0), SY(st.yc)]);
+      ycLbl.setAttribute('x', SX(0) + 12); ycLbl.setAttribute('y', CY + (st.yc >= 0 ? 18 : -10));
+      ycLbl.val.textContent = ' = ' + st.yc + ' mm';
+
+      // enlargements, centred on each sensor: 1 px = 1 mm
+      r.forEach(function (s, i) {
+        var L = lens[i], lx = LX[i], sx = SX(s.p[0]), sy0 = SY(s.p[1]);
+        clip[i].setAttribute('cx', lx); clip[i].setAttribute('cy', LY);
+        [L.bg, L.ring].forEach(function (c) { c.setAttribute('cx', lx); c.setAttribute('cy', LY); });
+        L.use.setAttribute('transform', 'translate(' + lx + ',' + LY + ') scale(' + ZM + ') translate(' + (-sx) + ',' + (-sy0) + ')');
+        var qx = lx + ZM * K * (-s.e * n[0]), qy = LY - ZM * K * (-s.e * n[1]);
+        setLine(L.dim, [lx, LY], [qx, qy]);
+        L.dim.style.display = Math.abs(s.e) < 4 ? 'none' : '';
+        L.hit.setAttribute('cx', qx); L.hit.setAttribute('cy', qy);
+        var dx = sx - lx, dy = sy0 - LY, dl = Math.hypot(dx, dy);
+        setLine(L.lead, [lx + dx / dl * LR, LY + dy / dl * LR], [sx, sy0]);
+        var out = Math.abs(s.e) > MMAX;
+        // captions sit between the two circles when driving, and under them when strafing
+        var tx = fb ? lx + (i ? 1 : -1) * (LR + 12) : lx, anchor = fb ? (i ? 'start' : 'end') : 'middle';
+        L.cap.setAttribute('x', tx); L.cap.setAttribute('y', fb ? LY - 6 : LY + LR + 18);
+        L.cap.setAttribute('text-anchor', anchor);
+        L.cap.textContent = (i ? 'trailing' : 'leading') + ' sensor (' + (i ? m.trail : m.lead) + '), 5×';
+        L.val.setAttribute('x', tx); L.val.setAttribute('y', fb ? LY + 14 : LY + LR + 36);
+        L.val.setAttribute('text-anchor', anchor);
+        L.val.setAttribute('class', 'mono strong' + (out ? ' f-red' : ''));
+        L.val.val.textContent = ' = ' + signed(s.shown, st.round ? 0 : 1) + ' mm' + (out ? ' (out of range)' : '');
+      });
+
+      // the firmware's two formulas, and the comparison
+      var ef = r[0].shown, eb = r[1].shown, e = (ef + eb) / 2, psiC = deg(Math.atan2(ef - eb, ell));
+      var out = Math.abs(r[0].e) > MMAX || Math.abs(r[1].e) > MMAX;
+      table.innerHTML =
+        '<tr><td>Set here, in the edge frame</td><td>' + sy('y', 'c') + ' = ' + fmt(st.yc, 1) + ' mm</td><td>' + sy('ψ') + ' = ' + fmt(st.psi, 2) + '°</td></tr>' +
+        '<tr><td>Offsets along the two bars</td><td>' + sy('e', 'f') + ' = ' + signed(ef, 2) + ' mm</td><td>' + sy('e', 'b') + ' = ' + signed(eb, 2) + ' mm' +
+          (out ? '<span class="badge warn">beyond ±75 mm: a sensor loses the tape</span>' : '') + '</td></tr>' +
+        '<tr><td>Readings the driver returns</td><td><i>m̄</i><sub>lead</sub> = ' + signed(ef, 2) + ' mm</td><td><i>m̄</i><sub>trail</sub> = ' + signed(-eb, 2) + ' mm</td></tr>' +
+        '<tr><td>Formula: ' + sy('e') + ' = ½(' + sy('e', 'f') + ' + ' + sy('e', 'b') + ')</td><td>' + sy('e') + ' = ' + fmt(e, 3) + ' mm</td><td>' + sy('e') + ' − ' + sy('y', 'c') + ' = ' +
+          signed(e - st.yc, 3) + ' mm</td></tr>' +
+        '<tr><td>Formula: ' + sy('ψ') + ' = atan2(' + sy('e', 'f') + ' − ' + sy('e', 'b') + ', ' + sy('ℓ') + ')</td><td>' + sy('ψ') + ' = ' + fmt(psiC, 3) + '°</td><td>difference = ' +
+          signed(psiC - st.psi, 3) + '°</td></tr>' +
+        '<tr><td>Sensor spacing</td><td>' + sy('ℓ') + ' = ' + ell + ' mm</td><td>' + m.lead + ' and ' + m.trail + ' sensors</td></tr>';
+    }
+    draw();
+  };
+
   // ------------------------------------------------------------------ tracking law
   W['tracking-law'] = function (fig) {
     var P0 = { kp: 0.005, kd: 0.006, ka: 0.08, demax: 8, cdmax: 0.4, cpmax: 0.3, rho: 876, dmax: 120, lfb: 2454, llr: 1494 };
@@ -2197,18 +2540,16 @@ strips?</li>
     ]));
     var tape = S('line', { class: 's-tape', 'stroke-width': 30 * K, opacity: 0.75, 'clip-path': 'url(#tl-clip)' });
     svg.appendChild(tape);
-    svg.appendChild(S('rect', { x: X(-AL / 2), y: Y(AW / 2), width: AL * K, height: AW * K, rx: 10,
-                                class: 'f-card s-strong', 'fill-opacity': 0.5, 'stroke-width': 2 }));
-    svg.appendChild(S('rect', { x: X(AL / 2) - 7, y: Y(AW / 2) + 5, width: 7, height: AW * K - 10, rx: 2, class: 'f-accent' }));
+    var bodyG = agvBody(K, { chevronOpacity: 0.22 });
+    bodyG.setAttribute('transform', 'translate(' + CX + ',' + CY + ')');
+    svg.appendChild(bodyG);
     svg.appendChild(S('text', { x: X(AL / 2) - 14, y: Y(AW / 2) + 18, 'text-anchor': 'end' }, ['front']));
-    svg.appendChild(S('line', { x1: CX, y1: CY, x2: X(260), y2: CY, class: 's-red', 'stroke-width': 1.6 }));
-    svg.appendChild(S('line', { x1: CX, y1: CY, x2: CX, y2: Y(260), class: 's-green', 'stroke-width': 1.6 }));
-    svg.appendChild(S('text', { x: X(260) + 4, y: CY + 14, class: 'mono', 'font-size': 11 }, ['+x']));
-    svg.appendChild(S('text', { x: CX + 6, y: Y(260) + 4, class: 'mono', 'font-size': 11 }, ['+y']));
+    frameTriad(svg, ['x', ''], ['y', '']).set(CX, CY, 0, 300 * K);
     var SENS = { front: [1227, 0, 1], back: [-1227, 0, 1], left: [0, 747, 0], right: [0, -747, 0] }, sens = {};
     Object.keys(SENS).forEach(function (n) {
-      var s = SENS[n], w = s[2] ? 8 : 193 * K, h = s[2] ? 193 * K : 8;
-      sens[n] = S('rect', { x: X(s[0]) - w / 2, y: Y(s[1]) - h / 2, width: w, height: h, rx: 2 });
+      var s = SENS[n];
+      sens[n] = agvSensor(n, K);
+      sens[n].setAttribute('transform', 'translate(' + CX + ',' + CY + ')');
       svg.appendChild(sens[n]);
       svg.appendChild(S('text', { x: X(s[0]) + (s[2] ? (s[0] > 0 ? -10 : 10) : 0), y: Y(s[1]) + (s[2] ? -26 : (s[1] > 0 ? -10 : 20)),
                                   'text-anchor': s[2] ? (s[0] > 0 ? 'end' : 'start') : 'middle', 'font-size': 11 }, [n + ' sensor']));
@@ -2297,8 +2638,9 @@ strips?</li>
     fig.appendChild(det);
     fig.appendChild(H('p', { class: 'note', html: 'Drawn on the assumption stated at the top of the page: every ' +
       'correction acts to reduce its error, so a positive offset means the body is to the left of the tape, ' +
-      'looking along the travel direction. The signs were not checked on a vehicle. The wheels are drawn on the ' +
-      'centre line at ±' + sy('ρ') + ', as the code models them. Angles are shown wrapped to ±180°. Before ' +
+      'looking along the travel direction. The signs were not checked on a vehicle. The AGV is drawn as in the ' +
+      'layout figure, with its frame at the body centre (red ' + sy('x') + ' forward, green ' + sy('y') + ' left). The ' +
+      'two drive wheels are drawn on the centre line at ±' + sy('ρ') + ', as the code models them. Angles are shown wrapped to ±180°. Before ' +
       'sending, each speed is also multiplied by its wheel\'s direction constant, which is not shown.' }));
 
     function wrap(a) { return ((a + 180) % 360 + 360) % 360 - 180; }
@@ -2348,7 +2690,7 @@ strips?</li>
         setLine(L.travel, [ox, oy], t1); setLine(L.slide, t1, t2); setLine(L.rotate, t2, t3); setLine(L.sum, [ox, oy], t3);
         wheels[k].g.setAttribute('transform', 'translate(' + ox + ',' + oy + ') rotate(' + (-deg(Math.atan2(w[k][1], w[k][0]))) + ')');
         wheels[k].lbl.setAttribute('x', ox);
-        wheels[k].lbl.setAttribute('y', (m.pair === 'fb') ? oy + 62 : oy + (dB[1] > 0 ? 34 : -24));
+        wheels[k].lbl.setAttribute('y', (m.pair === 'fb') ? oy + 80 : oy + (dB[1] > 0 ? 34 : -24));
       });
       function clampNote(d) { return Math.abs(d) > P.dmax ? '<span class="badge warn">driver clamps to ±' + P.dmax + '°</span>' : ''; }
       table.innerHTML =

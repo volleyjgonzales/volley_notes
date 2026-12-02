@@ -207,6 +207,8 @@ details.params summary { cursor: pointer; color: var(--primary); }
 .s-border { stroke: var(--border); } .f-card { fill: var(--card); } .f-faint { fill: var(--faint); }
 .s-tape { stroke: var(--tape); } .f-tape { fill: var(--tape); }
 .s-red { stroke: var(--red); } .f-red { fill: var(--red); }
+.s-slate { stroke: var(--slate); } .f-slate { fill: var(--slate); }
+svg text.f-red { fill: var(--red); } svg text.f-green { fill: var(--green); }
 .s-green { stroke: var(--green); } .f-green { fill: var(--green); }
 .f-none { fill: none; }
 svg text { font-family: var(--sans); font-size: 12px; fill: var(--muted); }

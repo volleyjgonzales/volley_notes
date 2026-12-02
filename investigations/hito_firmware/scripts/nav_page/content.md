@@ -127,7 +127,8 @@ All config keys are under `INavMagDS` in `iconfig.yaml` unless noted, and are lo
 | $\bar{z}$ | none | "On tape" as navigation gets it: 1 only if all five frames in the window saw tape | Return value of `getCenterData`; `on_tap_f`, `on_tap_b` |
 | $e_f$ | mm | Tape offset at the leading sensor: its $\bar{m}$ | `m_dis_diff[0]` |
 | $e_b$ | mm | Tape offset at the trailing sensor: its $\bar{m}$, negated | `m_dis_diff[1]` |
-| $e$ | mm | Lateral offset of the body centre from the tape (a scalar) | `rt_bs.normal` |
+| $e$ | mm | Lateral offset of the body centre from the tape, measured along the sensor bars (a scalar) | `rt_bs.normal` |
+| $y_c$ | mm | True perpendicular distance of the body centre from the tape centre line, positive to the left of travel. Not computed by the code; $e = y_c / \cos\psi$. | |
 | $\psi$ | deg | Heading error of the body relative to the tape | `m_angle_diff` |
 | $\Delta e_k$ | mm | Change in $e$ since the last tick, after its limit (a scalar) | `delta_dis_diff` |
 | $r_d$, $r_\psi$ | none | Lateral and heading corrections before their limits | |
@@ -375,6 +376,19 @@ what the driver does. Each frame therefore carries one number and two status byt
 
 ### From the measurement to the error
 
+**Three frames are involved.** All are right-handed, seen from above, with angles counter-clockwise:
+
+| Frame | Origin | Axes | What is expressed in it |
+|---|---|---|---|
+| Map | A fixed point on the floor, from `map.json` | $x_{map}$ and $y_{map}$ of the node coordinates | The reported pose. Each edge runs at its own heading in this frame. |
+| Edge | The start node of the current edge | $x_e$ along the edge toward its end node, $y_e$ to the left of it | Progress $s$ along $x_e$, and the true lateral offset $y_c$ and heading $\psi$ of the body |
+| AGV | The body centre | $x$ forward, $y$ to the left | Sensor and wheel positions, the travel direction $\beta$, and the wheel velocities $\mathbf{w}_f$, $\mathbf{w}_b$ |
+
+The edge frame is used here to explain the error. The code does not name it; it keeps only $s$, $e$ and $\psi$. When
+the travel mode is not forward, the AGV's $x$ axis does not point along $x_e$: the travel direction $\beta$ does.
+
+<!-- widget: error-geometry -->
+
 The error $\mathbf{x} \in \mathbb{R}^2$ is computed from the measurement $\mathbf{y} \in \mathbb{R}^2$ (`:2084`)
 `[v]`:
 
@@ -388,6 +402,39 @@ The error $\mathbf{x} \in \mathbb{R}^2$ is computed from the measurement $\mathb
 - **$e$** is the average of the two offsets: how far the body centre is from the tape.
 - **$\psi$** comes from their difference over the sensor spacing: if the leading end is further off the tape than
   the trailing end, the body is turned relative to the tape.
+
+**Is the geometry right?** Yes, for a straight tape `[i]`. Put the body centre a perpendicular distance $y_c$ to
+the left of the tape centre line and turn the body by $\psi$. Each bar lies at right angles to the travel axis,
+$\ell / 2$ ahead of or behind the centre, so the tape crosses the two bars at
+
+```math
+e_f = \frac{y_c + \tfrac{\ell}{2} \sin\psi}{\cos\psi},
+\qquad
+e_b = \frac{y_c - \tfrac{\ell}{2} \sin\psi}{\cos\psi}
+```
+
+Putting these into the two formulas of the code gives
+
+```math
+\tfrac{1}{2}(e_f + e_b) = \frac{y_c}{\cos\psi},
+\qquad
+\operatorname{atan2}(e_f - e_b,\ \ell) = \operatorname{atan2}(\ell \tan\psi,\ \ell) = \psi
+```
+
+- **The heading is exact.**
+- **The lateral error is $y_c / \cos\psi$,** the offset measured along the bars, not the perpendicular distance
+  $y_c$. Inside the sensors' range the two differ by at most 0.02 mm when driving and 0.06 mm when strafing, with
+  the sample values.
+- **Checked numerically** in all four travel modes, with the sensor positions from the layout figure: 80,000 random
+  poses, and both identities held to rounding error.
+- **What it relies on:** the tape is straight between the two sensors; each bar is at right angles to the travel
+  axis; and the two sensors are $\ell / 2$ either side of the body centre. The sample $\ell$ values are exactly
+  twice the sensor distances in the layout drawing (2 × 1227 and 2 × 747 mm).
+- **The minus sign in $e_b$** is right if the two sensors of a pair count in opposite directions. The debug note
+  recorded that for the left and right pair on AGV 16: −47 and +54 for the same position. It was not confirmed for
+  the front and back pair.
+- **Resolution:** one millimetre of difference between the two readings is $\arctan(1 / \ell)$ of heading: 0.023°
+  driving and 0.038° strafing, with the sample values.
 
 ## Tracking law on straight edges
 

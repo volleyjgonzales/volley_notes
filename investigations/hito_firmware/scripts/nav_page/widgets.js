@@ -65,6 +65,84 @@
                          orient: 'auto-start-reverse' }, [S('path', { d: 'M0,0 L10,5 L0,10 z', class: cls })]);
   }
 
+  // Arrowheads shared by every figure.
+  document.body.appendChild(S('svg', { width: 0, height: 0, style: 'position:absolute', 'aria-hidden': 'true' }, [
+    S('defs', {}, [marker('ah-red', 'f-red'), marker('ah-green', 'f-green'), marker('ah-ink', 'f-ink'),
+                   marker('ah-accent', 'f-accent'), marker('ah-muted', 'f-muted'), marker('ah-primary', 'f-primary')])
+  ]));
+
+  // The AGV as the layout figure draws it (hito_mag_sensors/scripts/draw_layout.py and figkit.py): white
+  // body with a blue outline, orange front bumper, two slots at the rear, a chevron pointing forward,
+  // four casters and the RFID reader. Local frame: origin at the body centre, +x forward (to the right),
+  // +y left (up). K is pixels per millimetre. Dimensions in mm.
+  var AGV = {
+    L: 3003, W: 1805, caster: [1005, 590], casterD: 200, drive: [905, 76.5], driveSize: [200, 80], rfid: 60,
+    sensLen: 193, sensDepth: 20,
+    sensors: { front: [1227, 0, 'across'], back: [-1227, 0, 'across'], left: [0, 747, 'along'], right: [0, -747, 'along'] }
+  };
+  function agvBody(K, opts) {
+    opts = opts || {};
+    var g = S('g'), L = AGV.L * K, Wd = AGV.W * K;
+    function A(o) { if (opts.fixedStroke) o['vector-effect'] = 'non-scaling-stroke'; return o; }
+    g.appendChild(S('rect', A({ x: -L / 2, y: -Wd / 2, width: L, height: Wd, rx: 8, class: 'f-card s-strong',
+                                'fill-opacity': 0.55, 'stroke-width': 2 })));
+    g.appendChild(S('rect', { x: L / 2 - 7, y: -Wd / 2 + 4, width: 7, height: Wd - 8, rx: 2, class: 'f-accent' }));
+    [-0.35, 0.35].forEach(function (dy) {
+      g.appendChild(S('line', A({ x1: -L / 2 + 8, y1: dy * Wd / 2, x2: -L / 2 + 22, y2: dy * Wd / 2, class: 's-slate',
+                                  'stroke-width': 2.5, 'stroke-linecap': 'round' })));
+    });
+    var cx = 560 * K;
+    g.appendChild(S('path', { d: 'M' + (cx - 72 * K) + ',' + (-88 * K) + ' L' + (cx + 88 * K) + ',0 L' + (cx - 72 * K) + ',' + (88 * K) + ' z',
+                              class: 'f-strong', opacity: opts.chevronOpacity === undefined ? 1 : opts.chevronOpacity }));
+    [1, -1].forEach(function (sx) {
+      [1, -1].forEach(function (sy) {
+        var x = sx * AGV.caster[0] * K, y = -sy * AGV.caster[1] * K;
+        g.appendChild(S('circle', A({ cx: x, cy: y, r: AGV.casterD * K / 2, class: 'f-faint s-slate', 'stroke-width': 1.2 })));
+        g.appendChild(S('line', A({ x1: x - 4, y1: y, x2: x + 4, y2: y, class: 's-slate', 'stroke-width': 1 })));
+        g.appendChild(S('line', A({ x1: x, y1: y - 4, x2: x, y2: y + 4, class: 's-slate', 'stroke-width': 1 })));
+      });
+    });
+    if (opts.driveWheels) {
+      [[1, 1], [-1, -1]].forEach(function (s) {
+        var wl = AGV.driveSize[0] * K, ww = AGV.driveSize[1] * K;
+        g.appendChild(S('rect', { x: s[0] * AGV.drive[0] * K - wl / 2, y: -s[1] * AGV.drive[1] * K - ww / 2, width: wl,
+                                  height: ww, rx: 3, class: 'f-ink' }));
+      });
+    }
+    var r = AGV.rfid * K;
+    g.appendChild(S('rect', A({ x: -r / 2, y: -r / 2, width: r, height: r, rx: 1, class: 'f-card s-accent', 'stroke-width': 1.6 })));
+    return g;
+  }
+  // One tape sensor bar in the AGV's local frame.
+  function agvSensor(name, K) {
+    var s = AGV.sensors[name], across = s[2] === 'across';
+    var w = (across ? AGV.sensDepth : AGV.sensLen) * K, h = (across ? AGV.sensLen : AGV.sensDepth) * K;
+    return S('rect', { x: s[0] * K - w / 2, y: -s[1] * K - h / 2, width: w, height: h, rx: 1 });
+  }
+  // A coordinate frame: red x axis, green y axis, as in the layout figure. Angles are counter-clockwise.
+  function frameTriad(parent, xLabel, yLabel) {
+    function label(parts) {
+      return S('text', { class: 'mono strong', 'font-size': 12 },
+        [S('tspan', { 'font-style': 'italic' }, [parts[0]]), S('tspan', { 'baseline-shift': 'sub', 'font-size': 9 }, [parts[1] || ''])]);
+    }
+    var x = S('line', { class: 's-red', 'stroke-width': 2.4, 'marker-end': 'url(#ah-red)' });
+    var y = S('line', { class: 's-green', 'stroke-width': 2.4, 'marker-end': 'url(#ah-green)' });
+    var o = S('circle', { r: 3.5, class: 'f-ink' }), xl = label(xLabel), yl = label(yLabel);
+    xl.setAttribute('class', 'mono strong f-red'); yl.setAttribute('class', 'mono strong f-green');
+    [x, y, o, xl, yl].forEach(function (e) { parent.appendChild(e); });
+    return {
+      set: function (ox, oy, ang, len) {
+        var c = Math.cos(ang), s = Math.sin(ang);
+        var xe = [ox + len * c, oy - len * s], ye = [ox - len * s, oy - len * c];
+        x.setAttribute('x1', ox); x.setAttribute('y1', oy); x.setAttribute('x2', xe[0]); x.setAttribute('y2', xe[1]);
+        y.setAttribute('x1', ox); y.setAttribute('y1', oy); y.setAttribute('x2', ye[0]); y.setAttribute('y2', ye[1]);
+        o.setAttribute('cx', ox); o.setAttribute('cy', oy);
+        xl.setAttribute('x', xe[0] + 9 * c - 4); xl.setAttribute('y', xe[1] - 9 * s + 4);
+        yl.setAttribute('x', ye[0] - 9 * s - 4); yl.setAttribute('y', ye[1] - 9 * c + 4);
+      }
+    };
+  }
+
   // ------------------------------------------------------------------ phase flow
   W['phase-flow'] = function (fig) {
     var steps = [
@@ -327,6 +405,203 @@
       'ticks is drawn for two frames per tick, which is what a 10 ms frame period gives with the 20 ms tick.'));
   };
 
+  // ------------------------------------------------------------------ error geometry
+  W['error-geometry'] = function (fig) {
+    var MODES = {
+      forward: { beta: 0, lead: 'front', trail: 'back', pair: 'fb' },
+      backward: { beta: 180, lead: 'back', trail: 'front', pair: 'fb' },
+      leftside: { beta: 90, lead: 'left', trail: 'right', pair: 'lr' },
+      rightside: { beta: -90, lead: 'right', trail: 'left', pair: 'lr' }
+    };
+    var ELL = { fb: 2454, lr: 1494 }, MMAX = 75, TAPE = 30;
+    var K = 0.2, CX = 450, HV = 640, ZM = 5, LR = 86;
+    var st = { mode: 'forward', yc: 30, psi: 1.5, round: false };
+
+    fig.appendChild(H('h4', {}, 'From two tape readings to the error: the geometry'));
+    fig.appendChild(H('p', { class: 'lede' }, 'Set where the vehicle really is over a straight tape. The figure ' +
+      'finds where the tape crosses each sensor bar, then applies the two formulas below and compares the result ' +
+      'with what you set.'));
+
+    var svg = S('svg', { viewBox: '0 0 900 ' + HV, role: 'img',
+                         'aria-label': 'Plan view of the vehicle over the tape, with the map, edge and AGV frames and two enlarged sensors' });
+    var clip = [S('circle', { r: LR }), S('circle', { r: LR })];
+    svg.appendChild(S('defs', {}, [S('clipPath', { id: 'eg-clip-0' }, [clip[0]]), S('clipPath', { id: 'eg-clip-1' }, [clip[1]])]));
+
+    // everything that is also shown enlarged goes in the scene
+    var scene = S('g', { id: 'eg-scene' });
+    var tape = S('rect', { x: -400, width: 1700, height: TAPE * K, class: 'f-tape', opacity: 0.75 });
+    var tapeMid = S('line', { x1: -400, x2: 1300, class: 's-muted', 'stroke-width': 1, 'stroke-dasharray': '6 4',
+                              'vector-effect': 'non-scaling-stroke' });
+    var bodyG = S('g'), sens = {};
+    bodyG.appendChild(agvBody(K, { fixedStroke: true, driveWheels: true }));
+    Object.keys(AGV.sensors).forEach(function (n) { sens[n] = agvSensor(n, K); bodyG.appendChild(sens[n]); });
+    scene.appendChild(tape); scene.appendChild(tapeMid); scene.appendChild(bodyG);
+    var pts = [], cross = [];
+    for (var i = 0; i < 32; i++) {
+      var c = S('circle', { r: 3.2 * K, 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' });
+      pts.push(c); scene.appendChild(c);
+    }
+    svg.appendChild(scene);
+
+    // frames and labels, not enlarged
+    var over = S('g');
+    svg.appendChild(over);
+    var travel = S('text', { x: 884, 'text-anchor': 'end', class: 'strong' }, ['direction of travel →']);
+    var tapeLbl = S('text', { x: 884, 'text-anchor': 'end', 'font-size': 11 }, ['tape, with its centre line']);
+    function subLabel(base, sb, size) {
+      var val = S('tspan', {}, ['']);
+      var tx = S('text', { class: 'mono strong', 'font-size': size },
+        [S('tspan', { 'font-style': 'italic' }, [base]), S('tspan', { 'baseline-shift': 'sub', 'font-size': size * 0.75 }, [sb]), val]);
+      tx.val = val;
+      return tx;
+    }
+    var ycLine = S('line', { class: 's-accent', 'stroke-width': 2.4 }), ycLbl = subLabel('y', 'c', 11.5);
+    [travel, tapeLbl, ycLine, ycLbl].forEach(function (e) { over.appendChild(e); });
+    var fEdge = frameTriad(over, ['x', 'e'], ['y', 'e']), fMap = frameTriad(over, ['x', 'map'], ['y', 'map']),
+        fAgv = frameTriad(over, ['x', ''], ['y', '']);
+    var edgeCap = S('text', { 'font-size': 11 }, ['edge frame']), mapCap = S('text', { 'font-size': 11 }, ['map frame']),
+        agvCap = S('text', { 'font-size': 11, 'text-anchor': 'end' }, ['AGV frame']);
+    [edgeCap, mapCap, agvCap].forEach(function (e) { over.appendChild(e); });
+
+    // two enlargements
+    var lens = [0, 1].map(function (i) {
+      var lead = S('line', { class: 's-muted', 'stroke-width': 1.2, 'stroke-dasharray': '4 4' });
+      over.appendChild(lead);
+      var inner = S('g', { 'clip-path': 'url(#eg-clip-' + i + ')' });
+      var bg = S('circle', { r: LR, class: 'f-card' });
+      var use = S('use', { href: '#eg-scene' });
+      var dim = S('line', { class: 's-accent', 'stroke-width': 2.6, 'marker-end': 'url(#ah-accent)' });
+      var hit = S('circle', { r: 4.5, class: 'f-accent' });
+      inner.appendChild(bg); inner.appendChild(use); inner.appendChild(dim); inner.appendChild(hit);
+      var ring = S('circle', { r: LR, class: 'f-none s-primary', 'stroke-width': 2 });
+      var cap = S('text', { 'text-anchor': 'middle', class: 'strong', 'font-size': 11.5 });
+      var val = subLabel('e', i ? 'b' : 'f', 13);
+      [inner, ring, cap, val].forEach(function (e) { svg.appendChild(e); });
+      return { lead: lead, bg: bg, use: use, dim: dim, hit: hit, ring: ring, cap: cap, val: val };
+    });
+    fig.appendChild(svg);
+    fig.appendChild(H('div', { class: 'legend', html:
+      '<span><span class="sw" style="color:var(--red)"></span>' + sy('x') + ' axis of a frame</span>' +
+      '<span><span class="sw" style="color:var(--green)"></span>' + sy('y') + ' axis of a frame</span>' +
+      '<span><span class="sw" style="color:var(--accent)"></span>offsets: ' + sy('y', 'c') + ' at the centre, ' +
+      sy('e', 'f') + ' and ' + sy('e', 'b') + ' in the enlargements</span>' +
+      '<span><span class="sw" style="color:var(--tape);border-top-width:6px"></span>tape</span>' }));
+
+    var sY = slider({ label: 'Body centre left of the tape, ' + sy('y', 'c'), min: -75, max: 75, step: 1, value: st.yc, unit: 'mm',
+                      on: function (x) { st.yc = x; draw(); } });
+    var sP = slider({ label: 'Body turned from the tape, ' + sy('ψ'), min: -6, max: 6, step: 0.1, value: st.psi, digits: 1,
+                      unit: '°', on: function (x) { st.psi = x; draw(); } });
+    fig.appendChild(H('div', { class: 'controls' }, [
+      select('Travel mode', [['forward', 'Forward'], ['backward', 'Backward'], ['leftside', 'Leftside (strafe)'],
+                             ['rightside', 'Rightside (strafe)']], st.mode, function (x) { st.mode = x; draw(); }),
+      sY.el, sP.el
+    ]));
+    function preset(label, yc, psi) {
+      return H('button', { type: 'button', class: 'btn', onclick: function () {
+        st.yc = yc; st.psi = psi; sY.set(yc); sP.set(psi); draw();
+      } }, label);
+    }
+    var rnd = H('input', { type: 'checkbox', id: 'eg-round' });
+    rnd.addEventListener('change', function () { st.round = rnd.checked; draw(); });
+    fig.appendChild(H('div', { class: 'row' }, [
+      H('span', {}, 'Try:'), preset('On the tape', 0, 0), preset('Offset only', 50, 0), preset('Turned only', 0, 3),
+      preset('Both', 30, 1.5), preset('Edge of the range', 25, -2.3),
+      H('label', { for: 'eg-round' }, [rnd, ' round the readings to 1 mm, as the sensor does'])
+    ]));
+    var table = H('table', { class: 'readout' });
+    fig.appendChild(H('div', { class: 'table-wrap' }, table));
+    fig.appendChild(H('p', { class: 'note', html: 'Drawn at the scale of the tracking-law figure, with the AGV as in ' +
+      'the layout figure. The two circles are enlarged five times. The edge frame has its origin at the start ' +
+      'node of the edge, which is outside the picture; its axes are drawn on the tape. The map frame is drawn ' +
+      'turned to show that an edge can run at any heading in the map. Positive offsets are drawn to the left of ' +
+      'travel, the convention this page assumes; it was not checked on a vehicle.' }));
+
+    function setLine(l, a, b) {
+      l.setAttribute('x1', a[0]); l.setAttribute('y1', a[1]); l.setAttribute('x2', b[0]); l.setAttribute('y2', b[1]);
+    }
+    function signed(x, n) { return (x > 0 ? '+' : '') + fmt(x, n); }
+    function draw() {
+      var m = MODES[st.mode], ell = ELL[m.pair], fb = m.pair === 'fb';
+      var CY = fb ? 430 : 332, LY = fb ? 104 : 126, LX = fb ? [730, 170] : [790, 110];
+      var psi = rad(st.psi), th = psi - rad(m.beta);
+      var u = [Math.cos(psi), Math.sin(psi)], n = [-Math.sin(psi), Math.cos(psi)];
+      function SX(x) { return CX + x * K; }
+      function SY(y) { return CY - y * K; }
+
+      tape.setAttribute('y', CY - TAPE * K / 2);
+      tapeMid.setAttribute('y1', CY); tapeMid.setAttribute('y2', CY);
+      bodyG.setAttribute('transform', 'translate(' + SX(0) + ',' + SY(st.yc) + ') rotate(' + (-deg(th)) + ')');
+      Object.keys(sens).forEach(function (name) {
+        var used = name === m.lead || name === m.trail;
+        sens[name].setAttribute('class', used ? 'f-primary' : 'f-muted');
+        sens[name].setAttribute('opacity', used ? 0.55 : 0.35);
+      });
+      travel.setAttribute('y', CY - 30); tapeLbl.setAttribute('y', CY + 22);
+
+      // the two sensors in use: centre p, exact offset e along the bar, and the crossing point q
+      var r = [1, -1].map(function (sgn, i) {
+        var p = [sgn * ell / 2 * u[0], st.yc + sgn * ell / 2 * u[1]];
+        var e = p[1] / Math.cos(psi);
+        for (var j = 0; j < 16; j++) {
+          var t = -75 + 10 * j, q = [p[0] + t * n[0], p[1] + t * n[1]], on = Math.abs(q[1]) <= TAPE / 2;
+          pts[i * 16 + j].setAttribute('cx', SX(q[0])); pts[i * 16 + j].setAttribute('cy', SY(q[1]));
+          pts[i * 16 + j].setAttribute('class', on ? 'f-accent s-accent' : 'f-card s-primary');
+        }
+        return { p: p, e: e, shown: st.round ? Math.round(e) : e };
+      });
+
+      // frames
+      fAgv.set(SX(0), SY(st.yc), th, 300 * K);
+      agvCap.setAttribute('x', SX(0) - 10); agvCap.setAttribute('y', SY(st.yc) + (fb ? 24 : -14));
+      fEdge.set(40, CY, 0, 54);
+      edgeCap.setAttribute('x', 30); edgeCap.setAttribute('y', CY + 38);
+      fMap.set(58, HV - 58, rad(-25), 54);
+      mapCap.setAttribute('x', 30); mapCap.setAttribute('y', HV - 14);
+      setLine(ycLine, [SX(0) + 0.01, CY], [SX(0), SY(st.yc)]);
+      ycLbl.setAttribute('x', SX(0) + 12); ycLbl.setAttribute('y', CY + (st.yc >= 0 ? 18 : -10));
+      ycLbl.val.textContent = ' = ' + st.yc + ' mm';
+
+      // enlargements, centred on each sensor: 1 px = 1 mm
+      r.forEach(function (s, i) {
+        var L = lens[i], lx = LX[i], sx = SX(s.p[0]), sy0 = SY(s.p[1]);
+        clip[i].setAttribute('cx', lx); clip[i].setAttribute('cy', LY);
+        [L.bg, L.ring].forEach(function (c) { c.setAttribute('cx', lx); c.setAttribute('cy', LY); });
+        L.use.setAttribute('transform', 'translate(' + lx + ',' + LY + ') scale(' + ZM + ') translate(' + (-sx) + ',' + (-sy0) + ')');
+        var qx = lx + ZM * K * (-s.e * n[0]), qy = LY - ZM * K * (-s.e * n[1]);
+        setLine(L.dim, [lx, LY], [qx, qy]);
+        L.dim.style.display = Math.abs(s.e) < 4 ? 'none' : '';
+        L.hit.setAttribute('cx', qx); L.hit.setAttribute('cy', qy);
+        var dx = sx - lx, dy = sy0 - LY, dl = Math.hypot(dx, dy);
+        setLine(L.lead, [lx + dx / dl * LR, LY + dy / dl * LR], [sx, sy0]);
+        var out = Math.abs(s.e) > MMAX;
+        // captions sit between the two circles when driving, and under them when strafing
+        var tx = fb ? lx + (i ? 1 : -1) * (LR + 12) : lx, anchor = fb ? (i ? 'start' : 'end') : 'middle';
+        L.cap.setAttribute('x', tx); L.cap.setAttribute('y', fb ? LY - 6 : LY + LR + 18);
+        L.cap.setAttribute('text-anchor', anchor);
+        L.cap.textContent = (i ? 'trailing' : 'leading') + ' sensor (' + (i ? m.trail : m.lead) + '), 5×';
+        L.val.setAttribute('x', tx); L.val.setAttribute('y', fb ? LY + 14 : LY + LR + 36);
+        L.val.setAttribute('text-anchor', anchor);
+        L.val.setAttribute('class', 'mono strong' + (out ? ' f-red' : ''));
+        L.val.val.textContent = ' = ' + signed(s.shown, st.round ? 0 : 1) + ' mm' + (out ? ' (out of range)' : '');
+      });
+
+      // the firmware's two formulas, and the comparison
+      var ef = r[0].shown, eb = r[1].shown, e = (ef + eb) / 2, psiC = deg(Math.atan2(ef - eb, ell));
+      var out = Math.abs(r[0].e) > MMAX || Math.abs(r[1].e) > MMAX;
+      table.innerHTML =
+        '<tr><td>Set here, in the edge frame</td><td>' + sy('y', 'c') + ' = ' + fmt(st.yc, 1) + ' mm</td><td>' + sy('ψ') + ' = ' + fmt(st.psi, 2) + '°</td></tr>' +
+        '<tr><td>Offsets along the two bars</td><td>' + sy('e', 'f') + ' = ' + signed(ef, 2) + ' mm</td><td>' + sy('e', 'b') + ' = ' + signed(eb, 2) + ' mm' +
+          (out ? '<span class="badge warn">beyond ±75 mm: a sensor loses the tape</span>' : '') + '</td></tr>' +
+        '<tr><td>Readings the driver returns</td><td><i>m̄</i><sub>lead</sub> = ' + signed(ef, 2) + ' mm</td><td><i>m̄</i><sub>trail</sub> = ' + signed(-eb, 2) + ' mm</td></tr>' +
+        '<tr><td>Formula: ' + sy('e') + ' = ½(' + sy('e', 'f') + ' + ' + sy('e', 'b') + ')</td><td>' + sy('e') + ' = ' + fmt(e, 3) + ' mm</td><td>' + sy('e') + ' − ' + sy('y', 'c') + ' = ' +
+          signed(e - st.yc, 3) + ' mm</td></tr>' +
+        '<tr><td>Formula: ' + sy('ψ') + ' = atan2(' + sy('e', 'f') + ' − ' + sy('e', 'b') + ', ' + sy('ℓ') + ')</td><td>' + sy('ψ') + ' = ' + fmt(psiC, 3) + '°</td><td>difference = ' +
+          signed(psiC - st.psi, 3) + '°</td></tr>' +
+        '<tr><td>Sensor spacing</td><td>' + sy('ℓ') + ' = ' + ell + ' mm</td><td>' + m.lead + ' and ' + m.trail + ' sensors</td></tr>';
+    }
+    draw();
+  };
+
   // ------------------------------------------------------------------ tracking law
   W['tracking-law'] = function (fig) {
     var P0 = { kp: 0.005, kd: 0.006, ka: 0.08, demax: 8, cdmax: 0.4, cpmax: 0.3, rho: 876, dmax: 120, lfb: 2454, llr: 1494 };
@@ -356,18 +631,16 @@
     ]));
     var tape = S('line', { class: 's-tape', 'stroke-width': 30 * K, opacity: 0.75, 'clip-path': 'url(#tl-clip)' });
     svg.appendChild(tape);
-    svg.appendChild(S('rect', { x: X(-AL / 2), y: Y(AW / 2), width: AL * K, height: AW * K, rx: 10,
-                                class: 'f-card s-strong', 'fill-opacity': 0.5, 'stroke-width': 2 }));
-    svg.appendChild(S('rect', { x: X(AL / 2) - 7, y: Y(AW / 2) + 5, width: 7, height: AW * K - 10, rx: 2, class: 'f-accent' }));
+    var bodyG = agvBody(K, { chevronOpacity: 0.22 });
+    bodyG.setAttribute('transform', 'translate(' + CX + ',' + CY + ')');
+    svg.appendChild(bodyG);
     svg.appendChild(S('text', { x: X(AL / 2) - 14, y: Y(AW / 2) + 18, 'text-anchor': 'end' }, ['front']));
-    svg.appendChild(S('line', { x1: CX, y1: CY, x2: X(260), y2: CY, class: 's-red', 'stroke-width': 1.6 }));
-    svg.appendChild(S('line', { x1: CX, y1: CY, x2: CX, y2: Y(260), class: 's-green', 'stroke-width': 1.6 }));
-    svg.appendChild(S('text', { x: X(260) + 4, y: CY + 14, class: 'mono', 'font-size': 11 }, ['+x']));
-    svg.appendChild(S('text', { x: CX + 6, y: Y(260) + 4, class: 'mono', 'font-size': 11 }, ['+y']));
+    frameTriad(svg, ['x', ''], ['y', '']).set(CX, CY, 0, 300 * K);
     var SENS = { front: [1227, 0, 1], back: [-1227, 0, 1], left: [0, 747, 0], right: [0, -747, 0] }, sens = {};
     Object.keys(SENS).forEach(function (n) {
-      var s = SENS[n], w = s[2] ? 8 : 193 * K, h = s[2] ? 193 * K : 8;
-      sens[n] = S('rect', { x: X(s[0]) - w / 2, y: Y(s[1]) - h / 2, width: w, height: h, rx: 2 });
+      var s = SENS[n];
+      sens[n] = agvSensor(n, K);
+      sens[n].setAttribute('transform', 'translate(' + CX + ',' + CY + ')');
       svg.appendChild(sens[n]);
       svg.appendChild(S('text', { x: X(s[0]) + (s[2] ? (s[0] > 0 ? -10 : 10) : 0), y: Y(s[1]) + (s[2] ? -26 : (s[1] > 0 ? -10 : 20)),
                                   'text-anchor': s[2] ? (s[0] > 0 ? 'end' : 'start') : 'middle', 'font-size': 11 }, [n + ' sensor']));
@@ -456,8 +729,9 @@
     fig.appendChild(det);
     fig.appendChild(H('p', { class: 'note', html: 'Drawn on the assumption stated at the top of the page: every ' +
       'correction acts to reduce its error, so a positive offset means the body is to the left of the tape, ' +
-      'looking along the travel direction. The signs were not checked on a vehicle. The wheels are drawn on the ' +
-      'centre line at ±' + sy('ρ') + ', as the code models them. Angles are shown wrapped to ±180°. Before ' +
+      'looking along the travel direction. The signs were not checked on a vehicle. The AGV is drawn as in the ' +
+      'layout figure, with its frame at the body centre (red ' + sy('x') + ' forward, green ' + sy('y') + ' left). The ' +
+      'two drive wheels are drawn on the centre line at ±' + sy('ρ') + ', as the code models them. Angles are shown wrapped to ±180°. Before ' +
       'sending, each speed is also multiplied by its wheel\'s direction constant, which is not shown.' }));
 
     function wrap(a) { return ((a + 180) % 360 + 360) % 360 - 180; }
@@ -507,7 +781,7 @@
         setLine(L.travel, [ox, oy], t1); setLine(L.slide, t1, t2); setLine(L.rotate, t2, t3); setLine(L.sum, [ox, oy], t3);
         wheels[k].g.setAttribute('transform', 'translate(' + ox + ',' + oy + ') rotate(' + (-deg(Math.atan2(w[k][1], w[k][0]))) + ')');
         wheels[k].lbl.setAttribute('x', ox);
-        wheels[k].lbl.setAttribute('y', (m.pair === 'fb') ? oy + 62 : oy + (dB[1] > 0 ? 34 : -24));
+        wheels[k].lbl.setAttribute('y', (m.pair === 'fb') ? oy + 80 : oy + (dB[1] > 0 ? 34 : -24));
       });
       function clampNote(d) { return Math.abs(d) > P.dmax ? '<span class="badge warn">driver clamps to ±' + P.dmax + '°</span>' : ''; }
       table.innerHTML =
