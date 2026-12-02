@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<style>
+{{CSS}}
+</style>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  startup: {
+    pageReady: function () {
+      return MathJax.startup.defaultPageReady().then(function () {
+        document.documentElement.classList.add('math-ready');
+      });
+    }
+  }
+};
+</script>
+<script async src="{{MATHJAX}}"></script>
+</head>
+<body>
+<header class="topbar">
+  <button type="button" id="nav-toggle" class="btn" aria-controls="toc">Sections</button>
+  <div class="topbar-title"><span>Hito firmware notes</span><strong>{{TITLE}}</strong></div>
+  <div class="topbar-actions">
+    <button type="button" id="gloss-toggle" class="btn btn-primary" aria-controls="glossary">Symbols <kbd>g</kbd></button>
+    <button type="button" id="theme-toggle" class="btn" aria-label="Switch between light and dark">Theme</button>
+  </div>
+</header>
+
+<div class="layout">
+  <nav id="toc" aria-label="Sections">
+    <div class="toc-title">Sections</div>
+    {{NAV}}
+  </nav>
+  <main id="doc">
+    <h1>{{TITLE}}</h1>
+    <p class="generated">Generated from <code>scripts/nav_page/content.md</code> by
+      <code>scripts/build_nav_html.py</code>. Edit that file, not this page. Hover any symbol for its
+      meaning, or press <kbd>g</kbd> for the full list. The equations need an internet connection to draw.</p>
+    {{BODY}}
+    <footer class="doc-footer">Hito's source is confidential under the source code agreement (section 3.2). These
+      notes describe it and quote a few lines; keep that in mind before sharing this page.</footer>
+  </main>
+</div>
+
+<aside id="glossary" aria-label="Symbol lookup" hidden>
+  <div class="g-top">
+    <strong>Symbols</strong><span class="g-count">{{COUNT}}</span>
+    <button type="button" id="gloss-close" class="btn">Close</button>
+  </div>
+  <input id="g-search" type="search" placeholder="Search a symbol, meaning, config key or code name"
+         aria-label="Search symbols">
+  <div id="g-list">{{GLOSSARY}}</div>
+  <p id="g-empty" hidden>No symbol matches.</p>
+</aside>
+<div id="pop" role="tooltip" hidden></div>
+
+<script>
+{{JS}}
+</script>
+</body>
+</html>

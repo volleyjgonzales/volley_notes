@@ -1,0 +1,796 @@
+# 08. Navigation control
+
+How the vehicle follows the tape: what it measures, the control law, the speed plan, and the likely reasons for the
+design. Markers (`[v]`, `[i]`, unmarked) are explained in [README.md](README.md).
+
+<!-- md-only -->
+> This file is the source text of [08-navigation-control.html](../../08-navigation-control.html), which is the
+> document to read. Links and image paths here are relative to that page, not to this folder. After editing,
+> rebuild the page with `python3 investigations/hito_firmware/scripts/build_nav_html.py`.
+<!-- /md-only -->
+
+**Scope and limits of this reading (2026-12-01):**
+
+- Read at commit `6bba6ff` (V2.2.6 on `main` of `volley-automation/hito-galaxybattleship-firmware`).
+  `iNavMagDSII/inav_mag_ds.cpp` is identical at `b2ad081`, so its line numbers match the other documents.
+- The equations use a symbol for every configured or hardcoded value. Numbers appear only in the "Sample value"
+  columns and in lines that say "with the sample values". They are from the repository's sample
+  `config/iconfig.yaml` and were not compared with a vehicle's file, except where noted.
+- Sign conventions were not checked against the hardware. The signs below assume what the code intends: every
+  correction acts to reduce its error.
+- Nothing here was run on a vehicle.
+
+## Summary
+
+The vehicle follows magnetic tape with a proportional-derivative law on lateral offset and a proportional law on
+heading. Both corrections are fractions of the travel speed. Wheel odometry and floor tags give progress along the
+edge, and a trapezoidal ramp sets the speed. All of it is one class, `INavMagDS`, on a 20 ms timer.
+
+## Where the code lives
+
+| Layer | Path | Role |
+|---|---|---|
+| Application | `GalaxyBattleShip/project.cpp:1357` (`:1328` at `b2ad081`) | Turns a VDA5050 order into edges and calls `run_path(current, next)` |
+| Navigation | `iNavMagDSII/inav_mag_ds.cpp` | `INavMagDS`, 3,446 lines: state machine, speed ramp, tracking law |
+| Devices | `iElement/src/tongyi_steer_wheel.cpp`, `hinson_mgs.cpp` | Steer wheel and magnetic sensor drivers |
+| Platform | `iPlat/` | Config loading, shared pose / speed / bias values, the API |
+
+The timer (`NAV_TIME_SETP 20`, `:99`) calls `onTimer` (`:2555`) → `onTimerPath` (`:3247`) → `onTimerPathRun`
+(`:3269`), which dispatches on the segment phase `[v]`:
+
+| Phase | Function | What happens |
+|---|---|---|
+| `Step_Pre` | `auto_run_preprocessing` (`:673`) | Stop, rotate in place to the new heading, set the wheels to the base angle |
+| `Step_Run` | `auto_run_running` (`:1238`) | Tape following, described below |
+| `Step_Over` | `auto_run_overprocessing` (`:2208`) | Brake to a stop on the end tag, still tracking the tape |
+| `Step_End` | `auto_run_endprocessing` (`:2196`) | Mark the edge complete and release it |
+
+<!-- widget: phase-flow -->
+
+Each tick in `Step_Run` `[v]`:
+
+1. `calc_driver_data` (`:1904`): encoder increments, wheel speeds and steering angles.
+2. Read the leading and trailing tape sensors (`:1245-1246`).
+3. `tagDetectProcess` (`:1938`): check for a start or end tag.
+4. `calc_position` (`:2277`): add the distance travelled and place the pose on the edge.
+5. `on_track_detected` (`:2332`): raise an error if the tape is lost.
+6. `calc_diff` (`:2007`): lateral and heading error.
+7. `calc_run_speed` (`:1424`): the ramped travel speed.
+8. `calc_ctrl_decision` (`:1636`): a speed and a steering angle for each wheel.
+9. `updateAimSpeedAngle` on both wheels (`:3291-3292`).
+
+## Notation and variables
+
+**Conventions:**
+
+- Scalars are lowercase italic: $e$, $k_p$.
+- Vectors are bold lowercase, always columns: $\mathbf{x}$.
+- Matrices are bold uppercase: $\mathbf{K}_p$.
+- Each vector and matrix is given with its dimension, such as $\mathbb{R}^2$ or $\mathbb{R}^{2 \times 2}$.
+- A subscript $k$ is the tick index of the navigation timer. Where it is omitted, the value is the current tick's.
+- A subscript $n$ counts the frames from one tape sensor, which arrive on their own clock. A subscript in
+  parentheses, as in $\tilde{m}_{(2)}$, is a rank by size.
+- Angles are in degrees, as in the code. Lengths are in mm and speeds in mm/s.
+- Numbers that remain in the equations are geometry or unit conversion, not settings: $90^\circ$, $180^\circ$,
+  $\tfrac{1}{2}$ and $\pi / 180$.
+
+**Two meanings of the subscripts $f$ and $b$:**
+
+- On **errors** ($e_f$, $e_b$) they mean the leading and trailing tape sensor in the direction of travel. The
+  physical sensors swap roles with the travel mode (`:602-633`).
+- On **wheels** ($\mathbf{w}_f$, $v_f$, $\delta_f$ and the $b$ versions) they mean the physical front and back
+  wheel, which never swap.
+
+**$e$ is a scalar, not a vector.** It is one number, the lateral offset in mm. $\Delta e_k$ and $\Delta e_{max}$ are
+scalars too. The error vector is $\mathbf{x} = [e, \psi]^\top$, and $e$ is its first entry.
+
+### Parameters: configured or hardcoded
+
+All config keys are under `INavMagDS` in `iconfig.yaml` unless noted, and are loaded in `loadParam` (`:3309`) `[v]`.
+
+| Symbol | Unit | Meaning | Source | Sample value |
+|---|---|---|---|---|
+| $t_s$ | s | Tick period | Hardcoded, `NAV_TIME_SETP` (`:99`), in ms | 0.02 |
+| $k_p$ | 1/mm | Proportional gain on $e$ | Key `kp` | 0.005 |
+| $k_d$ | 1/mm | Derivative gain on $\Delta e_k$ | Key `kd` | 0.006 |
+| $k_a$ | 1/deg | Proportional gain on $\psi$ | Key `ka` | 0.08 |
+| $\Delta e_{max}$ | mm | Largest change in $e$ per tick passed to the derivative term | Key `max_delta_diff` → `m_max_delta_diff` (`:3382`). Member default 5 (`:343`). AGV 16's file also has 8 (read 2026-12-01). | 8 |
+| $c_{d,max}$ | none | Limit on the lateral correction | Hardcoded, `dis_influence_factor` (`:396`). No config key. | 0.4 |
+| $c_{\psi,max}$ | none | Limit on the heading correction | Hardcoded, `angle_influence_factor` (`:395`). No config key. | 0.3 |
+| $m_{max}$ | mm | Largest offset a sensor can report, either side of its centre | Sensor hardware (CNS-MGS-160N manual). Not in the code or the config. | 75 |
+| $T_m$ | s | Time between two frames from one tape sensor | A setting inside the sensor ("CAN broadcast time"). Not in the code or the config. | 0.01 on AGV 16, from a CAN log |
+| $g$ | mm | Offset added to a sensor's reading | Key `gain` under each sensor in `MagSensor` (`iElement/src/hinson_mgs.cpp:198`) | 0 |
+| $\ell$ | mm | Distance between the two sensors in use | Key `mgs_distance_fb` driving, `mgs_distance_lr` strafing | 2454, 1494 |
+| $\rho$ | mm | Distance of each wheel from the body centre | Keys `auto_f_rho`, `auto_b_rho` | 876 |
+| $\delta_{max}$ | deg | Steering limit applied in the wheel driver | Keys `min_angle`, `max_angle` under each `TongYiSteerWheelII` wheel | 120 |
+| $v_{min}$ | mm/s | Lowest travel speed while moving | Key `run_min_speed` | 70 |
+| $v_{max}$ | mm/s | Cap on travel speed, by travel mode and load | Four keys, see [Speed planning](#speed-planning) | 200 to 1000 |
+| $a_{acc}$ | mm/s² | Acceleration of the ramp | Key `run_speed_acc`, in mm/s per ms | 200 |
+| $a_{dec}$ | mm/s² | Deceleration of the ramp | Key `run_speed_dec`, in mm/s per ms | 120 |
+| $a_{stop}$ | mm/s² | Deceleration of the final stop | Key `run_speed_dec_over`, in mm/s per ms | 500 |
+| $d_{stop}$ | mm | Length of the slow final approach before a stop | Key `run_stop_region` | 500 |
+| $d_{pre}$ | mm | Remaining distance at which the final stop begins | Key `pre_stop_distance` | 10 |
+| $d_{tag}$ | mm | Distance before the node at which the end tag is detected | Key `tag_pre_detect_dis` | 55 |
+| $k_{p,arc}$, $k_{d,arc}$ | deg/mm | Gains of the arc law | Keys `kp_arc`, `kd_arc` | 0.004, 0.004 |
+
+### Signals: measured or computed each tick
+
+| Symbol | Unit | Meaning | Code name |
+|---|---|---|---|
+| $k$ | | Tick index of the navigation timer | |
+| $n$ | | Index of the frames arriving from one tape sensor | |
+| $t_n$ | s | Arrival time of frame $n$ | |
+| $m$ | mm | Position of the tape centre along a sensor bar, as the sensor reports it: a whole number from $-m_{max}$ to $m_{max}$. $m_n$ is the reading in frame $n$. | `center` in `dealCanFrame` |
+| $z$ | none | Tape-seen flag of a frame: 1 if tape was seen, 0 if not. $z_n$ belongs to frame $n$. | `lost_tap_cache[]`, inverted |
+| $\tilde{m}$ | mm | A reading as the driver stores it: $m_n$, or 0 when $z_n = 0$ | `data_cache[]` in the sensor driver |
+| $\bar{m}$ | mm | A sensor's reading after the driver's filter and offset. $\bar{m}_k$ is the value at tick $k$. | Output of `getCenterData` |
+| $\bar{z}$ | none | "On tape" as navigation gets it: 1 only if all five frames in the window saw tape | Return value of `getCenterData`; `on_tap_f`, `on_tap_b` |
+| $e_f$ | mm | Tape offset at the leading sensor: its $\bar{m}$ | `m_dis_diff[0]` |
+| $e_b$ | mm | Tape offset at the trailing sensor: its $\bar{m}$, negated | `m_dis_diff[1]` |
+| $e$ | mm | Lateral offset of the body centre from the tape (a scalar) | `rt_bs.normal` |
+| $\psi$ | deg | Heading error of the body relative to the tape | `m_angle_diff` |
+| $\Delta e_k$ | mm | Change in $e$ since the last tick, after its limit (a scalar) | `delta_dis_diff` |
+| $r_d$, $r_\psi$ | none | Lateral and heading corrections before their limits | |
+| $c_d$ | none | Lateral correction after its limit, as a fraction of $v$ | `dis_adj_v` |
+| $c_\psi$ | none | Heading correction after its limit, as a fraction of $v$ | `vf`, `vb` |
+| $\beta$ | deg | Travel direction in the body frame: 0 forward, 180 backward, 90 leftside, −90 rightside | `m_angle_base` |
+| $v$ | mm/s | Ramped travel speed of the body, never negative | `m_last_run_ctrl_speed` |
+| $v_{edge}$ | mm/s | Speed the edge asks for | `m_cur_path->max_speed` |
+| $v_{cruise}$ | mm/s | Cruise speed for the edge, after the caps | `m_run_speed_limit` |
+| $v_{lim}$ | mm/s | Speed the ramp is heading for this tick | `current_speed_limit` |
+| $v_{end}$ | mm/s | Speed wanted at the end of the edge | `m_end_part_speed_limit` |
+| $d$ | mm | Remaining distance at which braking starts | `m_decelerate_distance` |
+| $s$ | mm | Distance travelled along the current edge | `m_segment_mileage` |
+| $v_f$, $v_b$ | mm/s | Drive speed commanded to the front and back wheel | `ctrl_decision_f[0]`, `ctrl_decision_b[0]` |
+| $\delta_f$, $\delta_b$ | deg | Steering angle commanded to the front and back wheel | `ctrl_decision_f[1]`, `ctrl_decision_b[1]` |
+| $\omega$ | deg/s | Yaw rate during rotation in place | `m_last_turn_ctrl_speed` |
+| $\Delta s_f$, $\Delta s_b$ | mm | Distance each wheel rolled in one tick | `steer_rt_pos_dev[0]`, `[1]` |
+| $\Delta\theta$ | rad | Body rotation in one tick during rotation in place | `real_angle` (stored in degrees) |
+
+### Vectors
+
+| Symbol | Dimension | Entries | Meaning |
+|---|---|---|---|
+| $\mathbf{y}$ | $\mathbb{R}^2$ | $[e_f, e_b]^\top$ | Measurement: the two tape offsets |
+| $\mathbf{x}$ | $\mathbb{R}^2$ | $[e, \psi]^\top$ | Tracking error: lateral offset and heading error |
+| $\mathbf{r}$ | $\mathbb{R}^2$ | $[r_d, r_\psi]^\top$ | Corrections before their limits |
+| $\mathbf{c}$ | $\mathbb{R}^2$ | $[c_d, c_\psi]^\top$ | Corrections after their limits |
+| $\mathbf{d}(\theta)$ | $\mathbb{R}^2$ | $[\cos\theta, \sin\theta]^\top$ | Unit vector at angle $\theta$ in the body frame |
+| $\mathbf{e}_2$ | $\mathbb{R}^2$ | $[0, 1]^\top$ | Unit vector along the body's $+y$ axis |
+| $\mathbf{w}_f$, $\mathbf{w}_b$ | $\mathbb{R}^2$ | $[w_{i,1}, w_{i,2}]^\top$ | Velocity wanted at the front and back wheel, in the body frame, as a fraction of $v$ |
+| $\mathbf{u}$ | $\mathbb{R}^4$ | $[v_f, \delta_f, v_b, \delta_b]^\top$ | Input vector: what is sent to the two wheel drives each tick |
+
+### Matrices
+
+| Symbol | Dimension | Meaning |
+|---|---|---|
+| $\mathbf{K}_p$ | $\mathbb{R}^{2 \times 2}$ | Proportional gains, diagonal |
+| $\mathbf{K}_d$ | $\mathbb{R}^{2 \times 2}$ | Derivative gains; only the lateral entry is non-zero |
+| $\mathbf{B}$ | $\mathbb{R}^{4 \times 3}$ | Mixing matrix: turns travel, slide and rotate into the two wheel velocities |
+| $\mathbf{F}$ | $\mathbb{R}^{2 \times 2}$ | How the error changes per mm travelled with no correction |
+| $\mathbf{G}$ | $\mathbb{R}^{2 \times 2}$ | How the corrections change the error per mm travelled |
+| $\mathbf{A}$ | $\mathbb{R}^{2 \times 2}$ | Closed loop: $\mathbf{A} = \mathbf{F} + \mathbf{G}\mathbf{K}_p$ |
+
+### The input vector, entry by entry
+
+$\mathbf{u} = [v_f, \delta_f, v_b, \delta_b]^\top \in \mathbb{R}^4$ is the only output of the navigation to the
+drives (`:3291-3292`) `[v]`.
+
+| Entry | Symbol | Unit | Meaning |
+|---|---|---|---|
+| 1 | $v_f$ | mm/s | Rolling speed of the front wheel along the direction it is steered to. Positive in forward and leftside travel, negative in backward and rightside travel. |
+| 2 | $\delta_f$ | deg | Steering angle of the front wheel in the body frame. 0° points along the body's forward axis and 90° along its $+y$ axis. |
+| 3 | $v_b$ | mm/s | Rolling speed of the back wheel, same convention as $v_f$ |
+| 4 | $\delta_b$ | deg | Steering angle of the back wheel, same convention as $\delta_f$ |
+
+How each entry is computed is in step 5 of the tracking law, and how large each can get is in
+[How large the wheel commands get](#how-large-the-wheel-commands-get).
+
+- **Before sending**, each speed is multiplied by a per-wheel direction constant (keys `Steer_F_Run_Dir`,
+  `Steer_B_Run_Dir`, both −1 in the sample config).
+- **In the driver**, each angle is clamped to $\pm\delta_{max}$ without reporting it
+  (`iElement/src/tongyi_steer_wheel.cpp:34-37`) `[v]`.
+- **When $v = 0$**, both speeds are set to 0 and both angles keep their last values (`:1753-1759`).
+
+## Vehicle and measurements
+
+- **Wheels:** two steer-drive wheels on the body centre line, one in front and one behind, each $\rho$ from the
+  centre.
+- **Sensors:** four tape sensors. Forward and backward travel use the front / back pair; strafing uses the left /
+  right pair. The pair and its spacing $\ell$ are chosen in `initModeRelatedParams` (`:592`) `[v]`.
+- **Travel mode:** forward, backward, leftside or rightside, from the edge's orientation (`getMainPathMoveMode`,
+  `:511`). It sets $\beta$ (`calc_angle_base`, `:942`).
+
+### How $e_f$ and $e_b$ are obtained
+
+`[v]`, from `iElement/src/hinson_mgs.cpp` and `calc_diff` (`:2007`).
+
+The result is step 7, the main relationship: the two errors the control law uses are the filtered readings of the
+leading and trailing sensors. Steps 1 to 6 show where each filtered reading comes from.
+
+**Two clocks are involved, and they are not synchronised:**
+
+| Clock | Index | Period | What runs on it |
+|---|---|---|---|
+| Sensor frames | $n$ | $T_m$, a setting inside the sensor | `dealCanFrame`, on the I/O thread, each time a frame arrives |
+| Navigation ticks | $k$ | $t_s$ | `getCenterData` and the rest of the law, on the navigation timer |
+
+Frame $n$ arrives at time $t_n$, and $t_n - t_{n-1} = T_m$. The subscript $n$ counts frames from one sensor; it is
+not the tick index $k$.
+
+1. **The sensor measures and sends.** Each tape sensor is a bar that finds the tape centre itself. Frame $n$ carries
+   one reading $m_n$, the position of the tape centre along the bar at time $t_n$, and a flag $z_n$ that is 1 when
+   tape was seen and 0 when it was not (`dealCanFrame`, `hinson_mgs.cpp:86-109`). $m_n$ is a whole number of
+   millimetres from $-m_{max}$ to $m_{max}$; see [What a sensor can output](#what-a-sensor-can-output).
+2. **The driver stores each frame as it arrives** (`updateOriginData`, `hinson_mgs.cpp:143-155`). A frame with no
+   tape is stored as 0:
+
+   ```math
+   \tilde{m}_n =
+   \begin{cases}
+   m_n & \text{if } z_n = 1 \\
+   0 & \text{if } z_n = 0
+   \end{cases}
+   ```
+
+   It keeps the five most recent stored values and their flags, overwriting the oldest. The five is hardcoded
+   (`CACHE_SIZE`).
+3. **At tick $k$, navigation asks for a value** (`getCenterData`, `hinson_mgs.cpp:34-60`). Let $n$ be the newest
+   frame that has arrived by then. The driver looks at this window, oldest first:
+
+   ```math
+   \begin{array}{lccccc}
+   \text{stored value} & \tilde{m}_{n-4} & \tilde{m}_{n-3} & \tilde{m}_{n-2} & \tilde{m}_{n-1} & \tilde{m}_{n} \\
+   \text{arrived at} & t_n - 4T_m & t_n - 3T_m & t_n - 2T_m & t_n - T_m & t_n
+   \end{array}
+   ```
+
+   The window covers the last $4 T_m$ of readings.
+4. **It sorts the five values by size.** This step discards the time order. The same five values, smallest first,
+   are written with the rank in parentheses:
+
+   ```math
+   \tilde{m}_{(1)} \le \tilde{m}_{(2)} \le \tilde{m}_{(3)} \le \tilde{m}_{(4)} \le \tilde{m}_{(5)}
+   ```
+
+   $\tilde{m}_{(1)}$ is the smallest of the five and $\tilde{m}_{(5)}$ the largest, whenever they arrived.
+5. **It drops the smallest and the largest, averages the middle three, and adds the offset $g$.** This is the value
+   navigation gets at tick $k$:
+
+   ```math
+   \bar{m}_k = \tfrac{1}{3}\left(\tilde{m}_{(2)} + \tilde{m}_{(3)} + \tilde{m}_{(4)}\right) + g
+   ```
+
+   Key `negative_dir` then flips the sign of $\bar{m}_k$ for a sensor mounted the other way round (0 for all four
+   sensors in the sample config).
+6. **It reports "on tape" only if all five frames in the window saw tape:**
+
+   ```math
+   \bar{z}_k = z_{n-4}\, z_{n-3}\, z_{n-2}\, z_{n-1}\, z_n
+   ```
+
+7. **The main relationship: navigation picks the pair for the travel mode** (`:602-633`) and takes the two filtered
+   readings as the errors, the trailing one negated:
+
+   ```math
+   \boxed{\; e_f = \bar{m}_{lead}, \qquad e_b = -\bar{m}_{trail} \;}
+   ```
+
+   where *lead* and *trail* are the sensors at the leading and trailing end in the direction of travel
+   (`:2033`, `:2055`, `:2075`). The minus sign puts both readings in the same left-right sense `[i]`.
+
+**A worked example,** with one bad reading in the window and $g = 0$:
+
+| | Oldest | | | | Newest |
+|---|---|---|---|---|---|
+| Frame | $n-4$ | $n-3$ | $n-2$ | $n-1$ | $n$ |
+| Arrived at | $t_n - 4T_m$ | $t_n - 3T_m$ | $t_n - 2T_m$ | $t_n - T_m$ | $t_n$ |
+| Stored value $\tilde{m}$ (mm) | 3 | 4 | 44 | 5 | 4 |
+| Sorted by size (mm) | 3 | 4 | 4 | 5 | 44 |
+| Rank | $(1)$, dropped | $(2)$ | $(3)$ | $(4)$ | $(5)$, dropped |
+
+The result is $\bar{m}_k = (4 + 4 + 5) / 3 = 4.33$ mm. The 44 never reaches the control law.
+
+<!-- widget: median-filter -->
+
+**What the two clocks imply** `[i]`:
+
+- **Frames per tick:** $t_s / T_m$ new frames arrive between two ticks. With the 10 ms recorded on AGV 16 that is
+  two, so consecutive ticks share three of their five frames.
+- **Delay:** for a reading that changes steadily, the sorted order is the time order, and the middle three average
+  to the value from two frames back. The filter delays by $2 T_m$, plus up to $T_m$ of waiting for the next tick.
+- **After the tape returns,** "on tape" needs five good frames in a row: $5 T_m$.
+- **No lock:** the cache is written on the I/O thread and copied on the navigation thread with no lock between them
+  (`hinson_mgs.cpp:38`, `:145-146`), so a tick can read a value and a flag that are one frame apart.
+
+**The branch logic in `calc_diff` has no effect with this driver** `[v]`. `calc_diff` (`:2009-2075`) expects two
+centres per sensor and has rules for when they are more than 50 mm apart, and for the edge's fork attribute. The
+driver returns the same number for both (`hinson_mgs.cpp:44-45`), so every rule gives $\bar{m}$. The driver can ask
+the sensor to follow the left or right branch (`setSelectSide`, `hinson_mgs.cpp:119`), but nothing in the navigation
+or vehicle code calls it.
+
+### What a sensor can output
+
+`[v]` for the frame and the driver. The sensor's own range and resolution are from its manual, by way of the sensor
+notes in [../hito_mag_sensors/README.md](../hito_mag_sensors/README.md).
+
+![The four tape sensors on the vehicle, and one sensor bar with its 16 sensing points and reading scale](../hito_mag_sensors/figures/agv_mag_sensor_layout.svg)
+
+Panel B of the figure is one sensor bar: 16 sensing points 10 mm apart, and the reading scale from −75 to +75 mm.
+
+<!-- widget: sensor-bar -->
+
+**The frame** (`dealCanFrame`, `hinson_mgs.cpp:86-109`). A frame of any other length counts as "no tape".
+
+| Byte | Content | How the driver uses it |
+|---|---|---|
+| 0 | Status | Non-zero raises "mag sensor error", and the frame counts as "no tape" |
+| 1 | Strip status: 1 for a strip on the left, 2 in the middle, 4 on the right, added together | Zero means no tape, so $z_n = 0$. Any non-zero value means tape was seen, so $z_n = 1$. Which strips were seen is not used. |
+| 2, 3 | $m_n$ as a signed 16-bit integer, high byte first: the position of the strip the sensor is following | Stored as the reading, with no scaling |
+
+The byte meanings are from the sensor manual (CNS-MGS-160N V1.6.6, section 7.2.4, machine translated), and they match
+what the driver does. Each frame therefore carries one number and two status bytes.
+
+**How often a frame is sent:**
+
+- **The sensor sends by itself.** The driver sends one start frame (ID `0x80` + the sensor's address, bytes `88` and
+  the branch choice) when it starts, and again whenever a sensor has been silent for key `offline_time_out` (sample
+  100 ms) (`GalaxyBattleShip/project.cpp:618-641`, `:708-711`) `[v]`. After that the sensor broadcasts on its own.
+- **The period $T_m$ is a setting inside the sensor**, the manual's "CAN broadcast time": 0 (off) to 500 ms, with 5
+  to 40 ms recommended. The firmware does not set it or check it.
+- **On AGV 16 it was 10 ms,** 100 frames a second from each sensor, according to the debug note's CAN log of
+  2026-11-16 (linked from the sensor notes). The log itself was not re-read here, and the setting was not read from
+  a sensor.
+- **The manual gives the sensor's own response time as 5 ms.**
+
+**The values:**
+
+| Value | Domain | Unit |
+|---|---|---|
+| What two bytes can carry | Whole numbers from −32768 to 32767 | |
+| $m_n$, what the sensor sends | Whole numbers from $-m_{max}$ to $m_{max}$: 151 values with the sample $m_{max}$, and 0 when the tape is centred under the bar | mm |
+| $\tilde{m}_n$, what the driver stores | $m_n$, or 0 for a "no tape" frame | mm |
+| $\bar{m}$, after the filter and offset | Multiples of ⅓ from $-m_{max} + g$ to $m_{max} + g$ | mm |
+| $e_f$, $e_b$ | The same as $\bar{m}$ | mm |
+| $e$ | Multiples of ⅙ from $-m_{max}$ to $m_{max}$, when $g = 0$ | mm |
+
+- **The unit is millimetres** `[i]`. The driver applies no scale factor and the code never names a unit. Millimetres
+  follows from the manual (±75 mm to 1 mm) and from how the value is used: it is combined directly with lengths in
+  mm, such as $\ell$, and with gains per mm.
+- **The driver does not check the range.** A value outside $\pm m_{max}$ would be used as it is.
+- **Which end of the bar reads positive is not confirmed.**
+- **What the sensor sends at the edge of its range, or over two strips, was not tested.** With two strips byte 1
+  changes, for example from `02` to `06`, and bytes 2 and 3 give the position of the one strip the sensor is
+  following. The debug note recorded exactly that on AGV 16's left sensor.
+
+**When a sensor loses the tape** `[v]`:
+
+- **The driver** stores 0 for each "no tape" frame, and reports "not on tape" until five frames in a row have seen
+  tape again. One lost frame does not change $\bar{m}$. With two, three and four lost frames among the five,
+  $\bar{m} - g$ steps to ⅔, ⅓ and then 0 of the last reading, one step per $T_m$.
+- **The straight-edge law does not look at the "on tape" flag.** `calc_diff` (`:2007-2090`) uses $\bar{m}$ either
+  way, so a sensor that has lost the tape reads as "no error at this end".
+- **Only the tape-lost guard acts on the flag** (see [Progress along the edge](#progress-along-the-edge)).
+- **The arc law does use the flag:** a wheel whose sensor is off the tape holds its last angle (`:1776-1777`).
+
+### From the measurement to the error
+
+The error $\mathbf{x} \in \mathbb{R}^2$ is computed from the measurement $\mathbf{y} \in \mathbb{R}^2$ (`:2084`)
+`[v]`:
+
+```math
+\mathbf{y} = \begin{bmatrix} e_f \\ e_b \end{bmatrix},
+\qquad
+\mathbf{x} = \begin{bmatrix} e \\ \psi \end{bmatrix}
+= \begin{bmatrix} \tfrac{1}{2}(e_f + e_b) \\ \operatorname{atan2}(e_f - e_b,\ \ell) \end{bmatrix}
+```
+
+- **$e$** is the average of the two offsets: how far the body centre is from the tape.
+- **$\psi$** comes from their difference over the sensor spacing: if the leading end is further off the tape than
+  the trailing end, the body is turned relative to the tape.
+
+## Tracking law on straight edges
+
+`calc_ctrl_decision` (`:1636-1765`) `[v]`.
+
+**Step 1: how fast the lateral error is changing** (`:1668-1673`). This is the input to the derivative term in
+step 2. $\Delta e_k$ is a scalar: the change in the lateral offset $e$ since the last tick, held within
+$\pm\Delta e_{max}$ so that one jump in a sensor reading cannot produce a large correction:
+
+```math
+\Delta e_k =
+\begin{cases}
+\Delta e_{max} & \text{if } e_k - e_{k-1} > \Delta e_{max} \\
+e_k - e_{k-1} & \text{if } -\Delta e_{max} \le e_k - e_{k-1} \le \Delta e_{max} \\
+-\Delta e_{max} & \text{if } e_k - e_{k-1} < -\Delta e_{max}
+\end{cases}
+```
+
+**Step 2: the corrections before their limits** (`:1679`, `:1691`). The lateral correction has a
+proportional and a derivative term, and the derivative term uses $\Delta e_k$ from step 1. The heading correction is
+proportional only:
+
+```math
+r_d = k_p\, e_k + k_d\, \Delta e_k, \qquad r_\psi = -k_a\, \psi_k
+```
+
+The same two lines in matrix form, with $\mathbf{r}_k \in \mathbb{R}^2$ and
+$\mathbf{K}_p, \mathbf{K}_d \in \mathbb{R}^{2 \times 2}$:
+
+```math
+\mathbf{r}_k = \begin{bmatrix} r_d \\ r_\psi \end{bmatrix}
+= \mathbf{K}_p \begin{bmatrix} e_k \\ \psi_k \end{bmatrix}
++ \mathbf{K}_d \begin{bmatrix} \Delta e_k \\ 0 \end{bmatrix},
+\qquad
+\mathbf{K}_p = \begin{bmatrix} k_p & 0 \\ 0 & -k_a \end{bmatrix},
+\qquad
+\mathbf{K}_d = \begin{bmatrix} k_d & 0 \\ 0 & 0 \end{bmatrix}
+```
+
+- **The first vector is the error** $\mathbf{x}_k$.
+- **The second vector is the derivative input.** Its first entry is $\Delta e_k$ from step 1. Its second entry is 0
+  because the code has no derivative term on heading. It is not $\mathbf{x}_k - \mathbf{x}_{k-1}$: the lateral entry
+  is limited and the heading entry is dropped.
+- **Both matrices are diagonal:** the lateral correction uses only the lateral error, and the heading correction
+  only the heading error.
+
+**Step 3: the limits** (`:1681-1682`, `:1692-1698`). $\mathbf{c} = [c_d, c_\psi]^\top \in \mathbb{R}^2$:
+
+```math
+c_d =
+\begin{cases}
+c_{d,max} & \text{if } r_d > c_{d,max} \\
+r_d & \text{if } -c_{d,max} \le r_d \le c_{d,max} \\
+-c_{d,max} & \text{if } r_d < -c_{d,max}
+\end{cases}
+\qquad
+c_\psi =
+\begin{cases}
+c_{\psi,max} & \text{if } r_\psi > c_{\psi,max} \\
+r_\psi & \text{if } -c_{\psi,max} \le r_\psi \le c_{\psi,max} \\
+-c_{\psi,max} & \text{if } r_\psi < -c_{\psi,max}
+\end{cases}
+```
+
+**Step 4: the velocity wanted at each wheel** (`:1720-1734`). $\mathbf{w}_f, \mathbf{w}_b \in \mathbb{R}^2$ are each
+the sum of three vectors in the body frame:
+
+```math
+\mathbf{w}_f = \mathbf{d}(\beta) + c_d\, \mathbf{d}(\beta - \psi - 90^\circ) + c_\psi\, \mathbf{e}_2
+```
+
+```math
+\mathbf{w}_b = \mathbf{d}(\beta) + c_d\, \mathbf{d}(\beta - \psi - 90^\circ) - c_\psi\, \mathbf{e}_2
+```
+
+| Term | What it is |
+|---|---|
+| $\mathbf{d}(\beta)$ | Travel: a unit vector along the travel direction, the same on both wheels |
+| $c_d \mathbf{d}(\beta - \psi - 90^\circ)$ | Slide: a push at right angles to the tape, the same on both wheels |
+| $\pm c_\psi \mathbf{e}_2$ | Rotate: opposite sideways pushes on the two wheels, which turn the body about its centre |
+
+The same thing as one product, with the mixing matrix $\mathbf{B} \in \mathbb{R}^{4 \times 3}$:
+
+```math
+\begin{bmatrix} \mathbf{w}_f \\ \mathbf{w}_b \end{bmatrix}
+= \mathbf{B} \begin{bmatrix} 1 \\ c_d \\ c_\psi \end{bmatrix},
+\qquad
+\mathbf{B} =
+\begin{bmatrix}
+\mathbf{d}(\beta) & \mathbf{d}(\beta - \psi - 90^\circ) & \mathbf{e}_2 \\
+\mathbf{d}(\beta) & \mathbf{d}(\beta - \psi - 90^\circ) & -\mathbf{e}_2
+\end{bmatrix}
+```
+
+If the two wheels were at different distances from the centre, the nearer wheel's $c_\psi$ would be scaled by the
+ratio of the distances (`:1689-1712`). The sample config gives both the same $\rho$.
+
+**Step 5: the input vector** (`:1736-1762`). $v$ is the travel speed of the body for this tick. It comes from the
+speed ramp in [Speed planning](#speed-planning) and does not depend on the tracking error. For each wheel
+$i \in \{f, b\}$:
+
+```math
+v_i = v\, \lVert \mathbf{w}_i \rVert, \qquad \delta_i = \operatorname{atan2}(w_{i,2},\ w_{i,1}),
+\qquad
+\mathbf{u} = \begin{bmatrix} v_f \\ \delta_f \\ v_b \\ \delta_b \end{bmatrix} \in \mathbb{R}^4
+```
+
+For backward and rightside travel the code then negates $v_i$ and adds 180° to $\delta_i$:
+
+```math
+(v_i,\ \delta_i) \leftarrow
+\begin{cases}
+(-v_i,\ \delta_i + 180^\circ) & \text{if the mode is backward or rightside} \\
+(v_i,\ \delta_i) & \text{if the mode is forward or leftside}
+\end{cases}
+```
+
+The steering angle therefore stays near 0° (forward, backward) or 90° (strafing), and the sign of the wheel speed
+gives the direction.
+
+<!-- widget: tracking-law -->
+
+### How large the wheel commands get
+
+`[i]`, derived from step 4.
+
+**Why the wheel speed is $v \lVert \mathbf{w}_i \rVert$.** $\mathbf{w}_i$ is the velocity wanted at the wheel, in
+units of $v$. Its travel term has length 1, so with no correction the wheel rolls at exactly $v$. A correction adds
+a second component, and the wheel then has to move diagonally: its speed is the length of the sum of the components,
+which is the square root of the sum of their squares.
+
+Writing step 4 out for the two cases, with $\psi$ small:
+
+| Case | $\mathbf{w}_f$ | $\mathbf{w}_b$ |
+|---|---|---|
+| Driving forward, $\beta = 0^\circ$ | $[1, c_\psi - c_d]^\top$ | $[1, -c_\psi - c_d]^\top$ |
+| Strafing left, $\beta = 90^\circ$ | $[c_d, 1 + c_\psi]^\top$ | $[c_d, 1 - c_\psi]^\top$ |
+
+- **Driving:** the 1 is along the travel direction, and both corrections are sideways. The front wheel's speed is
+  $v \sqrt{1 + (c_\psi - c_d)^2}$ and its steering angle is $\arctan(c_\psi - c_d)$.
+- **Strafing:** the travel direction is the body's $y$ axis, so the 1 is in the second entry. The rotation term
+  $c_\psi$ lies along the travel direction and changes the two wheels' speeds in opposite senses. The slide term
+  $c_d$ is at right angles to it. The front wheel's speed is $v \sqrt{c_d^2 + (1 + c_\psi)^2}$.
+
+The largest values, when both corrections are at their limits with the signs that add:
+
+| | Driving forward or backward | Strafing | With the sample values |
+|---|---|---|---|
+| Wheel speed | $v \sqrt{1 + (c_{d,max} + c_{\psi,max})^2}$ | $v \sqrt{c_{d,max}^2 + (1 + c_{\psi,max})^2}$ | $1.22 v$ and $1.36 v$ |
+| Steering angle away from its base | $\arctan(c_{d,max} + c_{\psi,max})$ | $\arctan\big(c_{d,max} / (1 - c_{\psi,max})\big)$ | 35.0° and 29.7° |
+
+- **The speed caps apply to $v$, not to the wheels.** A wheel can roll faster than $v_{max}$ by the factors above
+  while a correction is active.
+- **The steering angle when strafing must stay inside the driver's limit:**
+
+  ```math
+  90^\circ + \arctan\!\left(\frac{c_{d,max}}{1 - c_{\psi,max}}\right) \le \delta_{max}
+  ```
+
+  With the sample values this is 119.7° against 120°.
+
+**The sensor range bounds the error before the law's limits do** `[i]`. A sensor cannot report more than $m_{max}$
+either side, so with $g = 0$:
+
+```math
+\lvert e \rvert \le m_{max},
+\qquad
+\lvert \psi \rvert \le \arctan\!\left(\frac{2\, m_{max}}{\ell}\right)
+```
+
+| Quantity | Largest value | With the sample values |
+|---|---|---|
+| $r_d$ | $k_p\, m_{max} + k_d\, \Delta e_{max}$ | 0.423 against $c_{d,max}$ = 0.4 |
+| $\psi$, driving | $\arctan(2 m_{max} / \ell)$ | 3.50° |
+| $\psi$, strafing | $\arctan(2 m_{max} / \ell)$ | 5.73° |
+| $r_\psi$, driving | $k_a \arctan(2 m_{max} / \ell)$ | 0.280 against $c_{\psi,max}$ = 0.3 |
+| $r_\psi$, strafing | $k_a \arctan(2 m_{max} / \ell)$ | 0.459 against $c_{\psi,max}$ = 0.3 |
+
+- **The lateral limit is almost out of reach.** The proportional term alone gives at most $k_p m_{max}$ (0.375). The
+  limit engages only beyond $(c_{d,max} - k_d \Delta e_{max}) / k_p$ (70.4 mm) while the error is still growing at
+  $\Delta e_{max}$ per tick.
+- **The heading limit cannot be reached when driving**, and is reached when strafing beyond $c_{\psi,max} / k_a$
+  (3.75°).
+- **The largest values in the table above are therefore upper bounds.** When driving, the heading correction stays
+  below $c_{\psi,max}$.
+
+**The two travel cases look different at the wheels:**
+
+| | Lateral correction $c_d$ becomes | Heading correction $c_\psi$ becomes |
+|---|---|---|
+| Forward / backward | The same steering angle on both wheels | Opposite steering angles |
+| Strafing | The same steering angle on both wheels, away from 90° | A speed difference, $v(1 + c_\psi)$ and $v(1 - c_\psi)$ |
+
+The block comment at `:1650-1652` describes the heading correction as a steering-angle change that must be kept
+small when strafing. For this wheel layout the code does the opposite: when strafing, the heading correction is a
+speed difference, and it is the lateral correction that uses the steering range.
+
+## What the law does to the body
+
+The body slides sideways at $v c_d$ and yaws at $v c_\psi / \rho$ (in rad/s), independently `[i]`.
+
+**Without correction**, per mm travelled, a heading error turns into lateral error, because the travel vector
+follows the body axis and not the tape. **With correction**, the slide reduces $e$ and the rotation reduces $\psi$.
+For small $\psi$, with $\mathbf{F}, \mathbf{G} \in \mathbb{R}^{2 \times 2}$:
+
+```math
+\frac{d\mathbf{x}}{ds} \approx \mathbf{F}\, \mathbf{x} + \mathbf{G}\, \mathbf{c},
+\qquad
+\mathbf{F} = \begin{bmatrix} 0 & \dfrac{\pi}{180} \\ 0 & 0 \end{bmatrix},
+\qquad
+\mathbf{G} = \begin{bmatrix} -1 & 0 \\ 0 & \dfrac{180}{\pi \rho} \end{bmatrix}
+```
+
+Away from the limits, and ignoring the small derivative term, $\mathbf{c} = \mathbf{K}_p \mathbf{x}$, so with
+$\mathbf{A} \in \mathbb{R}^{2 \times 2}$:
+
+```math
+\frac{d\mathbf{x}}{ds} \approx \mathbf{A}\, \mathbf{x},
+\qquad
+\mathbf{A} = \mathbf{F} + \mathbf{G}\mathbf{K}_p
+= \begin{bmatrix} -k_p & \dfrac{\pi}{180} \\ 0 & -\dfrac{180\, k_a}{\pi \rho} \end{bmatrix}
+```
+
+| Entry of $\mathbf{A}$ | Unit | Meaning | With the sample values |
+|---|---|---|---|
+| $a_{11} = -k_p$ | 1/mm | Lateral error decays over $1 / k_p$ of travel | −0.0050; 200 mm |
+| $a_{12} = \pi / 180$ | mm/mm per deg | Each degree of heading error adds this much lateral error per mm travelled | 0.0175 |
+| $a_{21} = 0$ | deg/mm per mm | Lateral error does not disturb heading | 0 |
+| $a_{22} = -180 k_a / (\pi \rho)$ | 1/mm | Heading error decays over $\pi \rho / (180 k_a)$ of travel | −0.0052; 191 mm |
+
+Because $\mathbf{c}$ is a fraction of $v$, the response is fixed per distance travelled, not per second. In time:
+
+```math
+\frac{d\mathbf{x}}{dt} \approx v\, \mathbf{A}\, \mathbf{x},
+\qquad
+\text{time constants } \frac{1}{k_p\, v} \ \text{ and } \ \frac{\pi \rho}{180\, k_a\, v}
+```
+
+With the sample values both are about $200 / v$ seconds:
+
+| Travel speed $v$ | Time constant |
+|---|---|
+| 1000 mm/s | 0.2 s |
+| 400 mm/s | 0.5 s |
+| 200 mm/s | 1.0 s |
+| 70 mm/s | 2.9 s |
+
+Other consequences `[i]`:
+
+| Quantity | Expression | With the sample values |
+|---|---|---|
+| Lateral offset at which $c_d$ reaches its limit | $c_{d,max} / k_p$ | 80 mm, more than a sensor can report |
+| Heading error at which $c_\psi$ reaches its limit | $c_{\psi,max} / k_a$ | 3.75° |
+| Lead added by the derivative term | $k_d t_s / k_p$ | 24 ms, so it does little |
+| Standing lateral error per degree of steering zero offset (there is no integral term) | $\pi / (180 k_p)$ | 3.5 mm |
+
+## Speed planning
+
+`auto_run_running(bool first)` (`:1307`) sets the limits once per edge; `calc_run_speed` (`:1424`) ramps every tick
+`[v]`.
+
+**The ramp** (`:1593-1614`):
+
+```math
+v_{k+1} =
+\begin{cases}
+\min(v_k + a_{acc}\, t_s,\ v_{lim}) & \text{if } v_k < v_{lim} \\
+\max(v_k - a_{dec}\, t_s,\ v_{lim}) & \text{if } v_k > v_{lim} \\
+v_k & \text{if } v_k = v_{lim}
+\end{cases}
+```
+
+**The cruise speed for the edge** (`:1337-1354`). An edge with no speed uses the unloaded driving cap as
+$v_{edge}$:
+
+```math
+v_{cruise} =
+\begin{cases}
+v_{min} & \text{if } v_{edge} < v_{min} \\
+v_{edge} & \text{if } v_{min} \le v_{edge} \le v_{max} \\
+v_{max} & \text{if } v_{edge} > v_{max}
+\end{cases}
+```
+
+**The cap $v_{max}$** depends on travel mode and load (`:1348-1351`):
+
+| | Unloaded | Loaded |
+|---|---|---|
+| Forward / backward | Key `run_max_speed`, sample 1000 mm/s | Key `run_max_speed_load`, sample 800 mm/s |
+| Strafing | Key `max_slidespeed_limit`, sample 400 mm/s | Key `max_slidespeed_limit_load`, sample 200 mm/s |
+
+Loaded is one boolean, true when the lift is at the top (`GalaxyBattleShip/project.cpp:573-580`, set in
+`GalaxyBattleShip/MixLiftUnit.cpp:703`, `:987`).
+
+**The limit $v_{lim}$ the ramp heads for.** $v_{end}$ is $v_{min}$ before a stop, or the next edge's speed when
+passing through. Braking starts when the remaining distance is below $d$ (`:1479`, `:1525`):
+
+```math
+d = \frac{v}{a_{dec}} \cdot \frac{v + v_{end}}{2},
+\qquad
+v_{lim} =
+\begin{cases}
+0 & \text{if the vehicle is in the stop or brake state} \\
+v_{end} & \text{if braking has started} \\
+v_{cruise} & \text{otherwise}
+\end{cases}
+```
+
+- **$d$ is longer than the exact distance** $(v^2 - v_{end}^2) / (2 a_{dec})$. With the sample values, from
+  1000 mm/s to $v_{min}$: 4458 mm against 4146 mm.
+- **Final approach:** the last $d_{stop}$ before a stop runs at $v_{min}$. Before a stop, $d$ is measured to the
+  start of that approach.
+- **Stop:** when the end tag has been seen and less than $d_{pre}$ remains, the phase changes to `Step_Over` and the
+  speed ramps to zero at $a_{stop}$ (`calc_stop_speed`, `:1618`).
+- **External limit:** `dynamic_aim_speed`, set through `resetSpeed` (`:2465`), lowers $v_{lim}$ further (`:1590`).
+  Its callers were not traced here.
+- **Stop or brake state:** the deceleration is multiplied by `stop_level`; a negative level sets the speed to zero
+  at once (`:1434-1438`, `:1607`).
+
+<!-- widget: speed-ramp -->
+
+## Progress along the edge
+
+- **Distance:** each tick adds $\tfrac{1}{2}\lvert \Delta s_f + \Delta s_b \rvert$ to $s$ (`:1242`, `:2294`). An
+  increment above 100 mm in one tick is discarded; the 100 is hardcoded (`:1922-1925`).
+- **Tags:** the start tag sets $s$ to 0; the end tag sets it to the edge length minus $d_{tag}$ (`:1968-1980`).
+- **Pose:** $s$ is placed on the edge's line, arc or Bezier curve, and the heading is taken from the edge
+  (`:2301-2328`). The tape error $\mathbf{x}$ is not part of the reported pose.
+
+**Guards** `[v]`:
+
+- **Tape lost:** both sensors must see tape. The error is fatal after 200 ticks without it (hardcoded,
+  `LOST_JUDGE`, `:41`) or after key `blind_dis` of travel without it (sample 450 mm) (`:2332-2361`).
+- **Overrun:** more than 100 mm (hardcoded) past the end of the edge with no tag raises a fatal "lost tag"
+  (`:1449-1461`).
+
+## Arcs
+
+`calc_ctrl_decision_arc` (`:1766`) `[v]`. Here the subscripts are $l$ for the leading wheel and $t$ for the trailing
+wheel in the direction of travel. Each wheel steers from the tape offset at its own end, with its own gains. The
+trailing wheel's speed is scaled so both wheels have the same speed along the body axis:
+
+```math
+\delta_i = -(k_{p,arc}\, e_i + k_{d,arc}\, \Delta e_i) \quad \text{for } i \in \{l, t\},
+\qquad
+v_l = v, \qquad v_t = v \left\lvert \frac{\cos\delta_l}{\cos\delta_t} \right\rvert
+```
+
+$e_l = e_f$ and $e_t = e_b$, and each $\Delta e_i$ is limited to $\pm\Delta e_{max}$ as in step 1. A wheel whose
+sensor is off the tape holds its last angle. There is no limit on $\delta_i$ other than the driver's
+$\pm\delta_{max}$.
+
+## Rotation in place
+
+`preprocess_preTurnCtrl` (`:1001`) `[v]`:
+
+1. Stop and wait for both encoders to be still.
+2. Turn both wheels tangent to the circle about the body centre.
+3. Drive them in opposite directions at a rolling speed of $\rho \omega \pi / 180$, where $\omega$ follows its own
+   ramp (`calc_turn_speed`, `:823`): accelerate, decelerate, then hold a minimum rate near the target.
+4. The angle turned is integrated from the encoders:
+   $\Delta\theta = \tfrac{1}{2}(\Delta s_b / \rho - \Delta s_f / \rho)$.
+5. Within key `pre_stop_angle` of the target (sample 2°), each wheel stops when its sensor finds the new tape near
+   its centre. If the tape is not found, the turn stops key `allow_turn_incream` past the target (sample 25°).
+6. Turn the wheels back to the base angle for the next edge.
+
+## What does not vary
+
+Relevant to requirements 7.4 and 7.5 (gains by speed and load):
+
+- **Tracking gains are fixed.** $\mathbf{K}_p$ and $\mathbf{K}_d$ do not depend on speed, load or travel direction
+  `[v]`.
+- **Only the cap $v_{max}$ varies**, by travel mode and by the loaded boolean.
+- **The correction limits $c_{d,max}$ and $c_{\psi,max}$ cannot be changed without a rebuild.**
+- **`max_pos_bias` is loaded but never used** (`:3339`).
+- **`m_s_Dec_k_Param` is computed and then commented out of the deceleration formulas** (`:1607`, `:1609`, `:1627`).
+
+## Why it is probably built this way
+
+The first point is stated in the code. The rest are inferences `[i]`.
+
+- **Slide, don't steer.** The comment at `:1644` says it uses a "translation law", not the rotation law of
+  differential-drive vehicles. Two steerable wheels can move the body sideways without turning it, so the vehicle
+  stays parallel to the tape while it corrects.
+- **Corrections scaled by speed.** One gain set gives the same path shape at every speed. The cost is that the loop
+  gets faster in time as speed rises, with no allowance for steering lag.
+- **The limits protect the steering range.** With the hardcoded $c_{d,max}$ and $c_{\psi,max}$, the strafing worst
+  case is 0.3° inside $\delta_{max}$. The two values look chosen for that.
+- **No integral term.** Sliding sideways makes the error a pure integral of the command, so proportional control
+  reaches zero on a straight tape with ideal wheels.
+- **Tape, tags and encoders.** Tape gives only sideways position, so tags supply the absolute position along the
+  edge, and the slow final approach absorbs the tag detection delay.
+- **One vector formula for four directions.** Only $\beta$ and the sensor pair change, which is why strafing and
+  driving share gains.
+
+## Open questions
+
+- Do the signs in `calc_diff` and the limits $c_{d,max}$ and $c_{\psi,max}$ behave as described on the vehicle? A
+  log of $\mathbf{x}$ and $\mathbf{u}$ on a straight edge would settle it.
+- How fast do the steering axes respond? With the sample values the loop's time constant at 1000 mm/s is about
+  0.2 s, which may be close to the steering lag.
+- What values does each vehicle's `iconfig.yaml` hold for the parameters above?
+- Is $T_m$ 10 ms on every sensor of every vehicle? The filter's delay is a multiple of it. A CAN capture on the
+  vehicle, or the sensor's configuration tool, would show it.
+- Which end of each sensor bar reads positive, and what does a sensor send at the edge of its range or over two
+  strips?
