@@ -254,12 +254,17 @@
   by the parent session on Jon's word: tip `30abf03ae`; `git range-diff` shows the
   seven patches identical, and main's new commits touch no scheduler,
   motion_planner, common_ros or planner_core file. CI reruns on `30abf03ae`.
+  **Skills review (2026-11-24, at `d5cbb4eb7`):** `SW2-1203_tray_assignment/skills_review.md`, revised
+  with Codex's check. Jon: every item in this PR, including the `Expected` return and the
+  main-loop extraction that `plan.md` section 4 gave to SW2-484. Done 2026-11-24: six commits on local
+  `jmg/SW2-1203/six-commits` (`41120463e` .. `1ebf4e93f`), checks green, not pushed; PR body draft updated, not posted.
   API cleanup (`api_cleanup_proposal.md`) folded into the seven, and #1084 (merged as `b19de26a6`) ported into
   the module (2026-11-24): held-tray helpers in `masks`, used by `ChooseEmptyTray`, `FindTrayParkingPlan`, the
   main-loop mask and the failure texts; #1084's three `ResolveBlockingTrays` tests moved to
   `tray_blocking_trays_tests`. Scripts: scratchpad `port.py`/`port_sites.py`. Local tip `92de6b818` on
-  `b19de26a6`; every commit builds, module tests pass, recording check unchanged, tidy 0. Awaiting Jon's
-  force-push (lease `30abf03ae`). Left: rebase over SW2-1190 when it merges; PR body update (text ready).
+  `b19de26a6`; every commit builds, module tests pass, recording check unchanged, tidy 0. Force-pushed by
+  Jon 2026-11-24 (origin matches). Left: rebase over SW2-1190 when it merges; PR body posted for `92de6b818` (2026-11-24). Rebased in place onto main `0c91dfda0` and force-pushed by the parent session on Jon's
+  word: tip `d5cbb4eb7`, range-diff identical; not built or tested on that head; CI reruns.
 - **Job expansion as free functions surveyed (2026-11-23, `job_expansion_free_functions/survey.md`):** feasible and
   recommended once SW2-1203 merges. Design (a), a module over `GarageServices` + `PlanContext&`, as its own ticket (draft
   in the survey) in parallel with SW2-484 and before SW2-1204. Seven open questions for Jon; nothing created in Jira.

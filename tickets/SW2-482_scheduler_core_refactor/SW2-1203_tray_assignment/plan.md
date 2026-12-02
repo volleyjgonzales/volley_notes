@@ -164,6 +164,9 @@ Rough size: +1100 / −750, most of it moved code and tests. Tidy after commits 
 
 ## 4. Left to later tickets
 
+- **Moved into this PR (Jon, 2026-11-24):** `FindTrayParkingPlan` returning `stdx::Expected`, and the
+  main loop's blocker clearing extracted from `Scheduler::AssignTrays` (`skills_review.md` items 12, 13).
+
 - **SW2-484:** solver interface, `DefaultSolver`, adapter, `Scheduler::AssignTrays` through an injected
   solver; deleting `TrayAssignmentState`, `RecordTransitionOccupancy`, `OrderAfterPriorOccupants`,
   `AssignDestinationAndUnblockingMoves`, `EmitMoveChain`, `CommitRootMove`; the two behaviour fixes
