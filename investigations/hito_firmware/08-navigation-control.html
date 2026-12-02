@@ -215,6 +215,8 @@ details.params summary { cursor: pointer; color: var(--primary); }
 .s-tape { stroke: var(--tape); } .f-tape { fill: var(--tape); }
 .s-red { stroke: var(--red); } .f-red { fill: var(--red); }
 .s-slate { stroke: var(--slate); } .f-slate { fill: var(--slate); }
+svg text.f-accent-text { fill: var(--accent); }
+[data-widget="can-frame"] .readout td:nth-child(3) { font-family: var(--sans); }
 svg text.f-red { fill: var(--red); } svg text.f-green { fill: var(--green); }
 .s-green { stroke: var(--green); } .f-green { fill: var(--green); }
 .f-none { fill: none; }
@@ -267,7 +269,7 @@ window.MathJax = {
 <div class="layout">
   <nav id="toc" aria-label="Sections">
     <div class="toc-title">Sections</div>
-    <a class="toc-l2" href="#summary">Summary</a><a class="toc-l2" href="#where-the-code-lives">Where the code lives</a><a class="toc-l2" href="#notation-and-variables">Notation and variables</a><a class="toc-l3" href="#parameters-configured-or-hardcoded">Parameters: configured or hardcoded</a><a class="toc-l3" href="#signals-measured-or-computed-each-tick">Signals: measured or computed each tick</a><a class="toc-l3" href="#vectors">Vectors</a><a class="toc-l3" href="#matrices">Matrices</a><a class="toc-l3" href="#the-input-vector-entry-by-entry">The input vector, entry by entry</a><a class="toc-l2" href="#vehicle-and-measurements">Vehicle and measurements</a><a class="toc-l3" href="#how-e_yf-and-e_yb-are-obtained">How <span class="mi">\(e_{y,f}\)</span> and <span class="mi">\(e_{y,b}\)</span> are obtained</a><a class="toc-l3" href="#what-a-sensor-can-output">What a sensor can output</a><a class="toc-l3" href="#from-the-measurement-to-the-error">From the measurement to the error</a><a class="toc-l2" href="#tracking-law-on-straight-edges">Tracking law on straight edges</a><a class="toc-l3" href="#how-large-the-wheel-commands-get">How large the wheel commands get</a><a class="toc-l2" href="#what-the-law-does-to-the-body">What the law does to the body</a><a class="toc-l2" href="#speed-planning">Speed planning</a><a class="toc-l2" href="#progress-along-the-edge">Progress along the edge</a><a class="toc-l2" href="#arcs">Arcs</a><a class="toc-l2" href="#rotation-in-place">Rotation in place</a><a class="toc-l2" href="#what-does-not-vary">What does not vary</a><a class="toc-l2" href="#why-it-is-probably-built-this-way">Why it is probably built this way</a><a class="toc-l2" href="#open-questions">Open questions</a>
+    <a class="toc-l2" href="#summary">Summary</a><a class="toc-l2" href="#where-the-code-lives">Where the code lives</a><a class="toc-l2" href="#notation-and-variables">Notation and variables</a><a class="toc-l3" href="#parameters-configured-or-hardcoded">Parameters: configured or hardcoded</a><a class="toc-l3" href="#signals-measured-or-computed-each-tick">Signals: measured or computed each tick</a><a class="toc-l3" href="#vectors">Vectors</a><a class="toc-l3" href="#matrices">Matrices</a><a class="toc-l3" href="#the-input-vector-entry-by-entry">The input vector, entry by entry</a><a class="toc-l2" href="#vehicle-and-measurements">Vehicle and measurements</a><a class="toc-l3" href="#how-e_yf-and-e_yb-are-obtained">How <span class="mi">\(e_{y,f}\)</span> and <span class="mi">\(e_{y,b}\)</span> are obtained</a><a class="toc-l3" href="#what-a-sensor-can-output">What a sensor can output</a><a class="toc-l3" href="#reading-a-sensor-frame-byte-by-byte">Reading a sensor frame, byte by byte</a><a class="toc-l3" href="#from-the-measurement-to-the-error">From the measurement to the error</a><a class="toc-l2" href="#tracking-law-on-straight-edges">Tracking law on straight edges</a><a class="toc-l3" href="#how-large-the-wheel-commands-get">How large the wheel commands get</a><a class="toc-l2" href="#what-the-law-does-to-the-body">What the law does to the body</a><a class="toc-l2" href="#speed-planning">Speed planning</a><a class="toc-l2" href="#progress-along-the-edge">Progress along the edge</a><a class="toc-l2" href="#arcs">Arcs</a><a class="toc-l2" href="#rotation-in-place">Rotation in place</a><a class="toc-l2" href="#what-does-not-vary">What does not vary</a><a class="toc-l2" href="#why-it-is-probably-built-this-way">Why it is probably built this way</a><a class="toc-l2" href="#open-questions">Open questions</a>
   </nav>
   <main id="doc">
     <h1>08. Navigation control</h1>
@@ -1080,46 +1082,107 @@ notes in <a href="../hito_mag_sensors/README.md">../hito_mag_sensors/README.md</
 <figure class="static-fig"><a href="../hito_mag_sensors/figures/agv_mag_sensor_layout.svg" target="_blank" rel="noopener"><img src="../hito_mag_sensors/figures/agv_mag_sensor_layout.svg" alt="The four tape sensors on the vehicle, and one sensor bar with its 16 sensing points and reading scale" loading="lazy"></a><figcaption>The four tape sensors on the vehicle, and one sensor bar with its 16 sensing points and reading scale. Click to open at full size.</figcaption></figure>
 <p>Panel B of the figure is one sensor bar: 16 sensing points 10 mm apart, and the reading scale from −75 to +75 mm.</p>
 <figure class="widget" data-widget="sensor-bar"><noscript>This figure needs JavaScript.</noscript></figure>
-<p><strong>The frame</strong> (<code>dealCanFrame</code>, <code>hinson_mgs.cpp:86-109</code>). A frame of any other length counts as &quot;no tape&quot;.</p>
+<p>Each frame carries one position and two status bytes. How its bytes are split into fields, and what the strip
+status means, is in <a href="#reading-a-sensor-frame-byte-by-byte">Reading a sensor frame, byte by byte</a>.</p>
+<p><strong>The sensor maker's manual</strong> is in this repository:
+<a href="../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf">cns-mgs-160n_manual_v1.6.6_google_translate.pdf</a> (CNS-MGS-160N manual V1.6.6, 75
+pages, copied from Drive on 2026-12-02). It is a machine translation; the original Chinese file is not in Drive. Page
+numbers below are the ones printed at the foot of its pages.</p>
+<p><strong>The sensor measures more than this frame carries.</strong> From the manual (<a href="../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=26">section 6.1, p. 26-27</a>; <a href="../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=33">section 7.1, p. 33-35</a>; <a href="../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=52">section 7.3, p. 52-59</a>):</p>
+<ul>
+<li><strong>Up to three strips.</strong> The sensor can follow three strips at once, which the manual calls left, middle and
+right, and it holds a position for each. A single strip always counts as the middle one. With two, the one nearer
+the bar's centre is the middle one.</li>
+<li><strong>How many positions reach the host depends on the protocol the sensor is set to:</strong></li>
+</ul>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th>Byte</th>
-<th>Content</th>
-<th>How the driver uses it</th>
+<th>Protocol</th>
+<th>What one message carries</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>0</td>
-<td>Status</td>
-<td>Non-zero raises &quot;mag sensor error&quot;, and the frame counts as &quot;no tape&quot;</td>
+<td>&quot;CAN-HS&quot;, the maker's own CAN protocol: a 4-byte frame sent with the sensor's address as its ID. <strong>This is the one the driver reads.</strong></td>
+<td>Status, strip status, and one position: that of the selected strip</td>
 </tr>
 <tr>
-<td>1</td>
-<td>Strip status: 1 for a strip on the left, 2 in the middle, 4 on the right, added together</td>
-<td>Zero means no tape, so <span class="mi" data-syms="26" tabindex="0">\(z_n = 0\)</span>. Any non-zero value means tape was seen, so <span class="mi" data-syms="26" tabindex="0">\(z_n = 1\)</span>. Which strips were seen is not used.</td>
+<td>CANopen</td>
+<td>One message with the selected strip's position, field strength and point count; another with the left, middle and right positions</td>
 </tr>
 <tr>
-<td>2, 3</td>
-<td><span class="mi" data-syms="25" tabindex="0">\(m_n\)</span> as a signed 16-bit integer, high byte first: the position of the strip the sensor is following</td>
-<td>Stored as the reading, with no scaling</td>
+<td>RS232 or RS485</td>
+<td>One reply with the left, middle and right positions</td>
 </tr>
 </tbody>
 </table></div>
-<p>The byte meanings are from the sensor manual (CNS-MGS-160N V1.6.6, section 7.2.4, machine translated), and they match
-what the driver does. Each frame therefore carries one number and two status bytes.</p>
+<ul>
+<li><strong>The selected strip</strong> is set by the second byte of the start frame: 0 for straight on (the middle strip), 1 for
+the left strip, 2 for the right strip, 3 for straight on at a fork. The driver always sends 0, because nothing
+calls <code>setSelectSide</code> <span class="mark mark-v" title="Verified: the cited lines were re-read by hand">verified</span>.</li>
+<li><strong>So this firmware gets one position per frame.</strong> Byte 1 tells it whether other strips are in view, and it does
+not look at that.</li>
+<li><strong>That the vehicles' sensors are set to the 4-byte frame is inferred</strong> <span class="mark mark-i" title="Inferred: a conclusion drawn from the code; it needs a test">inferred</span>: the driver discards a frame of any
+other length, and the debug note's CAN log shows the sensors' addresses as IDs with a status code and one
+position. The raw log was not re-read here.</li>
+<li><strong>The interface was built for two values.</strong> <code>getCenterData</code> returns a left and a right value and <code>calc_diff</code> has
+rules for both, but this driver fills both with the same number, as noted above.</li>
+</ul>
+<p><strong>Left, right and middle in the firmware source</strong> <span class="mark mark-v" title="Verified: the cited lines were re-read by hand">verified</span>. A search of every source and header file for these names
+(2026-12-02, at <code>185569a</code>) finds no structure holding three measurements. What exists:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Where</th>
+<th>What it is</th>
+<th>Used?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>enum SIDE_SELECT { Middle = 0, Right = 1, Left = 2 }</code> (<code>iElement/magsensors/hinson_mgs.h:22-27</code>)</td>
+<td>The strip the driver asks the sensor to follow, sent as the second byte of the start frame. It is a command, not a measurement.</td>
+<td>Only <code>Middle</code>. <code>setSelectSide</code> has no callers.</td>
+</tr>
+<tr>
+<td><code>left_side</code>, <code>right_side</code> (<code>hinson_mgs.h:40-41</code>)</td>
+<td>Two integers in the driver</td>
+<td>Both are set to the one position in the frame (<code>hinson_mgs.cpp:149</code>). <code>getOriginData</code>, which returns them, has no callers.</td>
+</tr>
+<tr>
+<td><code>getCenterData(l, r)</code> (<code>iPlat/device/magsensor.h</code>)</td>
+<td>Two outputs of the sensor interface</td>
+<td>Both get the same filtered value</td>
+</tr>
+<tr>
+<td><code>m_fork_attr</code>: 0 none, 1 left, 2 right (<code>inav_mag_ds.cpp:240</code>, <code>:496-508</code>)</td>
+<td>An edge's fork attribute, which picks the first or second output</td>
+<td>It makes no difference, since the two outputs are equal</td>
+</tr>
+<tr>
+<td><code>left_mag_dias_</code>, <code>right_mag_dias_</code>, with front and back (<code>iPlat/api/api_data.h:385-386</code>)</td>
+<td>The readings of the four sensors, reported as <code>LeftMagDias</code> and so on</td>
+<td>Yes, but these are four sensors, not three strips</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>The enum's codes are the reverse of the manual's</strong> <span class="mark mark-i" title="Inferred: a conclusion drawn from the code; it needs a test">inferred</span>. The manual gives 1 for the left strip and 2 for the
+right; the enum has <code>Right = 1</code> and <code>Left = 2</code>. It has no effect today, but it would matter if fork selection
+were switched on. The manual was read in machine translation, so check the original before relying on this.</li>
+</ul>
 <p><strong>How often a frame is sent:</strong></p>
 <ul>
 <li><strong>The sensor sends by itself.</strong> The driver sends one start frame (ID <code>0x80</code> + the sensor's address, bytes <code>88</code> and
 the branch choice) when it starts, and again whenever a sensor has been silent for key <code>offline_time_out</code> (sample
 100 ms) (<code>GalaxyBattleShip/project.cpp:618-641</code>, <code>:708-711</code>) <span class="mark mark-v" title="Verified: the cited lines were re-read by hand">verified</span>. After that the sensor broadcasts on its own.</li>
 <li><strong>The period <span class="mi" data-syms="8" tabindex="0">\(T_m\)</span> is a setting inside the sensor</strong>, the manual's &quot;CAN broadcast time&quot;: 0 (off) to 500 ms, with 5
-to 40 ms recommended. The firmware does not set it or check it.</li>
+to 40 ms recommended (<a href="../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=44">p. 44</a>). The firmware does not set it or check it.</li>
 <li><strong>On AGV 16 it was 10 ms,</strong> 100 frames a second from each sensor, according to the debug note's CAN log of
 2026-11-16 (linked from the sensor notes). The log itself was not re-read here, and the setting was not read from
 a sensor.</li>
-<li><strong>The manual gives the sensor's own response time as 5 ms.</strong></li>
+<li><strong>The manual gives the sensor's own response time as 5 ms</strong> (<a href="../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=4">p. 4</a>).</li>
 </ul>
 <p><strong>The values:</strong></p>
 <div class="table-wrap"><table>
@@ -1183,6 +1246,238 @@ way, so a sensor that has lost the tape reads as &quot;no error at this end&quot
 <li><strong>Only the tape-lost guard acts on the flag</strong> (see <a href="#progress-along-the-edge">Progress along the edge</a>).</li>
 <li><strong>The arc law does use the flag:</strong> a wheel whose sensor is off the tape holds its last angle (<code>:1776-1777</code>).</li>
 </ul>
+<h3 id="reading-a-sensor-frame-byte-by-byte">Reading a sensor frame, byte by byte</h3>
+<p><span class="mark mark-v" title="Verified: the cited lines were re-read by hand">verified</span> for what the driver does (<code>dealCanFrame</code>, <code>iElement/src/hinson_mgs.cpp:86-109</code>). The layout is the sensor
+maker's &quot;CAN-HS&quot; protocol, from the manual (<a href="../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=45">section 7.2.4, p. 45-48</a>).</p>
+<figure class="widget" data-widget="can-frame"><noscript>This figure needs JavaScript.</noscript></figure>
+<p><strong>What arrives.</strong> A CAN frame has an identifier, a length, and up to eight data bytes. For a tape sensor:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Size</th>
+<th>Content</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Identifier</td>
+<td>11 bits</td>
+<td>The sensor's address: key <code>node_id</code>, 33 to 36 in the sample config (<code>0x21</code> to <code>0x24</code>)</td>
+<td>Which sensor sent the frame. The driver is called only for its own identifier (<code>hinson_mgs.cpp:29</code>).</td>
+</tr>
+<tr>
+<td>Length</td>
+<td>4 bits</td>
+<td>4</td>
+<td>How many data bytes follow</td>
+</tr>
+<tr>
+<td>Data byte 0</td>
+<td>8 bits</td>
+<td>Sensor status</td>
+<td>0 is normal. Anything else is a sensor fault.</td>
+</tr>
+<tr>
+<td>Data byte 1</td>
+<td>8 bits</td>
+<td>Strip status</td>
+<td>Which strips the sensor sees: one bit each for left, middle and right. See below.</td>
+</tr>
+<tr>
+<td>Data bytes 2 and 3</td>
+<td>16 bits</td>
+<td>Position <span class="mi" data-syms="25" tabindex="0">\(m_n\)</span></td>
+<td>Where the selected strip is along the bar, in mm: one signed number, high byte first</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>The strip status, byte 1.</strong> The sensor can see up to three strips of tape under its bar at once. It names them by
+where they lie across the bar: left, middle and right. Byte 1 has one bit for each, and a bit is 1 when that strip is
+seen. Written as a number, the byte is the sum of the values of the bits that are set, which is what &quot;added
+together&quot; means: left counts 1, middle counts 2, right counts 4.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Byte 1</th>
+<th>Bits 2, 1, 0 (right, middle, left)</th>
+<th>Sum</th>
+<th>Strips seen</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>00</code></td>
+<td>0 0 0</td>
+<td>0</td>
+<td>None: no tape under the bar</td>
+</tr>
+<tr>
+<td><code>02</code></td>
+<td>0 1 0</td>
+<td>2</td>
+<td>Middle only. <strong>The normal case:</strong> one tape.</td>
+</tr>
+<tr>
+<td><code>03</code></td>
+<td>0 1 1</td>
+<td>2 + 1</td>
+<td>Middle and left</td>
+</tr>
+<tr>
+<td><code>06</code></td>
+<td>1 1 0</td>
+<td>4 + 2</td>
+<td>Middle and right. Recorded on AGV 16 when a second signal appeared.</td>
+</tr>
+<tr>
+<td><code>07</code></td>
+<td>1 1 1</td>
+<td>4 + 2 + 1</td>
+<td>All three</td>
+</tr>
+<tr>
+<td><code>01</code>, <code>04</code>, <code>05</code></td>
+<td>0 0 1, 1 0 0, 1 0 1</td>
+<td>1, 4, 4 + 1</td>
+<td>Left or right without a middle strip. Not expected: see the next point.</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>One strip is always &quot;middle&quot;</strong>, wherever it is under the bar. Left and right appear only when there is more than
+one strip: with two, the one nearer the bar's centre is the middle one and the other is left or right of it
+(<a href="../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=26">manual p. 26-27</a>).</li>
+<li><strong>The position in bytes 2 and 3 belongs to one strip only,</strong> the selected one, which is the middle strip unless
+the driver asks otherwise. It never does.</li>
+<li><strong>The driver uses byte 1 as yes or no.</strong> Zero means no tape. Any other value means tape, and how many strips there
+are is not looked at (<code>hinson_mgs.cpp:100</code>, <code>:146</code>).</li>
+</ul>
+<p><strong>The driver's steps</strong> on each frame, in order (<code>hinson_mgs.cpp</code>):</p>
+<ol>
+<li>
+<p><strong>Length</strong> (<code>:88</code>). If it is not 4, store 0 with &quot;no tape&quot; and stop.</p>
+</li>
+<li>
+<p><strong>Sensor status</strong> (<code>:93</code>). If byte 0 is not 0, raise &quot;mag sensor error&quot;, store 0 with &quot;no tape&quot; and stop.</p>
+</li>
+<li>
+<p><strong>Sign of life</strong> (<code>:99</code>). Note the time. A sensor is &quot;alive&quot; only while frames keep reaching this step.</p>
+</li>
+<li>
+<p><strong>Strip status</strong> (<code>:100</code>). If byte 1 is 0, store 0 with &quot;no tape&quot;.</p>
+</li>
+<li>
+<p><strong>Position</strong> (<code>:102</code>). Otherwise join bytes 2 and 3 into one signed 16-bit number. With <span class="mi">\(b_2\)</span> and <span class="mi">\(b_3\)</span> the two
+bytes as numbers from 0 to 255:</p>
+<div class="eq"><div class="eq-math">\[m_n =
+\begin{cases}
+256\, b_2 + b_3 &amp; \text{if } b_2 &lt; 128 \\
+256\, b_2 + b_3 - 65536 &amp; \text{if } b_2 \ge 128
+\end{cases}\]</div><div class="chips"><span class="chips-label">Symbols</span><button type="button" class="chip" data-sym="25"><span class="mi">\(m\)</span></button></div></div>
+</li>
+<li>
+<p><strong>Store</strong> (<code>:103</code>, <code>:143-149</code>). Put <span class="mi" data-syms="25" tabindex="0">\(m_n\)</span> in the five-frame cache with <span class="mi" data-syms="26" tabindex="0">\(z_n = 1\)</span>.</p>
+</li>
+</ol>
+<p><strong>Worked examples.</strong> These are built from the layout, not captured from a vehicle:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Data bytes</th>
+<th>Sensor status</th>
+<th>Strips</th>
+<th>Position</th>
+<th>What the driver stores</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>00 02 00 0C</code></td>
+<td>Normal</td>
+<td>Middle</td>
+<td>256 × 0 + 12 = +12 mm</td>
+<td>12, tape seen</td>
+</tr>
+<tr>
+<td><code>00 02 FF F2</code></td>
+<td>Normal</td>
+<td>Middle</td>
+<td>256 × 255 + 242 − 65536 = −14 mm</td>
+<td>−14, tape seen</td>
+</tr>
+<tr>
+<td><code>00 06 00 05</code></td>
+<td>Normal</td>
+<td>Middle and right</td>
+<td>+5 mm</td>
+<td>5, tape seen. The second strip goes unnoticed.</td>
+</tr>
+<tr>
+<td><code>00 00 00 00</code></td>
+<td>Normal</td>
+<td>None</td>
+<td>Not read</td>
+<td>0, no tape</td>
+</tr>
+<tr>
+<td><code>01 02 00 0C</code></td>
+<td>Fault</td>
+<td>Not read</td>
+<td>Not read</td>
+<td>0, no tape, and a sensor error</td>
+</tr>
+<tr>
+<td>Three bytes only</td>
+<td>Not read</td>
+<td>Not read</td>
+<td>Not read</td>
+<td>0, no tape</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>What the manual confirms, and what it leaves open:</strong></p>
+<ul>
+<li><strong>Confirmed:</strong> the identifier is the sensor's address, the length is 4, byte 0 is the sensor status, byte 1 is the
+strip status with the values 4, 2 and 1, and bytes 2 and 3 are the position of the selected strip
+(<a href="../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=47">p. 47</a>, with an example on <a href="../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=48">p. 48</a>).</li>
+<li><strong>Byte order is not stated for this protocol.</strong> &quot;High byte first&quot; is what the driver assumes. The manual's
+serial-protocol example uses the same order and the same form for a negative number, <code>FF F2</code> for −14 mm
+(<a href="../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=35">p. 35</a>) <span class="mark mark-i" title="Inferred: a conclusion drawn from the code; it needs a test">inferred</span>.</li>
+<li><strong>Three-byte frames are the sensor's other output mode,</strong> one bit per sensing point (<a href="../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=49">p. 49</a>). The
+manual's sequence diagram shows the sensor sending 3-byte frames until it receives the start frame, and 4-byte
+frames after it (<a href="../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=46">p. 46</a>) <span class="mark mark-i" title="Inferred: a conclusion drawn from the code; it needs a test">inferred</span>. That fits the firmware: 3-byte frames never reach step 3, so a
+sensor that has restarted looks silent, and the driver sends the start frame again.</li>
+</ul>
+<p><strong>The start frame,</strong> from the driver to the sensor (<code>sendHandShakeFrm</code>, <code>hinson_mgs.cpp:156-165</code>; manual
+<a href="../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=46">p. 46</a>):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Identifier</td>
+<td><code>0x80</code> + the sensor's address</td>
+</tr>
+<tr>
+<td>Length</td>
+<td>2</td>
+</tr>
+<tr>
+<td>Data byte 0</td>
+<td><code>88</code>, fixed</td>
+</tr>
+<tr>
+<td>Data byte 1</td>
+<td>The strip to follow: 0 straight on, 1 left, 2 right, 3 straight on at a fork (the manual's values). The driver always sends 0.</td>
+</tr>
+</tbody>
+</table></div>
 <h3 id="from-the-measurement-to-the-error">From the measurement to the error</h3>
 <p><strong>Three frames are involved.</strong> All are right-handed, seen from above, with angles counter-clockwise:</p>
 <div class="table-wrap"><table>
@@ -2317,6 +2612,172 @@ strips?</li>
     draw();
     fig.appendChild(H('p', { class: 'note' }, 'A frame marked ✕ saw no tape and is stored as 0. The spacing of the ' +
       'ticks is drawn for two frames per tick, which is what a 10 ms frame period gives with the 20 ms tick.'));
+  };
+
+  // ------------------------------------------------------------------ CAN frame bit fields
+  W['can-frame'] = function (fig) {
+    var SENSORS = [['front', 0x21], ['back', 0x22], ['left', 0x23], ['right', 0x24]];
+    var st = { id: 0x21, dlc: 4, b: [0, 2, 0, 12] };
+    var CW = 17, CH = 34, Y0 = 96, BG = 8;
+    var xId = 20, xLen = xId + 11 * CW + 14, xData = xLen + 4 * CW + 24;
+    function byteX(k) { return xData + k * (8 * CW + BG); }
+
+    fig.appendChild(H('h4', {}, 'One sensor frame, bit by bit'));
+    fig.appendChild(H('p', { class: 'lede' }, 'The boxes are the bits the program receives, in the order they arrive. ' +
+      'Thick lines separate the fields. Click a data bit to flip it, or use the controls, and read the decoding below.'));
+
+    var svg = S('svg', { viewBox: '0 0 900 236', role: 'img',
+                         'aria-label': 'A tape sensor CAN frame drawn as bit boxes: identifier, length and four data bytes' });
+    var FIELD = ['f-slate', 'f-accent', 'f-primary', 'f-primary'];
+    function group(x, n, cls, title, onClick) {
+      var cells = [];
+      for (var i = 0; i < n; i++) {
+        var r = S('rect', { x: x + i * CW, y: Y0, width: CW, height: CH, class: cls + ' s-muted', 'stroke-width': 0.7 });
+        var d = S('text', { x: x + i * CW + CW / 2, y: Y0 + CH / 2 + 5, 'text-anchor': 'middle', class: 'mono', 'font-size': 13 });
+        if (onClick) {
+          (function (bit) {
+            r.style.cursor = 'pointer';
+            r.addEventListener('click', function () { onClick(bit); });
+          })(n - 1 - i);
+        }
+        svg.appendChild(r); svg.appendChild(d);
+        cells.push({ r: r, d: d });
+      }
+      var frame = S('rect', { x: x, y: Y0, width: n * CW, height: CH, class: 'f-none s-ink', 'stroke-width': 2.2 });
+      frame.style.pointerEvents = 'none';
+      svg.appendChild(frame);
+      var name = S('text', { x: x + n * CW / 2, y: Y0 - 44, 'text-anchor': 'middle', class: 'strong' }, [title]);
+      var hex = S('text', { x: x + n * CW / 2, y: Y0 - 26, 'text-anchor': 'middle', class: 'mono strong', 'font-size': 15 });
+      svg.appendChild(name); svg.appendChild(hex);
+      return { cells: cells, hex: hex, frame: frame, name: name };
+    }
+    function brace(x1, x2, y, label, sub) {
+      svg.appendChild(S('path', { d: 'M' + x1 + ',' + (y - 5) + ' V' + y + ' H' + x2 + ' V' + (y - 5), class: 'f-none s-muted', 'stroke-width': 1.4 }));
+      svg.appendChild(S('text', { x: (x1 + x2) / 2, y: y + 16, 'text-anchor': 'middle', class: 'strong' }, [label]));
+      if (sub) svg.appendChild(S('text', { x: (x1 + x2) / 2, y: y + 31, 'text-anchor': 'middle', 'font-size': 11 }, [sub]));
+    }
+    var gId = group(xId, 11, 'f-faint', 'identifier, 11 bits'), gLen = group(xLen, 4, 'f-faint', 'length, 4 bits');
+    var gB = [0, 1, 2, 3].map(function (k) {
+      var g = group(byteX(k), 8, FIELD[k], 'data byte ' + k, function (bit) { st.b[k] ^= (1 << bit); sync(); draw(); });
+      for (var i = 0; i < 8; i++) {
+        svg.appendChild(S('text', { x: byteX(k) + i * CW + CW / 2, y: Y0 - 6, 'text-anchor': 'middle', class: 'mono', 'font-size': 8.5 },
+          [String(7 - i)]));
+      }
+      return g;
+    });
+    svg.appendChild(S('text', { x: xData - 6, y: Y0 - 6, 'text-anchor': 'end', 'font-size': 8.5 }, ['bit']));
+    var by = Y0 + CH + 16;
+    brace(xId, xId + 11 * CW, by, 'which sensor');
+    brace(xLen, xLen + 4 * CW, by, 'data bytes');
+    brace(byteX(0), byteX(0) + 8 * CW, by, 'sensor status', '0 = normal');
+    brace(byteX(1), byteX(1) + 8 * CW, by, 'strip status', 'one bit per strip');
+    brace(byteX(2), byteX(3) + 8 * CW, by, 'position of the selected strip', 'one signed 16-bit number in mm, high byte first');
+    ['R', 'M', 'L'].forEach(function (c, i) {
+      svg.appendChild(S('text', { x: byteX(1) + (5 + i) * CW + CW / 2, y: Y0 + CH + 11, 'text-anchor': 'middle', class: 'mono strong f-accent-text',
+                                  'font-size': 10 }, [c]));
+    });
+    svg.appendChild(S('text', { x: 20, y: 224, 'font-size': 11 },
+      ['R, M, L: the bits for the right, middle and left strip. Arrival order is left to right. The bits a CAN controller adds for ' +
+       'arbitration and error checking are left out.']));
+    fig.appendChild(svg);
+
+    // controls
+    var sPos = slider({ label: 'Position in bytes 2 and 3', min: -75, max: 75, step: 1, value: 12, unit: 'mm',
+                        on: function (x) { var u = x & 0xFFFF; st.b[2] = u >> 8; st.b[3] = u & 0xFF; draw(); } });
+    function check(id, label, get, set) {
+      var c = H('input', { type: 'checkbox', id: id });
+      c.addEventListener('change', function () { set(c.checked); draw(); });
+      c.sync = function () { c.checked = get(); };
+      return { el: H('label', { for: id }, [c, ' ' + label]), c: c };
+    }
+    var cks = [
+      check('cf-l', 'left strip', function () { return !!(st.b[1] & 1); }, function (on) { st.b[1] = on ? st.b[1] | 1 : st.b[1] & ~1; }),
+      check('cf-m', 'middle strip', function () { return !!(st.b[1] & 2); }, function (on) { st.b[1] = on ? st.b[1] | 2 : st.b[1] & ~2; }),
+      check('cf-r', 'right strip', function () { return !!(st.b[1] & 4); }, function (on) { st.b[1] = on ? st.b[1] | 4 : st.b[1] & ~4; }),
+      check('cf-e', 'sensor error', function () { return st.b[0] !== 0; }, function (on) { st.b[0] = on ? 1 : 0; }),
+      check('cf-s', 'only 3 data bytes', function () { return st.dlc !== 4; }, function (on) { st.dlc = on ? 3 : 4; })
+    ];
+    function sync() {
+      cks.forEach(function (k) { k.c.sync(); });
+      var v = (st.b[2] << 8) | st.b[3]; if (v > 32767) v -= 65536;
+      sPos.set(clamp(v, -75, 75));
+    }
+    function preset(label, dlc, b) {
+      return H('button', { type: 'button', class: 'btn', onclick: function () { st.dlc = dlc; st.b = b.slice(); sync(); draw(); } }, label);
+    }
+    fig.appendChild(H('div', { class: 'controls' }, [
+      select('Sensor', SENSORS.map(function (s) { return [String(s[1]), s[0] + ' (0x0' + s[1].toString(16) + ')']; }), String(st.id),
+        function (x) { st.id = parseInt(x, 10); draw(); }),
+      sPos.el
+    ]));
+    fig.appendChild(H('div', { class: 'row' }, cks.map(function (k) { return k.el; })));
+    fig.appendChild(H('div', { class: 'row' }, [
+      H('span', {}, 'Try:'), preset('+12 mm', 4, [0, 2, 0x00, 0x0C]), preset('−14 mm', 4, [0, 2, 0xFF, 0xF2]),
+      preset('Two strips, +5 mm', 4, [0, 6, 0x00, 0x05]), preset('No tape', 4, [0, 0, 0, 0]),
+      preset('Sensor error', 4, [1, 2, 0x00, 0x0C]), preset('3-byte frame', 3, [0, 2, 0x00, 0x0C])
+    ]));
+    var table = H('table', { class: 'readout' });
+    fig.appendChild(H('div', { class: 'table-wrap' }, table));
+    fig.appendChild(H('p', { class: 'note' }, 'The examples are built from the layout, not captured from a vehicle. ' +
+      '"Two strips, +5 mm" is the reading the debug note decoded on AGV 16 when the left sensor picked up a second signal.'));
+
+    function setBits(g, value, n) {
+      for (var i = 0; i < n; i++) {
+        var bit = (value >> (n - 1 - i)) & 1;
+        g.cells[i].d.textContent = String(bit);
+        g.cells[i].r.setAttribute('fill-opacity', bit ? 0.5 : 0.14);
+        g.cells[i].d.setAttribute('class', 'mono' + (bit ? ' strong' : ''));
+      }
+    }
+    function draw() {
+      var name = SENSORS.filter(function (s) { return s[1] === st.id; })[0][0];
+      setBits(gId, st.id, 11); gId.hex.textContent = '0x0' + st.id.toString(16);
+      setBits(gLen, st.dlc, 4); gLen.hex.textContent = String(st.dlc);
+      gB.forEach(function (g, k) {
+        var absent = k >= st.dlc;
+        setBits(g, st.b[k], 8);
+        g.hex.textContent = absent ? 'not sent' : hex2(st.b[k]);
+        g.cells.forEach(function (c) {
+          c.r.setAttribute('opacity', absent ? 0.25 : 1); c.d.setAttribute('opacity', absent ? 0.25 : 1);
+          if (absent) c.d.textContent = '·';
+        });
+        g.frame.setAttribute('stroke-dasharray', absent ? '5 4' : '');
+      });
+      var b = st.b, raw = (b[2] << 8) | b[3], val = raw > 32767 ? raw - 65536 : raw;
+      var strips = [[1, 'left'], [2, 'middle'], [4, 'right']].filter(function (s) { return b[1] & s[0]; }).map(function (s) { return s[1]; });
+      var rows = [];
+      rows.push(['Identifier', '0x0' + st.id.toString(16) + ' = ' + st.id, 'the ' + name + ' sensor (config key <code>node_id</code>)']);
+      var stored, seen, why;
+      if (st.dlc !== 4) {
+        rows.push(['Step 1: length', String(st.dlc), 'not 4 <span class="badge warn">stored as "no tape"</span> the remaining steps are skipped']);
+        stored = 0; seen = false; why = 'The frame also does not count as a sign of life from the sensor.';
+      } else {
+        rows.push(['Step 1: length', '4', 'accepted']);
+        if (b[0] !== 0) {
+          rows.push(['Step 2: byte 0, sensor status', hex2(b[0]), 'not 0 <span class="badge warn">sensor error raised, stored as "no tape"</span>']);
+          stored = 0; seen = false; why = 'The frame also does not count as a sign of life from the sensor.';
+        } else {
+          rows.push(['Steps 2 and 3: byte 0, sensor status', '00', 'normal; the frame counts as a sign of life']);
+          var other = (b[1] & ~7) ? ' and unknown bits' : '';
+          rows.push(['Step 4: byte 1, strip status', hex2(b[1]) + ' = binary ' + ('0000000' + b[1].toString(2)).slice(-8),
+                     b[1] === 0 ? 'no strip <span class="badge warn">stored as "no tape"</span>'
+                       : (strips.join(' and ') || 'none of the three') + other + ' <span class="badge ok">tape seen</span>' +
+                         (strips.length > 1 ? ' The driver does not notice that there is more than one strip.' : '')]);
+          if (b[1] === 0) { stored = 0; seen = false; why = 'Bytes 2 and 3 are not read.'; }
+          else {
+            rows.push(['Step 5: bytes 2 and 3, position', hex2(b[2]) + ' ' + hex2(b[3]),
+                       '256 × ' + b[2] + ' + ' + b[3] + ' = ' + raw + (raw > 32767 ? '; ' + raw + ' − 65536 = ' + val : '') + ' → <b>' +
+                       (val > 0 ? '+' : '') + val + ' mm</b>' +
+                       (Math.abs(val) > 75 ? ' <span class="badge warn">outside ±75 mm; the driver uses it anyway</span>' : '')]);
+            stored = val; seen = true; why = '';
+          }
+        }
+      }
+      rows.push(['Step 6: stored by the driver', '<i>m̃</i><sub>n</sub> = ' + stored + ' mm, <i>z</i><sub>n</sub> = ' + (seen ? 1 : 0),
+                 (seen ? 'a reading' : 'a "no tape" frame') + (why ? '. ' + why : '')]);
+      table.innerHTML = rows.map(function (r) { return '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td><td>' + r[2] + '</td></tr>'; }).join('');
+    }
+    sync(); draw();
   };
 
   // ------------------------------------------------------------------ error geometry

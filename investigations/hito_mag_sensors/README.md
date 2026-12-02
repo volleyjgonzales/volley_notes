@@ -28,6 +28,9 @@ Both scripts take their dimensions and drawing helpers from `scripts/figkit.py`.
 
 `sources/` holds the two images the figure is drawn from: `hito_wheel_locations.png` (from Drive) and
 `cns-mgs-160n_manual_p7.png` (page 7 of the Hinson manual, rendered from the Drive PDF).
+It also holds the manual itself, `cns-mgs-160n_manual_v1.6.6_google_translate.pdf` (75 pages, machine translated,
+copied from Drive on 2026-12-02). The CAN frame layout from its section 7.2.4 is explained in
+[../hito_firmware/08-navigation-control.html](../hito_firmware/08-navigation-control.html).
 
 ## The magnetic sensor
 

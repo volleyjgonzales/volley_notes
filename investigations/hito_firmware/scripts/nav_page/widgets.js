@@ -405,6 +405,172 @@
       'ticks is drawn for two frames per tick, which is what a 10 ms frame period gives with the 20 ms tick.'));
   };
 
+  // ------------------------------------------------------------------ CAN frame bit fields
+  W['can-frame'] = function (fig) {
+    var SENSORS = [['front', 0x21], ['back', 0x22], ['left', 0x23], ['right', 0x24]];
+    var st = { id: 0x21, dlc: 4, b: [0, 2, 0, 12] };
+    var CW = 17, CH = 34, Y0 = 96, BG = 8;
+    var xId = 20, xLen = xId + 11 * CW + 14, xData = xLen + 4 * CW + 24;
+    function byteX(k) { return xData + k * (8 * CW + BG); }
+
+    fig.appendChild(H('h4', {}, 'One sensor frame, bit by bit'));
+    fig.appendChild(H('p', { class: 'lede' }, 'The boxes are the bits the program receives, in the order they arrive. ' +
+      'Thick lines separate the fields. Click a data bit to flip it, or use the controls, and read the decoding below.'));
+
+    var svg = S('svg', { viewBox: '0 0 900 236', role: 'img',
+                         'aria-label': 'A tape sensor CAN frame drawn as bit boxes: identifier, length and four data bytes' });
+    var FIELD = ['f-slate', 'f-accent', 'f-primary', 'f-primary'];
+    function group(x, n, cls, title, onClick) {
+      var cells = [];
+      for (var i = 0; i < n; i++) {
+        var r = S('rect', { x: x + i * CW, y: Y0, width: CW, height: CH, class: cls + ' s-muted', 'stroke-width': 0.7 });
+        var d = S('text', { x: x + i * CW + CW / 2, y: Y0 + CH / 2 + 5, 'text-anchor': 'middle', class: 'mono', 'font-size': 13 });
+        if (onClick) {
+          (function (bit) {
+            r.style.cursor = 'pointer';
+            r.addEventListener('click', function () { onClick(bit); });
+          })(n - 1 - i);
+        }
+        svg.appendChild(r); svg.appendChild(d);
+        cells.push({ r: r, d: d });
+      }
+      var frame = S('rect', { x: x, y: Y0, width: n * CW, height: CH, class: 'f-none s-ink', 'stroke-width': 2.2 });
+      frame.style.pointerEvents = 'none';
+      svg.appendChild(frame);
+      var name = S('text', { x: x + n * CW / 2, y: Y0 - 44, 'text-anchor': 'middle', class: 'strong' }, [title]);
+      var hex = S('text', { x: x + n * CW / 2, y: Y0 - 26, 'text-anchor': 'middle', class: 'mono strong', 'font-size': 15 });
+      svg.appendChild(name); svg.appendChild(hex);
+      return { cells: cells, hex: hex, frame: frame, name: name };
+    }
+    function brace(x1, x2, y, label, sub) {
+      svg.appendChild(S('path', { d: 'M' + x1 + ',' + (y - 5) + ' V' + y + ' H' + x2 + ' V' + (y - 5), class: 'f-none s-muted', 'stroke-width': 1.4 }));
+      svg.appendChild(S('text', { x: (x1 + x2) / 2, y: y + 16, 'text-anchor': 'middle', class: 'strong' }, [label]));
+      if (sub) svg.appendChild(S('text', { x: (x1 + x2) / 2, y: y + 31, 'text-anchor': 'middle', 'font-size': 11 }, [sub]));
+    }
+    var gId = group(xId, 11, 'f-faint', 'identifier, 11 bits'), gLen = group(xLen, 4, 'f-faint', 'length, 4 bits');
+    var gB = [0, 1, 2, 3].map(function (k) {
+      var g = group(byteX(k), 8, FIELD[k], 'data byte ' + k, function (bit) { st.b[k] ^= (1 << bit); sync(); draw(); });
+      for (var i = 0; i < 8; i++) {
+        svg.appendChild(S('text', { x: byteX(k) + i * CW + CW / 2, y: Y0 - 6, 'text-anchor': 'middle', class: 'mono', 'font-size': 8.5 },
+          [String(7 - i)]));
+      }
+      return g;
+    });
+    svg.appendChild(S('text', { x: xData - 6, y: Y0 - 6, 'text-anchor': 'end', 'font-size': 8.5 }, ['bit']));
+    var by = Y0 + CH + 16;
+    brace(xId, xId + 11 * CW, by, 'which sensor');
+    brace(xLen, xLen + 4 * CW, by, 'data bytes');
+    brace(byteX(0), byteX(0) + 8 * CW, by, 'sensor status', '0 = normal');
+    brace(byteX(1), byteX(1) + 8 * CW, by, 'strip status', 'one bit per strip');
+    brace(byteX(2), byteX(3) + 8 * CW, by, 'position of the selected strip', 'one signed 16-bit number in mm, high byte first');
+    ['R', 'M', 'L'].forEach(function (c, i) {
+      svg.appendChild(S('text', { x: byteX(1) + (5 + i) * CW + CW / 2, y: Y0 + CH + 11, 'text-anchor': 'middle', class: 'mono strong f-accent-text',
+                                  'font-size': 10 }, [c]));
+    });
+    svg.appendChild(S('text', { x: 20, y: 224, 'font-size': 11 },
+      ['R, M, L: the bits for the right, middle and left strip. Arrival order is left to right. The bits a CAN controller adds for ' +
+       'arbitration and error checking are left out.']));
+    fig.appendChild(svg);
+
+    // controls
+    var sPos = slider({ label: 'Position in bytes 2 and 3', min: -75, max: 75, step: 1, value: 12, unit: 'mm',
+                        on: function (x) { var u = x & 0xFFFF; st.b[2] = u >> 8; st.b[3] = u & 0xFF; draw(); } });
+    function check(id, label, get, set) {
+      var c = H('input', { type: 'checkbox', id: id });
+      c.addEventListener('change', function () { set(c.checked); draw(); });
+      c.sync = function () { c.checked = get(); };
+      return { el: H('label', { for: id }, [c, ' ' + label]), c: c };
+    }
+    var cks = [
+      check('cf-l', 'left strip', function () { return !!(st.b[1] & 1); }, function (on) { st.b[1] = on ? st.b[1] | 1 : st.b[1] & ~1; }),
+      check('cf-m', 'middle strip', function () { return !!(st.b[1] & 2); }, function (on) { st.b[1] = on ? st.b[1] | 2 : st.b[1] & ~2; }),
+      check('cf-r', 'right strip', function () { return !!(st.b[1] & 4); }, function (on) { st.b[1] = on ? st.b[1] | 4 : st.b[1] & ~4; }),
+      check('cf-e', 'sensor error', function () { return st.b[0] !== 0; }, function (on) { st.b[0] = on ? 1 : 0; }),
+      check('cf-s', 'only 3 data bytes', function () { return st.dlc !== 4; }, function (on) { st.dlc = on ? 3 : 4; })
+    ];
+    function sync() {
+      cks.forEach(function (k) { k.c.sync(); });
+      var v = (st.b[2] << 8) | st.b[3]; if (v > 32767) v -= 65536;
+      sPos.set(clamp(v, -75, 75));
+    }
+    function preset(label, dlc, b) {
+      return H('button', { type: 'button', class: 'btn', onclick: function () { st.dlc = dlc; st.b = b.slice(); sync(); draw(); } }, label);
+    }
+    fig.appendChild(H('div', { class: 'controls' }, [
+      select('Sensor', SENSORS.map(function (s) { return [String(s[1]), s[0] + ' (0x0' + s[1].toString(16) + ')']; }), String(st.id),
+        function (x) { st.id = parseInt(x, 10); draw(); }),
+      sPos.el
+    ]));
+    fig.appendChild(H('div', { class: 'row' }, cks.map(function (k) { return k.el; })));
+    fig.appendChild(H('div', { class: 'row' }, [
+      H('span', {}, 'Try:'), preset('+12 mm', 4, [0, 2, 0x00, 0x0C]), preset('−14 mm', 4, [0, 2, 0xFF, 0xF2]),
+      preset('Two strips, +5 mm', 4, [0, 6, 0x00, 0x05]), preset('No tape', 4, [0, 0, 0, 0]),
+      preset('Sensor error', 4, [1, 2, 0x00, 0x0C]), preset('3-byte frame', 3, [0, 2, 0x00, 0x0C])
+    ]));
+    var table = H('table', { class: 'readout' });
+    fig.appendChild(H('div', { class: 'table-wrap' }, table));
+    fig.appendChild(H('p', { class: 'note' }, 'The examples are built from the layout, not captured from a vehicle. ' +
+      '"Two strips, +5 mm" is the reading the debug note decoded on AGV 16 when the left sensor picked up a second signal.'));
+
+    function setBits(g, value, n) {
+      for (var i = 0; i < n; i++) {
+        var bit = (value >> (n - 1 - i)) & 1;
+        g.cells[i].d.textContent = String(bit);
+        g.cells[i].r.setAttribute('fill-opacity', bit ? 0.5 : 0.14);
+        g.cells[i].d.setAttribute('class', 'mono' + (bit ? ' strong' : ''));
+      }
+    }
+    function draw() {
+      var name = SENSORS.filter(function (s) { return s[1] === st.id; })[0][0];
+      setBits(gId, st.id, 11); gId.hex.textContent = '0x0' + st.id.toString(16);
+      setBits(gLen, st.dlc, 4); gLen.hex.textContent = String(st.dlc);
+      gB.forEach(function (g, k) {
+        var absent = k >= st.dlc;
+        setBits(g, st.b[k], 8);
+        g.hex.textContent = absent ? 'not sent' : hex2(st.b[k]);
+        g.cells.forEach(function (c) {
+          c.r.setAttribute('opacity', absent ? 0.25 : 1); c.d.setAttribute('opacity', absent ? 0.25 : 1);
+          if (absent) c.d.textContent = '·';
+        });
+        g.frame.setAttribute('stroke-dasharray', absent ? '5 4' : '');
+      });
+      var b = st.b, raw = (b[2] << 8) | b[3], val = raw > 32767 ? raw - 65536 : raw;
+      var strips = [[1, 'left'], [2, 'middle'], [4, 'right']].filter(function (s) { return b[1] & s[0]; }).map(function (s) { return s[1]; });
+      var rows = [];
+      rows.push(['Identifier', '0x0' + st.id.toString(16) + ' = ' + st.id, 'the ' + name + ' sensor (config key <code>node_id</code>)']);
+      var stored, seen, why;
+      if (st.dlc !== 4) {
+        rows.push(['Step 1: length', String(st.dlc), 'not 4 <span class="badge warn">stored as "no tape"</span> the remaining steps are skipped']);
+        stored = 0; seen = false; why = 'The frame also does not count as a sign of life from the sensor.';
+      } else {
+        rows.push(['Step 1: length', '4', 'accepted']);
+        if (b[0] !== 0) {
+          rows.push(['Step 2: byte 0, sensor status', hex2(b[0]), 'not 0 <span class="badge warn">sensor error raised, stored as "no tape"</span>']);
+          stored = 0; seen = false; why = 'The frame also does not count as a sign of life from the sensor.';
+        } else {
+          rows.push(['Steps 2 and 3: byte 0, sensor status', '00', 'normal; the frame counts as a sign of life']);
+          var other = (b[1] & ~7) ? ' and unknown bits' : '';
+          rows.push(['Step 4: byte 1, strip status', hex2(b[1]) + ' = binary ' + ('0000000' + b[1].toString(2)).slice(-8),
+                     b[1] === 0 ? 'no strip <span class="badge warn">stored as "no tape"</span>'
+                       : (strips.join(' and ') || 'none of the three') + other + ' <span class="badge ok">tape seen</span>' +
+                         (strips.length > 1 ? ' The driver does not notice that there is more than one strip.' : '')]);
+          if (b[1] === 0) { stored = 0; seen = false; why = 'Bytes 2 and 3 are not read.'; }
+          else {
+            rows.push(['Step 5: bytes 2 and 3, position', hex2(b[2]) + ' ' + hex2(b[3]),
+                       '256 × ' + b[2] + ' + ' + b[3] + ' = ' + raw + (raw > 32767 ? '; ' + raw + ' − 65536 = ' + val : '') + ' → <b>' +
+                       (val > 0 ? '+' : '') + val + ' mm</b>' +
+                       (Math.abs(val) > 75 ? ' <span class="badge warn">outside ±75 mm; the driver uses it anyway</span>' : '')]);
+            stored = val; seen = true; why = '';
+          }
+        }
+      }
+      rows.push(['Step 6: stored by the driver', '<i>m̃</i><sub>n</sub> = ' + stored + ' mm, <i>z</i><sub>n</sub> = ' + (seen ? 1 : 0),
+                 (seen ? 'a reading' : 'a "no tape" frame') + (why ? '. ' + why : '')]);
+      table.innerHTML = rows.map(function (r) { return '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td><td>' + r[2] + '</td></tr>'; }).join('');
+    }
+    sync(); draw();
+  };
+
   // ------------------------------------------------------------------ error geometry
   W['error-geometry'] = function (fig) {
     var MODES = {

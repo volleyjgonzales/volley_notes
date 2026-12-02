@@ -327,16 +327,52 @@ Panel B of the figure is one sensor bar: 16 sensing points 10 mm apart, and the 
 
 <!-- widget: sensor-bar -->
 
-**The frame** (`dealCanFrame`, `hinson_mgs.cpp:86-109`). A frame of any other length counts as "no tape".
+Each frame carries one position and two status bytes. How its bytes are split into fields, and what the strip
+status means, is in [Reading a sensor frame, byte by byte](#reading-a-sensor-frame-byte-by-byte).
 
-| Byte | Content | How the driver uses it |
+**The sensor maker's manual** is in this repository:
+[cns-mgs-160n_manual_v1.6.6_google_translate.pdf](../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf) (CNS-MGS-160N manual V1.6.6, 75
+pages, copied from Drive on 2026-12-02). It is a machine translation; the original Chinese file is not in Drive. Page
+numbers below are the ones printed at the foot of its pages.
+
+**The sensor measures more than this frame carries.** From the manual ([section 6.1, p. 26-27](../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=26); [section 7.1, p. 33-35](../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=33); [section 7.3, p. 52-59](../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=52)):
+
+- **Up to three strips.** The sensor can follow three strips at once, which the manual calls left, middle and
+  right, and it holds a position for each. A single strip always counts as the middle one. With two, the one nearer
+  the bar's centre is the middle one.
+- **How many positions reach the host depends on the protocol the sensor is set to:**
+
+| Protocol | What one message carries |
+|---|---|
+| "CAN-HS", the maker's own CAN protocol: a 4-byte frame sent with the sensor's address as its ID. **This is the one the driver reads.** | Status, strip status, and one position: that of the selected strip |
+| CANopen | One message with the selected strip's position, field strength and point count; another with the left, middle and right positions |
+| RS232 or RS485 | One reply with the left, middle and right positions |
+
+- **The selected strip** is set by the second byte of the start frame: 0 for straight on (the middle strip), 1 for
+  the left strip, 2 for the right strip, 3 for straight on at a fork. The driver always sends 0, because nothing
+  calls `setSelectSide` `[v]`.
+- **So this firmware gets one position per frame.** Byte 1 tells it whether other strips are in view, and it does
+  not look at that.
+- **That the vehicles' sensors are set to the 4-byte frame is inferred** `[i]`: the driver discards a frame of any
+  other length, and the debug note's CAN log shows the sensors' addresses as IDs with a status code and one
+  position. The raw log was not re-read here.
+- **The interface was built for two values.** `getCenterData` returns a left and a right value and `calc_diff` has
+  rules for both, but this driver fills both with the same number, as noted above.
+
+**Left, right and middle in the firmware source** `[v]`. A search of every source and header file for these names
+(2026-12-02, at `185569a`) finds no structure holding three measurements. What exists:
+
+| Where | What it is | Used? |
 |---|---|---|
-| 0 | Status | Non-zero raises "mag sensor error", and the frame counts as "no tape" |
-| 1 | Strip status: 1 for a strip on the left, 2 in the middle, 4 on the right, added together | Zero means no tape, so $z_n = 0$. Any non-zero value means tape was seen, so $z_n = 1$. Which strips were seen is not used. |
-| 2, 3 | $m_n$ as a signed 16-bit integer, high byte first: the position of the strip the sensor is following | Stored as the reading, with no scaling |
+| `enum SIDE_SELECT { Middle = 0, Right = 1, Left = 2 }` (`iElement/magsensors/hinson_mgs.h:22-27`) | The strip the driver asks the sensor to follow, sent as the second byte of the start frame. It is a command, not a measurement. | Only `Middle`. `setSelectSide` has no callers. |
+| `left_side`, `right_side` (`hinson_mgs.h:40-41`) | Two integers in the driver | Both are set to the one position in the frame (`hinson_mgs.cpp:149`). `getOriginData`, which returns them, has no callers. |
+| `getCenterData(l, r)` (`iPlat/device/magsensor.h`) | Two outputs of the sensor interface | Both get the same filtered value |
+| `m_fork_attr`: 0 none, 1 left, 2 right (`inav_mag_ds.cpp:240`, `:496-508`) | An edge's fork attribute, which picks the first or second output | It makes no difference, since the two outputs are equal |
+| `left_mag_dias_`, `right_mag_dias_`, with front and back (`iPlat/api/api_data.h:385-386`) | The readings of the four sensors, reported as `LeftMagDias` and so on | Yes, but these are four sensors, not three strips |
 
-The byte meanings are from the sensor manual (CNS-MGS-160N V1.6.6, section 7.2.4, machine translated), and they match
-what the driver does. Each frame therefore carries one number and two status bytes.
+- **The enum's codes are the reverse of the manual's** `[i]`. The manual gives 1 for the left strip and 2 for the
+  right; the enum has `Right = 1` and `Left = 2`. It has no effect today, but it would matter if fork selection
+  were switched on. The manual was read in machine translation, so check the original before relying on this.
 
 **How often a frame is sent:**
 
@@ -344,11 +380,11 @@ what the driver does. Each frame therefore carries one number and two status byt
   the branch choice) when it starts, and again whenever a sensor has been silent for key `offline_time_out` (sample
   100 ms) (`GalaxyBattleShip/project.cpp:618-641`, `:708-711`) `[v]`. After that the sensor broadcasts on its own.
 - **The period $T_m$ is a setting inside the sensor**, the manual's "CAN broadcast time": 0 (off) to 500 ms, with 5
-  to 40 ms recommended. The firmware does not set it or check it.
+  to 40 ms recommended ([p. 44](../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=44)). The firmware does not set it or check it.
 - **On AGV 16 it was 10 ms,** 100 frames a second from each sensor, according to the debug note's CAN log of
   2026-11-16 (linked from the sensor notes). The log itself was not re-read here, and the setting was not read from
   a sensor.
-- **The manual gives the sensor's own response time as 5 ms.**
+- **The manual gives the sensor's own response time as 5 ms** ([p. 4](../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=4)).
 
 **The values:**
 
@@ -379,6 +415,98 @@ what the driver does. Each frame therefore carries one number and two status byt
   way, so a sensor that has lost the tape reads as "no error at this end".
 - **Only the tape-lost guard acts on the flag** (see [Progress along the edge](#progress-along-the-edge)).
 - **The arc law does use the flag:** a wheel whose sensor is off the tape holds its last angle (`:1776-1777`).
+
+### Reading a sensor frame, byte by byte
+
+`[v]` for what the driver does (`dealCanFrame`, `iElement/src/hinson_mgs.cpp:86-109`). The layout is the sensor
+maker's "CAN-HS" protocol, from the manual ([section 7.2.4, p. 45-48](../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=45)).
+
+<!-- widget: can-frame -->
+
+**What arrives.** A CAN frame has an identifier, a length, and up to eight data bytes. For a tape sensor:
+
+| Part | Size | Content | Meaning |
+|---|---|---|---|
+| Identifier | 11 bits | The sensor's address: key `node_id`, 33 to 36 in the sample config (`0x21` to `0x24`) | Which sensor sent the frame. The driver is called only for its own identifier (`hinson_mgs.cpp:29`). |
+| Length | 4 bits | 4 | How many data bytes follow |
+| Data byte 0 | 8 bits | Sensor status | 0 is normal. Anything else is a sensor fault. |
+| Data byte 1 | 8 bits | Strip status | Which strips the sensor sees: one bit each for left, middle and right. See below. |
+| Data bytes 2 and 3 | 16 bits | Position $m_n$ | Where the selected strip is along the bar, in mm: one signed number, high byte first |
+
+**The strip status, byte 1.** The sensor can see up to three strips of tape under its bar at once. It names them by
+where they lie across the bar: left, middle and right. Byte 1 has one bit for each, and a bit is 1 when that strip is
+seen. Written as a number, the byte is the sum of the values of the bits that are set, which is what "added
+together" means: left counts 1, middle counts 2, right counts 4.
+
+| Byte 1 | Bits 2, 1, 0 (right, middle, left) | Sum | Strips seen |
+|---|---|---|---|
+| `00` | 0 0 0 | 0 | None: no tape under the bar |
+| `02` | 0 1 0 | 2 | Middle only. **The normal case:** one tape. |
+| `03` | 0 1 1 | 2 + 1 | Middle and left |
+| `06` | 1 1 0 | 4 + 2 | Middle and right. Recorded on AGV 16 when a second signal appeared. |
+| `07` | 1 1 1 | 4 + 2 + 1 | All three |
+| `01`, `04`, `05` | 0 0 1, 1 0 0, 1 0 1 | 1, 4, 4 + 1 | Left or right without a middle strip. Not expected: see the next point. |
+
+- **One strip is always "middle"**, wherever it is under the bar. Left and right appear only when there is more than
+  one strip: with two, the one nearer the bar's centre is the middle one and the other is left or right of it
+  ([manual p. 26-27](../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=26)).
+- **The position in bytes 2 and 3 belongs to one strip only,** the selected one, which is the middle strip unless
+  the driver asks otherwise. It never does.
+- **The driver uses byte 1 as yes or no.** Zero means no tape. Any other value means tape, and how many strips there
+  are is not looked at (`hinson_mgs.cpp:100`, `:146`).
+
+**The driver's steps** on each frame, in order (`hinson_mgs.cpp`):
+
+1. **Length** (`:88`). If it is not 4, store 0 with "no tape" and stop.
+2. **Sensor status** (`:93`). If byte 0 is not 0, raise "mag sensor error", store 0 with "no tape" and stop.
+3. **Sign of life** (`:99`). Note the time. A sensor is "alive" only while frames keep reaching this step.
+4. **Strip status** (`:100`). If byte 1 is 0, store 0 with "no tape".
+5. **Position** (`:102`). Otherwise join bytes 2 and 3 into one signed 16-bit number. With $b_2$ and $b_3$ the two
+   bytes as numbers from 0 to 255:
+
+   ```math
+   m_n =
+   \begin{cases}
+   256\, b_2 + b_3 & \text{if } b_2 < 128 \\
+   256\, b_2 + b_3 - 65536 & \text{if } b_2 \ge 128
+   \end{cases}
+   ```
+
+6. **Store** (`:103`, `:143-149`). Put $m_n$ in the five-frame cache with $z_n = 1$.
+
+**Worked examples.** These are built from the layout, not captured from a vehicle:
+
+| Data bytes | Sensor status | Strips | Position | What the driver stores |
+|---|---|---|---|---|
+| `00 02 00 0C` | Normal | Middle | 256 × 0 + 12 = +12 mm | 12, tape seen |
+| `00 02 FF F2` | Normal | Middle | 256 × 255 + 242 − 65536 = −14 mm | −14, tape seen |
+| `00 06 00 05` | Normal | Middle and right | +5 mm | 5, tape seen. The second strip goes unnoticed. |
+| `00 00 00 00` | Normal | None | Not read | 0, no tape |
+| `01 02 00 0C` | Fault | Not read | Not read | 0, no tape, and a sensor error |
+| Three bytes only | Not read | Not read | Not read | 0, no tape |
+
+**What the manual confirms, and what it leaves open:**
+
+- **Confirmed:** the identifier is the sensor's address, the length is 4, byte 0 is the sensor status, byte 1 is the
+  strip status with the values 4, 2 and 1, and bytes 2 and 3 are the position of the selected strip
+  ([p. 47](../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=47), with an example on [p. 48](../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=48)).
+- **Byte order is not stated for this protocol.** "High byte first" is what the driver assumes. The manual's
+  serial-protocol example uses the same order and the same form for a negative number, `FF F2` for −14 mm
+  ([p. 35](../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=35)) `[i]`.
+- **Three-byte frames are the sensor's other output mode,** one bit per sensing point ([p. 49](../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=49)). The
+  manual's sequence diagram shows the sensor sending 3-byte frames until it receives the start frame, and 4-byte
+  frames after it ([p. 46](../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=46)) `[i]`. That fits the firmware: 3-byte frames never reach step 3, so a
+  sensor that has restarted looks silent, and the driver sends the start frame again.
+
+**The start frame,** from the driver to the sensor (`sendHandShakeFrm`, `hinson_mgs.cpp:156-165`; manual
+[p. 46](../hito_mag_sensors/sources/cns-mgs-160n_manual_v1.6.6_google_translate.pdf#page=46)):
+
+| Part | Content |
+|---|---|
+| Identifier | `0x80` + the sensor's address |
+| Length | 2 |
+| Data byte 0 | `88`, fixed |
+| Data byte 1 | The strip to follow: 0 straight on, 1 left, 2 right, 3 straight on at a fork (the manual's values). The driver always sends 0. |
 
 ### From the measurement to the error
 

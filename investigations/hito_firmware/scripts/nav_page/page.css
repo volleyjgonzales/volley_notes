@@ -208,6 +208,8 @@ details.params summary { cursor: pointer; color: var(--primary); }
 .s-tape { stroke: var(--tape); } .f-tape { fill: var(--tape); }
 .s-red { stroke: var(--red); } .f-red { fill: var(--red); }
 .s-slate { stroke: var(--slate); } .f-slate { fill: var(--slate); }
+svg text.f-accent-text { fill: var(--accent); }
+[data-widget="can-frame"] .readout td:nth-child(3) { font-family: var(--sans); }
 svg text.f-red { fill: var(--red); } svg text.f-green { fill: var(--green); }
 .s-green { stroke: var(--green); } .f-green { fill: var(--green); }
 .f-none { fill: none; }
