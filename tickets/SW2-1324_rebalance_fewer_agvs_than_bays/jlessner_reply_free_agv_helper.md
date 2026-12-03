@@ -1,0 +1,1 @@
+Agreed, `CountAgvsFreeForTrayMoves` now calls `IsAgvFreeForTrayMoves`, which moved to `scheduler/utils.hpp` (next to `IsCarryingTray`) since it only reads the garage state, so parallel fill and standby share one definition.

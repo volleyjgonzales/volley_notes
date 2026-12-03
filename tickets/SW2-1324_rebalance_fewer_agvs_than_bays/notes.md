@@ -448,3 +448,47 @@ volley-in-container tidy jmg/SW2-1203/tray-assignment-module
 - main 89e7f969e (#1122) removes the bay-commanded VRC moves / lift bridge; garage_safety_checker BLift rule
   (RTR or VEHICLE_INSERTED) unchanged. SW2-1324 not yet rebased onto it.
 - Sim-in-cloud 7 fills on the fix running: container /tmp/sw2_1324_sim/out_fix5_*.
+
+## Review fixes (Codex + fable, 2026-12-02), pushed 89f458bbd
+- Codex review saved as codex_review_5c93b91d6.md; fable session confirmed all three findings.
+- P1 reverse heading: `CollectBliftLifts` other_floor_stops from `GetVerticesAtGarageNode` (190@-90 included).
+  Tests: facing_west variants of `MoveJob.AgvToBLiftUpperStopOnlyWhenItsBayIsIdle` and
+  `BayJob.TransitionToInsertWaitsForAgvOffLift`.
+- P1 exit off the carriage: `GetLiftFreeTime` counts edges starting or ending on an upper stop. Test
+  `BayJob.TransitionToInsertWaitsForAgvToLeaveLift` (a1 on 190, r2 on floor 1).
+- P2 harness: `SchedulerJobTracker.require_payload`/`set_payload_id`; patron arrival matches by payload, stops the
+  bay timer. src/scenario/test/test_patron_arrival_event.py (2 cases). All new tests fail without their fix.
+- Comments: 9 of 10 removed; kept `// Mirrors the dispatcher's garage_safety_checker.`
+- Suites: motion_planner 89, scheduler 222 (recordings), advanced 7, scenario 2; tidy 0. Rebased pecos_all fills on
+  5c93b91d6: 2 AGVs pass; 1 AGV 36/36 placed, timed out parking the last car.
+- Not done: Codex renames/helper extraction; fable minor findings (carriage return, cycle guards, standby gate).
+
+## Greptile P1: route eviction replays plan.tray_moves (pushed 5d00e063b, 2026-12-02)
+- Repro (Codex): StallReachedPastAgvOnCharger + empty t504 on W22, P19 free -> on 3e3c58884 the insert failed
+  "Cannot find path from 21@90 to 17@90". Test `InsertJob.StallReachedPastAgvOnChargerAfterBlockingTrayMove`
+  (state car_in_b21_tray_on_w22_p15_p17_p19_free_a1_on_charger_14).
+- Fix: `AddRouteBlockers` per leg + `FindParkingPlanByEvictingRouteBlockers` replays plan.tray_moves on a copy,
+  then the car's leg; evictions still planned on the original state. Plan: a2 moves t504 to P19, a1 C14->C10, car
+  to P15. No existing recording changed; scheduler 227 (only main's 3 stale recordings fail with checks), tidy 0.
+- pecos_all fills on the replay build: 2 AGVs PASS 36/36, 0 failed jobs; 1 AGV 36/36, timed out parking the last car.
+- Bay-state port to main #1081 (aa1121aed): IsVrcMovableInBayState uses AWAITING_INSERT_JOB; IsBayTakingCar lists
+  the new insert states; test states renumbered. Main's own recordings FailsWhenBayTransitionTrapsAgv,
+  OrdersLiftsAroundBayTransitions, UsesAgvFreedByBayTransition are stale on main (text only).
+- Greptile reply drafted in greptile_reply_route_eviction.md for Jon.
+
+## 2026-12-03: rebase onto main 86310aafb
+- #1108 rebased cleanly (main added only sim_metrics/docs) and pushed as 889d9d830; PR body note updated.
+- All 16 other local branches rebased; arkona-fixes conflict in dispatch_tests.cpp (both sides added a test) resolved by keeping both; lift-chain, stash-stopgap, m12-fill05 restacked onto it. Local branches unbuilt.
+- Pushed also SW2-1350 (#1098, 3ef3fb6ab) and SW2-1190 (no PR, already on remote, 65536b4ce).
+- 2026-12-03: route-eviction refactor folded (AddRouteBlockers -> FindRouteBlockers + MergeRouteBlockers, move_blockers/plan_blockers); 37/37 targeted tests, tidy 0; pushed fcdc6acda; PR body note updated.
+- 2026-12-03: bool naming pass: overlaps_route->is_blocking_route, IsCarriedLeg->IsLoadedAgvMove, is_lift_use->is_bl148_lift_node; folded and pushed (13f2e221b), build ok, insert/bay_job/eviction tests pass, tidy 0.
+- 2026-12-03: all branches rebased onto main 26bdf1eee (central_api only); pushed #1108 3737eaf51, #1098 7c9cde298, SW2-1190 e31ef07e2.
+- 2026-12-03: Jon L comment (traversability_mask.cpp:43): moved IsVrcMovableInBayState to common_ros discrete_garage_state_utils, dispatcher uses it; folded into the VRC commit, pushed 92bdce2b0. common_ros 274, motion_planner 89, bay_job 16, move_job 7 pass; tidy 0. Draft reply: jlessner_reply_vrc_idle_state.md.
+- 2026-12-03: posted reply to Jon L (idle-state list). New Jon L comments: (1) nit shared "free AGV" helper job_expansion CountAgvsFreeForTrayMoves vs agv_assignment IsAgvFreeForTrayMoves; (2) does BLift fix cover SW2-1361 (Broadway stocking AGV stuck in BLift 300 after transition-to-insert)? FindVrcOccupant only checks non_bay_stops, not an AGV on the bay node itself; TransitionToInsertWaitsForAgvToLeaveVrc has a1 on 190 (non-bay stop), not the bay node. Needs repro/scenario before claiming. Review worktree: scratchpad pr1108-wt @92bdce2b0.
+- 2026-12-03: shared helper change made (uncommitted) in worktree pr1108-wt: IsAgvFreeForTrayMoves moved to scheduler/utils.{hpp,cpp}, CountAgvsFreeForTrayMoves calls it. Formatted via container clang-format; unbuilt (container mounts only ~/volley); not committed (hooks need the container).
+- 2026-12-03: shared helper folded into rebalance commit, pushed 1c42915db (base main e4f76ef08; another session had rebased to 355aa1479). agv_assignment 9, bay_job 16, insert_job 26, bay_rebalancing 14 pass; tidy 0. ~/volley switched back to SW2-1350. Draft reply: jlessner_reply_free_agv_helper.md.
+- 2026-12-03: Jira sweep. Proposed: SW2-667 closed by harness commit (bay snapshot removed, payload/candidate-bay match); SW2-1248 relates (route eviction only for scheduler-chosen destinations, not rebalance fill to an explicit bay; unevictable AGVs excluded); SW2-1361 relates pending bay-node scenario; SW2-809 relates (shared IsVrcMovableInBayState = its option c); SW2-1210, SW2-1288, SW2-1121(done), SW2-1284(done), SW2-1190, SW2-1355, SW2-1273, SW2-1187 relate. Not linked yet.
+- 2026-12-03: applied 11 Relates links from SW2-1324 via acli (667,1248,1361,809,1210,1288,1121,1284,1355,1273,1187); no comments or transitions.
+- 2026-12-03: created SW2-1417 (Task, parent SW2-1068) for dispatch refused-command timeout; linked Relates to SW2-1324, 1361, 809, 1187. Reply to Jon L drafted: jlessner_reply_refused_command_ticket.md (not posted).
+- 2026-12-03: posted SW2-1417 reply on #1108.
+- 2026-12-03: SW2-1417 reworded (dispatcher in central, command from the scheduler plan, dispatcher fails the job or raises a fault); summary now "Dispatcher: fail a job, or raise a fault, when the safety checker keeps refusing a command from its plan". #1108 CI 39 pass/3 skipped at 1d6266ef4.
