@@ -12,6 +12,12 @@
       "runtimeExecutable": "python3",
       "runtimeArgs": ["-m", "http.server", "8011", "--directory", "presentations/scheduler_package/site/dist"],
       "port": 8011
+    },
+    {
+      "name": "scheduler-deck",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "8010", "--directory", "presentations/scheduler_package/deck/dist"],
+      "port": 8010
     }
   ]
 }
