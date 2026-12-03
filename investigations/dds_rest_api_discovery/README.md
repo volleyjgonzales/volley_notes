@@ -17,8 +17,6 @@ All in `/home/jon-gonzales/repos/volley_notes/investigations/dds_rest_api_discov
 2. `handoff.md`, section "For tomorrow": the exact state and how to resume.
 3. `plan.md`: sections 1, 3 (hypotheses H1-H7), 5 (experiments, especially E8 and "The investigation
    branch"), 6 and 9. Skip the long script in 4.3; it's the old one.
-4. `reviews/codex_dds_review_1.md`: an independent review; its corrections are already folded into the plan.
-5. `results/2026-11-04/README.md`: the raw logs and every script, and where each runs.
 
 Use these as references when needed, not end to end:
 - `../../garage/troubleshooting_reference.md`: every command used on the garage, and how to read its output
@@ -58,7 +56,7 @@ The running log is `../../SW2-482_notes.md`, section "Review log". The last item
   - Wired into `rest_api.py`, behind `REST_API_DDS_DIAG=1` / `FASTDDS_WARNINGS=1`, which `launcher/central_nodes.py` sets.
 - **Images:** `dds-diag-29712d9` is in comb's local registry `central-comb:4000`, with all five images. They were built
   from the laptop with `tools/local-runtime-deploy`, not CI. **Not deployed yet.**
-- **Attempt script:** `results/2026-11-04/scripts/dds_attempt_diag.sh`, run with `probe_clients.py`:
+- **Attempt script:** `../../garage/scripts/dds_attempt_diag.sh`, run with `probe_clients.py`:
   - one full restart, judged from the heartbeat
   - results: STUCK / ok / BAY_NOT_RUNNING / NO_HEARTBEAT / NO_DIAG
   - Fast DDS warnings saved for each run

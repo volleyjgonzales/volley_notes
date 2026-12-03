@@ -6,7 +6,6 @@ https://volleyautomation.atlassian.net/browse/SW2-1121
 |---|---|
 | `figures/01_tested_scenarios.svg`, `.png` | The figure for PR #1075 / Jira: the two scenario tests, drawn from their committed initial states and recorded plans, with all of floor 0 in every panel and floor 1 at the end of each row. Row A (`RebalanceReadiesTwoBaysNearFull`): on main B21 takes t175 back out of BL148; with the PR t188 comes from floor 1 down VRC 1. Row B (`RebalanceParksBlockingTrayAfterEmptyTrayLeaves`): without the ordering fix t199 parks on P170 before t175 has passed; with the PR it waits |
 | `scripts/build_figure.py` | Draws `01_tested_scenarios` to scale with the scheduler_package kit (as SW2-1215). Reads the layout, the tests' initial states and recorded plans with `git show` from `VOLLEY_REF` (default `origin/jmg/SW2-1121/order-tray-moves-by-occupancy`), so it works whatever branch the checkout is on |
-| `out/option_d_sketch_on_main.patch` | The 12-line sketch of option d used for the trial merge; not compiled |
 
 Rebuild the figure, SVG and PNG (the PNG through headless Chrome at 1.5x, for Jira); it prints the file and fails
 on overlapping labels:
@@ -19,9 +18,6 @@ Once a fill run's log exists, replace the illustrative positions with the real o
 (`../SW2-1215_e82nd_drain_hang/scripts/replay_poses.py --stop`).
 
 | `scripts/replay_state.py` | Replays a pecos_all fill log (tracker poses, payload placements, bay states, VRC floors) up to a marker; `--yaml` writes a scheduler initial state |
-| `out/fill_main_a6ee111d7_launch.log.gz` | The fill run on main `a6ee111d7` (2026-11-16), stopped by hand after the stall |
-| `out/fill_5675_pecos_all_scenario.json` | The fill scenario that run generated (fixed seed): trays start on their own node, a1 173, a2 175, a3 5 |
-| `out/state_at_failure_main_a6ee111d7.yaml` | Garage state just before the dropped rebalance (also the test's initial state) |
 
 ## Run on main `a6ee111d7`, 2026-11-16 (supersedes the read-only cause below)
 

@@ -4,17 +4,12 @@ https://volleyautomation.atlassian.net/browse/SW2-1215
 
 | File | What |
 |---|---|
-| `ticket.md` | SW2-1215's description as drafted (the live one in Jira also has the three images inline) |
-| `comment_SW2-1199.md` | Comment for SW2-1199 (Showcase nightly failure, method and findings) |
-| `comment_SW2-1210.md` | Comment for SW2-1210 (how it relates to SW2-1199) |
 | `figures/01_drain_states.svg`, `.png` | The layout with every node labelled, the start, the stall on `649f95cf`, and the end of a passing run on `1c5b0473` |
 | `figures/02_stall_state.svg`, `.png` | The stall on `649f95cf`, annotated: free nodes, the blocked route, payload sizes |
 | `figures/03_plan_divergence.svg`, `.png` | The shared state at 19 s, each build's next path, and where each plan ends |
 | `scripts/build_figure.py` | Draws the figures to scale (trays, AGVs and stall windows from the volley repo, heading convention from plan_viewer) |
 | `scripts/replay_poses.py` | Replays a garage_tracker pose log: retrieve order (`--events`) and the state at a marker line (`--stop`) |
 | `scripts/extract_plans.py` | Lists the dispatcher's planning requests, their outcomes and the planned tray moves with paths (`--paths`) |
-| `scripts/md_to_adf.py`, `scripts/adf_preview.py` | Convert a draft to Jira's ADF for acli, and preview it as HTML with its links listed |
-| `out/` | The ADF files that were posted and what Jira stored, for comparison |
 
 Rebuild all figures, SVG and PNG (the PNGs through headless Chrome at 1.5x, for Jira); it prints each file and
 fails on overlapping labels:

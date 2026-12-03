@@ -1,9 +1,0 @@
-<!doctype html><meta charset=utf-8><style>
-body{font:14px/1.5 -apple-system,'Segoe UI',Roboto,sans-serif;color:#172B4D;max-width:980px;margin:24px auto;}
-h2.doc{font-size:12px;text-transform:uppercase;color:#6B778C;border-bottom:1px solid #DFE1E6;padding-bottom:4px}
-section{border:1px solid #DFE1E6;border-radius:4px;padding:8px 20px;margin-bottom:28px}
-code{background:#F4F5F7;border-radius:3px;padding:1px 4px;font:12px 'SFMono-Regular',Menlo,monospace;color:#172B4D}
-pre{background:#F4F5F7;padding:10px;border-radius:3px;overflow-x:auto;font:12px Menlo,monospace}
-table{border-collapse:collapse;margin:8px 0;width:100%}th,td{border:1px solid #C1C7D0;padding:6px 8px;vertical-align:top}
-th{background:#F4F5F7;text-align:left}a{color:#0052CC;text-decoration:none}td p,th p{margin:0}
-</style><h2 class="doc">out/reply_SW2-1210.adf.json</h2><section><p>For this ticket, the additional delay would not have helped because the AGV is stuck behind a closed ODP and nothing reopens it, so retries fail however far apart they are (here they already spanned about 9 s).</p><p>It would have helped <a href="https://volleyautomation.atlassian.net/browse/SW2-1199">SW2-1199</a>. There, all 10 retries fired about 0.05 s apart, within half a second, while AGV-2 sat idle in bay 148. AGV-2 drove out 4.2 s after the retrieve was dropped, once the scheduler gave it another job (<a href="https://github.com/VolleyAutomation/volley/actions/runs/42769824788/job/129674806415">Nov 10 nightly, Pecos Showcase job log</a>). Retries spread over 5–10 s would most likely have caught that.</p><p>So spacing helps when the blocker clears on its own soon after.</p></section>

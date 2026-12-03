@@ -1,9 +1,0 @@
-fix(scheduler): order later moves after a tray sent to an open space leaves
-
-A tray with an explicit destination is ordered after the prior occupants of its source and
-destination and records itself as their occupant, so later moves in the same plan wait for it.
-A tray sent to an open space did neither, so a later move could route through or park on the
-spot it leaves before it had left, and the plan failed in pre-motion validation. The open-space
-path now records the same occupancy as the explicit-destination path.
-
-Refs: SW2-1290

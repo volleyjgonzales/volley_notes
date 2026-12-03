@@ -1,8 +1,0 @@
-test: BayJob.TmpDiag
-description: dropped rebalance in the e1 run (infeasible).
-initial_state: 5675_pecos_all/<e1_state_dropped_rebalance>
-scheduler:
-  target_insert_ready_bay_fraction: 0.5
-request:
-  jobs:
-  - type: REBALANCE_GARAGE
