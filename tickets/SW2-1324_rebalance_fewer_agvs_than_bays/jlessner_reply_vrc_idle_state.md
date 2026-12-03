@@ -1,1 +1,0 @@
-Good call, moved `IsVrcMovableInBayState` into `common_ros/discrete_garage_state_utils` and the dispatcher's VRC check in `garage_safety_checker.cpp` now calls it too, so the planner and dispatch share one idle-state list. Added a small common_ros test for it.
