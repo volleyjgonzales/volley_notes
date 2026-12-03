@@ -9,7 +9,7 @@
 # (include/scheduler/plan_context.hpp, interfaces/msg/GaragePose.msg, ...). site/src/lib/render.ts
 # (definitions.yaml) and scripts/diagrams/snapshot.py look files up by exactly these paths.
 # The include / ignore policy of every file is the one the 2026-10/11 snapshots used; see
-# docs_plan/handoff/00-foundation.md ("Snapshot policy").
+# docs_plan/SNAPSHOT_POLICY.md.
 # Never point this at a git working tree you care about: repomix only reads, but keep to the export.
 set -euo pipefail
 

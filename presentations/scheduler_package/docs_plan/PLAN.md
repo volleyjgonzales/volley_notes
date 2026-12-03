@@ -475,7 +475,7 @@ It works inside `.prose` with any block content (paragraphs, lists, `<pre>`, tab
 - `sources/repomix-*.xml` are `main` at `0c91dfda0`; `sources/5675_pecos_combined.yaml` is the layout on `main`
   (one change: bay 7 now has `prioritization_value: 1`, so the bay order is `[7, 21]`, not `[21, 7]`).
   Regenerate with `docs_plan/tools/refresh_snapshots.sh <export>`; per-file policy in
-  `docs_plan/handoff/00-foundation.md`.
+  `docs_plan/SNAPSHOT_POLICY.md`.
 - The motion-planner snapshot now holds `event_trajectory_planner`, `garage_timeline`,
   `safe_interval_agv_planner`, `safe_interval_path_planning`, `best_first_search`, `tray_path_search`,
   `agv_arrangement_under_trays`, `static_path_planning`, `traversability_mask`, `planning_inputs`,

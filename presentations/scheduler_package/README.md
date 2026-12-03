@@ -21,9 +21,7 @@ A guide to the volley `scheduler` for an engineer who knows C++ and ROS 2, is ne
 
 **Present it as slides.** [`deck/`](deck/README.md) is a reveal.js deck for stakeholders new to the scheduler, built from the same palette, fonts and figures. Build with `cd deck && npm ci && npm run build`, then open `deck/dist/index.html`. It reads `figures/58_tray_dataflow.svg`, which no tab uses; that figure stays registered for the deck.
 
-**Markdown copies.** `md/` holds Markdown copies of the nine tabs the site had before the 2026-11-24 rework. Nothing generates or updates them, and they contradict the site; see [`md/README.md`](md/README.md).
-
-**How the site was reworked.** `docs_plan/PLAN.md` is the plan of the 2026-11 rework (twelve tabs, page pattern, level-of-detail rules); `docs_plan/handoff/` holds one note per stage and tab, ending with `13-integration.md`, which lists what is still unverified and the suspected code issues found while writing. The delta update to `86310aafb` on 2026-12-03 followed `docs_plan/UPDATE-2026-12-03.md`; its notes, ending with `integration.md`, are in `docs_plan/handoff/update-2026-12-03/`.
+**How the site was reworked.** `docs_plan/PLAN.md` is the plan of the 2026-11 rework (twelve tabs, page pattern, level-of-detail rules). The delta update to `86310aafb` on 2026-12-03 followed `docs_plan/UPDATE-2026-12-03.md`. The per-agent hand-off and review notes of both (`docs_plan/handoff/`, `docs_plan/review/`) and the Markdown copies of the old nine-tab site (`md/`) were removed on 2026-12-03; they are in git history, last present in `685cb80`.
 
 ![Planning pipeline](figures/01_pipeline.svg)
 
@@ -57,7 +55,7 @@ python3 docs_plan/tools/check_definitions.py                    # every hover-ca
 python3 scripts/diagrams/build.py 34 35 37 38                   # figures computed from the snapshot
 ```
 
-The per-file include and ignore policy is in `docs_plan/handoff/00-foundation.md` ("Snapshot policy"). Then re-check the tabs against the new commit and update the "Checked against" line of each.
+The per-file include and ignore policy is in `docs_plan/SNAPSHOT_POLICY.md`. Then re-check the tabs against the new commit and update the "Checked against" line of each.
 
 ## Conventions
 
@@ -81,7 +79,7 @@ python3 scripts/diagrams/build.py 13 15_   # only figures whose file name starts
 - **Theme.** Palette from the ui-ux-pro-max-skill *Developer Tool / IDE* colour set (dark slate surfaces, green accent) with sky / violet / amber / teal / pink as categorical colours; typography from its *Developer Mono* pairing. Tokens live in `scripts/diagrams/theme.py`.
 - **Status badges.** Every figure says what it is: `AS-BUILT`, `IN PROGRESS · ON A BRANCH, NOT ON MAIN`, `PROPOSED · NOT IMPLEMENTED`, `ILLUSTRATIVE`, `SCHEMATIC`, `CONCEPTUAL`, `ANALYSIS`, or one of the Pecos YAML badges (`components.BADGES`).
 - **Pecos maps** read `sources/5675_pecos_combined.yaml` directly. Stalls are drawn with the layout's XL parking window; AGVs, trays and payloads are always hypothetical.
-- **Only used figures are registered.** A figure no tab shows is either deleted (when it is stale) or kept as a function with its `@figure(...)` decorator commented out (when it is still true), so the gallery shows what the site uses. The unregistered ones are listed in `docs_plan/handoff/13-integration.md`.
+- **Only used figures are registered.** A figure no tab shows is either deleted (when it is stale) or kept as a function with its `@figure(...)` decorator commented out (when it is still true), so the gallery shows what the site uses. The unregistered ones are `04_dependencies` (`fig_flow.py`), `15_facility_scenario` and `15_agv_approach_and_pickup` (`fig_facility.py`), `54_partial_order_parallel` (`fig_concepts.py`) and `81_boost_pose_graph` (`fig_garagemodel.py`); `grep -n '# @figure' scripts/diagrams/fig_*.py` lists them.
 
 | Module | Draws | Tabs |
 |---|---|---|
