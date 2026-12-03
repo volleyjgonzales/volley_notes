@@ -415,13 +415,13 @@ def paragraph(d: Doc, x: float, y: float, lines: list, *, size=S.small, lh=1.5) 
 LEGEND = [("box", T.amber, "empty tray (bold: moved)"), ("dashbox", T.amber, "vacated stall"),
           ("box", T.green, "AGV (dashed: under a tray)"), ("box", C_BAY, "bay"), ("box", C_BLIFT, "BLift"),
           ("dasharrow", C_BLIFT, "planned tray move"), ("dash", C_EMPTY_LEG, "AGV travelling empty"),
-          ("route", C_ROUTE, "AGV carrying a tray (number: round)"),
-          ("dasharrow", T.red, "tray move with no eligible AGV")]
+          ("route", C_ROUTE, "AGV carrying a tray (number: order)"),
+          ("dasharrow", T.red, "tray move no AGV can take")]
 FOOTNOTE = ("Floor 0 of 5675_pecos_all at origin/main, to scale; floor 1 holds the remaining 8 empty trays. Initial "
             "state and jobs as in the sim-in-cloud fill with 34 trays and one AGV, and the scenario test "
-            "BayJob.StartupReadiesThreeBaysWith34TraysOneAgv. A2 and A3: AGV assignment's rounds on main, which fail "
+            "BayJob.StartupReadiesThreeBaysWith34TraysOneAgv. A2 and A3: how the planner assigns AGVs on main; it fails "
             "before any path is planned, so a1's path in A2 is the layout's shortest. B: a1's paths in the plan "
-            "recorded with the fix (PR #1108). Bay states are those of AGV assignment's working state. tN: tray from stall N; a1: AGV 1; "
+            "recorded with the fix (PR #1108). Bay states are those the planner predicts. tN: tray from stall N; a1: AGV 1; "
             "P parking, B bay, BL BLift, C charger. Heading 90; the chevron marks the front.")
 
 
@@ -465,13 +465,13 @@ def fig_one_agv_rebalance() ->Doc:
         bay_pill(m, bay, "ready to retrieve", C_BAY if bay != 148 else C_BLIFT)
     planned(m, BAYS, C_BLIFT)
 
-    m = panel(1, "A2. Round 1 on main: a1 fills BL148", T.fg,
+    m = panel(1, "A2. Main, first move: a1 fills BL148", T.fg,
               ["The rebalance chains the bays: each bay's tray",
-               "move waits for the previous bay to open. Only",
-               "t173 `P173->BL148` is ready in round 1.",
+               "move waits for the previous bay to open, so",
+               "t173 `P173->BL148` is the only move that can start.",
                "1  a1 drives `C10->P173`, carries t173 to BL148",
                "and lowers it; a1 remains under t173.",
-               "BL148 then opens before round 2, a1 still inside."],
+               "BL148 then opens with a1 still inside."],
               moved={173}, at_bays=[148], agv_at=148, under=True)
     leg(m, shortest(CHARGER, 173), C_EMPTY_LEG, dash="5 4", offset=(6, 0))
     leg(m, shortest(173, 148), C_ROUTE, num=1, at=0.5)
@@ -479,11 +479,11 @@ def fig_one_agv_rebalance() ->Doc:
     bay_pill(m, 21, "ready to retrieve", C_BAY)
     bay_pill(m, 7, "ready to retrieve", C_BAY)
 
-    m = panel(2, "A3. Round 2 on main: no AGV is eligible", T.red,
-              ["Ready now: t23 `P23->B21`; t15 `P15->B7` waits for",
-               "B21 to open. An AGV in a bay that is not ready to",
-               "retrieve is excluded from cost evaluation, so the",
-               "move has no candidate. The job fails with",
+    m = panel(2, "A3. Main, next move: no AGV can take it", T.red,
+              ["Next: t23 `P23->B21`; t15 `P15->B7` waits for B21",
+               "to open. The planner does not use an AGV in a bay",
+               "that is not ready to retrieve, so no AGV can take",
+               "t23's move. The job fails with",
                "\"no AGV has a cost for any tray move\". Both jobs",
                "fail, and the fill never inserts a car."],
               moved={173}, at_bays=[148], agv_at=148, under=True)
@@ -515,10 +515,9 @@ def fig_one_agv_rebalance() ->Doc:
         bay_pill(m, bay, "opens after a1 leaves", C_OPEN)
 
     frame(d, title="SW2-1324, 5675_pecos_all fill with one AGV: the startup rebalance cannot assign a second tray move",
-          subtitle="Within one plan, AGV assignment matches AGVs to tray moves in rounds, at most one move per AGV "
-                   "per round. On main the rebalance chains the bays, so a1 fills BL148, BL148 opens with a1 inside, "
-                   "and an AGV in an open bay is not eligible for the next move. Two AGVs run out the same way one "
-                   "bay later.",
+          subtitle="On main the rebalance chains the bays, so a1 fills BL148 and BL148 opens with a1 inside. The "
+                   "planner does not use an AGV in an open bay, so no AGV is left for the next bay's tray move. Two "
+                   "AGVs run out the same way one bay later.",
           legend=LEGEND, footnote=FOOTNOTE)
     return d
 

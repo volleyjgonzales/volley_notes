@@ -5,7 +5,7 @@ Usage: python3 scripts/build_fix_figures.py
 
 Inputs (working tree of ~/volley on jmg/SW2-1324/rebalance-bays-in-parallel; layout at origin/main):
   02  state a1_on_p170_bl148_ready_to_insert, recordings
-      plan/move_job/AgvToFloorOneRidesBLiftOnlyWhenItsBayIsIdle.{ready_to_insert,ready_to_retrieve}.yaml
+      plan/move_job/AgvToFloorOneRidesBl148VrcOnlyWhenItsBayIsIdle.{ready_to_insert,ready_to_retrieve}.yaml
       (ready_to_retrieve is the route main also plans for ready to insert: main has no rule on the bay state)
   03  state car_in_b21_p15_p17_free_a1_on_charger_14, recording plan/insert_job/StallReachedPastAgvOnCharger.yaml;
       main's plan (P17 by the route through P15) from the sim error in 35t_2a and the test run without the fix
@@ -74,8 +74,8 @@ def fig_blift() -> Doc:
     scale, gap = 15, 70
     x_lim, y0_lim, y1_lim = (13.4, 46.4), (24.6, 46.0), (24.6, 41.0)
     pw = (x_lim[1] - x_lim[0]) * scale
-    idle = recorded_agv_paths(SCEN / "plan/move_job/AgvToFloorOneRidesBLiftOnlyWhenItsBayIsIdle.ready_to_retrieve.yaml")[1]
-    fix = recorded_agv_paths(SCEN / "plan/move_job/AgvToFloorOneRidesBLiftOnlyWhenItsBayIsIdle.ready_to_insert.yaml")[1]
+    idle = recorded_agv_paths(SCEN / "plan/move_job/AgvToFloorOneRidesBl148VrcOnlyWhenItsBayIsIdle.ready_to_retrieve.yaml")[1]
+    fix = recorded_agv_paths(SCEN / "plan/move_job/AgvToFloorOneRidesBl148VrcOnlyWhenItsBayIsIdle.ready_to_insert.yaml")[1]
     main0, main1 = idle[0][0], idle[1][0]
     fix0, fix1 = fix[0][0], fix[1][0]
     assert main0[-1] == 148 and main1[0] == 190 and fix0[-1] == 131 and fix1[0] == 184, (idle, fix)
@@ -94,7 +94,7 @@ def fig_blift() -> Doc:
               ["MOVE_AGV a1 `P170->P199` (floor 1). BL148 is ready",
                "to insert: its door is open to the patron.",
                "The plan rides BL148 (VRC 2) because the planner",
-               "has no rule on the bay state. The dispatcher moves",
+               "does not check the bay state. The dispatcher moves",
                "a BLift's carriage only while its bay is ready to",
                "retrieve or holds a car, so it refuses VRC 2's",
                "command forever. No job fails; the sim fill",
@@ -108,9 +108,9 @@ def fig_blift() -> Doc:
     m = panel(1, 0, y0_lim, "B. Fix, floor 0: a1 takes VRC 1", C_FIX,
               ["While BL148 is not ready to retrieve and holds",
                "no car, its lift's floor changes and its stops on",
-               "other floors are blocked: in the traversability",
-               "mask for a bay that stays put, in SIPP for one that",
-               "changes during the plan. a1 drives",
+               "other floors are closed to AGVs in the motion",
+               "planner, also when the bay changes state during",
+               "the plan. a1 drives",
                "`P170->W149->W132` into VRC 1 (131).",
                "With BL148 ready to retrieve or holding a car,",
                "a1 rides BL148 as on main."])
@@ -125,10 +125,10 @@ def fig_blift() -> Doc:
                "Green: the fix's route from VRC 1's stop 184.",
                "190 is blocked with the lift while BL148 is not",
                "idle, so no plan leaves an AGV on it.",
-               "BL148 also leaves an idle state only after the",
-               "AGVs planned on its lift are off it, and refuses",
-               "to while an AGV or tray stays there; the action",
-               "graph keeps bay commands and lift accesses in order."])
+               "BL148 also changes state only after the AGVs",
+               "planned on its lift have left it, and not while",
+               "an AGV or tray stays on it; the plan orders bay",
+               "commands and lift moves to match."])
     bf.leg(m, main1, C_MAIN, dash="5 4", offset=(0, -6))
     bf.leg(m, fix1, C_FIX, dash="5 4", offset=(0, 6))
     end_arrow(m, fix1, C_FIX)
@@ -143,9 +143,9 @@ def fig_blift() -> Doc:
                   ("dash", C_MAIN, "main's route"), ("dash", C_FIX, "the fix's route"),
                   ("dasharrow", T.fg2, "arrow: route continues on the other floor")],
           footnote="Floors 0 (top half) and 1 of 5675_pecos_all at origin/main, to scale. State and routes as in "
-                   "MoveJob.AgvToFloorOneRidesBLiftOnlyWhenItsBayIsIdle: B and C are the recording for "
+                   "MoveJob.AgvToFloorOneRidesBl148VrcOnlyWhenItsBayIsIdle: B and C are the recording for "
                    "ready_to_insert; A is the recording for ready_to_retrieve, the route main plans in every bay "
-                   "state (test MoveJob.AgvToFloorOneAvoidsBLiftReadyToInsert on main f575320c1). Red X: in A the refused VRC command, "
+                   "state (checked by running this test without the fix on main f575320c1). Red X: in A the refused VRC command, "
                    "in B and C the blocked lift. W waypoint, P parking, BL BLift.")
     return d
 
@@ -188,8 +188,8 @@ def fig_route_eviction() -> Doc:
     m = panel(0, "A. Main: P17 is chosen past a1 on C14", C_MAIN,
               ["INSERT at B21: a2 under the car's tray; P15 and P17",
                "are free; a1 is parked on charger C14, under P15.",
-               "Tray assignment ignores AGVs when it searches",
-               "routes, and moves only AGVs on the stall itself.",
+               "The planner's stall search ignores AGVs on routes,",
+               "and moves only AGVs parked on the stall itself.",
                "It skips P15 (a1 overlaps it) and picks P17,",
                "whose only way in is through P15.",
                "Validation sees a1: \"Cannot find path from 21@90",
@@ -197,13 +197,13 @@ def fig_route_eviction() -> Doc:
     bf.leg(m, main_route, C_MAIN, dash="6 4")
     end_arrow(m, main_route, C_MAIN)
     bf.x_mark(m, (bf.footprint(m, 14, bf.AGV).x0 - 4, m.P(15)[1]))
-    pill(m, 21, "vehicle inserted", bf.C_BAY)
+    pill(m, 21, "awaiting insert job", bf.C_BAY)
 
     m = panel(1, "B. Fix: a1 leaves the route first", C_FIX,
               ["The chosen stall cannot be reached past parked",
                "AGVs, so those on the tray's route move to",
                "chargers off it first, and the stall is chosen",
-               "again. Reachable plans are unchanged.",
+               "again. Plans whose stall is reachable are unchanged.",
                f"1  a1 `C14->C10`",
                f"2  a2 carries the car `B21->P15`",
                "The car parks on P15, now that a1 has left it."],
@@ -212,7 +212,7 @@ def fig_route_eviction() -> Doc:
     bf.leg(m, car, bf.C_ROUTE, num=2, at=0.45, offset=(0, 6))
 
     frame(d, title="SW2-1324, a parked AGV on the only route to a stall: the insert was dropped",
-          subtitle="Chargers sit under stalls. Tray assignment moved only AGVs parked on the destination, so a stall "
+          subtitle="Chargers sit under stalls. The planner moved only AGVs parked on the destination stall, so a stall "
                    "behind a parked AGV failed validation. With one or two AGVs the fill's standby parks an AGV on "
                    "C14 and reaches this; production charging can too, so it was already the case on main.",
           legend=[("box", T.amber, "empty tray"), ("box", T.amber, "car's tray (bold)"), ("dashbox", T.amber, "vacated"),
