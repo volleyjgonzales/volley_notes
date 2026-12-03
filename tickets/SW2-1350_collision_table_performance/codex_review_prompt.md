@@ -5,7 +5,7 @@ Review a draft pull request in the Volley repository and tell me how to improve 
 - Repository: ~/volley (ROS 2, C++20). Branch `jmg/SW2-1350/collision-table-flat`, four commits on top of `main`.
 - PR: https://github.com/VolleyAutomation/volley/pull/1098 (draft). Read the description with `gh pr view 1098`, the diff with `git diff main...jmg/SW2-1350/collision-table-flat`, and each commit with `git show`.
 - Jira ticket: SW2-1350 (`acli jira workitem view SW2-1350`). Related: SW2-1351 (cache key), SW2-1222 (scheduler test time in CI).
-- Background, if you want it: ~/repos/volley_notes/tickets/collision_table_study/findings.md (study, measurements, implementation log). Read it after forming your own view of the code, not before.
+- Background, if you want it: ~/repos/volley_notes/tickets/SW2-1350_collision_table_performance/findings.md (study, measurements, implementation log). Read it after forming your own view of the code, not before.
 - My review rules: ~/repos/volley_notes/tickets/SW2-482_scheduler_core_refactor/review_rules.md. Project instructions: ~/volley/.claude/CLAUDE.md and ~/volley/.clang-tidy.
 
 ## What the PR does
