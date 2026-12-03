@@ -87,10 +87,11 @@ def planning_pipeline():
           badge_key="as-built",
           legend=[("box", T.violet, "task level: what, in which order"), ("box", T.amber, "motion planning: when, where"),
                   ("box", T.green, "execution graph (ADG)"), ("dashbox", T.sky, "outside the scheduler")],
-          footnote="Stage 1 is Plan() and the stage files job_expansion.cpp, tray_assignment.cpp, agv_assignment.cpp; stage 3 "
+          footnote="Stage 1 is Plan() and the stage files job_expansion.cpp, tray_assignment.cpp (with the module "
+                   "task_planning/tray_assignment/), agv_assignment.cpp; stage 3 "
                    "is action_graph.cpp (BuildActionGraph); stage 2 is motion_planner "
                    "(event_trajectory_planner.cpp), called from Scheduler::PlanMotions. Dispatch is in central. "
-                   "Checked against main at 0c91dfda0.")
+                   "Checked against main at 86310aafb.")
     return d
 
 
@@ -159,7 +160,7 @@ def continuous_state():
           legend=[("box", T.green, "AGV-1's motions"), ("box", T.sky, "AGV-2's motions"),
                   ("dashbox", T.sky, "wait (no state change: dropped from the action DAG)")],
           footnote="Values from TEST(SchedulerState, GarageTimelineToSchedule) in test/src/stages/scheduler_state_tests.cpp "
-                   "(275_sunrise_b/two_agvs_no_trays, headings 90). Checked against main at 0c91dfda0.")
+                   "(275_sunrise_b/two_agvs_no_trays, headings 90). Checked against main at 86310aafb.")
     return d
 
 
@@ -283,7 +284,7 @@ def chugg_sequential():
                   ("dashbox", T.amber, "sequential assumption (this event only)")],
           footnote="From event_trajectory_planner.cpp (OrderAndValidateEvents, AddEventGoals, ReserveInitialMotions, "
                    "PlanEvents, WaitForDependencies, PlanAgvSegment, BuildEventReservations, CommitAgvSegment, "
-                   "PlanBayTransition) at main 0c91dfda0. The table on the right is illustrative.")
+                   "PlanBayTransition) at main 86310aafb. The table on the right is illustrative.")
     return d
 
 
@@ -419,7 +420,7 @@ def trapezoid_runs():
                   ("box", T.sky, "the search's charge per edge"), ("box", T.violet, "per-edge speed limit")],
           footnote="Formulas from cost_functions.cpp (Trapezoid, SegmentEndTimes) and motion_cost_model.cpp "
                    "(RunEdgeEndTimes, VelocityLimitsFor); parameters from launcher/params/params.yaml (locomote 1.0 m/s, "
-                   "0.2 m/s², restricted x0.4); 2.29 m is the most common edge length in the Pecos layout. main 0c91dfda0.")
+                   "0.2 m/s², restricted x0.4); 2.29 m is the most common edge length in the Pecos layout. main 86310aafb.")
     return d
 
 

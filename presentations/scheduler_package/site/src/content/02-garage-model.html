@@ -22,7 +22,7 @@
 <blockquote class="scope">
   <p><strong>You will learn:</strong> what a node, a heading, a pose and a vertex are, and in which frame each angle is measured; which question <code>Layout</code>, <code>PoseGraph</code>, <code>GarageGraph</code> and <code>CollisionTable</code> each answer, and how the layout becomes the search graph; how <code>DiscreteGarageState</code> holds the garage and applies events (check, then mutate) and who keeps a copy of it; what each pipeline stage does when a plan uses a VRC.</p>
   <p><strong>Read first:</strong> <a href="#doc-overview">Overview</a>. <strong>Not covered here:</strong> the keys of the layout YAML (<a href="#doc-layout-file">Layout file</a>); schedule events and the event DAG (<a href="#doc-plan-call">Plan call and data</a>); path searches and the cost model (<a href="#doc-motion-planning">Motion planning</a>).</p>
-  <p><strong>Checked against:</strong> <code>main</code> at <code>0c91dfda0</code> (2026-11-24).</p>
+  <p><strong>Checked against:</strong> <code>main</code> at <code>86310aafb</code> (2026-12-03).</p>
 </blockquote>
 
 <h2 data-num id="bg-the-physical-garage-and-its-coordinate-system">The physical garage</h2>
@@ -301,11 +301,18 @@ Scheduler::Scheduler(std::string layout_filepath, rclcpp::Logger logger, const S
     layout_(std::make_shared&lt;Layout>(layout_filepath)),   // LayoutSPtr: the parsed YAML
     motion_graph_(PoseGraph(layout_)),                    // GarageGraph, built from a temporary PoseGraph
     collision_table_(motion_graph_, logger),              // CollisionTable, keeps a reference to motion_graph_
+    logger_(logger),
+    cost_model_(params.motion_cost),
+    services_ {.motion_graph = motion_graph_,             // GarageServices: const references to the above
+        .collision_table = collision_table_,
+        .cost_model = cost_model_,
+        .layout = *layout_},
     ... {
-  StorePreferredPayloadHeadingsForRetrieval();            // one retrieval heading per parking node
+  // one retrieval heading per parking node
+  task_planning::tray_assignment::StoreRetrievalHeadings(motion_graph_, *layout_, cost_model_);
 }
 </code></pre>
-<p>After the constructor, only <code>StorePreferredPayloadHeadingsForRetrieval()</code> writes to them: it stores, per parking node, the heading a payload should face to be retrieved through the bay at the back of the bay order. The three objects all “describe the garage”; the difference is the question each answers.</p>
+<p>Inside the constructor, only <code>StoreRetrievalHeadings</code> (<code>task_planning/tray_assignment/headings.cpp</code>) writes to them: it stores in <code>motion_graph_</code>, per parking node, the heading a payload should face to be retrieved through the bay at the back of the bay order, if a tray at that heading can reach the bay. <code>services_</code> is a <code>GarageServices</code> (<code>garage_services.hpp</code>), a struct of const references to the graph, the table, the cost model and the layout; the free functions of the tray assignment module take it instead of the scheduler, and it is why the scheduler can be neither copied nor moved. The three objects all “describe the garage”; the difference is the question each answers.</p>
 <ul>
   <li><strong><code>Layout</code> (<code>layout_</code>) is about places.</strong> It is the YAML file in memory: nodes with an id, a type, a position in metres, the headings they allow and whether an AGV may rotate there; undirected edges between node ids; parking-window sizes; bay facts; floors and VRCs. You ask it “what is node 22?” with <code>layout_->GetNodeById(22)</code>.</li>
   <li><strong><code>GarageGraph</code> (<code>motion_graph_</code>) is about motion.</strong> Its vertices are poses and its edges are the moves between poses. Every path search runs on it. You translate with <code>GetVertexFromPose</code> and back with <code>GetPoseFromVertex</code> or <code>GarageNodeFromVertex</code>.</li>
@@ -319,7 +326,7 @@ Scheduler::Scheduler(std::string layout_filepath, rclcpp::Logger logger, const S
   <img src="figures/52_collision_table.svg" alt="CollisionTable">
   <figcaption>Two <code>Query</code> calls for a tray at W22 against a tray parked at W18: heading 90 is clear, heading 0 overlaps. The grid shows the idea of a table built once and then looked up (overlaps computed here from schematic rectangles; the real footprint sizes are constants in the <code>common</code> package). Below: who asks the table. The real storage is in <a class="ref" href="#bg-collisiontable-precomputed-conflict-sets">section 3.5</a>.</figcaption>
 </figure>
-<p>Most planner code does not query the table directly. It asks <code>motion_planner::BuildTraversabilityMask(collision_id, state, collision_table_, ignored)</code>, which uses the table to switch off the vertices and edges a footprint cannot use given everything in the state, and then tests <code>mask.IsEnabled(vertex)</code> or <code>IsEnabled(edge)</code> (<a href="#doc-motion-planning">Motion planning</a>). <code>ctx->keep_out_masks</code>, built once per <code>Plan()</code> by <code>BuildKeepOutMasks</code>, does the same for disabled entities and disabled nodes. Direct <code>Query</code> calls are in tray assignment (does another tray block the root tray's next pose?), AGV assignment (<code>FindAssignedAgvsBlockingPickup</code>: would two AGVs conflict at a pickup?), <code>GarageTimeline</code> and the tray path search.</p>
+<p>Most planner code does not query the table directly. It asks <code>motion_planner::BuildTraversabilityMask(collision_id, state, collision_table_, ignored)</code>, which uses the table to switch off the vertices and edges a footprint cannot use given everything in the state, and then tests <code>mask.IsEnabled(vertex)</code> or <code>IsEnabled(edge)</code> (<a href="#doc-motion-planning">Motion planning</a>). <code>ctx->keep_out_masks</code>, built once per <code>Plan()</code> by <code>BuildKeepOutMasks</code>, does the same for disabled entities and disabled nodes. Direct <code>Query</code> calls are in the tray assignment module (<code>CollectTraysBlockingPath</code>: does another tray block a pose or a swept edge on the moving tray's path?; <code>FindParkingPlanByEvictingAgvs</code>: which chargers' AGVs overlap the tray's destination?), AGV assignment (<code>FindAssignedAgvsBlockingPickup</code>: would two AGVs conflict at a pickup?), <code>GarageTimeline</code>, the safe-interval AGV planner and the tray path search.</p>
 <p>The fourth structure is the one that changes: <code>DiscreteGarageState</code> (<a class="ref" href="#bg-discretegaragestate-the-bridge-between-the-garage-and-the-planner">section 5</a>) records <strong>who is where</strong>. Layout, graph and table never change after start-up; the state is different in every plan request.</p>
 
 <h3 data-num id="bg-layout-places-in-sorted-vectors-and-ordered-maps"><code>Layout</code>: places in sorted vectors and ordered maps</h3>
@@ -468,7 +475,7 @@ private:
   BoostPoseGraph base_graph_;
   std::unordered_map&lt;GaragePoseMsg, Vertex> pose_to_vertex_;       // hash: node_id, heading
   std::vector&lt;std::pair&lt;Vertex, Vertex>> edge_index_to_vertices_;
-  std::unordered_map&lt;uint32_t, int16_t> node_retrieval_heading_;  // StorePreferredPayloadHeadingsForRetrieval()
+  std::unordered_map&lt;uint32_t, int16_t> node_retrieval_heading_;  // filled by tray_assignment::StoreRetrievalHeadings()
 };
 </code></pre>
 
@@ -625,6 +632,12 @@ private:
       <td>What is node 22: type, position, headings?</td>
       <td><code>layout_->GetNodeById(22)</code></td>
       <td><code>Layout::nodes_</code> via <code>node_id_to_index_</code></td>
+      <td><span class="math">O(\log n)</span> plus a copy</td>
+    </tr>
+    <tr>
+      <td>Is node 22 a waypoint, or a parking node?</td>
+      <td><code>IsWaypointNode(layout, 22)</code>, <code>IsParkingNode(layout, 22)</code> (scheduler, <code>garage_nodes.hpp</code>)</td>
+      <td><code>Layout::GetNodeById</code>, then the node's <code>type</code></td>
       <td><span class="math">O(\log n)</span> plus a copy</td>
     </tr>
     <tr>
@@ -850,7 +863,7 @@ private:
     </tr>
     <tr>
       <td><code>working_state</code> in tray assignment, AGV assignment and validation</td>
-      <td>A copy of <code>initial_state</code> that the stage advances event by event as it walks the event DAG</td>
+      <td>A copy of <code>initial_state</code> that the stage advances event by event as it walks the event DAG. The tray assignment module's free functions read it by <code>const&amp;</code>; the AGV eviction search (<code>agv_eviction.cpp</code>) applies each candidate AGV move to a copy of its own</td>
     </tr>
     <tr>
       <td><code>GarageTimeline</code> (<code>initial_state_</code>), <code>EventTrajectoryPlanner</code> (<code>garage_state_</code>)</td>
@@ -869,11 +882,18 @@ private:
 <p><code>GarageSafetyChecker</code> and <code>ExecutionGarageState</code> have their own <code>OnEvent</code> methods; <code>DiscreteGarageState::OnEvent</code> no longer exists. Tests: <code>common_ros/test/discrete_garage_state_tests.cpp</code>.</p>
 
 <h2 data-num id="ly-vrc-support-status">VRCs end to end</h2>
-<p>A VRC (vertical reciprocating conveyor) is a lift that carries an AGV, with its tray and car, between floors. The scheduler plans a ride as an ordinary graph edge: motion planning drives the AGV across a <code>VRC_TRANSITION</code> edge and charges the gate and carriage time, and the action graph turns that drive into VRC move commands, ordered so that each VRC serves one access at a time. Task planning has no VRC logic, and the carriage is not planned as an agent of its own. Central tracks every VRC state change, stops on stale VRC reports, and sends an AGV onto or off a VRC only when the carriage is idle at that floor with the gate open. Pecos has no VRC; the scheduler's VRC tests use <code>38_gramercy</code> and <code>550_w21st</code>.</p>
+<p>A VRC (vertical reciprocating conveyor) is a lift that carries an AGV, with its tray and car, between floors. The scheduler plans a ride as an ordinary graph edge: motion planning drives the AGV across a <code>VRC_TRANSITION</code> edge and charges the gate and carriage time, and the action graph turns that drive into VRC move commands, ordered so that each VRC serves one access at a time. Task planning has no VRC logic, and the carriage is not planned as an agent of its own. Central sends every VRC move straight to the VRC, tracks every VRC state change, stops on stale VRC reports, and sends an AGV onto or off a VRC only when the carriage is idle at that floor with the gate open. A BLift bay never moves the carriage; it follows the VRC's reports. Pecos has no VRC; the scheduler's VRC tests use <code>38_gramercy</code> and <code>550_w21st</code>.</p>
 
 <h3 data-num id="gm-vrc-floors-gates-and-the-ride">Floors, gates and the ride</h3>
 <p>In the layout (<a href="#doc-layout-file">Layout file</a>), <code>floors</code> gives each floor an id and a height <code>z</code>, and <code>vrcs</code> gives each VRC an id, a root node and its stop nodes, one per floor. A stop is a <code>Lift</code> node or a <code>BLift</code> (a bay whose platform is the carriage). <code>Layout</code> sorts each VRC's stops by floor and joins adjacent floors with an edge, and <code>PoseGraph</code> and <code>GarageGraph</code> turn that edge into <code>VRC_UP</code>/<code>VRC_DOWN</code> edges of type <code>VRC_TRANSITION</code> (<a class="ref" href="#ly-graph-translations">section 4.2</a>).</p>
-<p>The <code>vrc</code> package runs one VRC as a ROS node with a state machine: a move <strong>closes the gate</strong> at the current floor, <strong>moves the carriage</strong>, then <strong>opens the gate</strong> at the destination. It publishes a <code>VrcReport</code> (state, current and requested floor, one <code>GateReport</code> per floor) and serves a <code>VrcMove</code> action. Its states map onto <code>VrcState</code>: <code>IDLE</code>, <code>CLOSING</code>, <code>MOVING</code>, <code>OPENING</code>, <code>ERROR</code>. The only driver today is a simulated one. In <code>DiscreteGarageState</code> a VRC is a <code>DiscreteVrcStateMsg</code> with the report's state, gate and floor fields.</p>
+<p>The <code>vrc</code> package runs one VRC as a ROS node with a state machine: a move <strong>closes the gate</strong> at the current floor, <strong>moves the carriage</strong>, then <strong>opens the gate</strong> at the destination. It publishes a <code>VrcReport</code> (state, current and requested floor, one <code>GateReport</code> per floor) and serves a <code>VrcMove</code> action. Its states map onto <code>VrcState</code>: <code>INITIALIZING</code>, <code>IDLE</code>, <code>CLOSING</code>, <code>MOVING</code>, <code>OPENING</code>, <code>ERROR</code>. The only driver today is a simulated one (<code>MockHWDriver</code>). In <code>DiscreteGarageState</code> a VRC is a <code>DiscreteVrcStateMsg</code> with the report's state, gate and floor fields. What the node guarantees to whoever sends it a move:</p>
+<ul>
+  <li><strong>It rejects a move it cannot start.</strong> <code>Manager::RequestMove</code>, called when a <code>VrcMove</code> goal arrives, refuses unless the state machine is idle, the floor has a gate, no other request is pending and the driver reports <code>HardwareStatus::ready_to_move</code> (connected and not faulted); <code>VrcRos::HandleMoveGoal</code> also rejects a goal while another goal is still active. A refused goal is rejected, not queued.</li>
+  <li><strong>Idle polls the hardware.</strong> <code>IdleState</code> calls the driver's <code>Poll()</code> every 100 ms step, so the report stays current while the VRC waits; a failed poll sends it to <code>ERROR</code>. A move to the floor where the carriage already stands, stopped with that floor's gate open (<code>IsStoppedAtFloor</code>), is skipped.</li>
+  <li><strong>A goal completes only with the gate open.</strong> <code>VrcRos::UpdateCallback</code> succeeds the goal once <code>IsMoveComplete</code> holds: the state machine is back in idle at the requested floor with that floor's gate open. If the VRC enters <code>ERROR</code> it aborts the goal instead.</li>
+  <li><strong>Errors recover to idle.</strong> <code>ErrorState</code> drops the failed request, keeps polling, stays at least 1 s (so the <code>ERROR</code> report goes out and the goal is aborted), then returns to <code>IDLE</code> once the driver is connected and ready to move. The VRC moves again only on a new goal.</li>
+</ul>
+<p>The shared checks are in <code>vrc/status_checks.hpp</code> (<code>IsGateOpen</code>, <code>IsStoppedAtFloor</code>, <code>IsMoveComplete</code>) and the step and log periods in <code>vrc/sm/timing.hpp</code>. Central sends the goal (<code>DispatchRos::SendVrcCommand</code>) and waits only for acceptance; a rejected goal is not marked received, so Dispatch tries again later (<a href="#doc-dispatch">Dispatch</a>). A BLift bay does not command the VRC: its state machine reads <code>/vrc/r&lt;id&gt;/report</code> through <code>VrcInterfaceRos</code> (the launcher sets <code>bay.vrc_id</code> for every multi-floor bay) and treats the carriage as stopped at a floor when the report is <code>IDLE</code>, or <code>CLOSING</code> with no move requested (<code>StoppedFloor</code> in <code>bay/vrc_interface.cpp</code>).</p>
 <p>A ride therefore costs <span class="math">t_\text{close} + T_\text{carriage}(|\Delta z|) + t_\text{open}</span>, where the carriage time is a trapezoid at <code>vrc.performance_limits.transit.speed</code> and <code>.accel</code> (0.254 m/s and 0.2 m/s² in <code>launcher/params/params.yaml</code>, and <code>vrc.door.close_time</code> and <code>open_time</code> 5 s each there; the <code>MotionCostParams</code> initialisers say 3 s, but the parameters are required, so the file wins). The scheduler reads these as required parameters, named like the <code>vrc</code> node's own.</p>
 
 <h3 data-num id="gm-vrc-stage-by-stage">What each stage does with a VRC</h3>
@@ -908,12 +928,12 @@ private:
     </tr>
     <tr>
       <td>Dispatch (<code>central</code>)</td>
-      <td>The garage tracker sends a <code>VrcStateChanged</code> for every VRC state change, gate states included. Dispatch stops when a VRC's report is older than 10 s and starts only when every VRC has a recent report and is idle. Its future state carries the AGVs and trays on the carriage to the new floor when it replays a VRC move</td>
+      <td>Dispatch sends each VRC command as a <code>VrcMove</code> goal straight to the VRC node, for a free-standing VRC and a BLift alike. The garage tracker sends a <code>VrcStateChanged</code> for every VRC state change, gate states included. Dispatch stops when a VRC's report is stale, that is, stamped more than 10 s before the continuous garage info message that carries it (the two headers are compared, not the report and the clock), and starts only when every VRC has a recent report and is idle. Its future state carries the AGVs and trays on the carriage to the new floor when it replays a VRC move</td>
       <td><a href="#doc-dispatch">Dispatch</a></td>
     </tr>
     <tr>
       <td>Safety (<code>GarageSafetyChecker</code>)</td>
-      <td><code>IsVrcAccessSafe</code> blocks an AGV command with either end on a VRC unless that VRC is idle at the end's floor with that floor's gate open; Dispatch checks every command of a batch before sending it. A VRC command is blocked while a BLift bay on that VRC is not idle</td>
+      <td><code>IsVrcAccessSafe</code> blocks an AGV command with either end on a VRC unless that VRC is idle at the end's floor with that floor's gate open; Dispatch checks every command of a batch before sending it. A VRC command is blocked while a BLift bay on that VRC is not idle, that is, not in <code>STATE_READY_TO_RETRIEVE</code> or <code>STATE_AWAITING_INSERT_JOB</code></td>
       <td><code>garage_safety_checker.cpp</code>; <a href="#doc-dispatch">Dispatch</a></td>
     </tr>
   </tbody>
@@ -924,7 +944,7 @@ private:
   <li><strong>The carriage is not reserved in motion planning.</strong> Two AGVs' rides are kept apart only by the collision table and, afterwards, by the access order the action graph adds; the planned times do not include waiting for the carriage.</li>
   <li><strong>A ride at the very end of a trajectory is dropped.</strong> <code>CollectAndCollapseTrajectoryMotions</code> emits a merged ride only when the next non-ride motion arrives; nothing flushes a ride that ends the trajectory.</li>
   <li><strong>The charge job's “trapped in a bay” check tests only <code>TYPE_BAY</code></strong>, so an AGV in a <code>BLift</code> is not freed that way.</li>
-  <li><strong><code>BayCommand.COMMAND_TYPE_MOVE_LIFT_TO_FLOOR</code> is not used</strong>: nothing sends it and the bay state machine rejects it. A BLift's floor changes through VRC commands.</li>
+  <li><strong><code>BayCommand.COMMAND_TYPE_MOVE_LIFT_TO_FLOOR</code> is not used</strong>: nothing sends it, the bay state machine rejects it, and the bay has no way to move a lift any more (it only reads the VRC's report). A BLift's floor changes through VRC commands from Dispatch.</li>
   <li><strong>Few tests cover the whole path</strong> (<a class="ref" href="#gm-where-the-tests-are">section 8</a>): two <code>VrcInsertionCycle</code> tests on <code>550_w21st</code>, and the recorded retrieves on <code>38_gramercy</code>, whose bay is the BLift BL26 on floor 1.</li>
 </ul>
 <p>Work on planning with VRCs held by BLift bays, on VRC reachability and on reserving the carriage is not on <code>main</code>; see <a href="#doc-refactor">Refactor</a>.</p>
@@ -935,7 +955,7 @@ private:
   <li><code>Layout</code>, <code>GarageGraph</code> and <code>CollisionTable</code> are built once and never change; <code>GetVertexFromPose</code> is an exact match, and a missing collision-table key means “no conflict”.</li>
   <li>A translation keeps the heading and needs both nodes to allow it; only rotation edges change the heading; VRC edges join stops of one VRC on adjacent floors.</li>
   <li><code>DiscreteGarageState</code> is a value type changed only by events; each handler checks, then mutates, and returns a <code>stdx::Result</code>. <code>Set</code> can fail half-way.</li>
-  <li>VRCs are graph edges to the planner; VRC commands and their order are added in the action graph, and gate safety is enforced in <code>central</code>.</li>
+  <li>VRCs are graph edges to the planner; VRC commands and their order are added in the action graph, and gate safety is enforced in <code>central</code>. The VRC node rejects a move it cannot start and completes one only when the carriage is idle at the floor with the gate open; a BLift bay only reads the VRC's report.</li>
 </ul>
 
 <h2 data-num id="gm-where-the-tests-are">Where the tests are</h2>
@@ -952,6 +972,7 @@ private:
     <tr><td><code>DiscreteGarageState</code></td><td><code>common_ros/test/discrete_garage_state_tests.cpp</code>, <code>discrete_garage_state_utils_tests.cpp</code></td></tr>
     <tr><td>Gate and VRC safety</td><td><code>common_ros/test/garage_safety_checker_tests.cpp</code></td></tr>
     <tr><td>VRC commands in a plan</td><td><code>planner/scheduler_advanced_tests/test/vrc_insertion_cycle_tests.cpp</code> (<code>CrossFloorRetrieve</code>, <code>ParallelRoutesUseCarriageInMotionOrder</code>), <code>cross_floor_pathing_tests.cpp</code>; the <code>38_gramercy</code> scenarios <code>FromReadyCharger</code> and <code>WhileCharging</code> in <code>planner/scheduler/test/scenarios/plan/retrieve_job/</code></td></tr>
+    <tr><td>The VRC node: move rejection, idle polling, error recovery, goal completion</td><td><code>vrc/test/test_manager.cpp</code>, <code>test_status_checks.cpp</code>, <code>sm/test_idle_state.cpp</code>, <code>sm/test_error_state.cpp</code>; the bay's reading of the report: <code>bay/test/vrc_interface_tests.cpp</code></td></tr>
     <tr><td>VRC tracking and stale reports in <code>central</code></td><td><code>central/test/dispatch_tests.cpp</code>, <code>execution_state_tests.cpp</code></td></tr>
   </tbody>
 </table>

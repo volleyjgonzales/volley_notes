@@ -39,7 +39,7 @@ def tray_dataflow():
     c1 = card(d, 24, y0 + 48, 230, 140, title="PlanContext", accent=CTX, lines=ctx_lines,
               sub="ctx, owned by Plan()")
     s1 = card(d, 580, y0 + 48, 340, 140, title="AssignTrays(ctx)", accent=SOLVE, sub="Scheduler member",
-              lines=["~280-line loop + 11 helpers", "returns stdx::Result"], mono_lines=False)
+              lines=["loop over the DAG; decides via", "tray_assignment free functions"], mono_lines=False)
     connect(d, [(c1.x1, c1.y0 + 50), (s1.x0, c1.y0 + 50)], kind="flow", color=CTX,
             label="PlanContextSPtr (shared, mutable)", label_at=((c1.x1 + s1.x0) / 2, c1.y0 + 34))
     connect(d, [(s1.x0, c1.y0 + 104), (c1.x1, c1.y0 + 104)], kind="flow", color=WRITE,
@@ -67,7 +67,7 @@ def tray_dataflow():
         d.text(px + 12, py + 38 + i * 19, ln, size=11.5, family="mono", fill=T.fg2)
     d.text(sx + 16, py + 116, "calls pure functions:", size=S.small, fill=T.muted)
     cx = sx + 16
-    for i, nm in enumerate(["ChooseEmptyTray", "ResolveBlockingTrays", "FindCriticalPath", "..."]):
+    for i, nm in enumerate(["ChooseEmptyTray", "FindTrayParkingPlan", "PlanRootMove", "..."]):
         if i == 2:
             cx = sx + 16
         b = chip(d, cx, py + 140 + (i // 2) * 26, nm, PURE, size=11)
@@ -173,26 +173,29 @@ def _package(d: Doc, x, y, w, h, name, color, sub=""):
         d.text(x + tw + 12, y + 13, sub, size=S.small, fill=T.muted)
 
 
-@figure("60_tray_tree_after", "SW2-1203 tray_assignment module (branch)", "11-refactor.html")
+@figure("60_tray_tree_after", "SW2-1203 tray_assignment module (on main)", "11-refactor.html")
 def tray_tree_after():
     d = Doc("60_tray_tree_after", "The tray_assignment module of SW2-1203",
-            "UML of the module on the SW2-1203 branch (draft PR #1099): six headers of free functions over a "
+            "UML of the tray_assignment module as merged in PR #1099: six headers of free functions over a "
             "read-only GarageServices bundle; every write to PlanContext stays in tray_assignment.cpp.")
     GAP = 36
     # ---- outside the module: Scheduler (tray_assignment.cpp) and PlanContext ----
     sched = uml_class(d, 0, 0, "Scheduler", accent=CTX, stereo="scheduler library · abridged", size=M,
                       attrs=["- services_: GarageServices  // copy and move deleted"],
                       methods=["+ AssignTrays(ctx: PlanContextSPtr) const : stdx::Result",
-                               "+ Services() const : const GarageServices&",
-                               "- AssignDestinationAndUnblockingMoves(...)",
+                               "+ GetServices() const : const GarageServices&",
+                               "- AssignDestinationAndUnblockingMoves(ctx, state, event)",
+                               "- RecordTransitionOccupancy(state, event)",
                                "- FindUnoccupiedChargersByTravelTime(...)"])
-    emit = uml_class(d, sched.x1 + GAP, 0, "tray_assignment.cpp", accent=WRITE, stereo="file-local, still writes the DAG",
-                     size=M, methods=["EmitMoveChain(services, ctx, state, moves, ...)",
-                                      "  // was two copies of the emission block",
-                                      "CommitRootMove(services, ctx, state, event, ...)",
-                                      "  // was the root-move tail",
-                                      "TrayAssignmentState, ChainTrayEvent"])
-    ctx = uml_class(d, emit.x1 + GAP, 0, "PlanContext", accent=CTX, stereo="plan_context.hpp · on main", size=M,
+    emit = uml_class(d, sched.x1 + GAP, 0, "TrayDagWriter", accent=WRITE,
+                     stereo="file-local in tray_assignment.cpp, writes the DAG", size=M,
+                     attrs=["services, logger, ctx: PlanContext&, state: TrayAssignmentState&"],
+                     methods=["EmitMoveChain(moves, job_index, predecessors, ChainKind)",
+                              "  : Expected<shared_ptr<TrayMove>>  // was two copies",
+                              "CommitRootMove(event, tray_id, optional<RootOccupancy>,",
+                              "  predecessors) : Result  // was the root-move tail",
+                              "OrderAfterPriorOccupants(pose, collision_id, event)"])
+    ctx = uml_class(d, emit.x1 + GAP, 0, "PlanContext", accent=CTX, stereo="plan_context.hpp", size=M,
                     attrs=["+ initial_state: DiscreteGarageState", "+ event_dag: EventDag",
                            "+ first_event_by_tray: unordered_map<...>"])
     top = max(sched.y1, emit.y1, ctx.y1) + 80
@@ -200,40 +203,49 @@ def tray_tree_after():
     # ---- package: task_planning/tray_assignment (library scheduler_tray_assignment) ----
     y1 = top + 44
     hd = uml_class(d, 24, y1, "headings.hpp", accent=PURE, stereo="free functions", size=M,
-                   methods=["PreferredRetrievalHeading(services, node_id, payload)", "  : optional<int16_t>",
-                            "ResolveTrayParkingPose(services, dest, heading, payload)",
-                            "IsParkingNode(layout, node_id) : bool", "IsWaypointNode(layout, node_id) : bool"])
+                   methods=["StoreRetrievalHeadings(motion_graph&, layout, cost_model)", "  : stdx::Result",
+                            "GetPreferredRetrievalHeading(services, node_id, payload)", "  : optional<int16_t>",
+                            "ResolveTrayParkingPose(services, state, tray, dest)", "  : GaragePose"])
     mk = uml_class(d, hd.x1 + GAP, y1, "masks.hpp", accent=PURE, stereo="free functions", size=M,
-                   methods=["BuildImmobileTrayMask(services, footprint, state, trays)",
-                            "  : TraversabilityMask", "TrayCollisionId(services, state, tray_id)",
-                            "CollectTraysHeldInBays(state) : set<uint16_t>", "ListTraysHeldInBays(...) : string"])
+                   methods=["BuildImmobileTrayMask(services, collision_id, state, trays)",
+                            "  : TraversabilityMask", "GetTrayCollisionId(services, state, tray_id)",
+                            "CollectTraysHeldInBays(state) : set<uint16_t>",
+                            "CollectTraysHeldInBaysExcept(state, root_tray_id)",
+                            "ListTraysHeldInBays(state, tray_ids) : string"])
     et = uml_class(d, mk.x1 + GAP, y1, "empty_tray.hpp", accent=PURE, stereo="free functions", size=M,
+                   attrs=["TrayChoice {tray_id, destination}"],
                    methods=["ChooseEmptyTray(services, state, destination)", "  : stdx::Expected<TrayChoice>",
                             "  // was AssignEmptyTrayToMove"])
     y2 = max(hd.y1, mk.y1, et.y1) + 30
     bt = uml_class(d, 24, y2, "blocking_trays.hpp", accent=PURE, stereo="free functions + plain data", size=M,
                    attrs=["PlannedTrayMove {tray_id, destination, occupied_poses}",
                           "PlannedAgvMove {agv_id, source, destination}",
-                          "TrayParkingPlan {destination, tray_moves, agv_moves}", "ParkingRequest {...}"],
-                   methods=["FindTrayParkingPlan(services, state, request)", "  : optional<TrayParkingPlan>",
+                          "TrayParkingPlan {destination, tray_moves, agv_moves}", "ParkingRequest {tray_id, ...}"],
+                   methods=["FindTrayParkingPlan(services, state, request)", "  : stdx::Expected<TrayParkingPlan>",
                             "  // was ResolveBlockingTrays",
-                            "ApplyTrayMove(state&, move) : stdx::Result"])
+                            "ApplyTrayMove(state&, move) : stdx::Result", "  // fails on an occupied destination"])
     ev = uml_class(d, bt.x1 + GAP, y2, "agv_eviction.hpp", accent=PURE, stereo="free functions", size=M,
                    attrs=["ChargerQuery {trial_state, agv, excluded_charger_node_ids}",
-                          "FindChargersCallback = function<vector<GaragePose>(const ChargerQuery&)>"],
-                   methods=["FindParkingPlanByEvictingAgvs(services, state, request, find_chargers)",
-                            "  : stdx::Expected<TrayParkingPlan>",
-                            "ChooseTrayParkingPlan(services, state, request, find_chargers, ...)",
+                          "FreeChargersCallback, EvictionOrderCheckCallback",
+                          "ParkingHooks {free_chargers_fn, eviction_order_check_fn, logger}"],
+                   methods=["FindParkingPlanByEvictingAgvs(services, state, request, free_chargers_fn)",
+                            "  : stdx::Expected<TrayParkingPlan>  // was ResolveByEvictingAgvs",
+                            "ChooseTrayParkingPlan(services, state, request, hooks)",
                             "  : stdx::Expected<TrayParkingPlan>",
                             "  // was the first half of AssignDestinationAndUnblockingMoves"])
     y3 = max(bt.y1, ev.y1) + 30
     rp = uml_class(d, 24, y3, "root_path.hpp", accent=PURE, stereo="free functions: the main loop's decisions",
-                   size=M, attrs=["RootTrayPath {steps, footprint, blocking_trays, illegal_poses}"],
+                   size=M, attrs=["RootTrayPath {tray, destination, steps, blocking_trays, illegal_poses}",
+                                  "RootPathClearing {rounds, advanced_step_count}",
+                                  "ClearingFailure {message, cause}"],
                    methods=["ResolveDestinationHeading(services, mask, tray_id, dest) : Expected<GaragePose>",
-                            "FindRootTrayPath(services, state, mask, tray_id, dest) : Expected<RootTrayPath>",
-                            "TraysBlockingPath(services, state, tray_id, footprint, path) : vector<uint16_t>",
-                            "  // were inline blocks of AssignTrays"])
-    right = max(et.x1, ev.x1, rp.x1) + 24
+                            "PlanRootMove(services, state, tray_id, requested_destination)",
+                            "  : Expected<RootTrayPath>",
+                            "CollectTraysBlockingPath(services, state, tray, path) : vector<uint16_t>",
+                            "PlanRootPathClearing(services, state, root_path)",
+                            "  : Expected<RootPathClearing, ClearingFailure>",
+                            "  // were inline blocks and the blocker loop of AssignTrays"])
+    right = max(et.x1, ev.x1, rp.x1 + 360) + 24
     bottom = max(rp.y1, ev.y1) + 24
     _package(d, 0, top, right, bottom - top, "task_planning/tray_assignment", SOLVE,
              "library scheduler_tray_assignment")
@@ -241,18 +253,20 @@ def tray_tree_after():
            fill=T.muted, anchor="end")
     note(d, rp.x1 + GAP, y3, right - rp.x1 - GAP - 24,
          "No header here includes scheduler.hpp or plan_context.hpp, and no function returns an event: results are "
-         "tray ids, poses and plans. The module's test binaries link this library without the scheduler library.",
+         "tray ids, poses and plans, and failures are returned with their reason. The module's test binaries "
+         "(tray_*_tests) link this library and scheduler_initial_states, not the scheduler library.",
          title="The boundary", accent=SOLVE)
 
     # ---- GarageServices and the shared utils library ----
     cy0 = bottom + 50
     gs = uml_class(d, 24, cy0 + 44, "GarageServices", accent=T.teal, stereo="struct · garage_services.hpp", size=M,
                    attrs=["+ motion_graph: const GarageGraph&", "+ collision_table: const CollisionTable&",
-                          "+ cost_model: const cost::MotionCostModel&", "+ layout: const Layout&",
-                          "+ logger: rclcpp::Logger"])
+                          "+ cost_model: const cost::MotionCostModel&", "+ layout: const Layout&"])
     ut = uml_class(d, gs.x1 + GAP, cy0 + 44, "scheduler_utils", accent=T.teal, stereo="static library", size=M,
-                   methods=["utils.cpp, move_events.cpp", "  // moved out of the scheduler library",
-                            "  // so the module need not link it"])
+                   methods=["garage_nodes: IsParkingNode(layout, node_id),",
+                            "  IsWaypointNode(layout, node_id)",
+                            "utils.cpp, move_events.cpp",
+                            "  // linked by the module and the scheduler library"])
     cbottom = max(gs.y1, ut.y1) + 24
     _package(d, 0, cy0, right, cbottom - cy0, "shared by the scheduler and the module", T.teal)
 
@@ -262,17 +276,18 @@ def tray_tree_after():
     connect(d, [(emit.cx, emit.y1), (emit.cx, emit.y1 + 30), (ctx.cx, emit.y1 + 30), (ctx.cx, ctx.y1)],
             kind="dep", color=WRITE, label="«writes»", label_at=((emit.cx + ctx.cx) / 2, emit.y1 + 30))
     connect(d, [(sched.x1, sched.y0 + 40), (emit.x0, sched.y0 + 40)], kind="dep", color=CTX)
-    connect(d, [(gs.cx, bottom), (gs.cx, gs.y0)], kind="dep", color=T.teal, label="«read»",
-            label_at=(gs.cx + 30, (bottom + cy0) / 2))
-    frame(d, title="The tray_assignment module of SW2-1203 (draft PR #1099, not on main)",
+    connect(d, [(gs.x1 - 20, bottom), (gs.x1 - 20, gs.y0)], kind="dep", color=T.teal, label="«read»",
+            label_at=(gs.x1 + 10, (bottom + cy0) / 2))
+    frame(d, title="The tray_assignment module of SW2-1203 (PR #1099, merged 2026-11-30)",
           subtitle="Tray assignment's decisions as free functions over a read-only GarageServices bundle. They return "
-                   "plain data; EmitMoveChain and CommitRootMove in tray_assignment.cpp turn the plans into events and "
-                   "remain the only code that writes PlanContext. SW2-484 replaces those two with a solver and an adapter.",
-          badge_key="in-progress",
-          legend=[("box", CTX, "scheduler, on main"), ("box", WRITE, "writes PlanContext"),
+                   "plain data; TrayDagWriter's EmitMoveChain and CommitRootMove turn the plans into events, and with "
+                   "AssignTrays and AssignDestinationAndUnblockingMoves (tray_assignment.cpp) they are the only tray "
+                   "assignment code that writes PlanContext. SW2-484 would replace them with a solver and an adapter.",
+          badge_key="as-built",
+          legend=[("box", CTX, "scheduler library"), ("box", WRITE, "writes PlanContext"),
                   ("box", PURE, "module: free functions"), ("box", T.teal, "shared"), ("dep", T.fg2, "dependency")],
-          footnote="From branch jmg/SW2-1203/tray-assignment-module at d5cbb4eb7 (rebased on main 0c91dfda0). Signatures "
-                   "abridged; 'services' is a const GarageServices&. '// was' names the main function each replaces.")
+          footnote="From the headers on main at 86310aafb. Signatures abridged; 'services' is a const GarageServices&, "
+                   "'Expected' is stdx::Expected. '// was' names the Scheduler member each replaces.")
     return d
 
 

@@ -4,6 +4,8 @@ A static website for the twelve tabs of the Scheduler Engineering Guide. Their *
 `src/content/`**; they are the single source of truth (the Markdown files in `../md/` are an old snapshot, not a
 copy). The build adds everything that could otherwise go stale: numbers, cross-references, keyword links, hover
 cards and figure copies.
+The tabs describe volley `main` at `86310aafb` (2026-12-03), the commit named in every scope box; the evidence
+and the snapshots behind the hover cards are described in [`../README.md`](../README.md) ("Sources").
 
 ## Use
 

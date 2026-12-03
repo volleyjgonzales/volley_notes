@@ -27,7 +27,7 @@
 <blockquote class="scope">
   <p><strong>You will learn:</strong> when Dispatch calls <code>/scheduler/plan</code> and how it fills each <code>PlanRequest</code> field; every check a response must pass, and what happens to the jobs when one fails; how an action node becomes a command and how a garage event completes it, VRC moves and gates included; the contract between the two sides, and which scheduler changes would break it.</p>
   <p><strong>Read first:</strong> <a href="#doc-plan-call">Plan call and data</a> (the messages) and <a href="#doc-action-graph">Action graph</a> (what the response contains). <strong>Not covered here:</strong> how the scheduler builds a plan (<a href="#doc-task-planning">Task planning</a>, <a href="#doc-motion-planning">Motion planning</a>); the garage tracker's database and recovery, the monitors' internals, and the AGV, bay and VRC nodes themselves; running Dispatch in the simulator (<a href="#doc-simulation">Simulation</a>).</p>
-  <p><strong>Checked against:</strong> <code>main</code> at <code>0c91dfda0</code> (2026-11-24).</p>
+  <p><strong>Checked against:</strong> <code>main</code> at <code>86310aafb</code> (2026-12-03).</p>
 </blockquote>
 <p>The other pipeline tabs read the scheduler as a function of one <code>PlanRequest</code>. Dispatch decides when that function runs, chooses its input, accepts or throws away its output, and turns the output into motion. Some behaviour seen in a simulation run is Dispatch's, not the scheduler's: a job planned again and again, a job waiting for a charging AGV, a garage that stops when a VRC goes quiet.</p>
 
@@ -43,13 +43,14 @@
   </thead>
   <tbody>
     <tr><td><code>dispatch_node</code> (<code>Dispatch</code>, <code>DispatchRos</code>)</td><td>Job queue, plan calls, the executing schedule, commands, start and stop</td><td>The only client of <code>/scheduler/plan</code>; also publishes each request and response on a topic, so a bag holds both</td></tr>
-    <tr><td><code>garage_tracker_node</code> (<code>GarageTracker</code>)</td><td>Source of truth for the garage: turns machine reports into discrete events, each stamped with the hash of the state before it; publishes the full state and <code>ContinuousGarageInfo</code> (latest reports and their age); owns the <code>set_*_disabledness</code> services</td><td>Indirect: <code>base_state</code> comes from Dispatch's replay of these events</td></tr>
+    <tr><td><code>garage_tracker_node</code> (<code>GarageTracker</code>)</td><td>Source of truth for the garage: turns machine reports into discrete events, each stamped with the hash of the state before it; publishes the full state and <code>ContinuousGarageInfo</code> (the latest report of each AGV, bay, VECS and VRC, under one header stamp); owns the <code>set_*_disabledness</code> services</td><td>Indirect: <code>base_state</code> comes from Dispatch's replay of these events</td></tr>
     <tr><td><code>consistency_monitor_node</code></td><td>Compares the git SHA and layout checksum that every component reports, the scheduler included</td><td>An inconsistent report stops Dispatch and blocks a start</td></tr>
     <tr><td><code>agv_monitor_node</code></td><td>Disables an AGV whose battery is below <code>agv_monitor.low_agv_battery_fraction_threshold</code> (0.1)</td><td><code>disabled</code> on the AGV in <code>base_state</code></td></tr>
     <tr><td><code>garage_monitor_node</code>, <code>metrics_recorder</code>, <code>mqtt_bridge_node</code>, <code>safety_hardware_monitor_node</code>, <code>garage_tracker_recovery</code></td><td>Status, metrics, cloud bridge, snapshot repair</td><td>None</td></tr>
-    <tr><td><code>central_api</code> (a separate Python package)</td><td>Patron REST API: confirms inserts at the bay, calls <code>retrieve</code>, reads the dispatcher's report</td><td>Indirect: its inserts reach Dispatch as bay events</td></tr>
+    <tr><td><code>central_api</code> (a separate Python package)</td><td>Patron REST API: confirms inserts at the bay, calls <code>retrieve</code>, reads the dispatcher's report; also serves the layout file at <code>/api/layout</code> (PR #1124)</td><td>Indirect: its inserts reach Dispatch as bay events</td></tr>
   </tbody>
 </table>
+<p>The <code>central</code> library also holds <code>PruneToLayout</code> and <code>PruneDocumentToLayout</code> (<code>garage_state_pruning.cpp</code>, PR #1110). They drop from a garage state every AGV, tray, payload, bay, VECS, VRC and disabled node that the given layout does not contain (an unlocalised AGV is kept, unless the tray it carries is dropped). On <code>main</code> only their tests (<code>garage_state_pruning_tests.cpp</code>) call them, so they change nothing in what Dispatch tracks or sends in a <code>PlanRequest</code>.</p>
 
 <h3 data-num id="ds-inside-the-dispatcher">Inside the dispatcher</h3>
 <p>The dispatcher is a ROS shell (<code>DispatchRos</code>) around a plain C++ core (<code>Dispatch</code>), which the tests drive without ROS.</p>
@@ -80,7 +81,7 @@
     <tr><td><code>kDispatchJobsPeriod</code></td><td>1.8 s</td><td>Main tick (<code>MainTimerCallback</code>): stop checks, sending, job completion</td></tr>
     <tr><td><code>kPlannerPeriod</code></td><td>850 ms</td><td>Planner timer: <code>ShouldCallPlanner</code>, then <code>CallPlanner</code></td></tr>
     <tr><td><code>kCommandSendHorizon</code></td><td>30 s</td><td>Only actions expected to start within this are sent</td></tr>
-    <tr><td><code>kAgvUpdateStaleness</code>, <code>kBayUpdateStaleness</code>, <code>kVrcUpdateStaleness</code></td><td>90 s, 60 s, 10 s</td><td>Report age that stops Dispatch</td></tr>
+    <tr><td><code>kAgvUpdateStaleness</code>, <code>kBayUpdateStaleness</code>, <code>kVrcUpdateStaleness</code></td><td>90 s, 60 s, 10 s</td><td>Report age that stops Dispatch, measured when the tracker published the garage info (<code>IsGarageInfoReportStale</code>); <code>kVecsUpdateStaleness</code> (60 s) holds a start but does not stop Dispatch</td></tr>
     <tr><td><code>kTimeoutStarting</code>, <code>kTimeoutCharge</code>, <code>kTimeoutClean</code></td><td>1 min, 1 min, 10 min</td><td>Start timeout; idle time before charging and before a clean</td></tr>
   </tbody>
 </table>
@@ -107,7 +108,7 @@
   <figcaption><strong>Dispatcher status.</strong> The five values of <code>Dispatch::status_</code>, what Dispatch does in each, and what moves it between them. Dispatch starts in STOPPING, in MANUAL mode, and diverged until the tracker's first full state arrives.</figcaption>
 </figure>
 <ol>
-  <li><strong>Stop conditions</strong> (<code>Dispatch::MainTimerCallback</code>): stale garage info (60 s); an enabled, ACTIVE AGV silent for 90 s; an enabled bay silent for 60 s; any VRC silent for 10 s; a diverged execution state; a faulted garage; an inconsistent consistency report. A silent VECS is logged but does not stop Dispatch.</li>
+  <li><strong>Stop conditions</strong> (<code>Dispatch::MainTimerCallback</code>): garage info not received for 60 s; an enabled, ACTIVE AGV whose report is older than 90 s; an enabled bay whose report is older than 60 s; any VRC whose report is older than 10 s; a diverged execution state; a faulted garage; an inconsistent consistency report. A stale VECS is logged but does not stop Dispatch. A report's age is the gap between its own header and the header of the <code>ContinuousGarageInfo</code> that carries it (PR #1114; for VRCs PR #1107), not Dispatch's clock, so a report that waited in Dispatch's callback queue does not count as stale. If the tracker itself stops publishing, the 60 s garage-info check is the one that stops Dispatch.</li>
   <li><strong>STOPPING and STOPPED</strong> (<code>ActOnStoppedOrStopping</code>): every pending and active job becomes ERROR, the execution state is dropped, ACTIVE AGVs are stopped at their next pose, bays and VECS are sent to READY_TO_RETRIEVE and READY_TO_CHARGE. STOPPED once all of that is reached.</li>
   <li><strong>Start</strong> (<code>StartSrvCallback</code>): from STOPPED or PAUSED, with a fresh, consistent consistency report, fresh garage info and no fault.</li>
   <li><strong>STARTING</strong> (<code>ActOnStarting</code>): activates AGVs and lowers lifts; RUNNING once every enabled AGV, bay and VECS reports recently and is in its start state, and every VRC reports recently and is IDLE. STOPPING after 1 min.</li>
@@ -119,7 +120,7 @@
 <p>Dispatch keeps every job as a <code>Job</code> object keyed by guid, and its guid in one of three lists: <code>jobs_pending_</code>, <code>jobs_active_</code>, <code>jobs_completed_</code>. The scheduler decides only whether a job it was sent is executing or failed. Dispatch decides which jobs exist, which are sent, when an executing job is done, and that every job fails when it stops.</p>
 <figure id="ds-fig-176_dispatch_job_lifecycle">
   <img src="figures/176_dispatch_job_lifecycle.svg" alt="A job's life cycle in Dispatch">
-  <figcaption><strong>A job's life cycle in Dispatch.</strong> A job in flight is still in <code>jobs_pending_</code>; it is also listed in <code>jobs_in_flight_</code> for the one plan call. The amber return path covers the cases in which a failed or rejected job stays queued.</figcaption>
+  <figcaption><strong>A job's life cycle in Dispatch.</strong> A job in flight is still in <code>jobs_pending_</code>; it is also listed in <code>jobs_in_flight_</code> for the one plan call. The amber return path covers the cases in which a failed or rejected job stays queued. An active RETRIEVE errors when its patron does not come.</figcaption>
 </figure>
 
 <h3 data-num id="ds-where-jobs-come-from">Where jobs come from</h3>
@@ -131,7 +132,7 @@
     <tr><td>Services <code>retrieve</code>, <code>repark_tray</code>, <code>charge_payload</code></td><td>RETRIEVE, REPARK_TRAY, CHARGE_PAYLOAD</td><td>AUTO</td><td>The payload, tray or pose must exist</td></tr>
     <tr><td>Services <code>move_agv</code>, <code>move_tray</code>, <code>transition_bay_to_insert</code>, <code>transition_bay_to_retrieve</code></td><td>MOVE_AGV, MOVE_TRAY, TRANSITION_BAY_TO_*</td><td>MANUAL</td><td></td></tr>
     <tr><td>Services <code>clean_garage</code>, <code>rebalance_garage</code></td><td>CLEAN_GARAGE, REBALANCE_GARAGE</td><td>AUTO</td><td>Also called by the scheduler; CLEAN_GARAGE is "clear waypoints" there</td></tr>
-    <tr><td>A bay event PROCESSING_INSERT to VEHICLE_INSERTED, with a payload on the bay's tray (<code>CreateJobsFromEvents</code>)</td><td>INSERT, plus REBALANCE_GARAGE in AUTO</td><td>any</td><td>Every patron insert, <code>central_api</code>'s reserved inserts included</td></tr>
+    <tr><td>A bay event into AWAITING_INSERT_JOB, from any state, with a payload on the bay's tray (<code>CreateJobsFromEvents</code>)</td><td>INSERT, plus REBALANCE_GARAGE in AUTO</td><td>any</td><td>Every patron insert, <code>central_api</code>'s reserved inserts included, and a retrieved car whose patron did not come (<a class="ref" href="#ds-what-the-response-does-to-a-job">section 3.2</a>). AWAITING_INSERT_JOB was reported as VEHICLE_INSERTED before the bay reported its exact states (PR #1081)</td></tr>
     <tr><td>First RUNNING tick with a new execution state (<code>ActOnRunning</code>)</td><td>CLEAN_GARAGE, then REBALANCE_GARAGE</td><td>AUTO</td><td></td></tr>
     <tr><td>The last active job finishes (<code>UponActiveJobsEmpty</code>)</td><td>CLEAN_GARAGE if <code>GarageDirtiness()</code> is at least <code>dispatch.garage_dirtiness_threshold_ratio</code> (0.1), and one REBALANCE_GARAGE per idle period</td><td>AUTO</td><td>Dirtiness is the fraction of waypoint nodes that hold a tray</td></tr>
     <tr><td>Idle handling (<code>ActOnRunningIdle</code>)</td><td>CHARGE_AGV from <code>ChargeAgvs</code>; one CLEAN_GARAGE after 10 min idle</td><td>AUTO</td><td>See <a class="ref" href="#ds-battery-rules">section 4.4</a></td></tr>
@@ -148,6 +149,7 @@
   <li><strong>STATE_ERROR otherwise:</strong> the job errors, with the scheduler's message as its note.</li>
 </ul>
 <p>On every main tick <code>CompleteJobs</code> marks an active job SUCCESS when each of its execution nodes is completed or no longer in the schedule; that is all <code>node_indices</code> is used for. A RETRIEVE's <code>seconds_to_bay_arrival</code> is the start time of its bay-arrival node, computed by Dispatch after each accepted plan and not between plans. Completed jobs are culled after 1 h.</p>
+<p>One event errors an active job. When a bay goes from AWAITING_PATRON or ABORTING_RETRIEVE to AWAITING_INSERT_JOB, the patron did not come for the car. <code>CreateJobsFromEvents</code>, which runs before the event is applied, calls <code>FailRetrieveOnPatronNoShow</code>: the active RETRIEVE of that payload at that bay becomes ERROR, with "Patron did not arrive" added to its note, and only then is the INSERT queued that parks the car again. AWAITING_PATRON counts because bay reports are sampled and ABORTING_RETRIEVE can be missed. If no active RETRIEVE matches, Dispatch logs a warning and queues the INSERT anyway. The bay's PROCESS_RETRIEVE node is still completed by the same event, since AWAITING_INSERT_JOB completes it (<a class="ref" href="#ds-how-events-complete-actions">section 6.2</a>).</p>
 
 <h2 data-num id="ds-what-goes-into-a-planrequest">When Dispatch plans, and what it sends</h2>
 <p>Dispatch does not call the scheduler per job. Its planner timer asks <code>ShouldCallPlanner</code> every 850 ms, and on <code>main</code> the answer is yes only when no job is executing. So every request has an empty <code>base_schedule</code> and <code>active_jobs</code>, <code>base_state</code> is Dispatch's view of the garage after the previous schedule, and <code>pending_jobs</code> is the queue, possibly capped.</p>
@@ -209,7 +211,7 @@
 <p>An AGV enters <code>very_low_battery_agvs_</code> below <code>dispatch.very_low_agv_battery_fraction</code> (0.15) and leaves it at <code>dispatch.recovered_agv_battery_fraction</code> (0.35); <code>DispatchComponent</code> requires the agv_monitor's disable threshold (0.1) to be lower still, so that Dispatch charges an AGV before the monitor disables it (commit <code>7f4842b23</code>).</p>
 <ul>
   <li>In AUTO mode with <code>enable_dispatch_charging_mode</code> (default true), <code>ActOnRunningIdle</code> runs <code>ChargeAgvs</code> every tick for very-low AGVs, busy garage or not, and for every AGV after 1 min idle. <code>ChargeAgvs</code> fills the free charge nodes, lowest battery first.</li>
-  <li>The same conditions make very-low AGVs <code>unassignable_agvs</code>, except one under an inserted car, which only that bay's INSERT can free. The subset still below very-low is <code>unevictable_agvs</code>: the drive to another charger could empty it.</li>
+  <li>The same conditions make very-low AGVs <code>unassignable_agvs</code>, except one under a car in a bay in AWAITING_INSERT_JOB, which only that bay's INSERT can free. The subset still below very-low is <code>unevictable_agvs</code>: the drive to another charger could empty it.</li>
   <li>Failed jobs are judged against the list sent (<code>unassignable_agvs_in_flight_</code>), since an AGV can recover during the call.</li>
 </ul>
 
@@ -265,7 +267,7 @@
     <tr><td><code>AgvLiftChanged</code></td><td>The AGV's leading action must be ready and a lift to that height; it is completed</td></tr>
     <tr><td><code>AgvPoseChanged</code></td><td>Between two nodes of one VRC: a ride, no action completed. Otherwise the leading action must be ready and start at the event's node (or the same VRC); Dispatch completes every sent action up to the first whose destination matches, since reports can skip poses. No match diverges, except a rotation in place (SW2-275 workaround)</td></tr>
     <tr><td><code>AgvStateChanged</code></td><td>Allowed only for a disabled AGV that does not become ACTIVE or JOYSTICK; any other diverges</td></tr>
-    <tr><td><code>BayStateChanged</code></td><td><code>BayCommandMatchesBayEvent</code>: 1 completes, 0 is on the way, -1 diverges. With no leading action, anything but BOOTING or ERROR on an enabled bay is allowed, and both states take the event (a patron can change a bay)</td></tr>
+    <tr><td><code>BayStateChanged</code></td><td><code>BayCommandMatchesBayEvent</code>: 1 completes a ready leading action, 0 is on the way, -1 diverges (table below). With no leading action, anything but BOOTING or ERROR on an enabled bay is allowed, and both states take the event (a patron can change a bay)</td></tr>
     <tr><td><code>VecsStateChanged</code></td><td>Same scheme; with no leading action, diverges</td></tr>
     <tr><td><code>VrcStateChanged</code></td><td>See <a class="ref" href="#ds-vrcs-in-dispatch">section 7</a></td></tr>
     <tr><td><code>PayloadExistenceChanged</code></td><td>The tray must be in a bay; applied to the latest and future states</td></tr>
@@ -273,7 +275,18 @@
     <tr><td>Any other type</td><td>"Unexpected event": diverges</td></tr>
   </tbody>
 </table>
-<p>Completing an action marks the node COMPLETED, readies its successors, moves the leading action on, applies the node to the latest state and frees its space in the safety checker. Every event also goes to the safety checker, which diverges the execution state on a collision.</p>
+<p><code>BayCommandMatchesBayEvent</code> (<code>execution_state_util.cpp</code>) reads the bay's exact state. An insert in progress is AWAITING_VEHICLE, GUIDING_VEHICLE, AWAITING_INSERT_CONFIRMATION, VERIFYING_INSERT or ABORTING_INSERT; a retrieve in progress is TRANSITIONING_TO_PROCESSING_RETRIEVE, AWAITING_PATRON, AWAITING_VEHICLE_RETRIEVAL, AWAITING_BAY_CLEAR or ABORTING_RETRIEVE. For the three commands below, any other state is -1; any other command type (none is sent) returns 0 for every state.</p>
+<table>
+  <thead>
+    <tr><th>Bay command</th><th>Completes (1) at</th><th>On the way (0) at</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>TRANSITION_TO_RETRIEVE</td><td>READY_TO_RETRIEVE, AWAITING_INSERT_JOB</td><td>TRANSITIONING_TO_RETRIEVE, an insert in progress (a patron started an insert first; the bay drops the command and the INSERT job later moves the bay)</td></tr>
+    <tr><td>TRANSITION_TO_INSERT</td><td>READY_TO_INSERT, an insert in progress (a waiting patron can start at once)</td><td>TRANSITIONING_TO_INSERT</td></tr>
+    <tr><td>PROCESS_RETRIEVE</td><td>READY_TO_INSERT, READY_TO_RETRIEVE, AWAITING_INSERT_JOB (patron no-show)</td><td>a retrieve in progress</td></tr>
+  </tbody>
+</table>
+<p>Completing an action marks the node COMPLETED, readies its successors and moves the leading action on. For an AGV or bay action it then applies the node to the latest state and frees the node's space in the safety checker; for a VECS action it applies the node only; for a VRC action it applies the event itself (<a class="ref" href="#ds-vrcs-in-dispatch">section 7</a>). Every event also goes to the safety checker, which diverges the execution state on a collision.</p>
 
 <h3 data-num id="ds-failures-and-stops">Failures, divergence and stops</h3>
 <p>Dispatch has no recovery inside a schedule: an event that does not fit leads to a stop, and a stop ends every job. The cases:</p>
@@ -285,13 +298,13 @@
 </ul>
 
 <h2 data-num id="ds-vrcs-in-dispatch">How Dispatch tracks and protects VRCs</h2>
-<p>To Dispatch a VRC is a machine with one command, "move to floor", whose state and gates must be known exactly, since an AGV must not drive into the shaft. Since PR #1094 (SW2-1331) Dispatch sees every VRC state and gate change, stops when a VRC has not reported for 10 s, starts only when every VRC is idle, and lets an AGV on or off a VRC only when it is idle at that floor with that floor's gate open.</p>
+<p>To Dispatch a VRC is a machine with one command, "move to floor", whose state and gates must be known exactly, since an AGV must not drive into the shaft. Since PR #1094 (SW2-1331) Dispatch sees every VRC state and gate change, stops when a VRC's latest report is more than 10 s old, starts only when every VRC is idle, and lets an AGV on or off a VRC only when it is idle at that floor with that floor's gate open.</p>
 <ul>
   <li><strong>Reports become events.</strong> <code>GarageTracker::VrcReportCallback</code> emits a <code>VrcStateChanged</code> on every change of state or gates (before commit <code>a9822f808</code>, only on IDLE and MOVING). On arrival, <code>CorrectVrcTrayPoses</code> moves trays riding alone to the VRC's node on the new floor.</li>
-  <li><strong>Freshness.</strong> 10 s, tighter than for bays and AGVs, because the gate check reads the VRC's state. VRCs cannot be disabled, so all count. Starting waits until each VRC is IDLE, so one still recovering from an error gets no moves (commit <code>117b68828</code>).</li>
-  <li><strong>Sending and completion.</strong> <code>DispatchRos::SendVrcCommand</code> sends a <code>VrcMove</code> goal and waits only for acceptance. <code>VrcCommandMatchesVrcEvent</code>: IDLE at the requested floor completes the move; CLOSING, MOVING, OPENING are progress; ERROR diverges and stops Dispatch. A gate-only change refreshes the latest state, and a completed move applies the VRC's event, so the latest state holds the reported gates.</li>
+  <li><strong>Freshness.</strong> 10 s, tighter than for bays and AGVs, because the gate check reads the VRC's state. Like the other reports, the age is measured against the header of the <code>ContinuousGarageInfo</code> that carries the VRC report (<code>IsGarageInfoReportStale</code>, PR #1107), so a slow dispatcher thread no longer stops the garage for a VRC that is reporting. VRCs cannot be disabled, so all count. Starting waits until each VRC is IDLE, so one still recovering from an error gets no moves (commit <code>117b68828</code>).</li>
+  <li><strong>Sending and completion.</strong> <code>DispatchRos::SendVrcCommand</code> sends a <code>VrcMove</code> goal and waits only for acceptance. The VRC refuses a goal while its hardware is not ready (PR #1090); the node then stays unsent and is tried again on a later tick. <code>VrcCommandMatchesVrcEvent</code>: IDLE at the requested floor completes the move; CLOSING, MOVING, OPENING are progress; any other state, ERROR or IDLE at another floor included, diverges and stops Dispatch, as does a state change while the VRC has no leading action. A gate-only change refreshes the latest state, and a completed move applies the VRC's event, so the latest state holds the reported gates.</li>
   <li><strong>Gate safety.</strong> <code>GarageSafetyChecker::IsVrcAccessSafe</code> blocks an AGV command with either end on a VRC node unless the VRC is IDLE at that node's floor with that floor's gate reported OPEN (commit <code>12f6c9571</code>). It runs on every node of an AGV batch. A blocked batch waits; nothing diverges.</li>
-  <li><strong>BLifts.</strong> A BLift VRC carries a bay. Its move and the bay's commands never overlap (commit <code>c86d7d8da</code>), and it moves only while the bay is READY_TO_RETRIEVE or VEHICLE_INSERTED.</li>
+  <li><strong>BLifts.</strong> A BLift VRC carries a bay. Its move and the bay's commands never overlap (commit <code>c86d7d8da</code>), and <code>GarageSafetyChecker::IsSafe</code> lets it move only while the bay is READY_TO_RETRIEVE or AWAITING_INSERT_JOB. Dispatch's <code>VrcMove</code> goal is the only command that moves the carriage: the bay no longer commands its VRC and reads the VRC's own report, and the bay's VRC lift bridge and the <code>lift</code> package are gone (PRs #1121, #1122).</li>
   <li><strong>Rides.</strong> An <code>AgvPoseChanged</code> between two nodes of one VRC is a ride, not the AGV's next action. The next AGV command must start at the VRC's node on the new floor, where <code>CarryVrcRiders</code> puts the AGV in the future state (check 10).</li>
 </ul>
 <p>For the scheduler: every floor change needs a VRC command node, and the AGV commands onto and off the carriage must depend on it (<a href="#doc-action-graph">Action graph</a>). A missing dependency is not rejected: the gate check holds the AGV until the VRC arrives, which can hide an ordering bug in a simulation run.</p>
@@ -303,7 +316,7 @@
 <ul>
   <li>Calls never overlap: Dispatch sends the next request only after it has handled the previous response.</li>
   <li>No job is executing. <code>base_schedule</code>, <code>active_jobs</code> and <code>planned_jobs</code> are empty, and every enabled ACTIVE AGV in <code>base_state</code> is free. The reservation code for <code>base_schedule</code> (<a class="ref" href="#bg-the-base-schedule-reserved-assets-and-keep-out-filters">section 4.4</a>) therefore never runs in production.</li>
-  <li><code>base_state</code> is Dispatch's latest execution state, which may lag the tracker's state for event types the execution state does not apply.</li>
+  <li><code>base_state</code> is Dispatch's latest execution state, which may lag the tracker's state for event types the execution state does not apply. Its bay states are the bay's exact states, numbered as in <code>BayReport.msg</code> since PR #1081: a car waiting to be parked is AWAITING_INSERT_JOB (4), where it was VEHICLE_INSERTED (9).</li>
   <li><code>pending_jobs</code> is in queue order with unique guids, and never holds READY_FOR_INSERT or READY_FOR_RETRIEVE. A job the scheduler called back for (<a class="ref" href="#ds-the-scheduler-calls-back">section 1.2</a>) arrives in a later request.</li>
   <li><code>unevictable_agvs</code> is a subset of <code>unassignable_agvs</code>, and both are empty outside AUTO mode with dispatch charging.</li>
   <li>The same request, with the same state and jobs, can come again 850 ms after a rejection.</li>
@@ -366,7 +379,7 @@
   <li>A response is accepted whole or rejected whole. A rejection is silent for the jobs and is retried at once, so a deterministic scheduler bug becomes an endless re-plan, not a failed job.</li>
   <li>Every AGV command must start where the earlier nodes leave the AGV, and each machine's commands must form one chain of parent edges.</li>
   <li>Dispatch completes jobs from <code>node_indices</code>, sends AGV moves as motion batches, and stops on any event it did not expect, which errors every job.</li>
-  <li>VRCs: every state and gate change is tracked, a report older than 10 s stops Dispatch, and an AGV crosses a gate only when the VRC is idle at that floor with the gate open.</li>
+  <li>VRCs: every state and gate change is tracked, a report more than 10 s older than the garage info carrying it stops Dispatch, and an AGV crosses a gate only when the VRC is idle at that floor with the gate open.</li>
 </ul>
 
 <h2 data-num id="ds-where-the-tests-are">Where the tests are</h2>
@@ -376,7 +389,7 @@
     <tr><th>File (binary)</th><th>What it covers for this tab</th></tr>
   </thead>
   <tbody>
-    <tr><td><code>dispatch_tests.cpp</code></td><td>Start sequence, job services, plan call id matching and the in-flight block (<code>PlanCallTimeout</code>, <code>PlanCallIdMatch</code>), base-schedule modification (<code>CheckForBaseScheduleModification</code>), unknown job ids (<code>UnknownPlannedJobRejected</code>), clean and rebalance queuing, VRC staleness and start (<code>VrcReportStaleness</code>, <code>VrcNotIdleHoldsStart</code>), the very-low-battery rules and requeues while charging</td></tr>
+    <tr><td><code>dispatch_tests.cpp</code></td><td>Start sequence, job services, plan call id matching and the in-flight block (<code>PlanCallTimeout</code>, <code>PlanCallIdMatch</code>), base-schedule modification (<code>CheckForBaseScheduleModification</code>), unknown job ids (<code>UnknownPlannedJobRejected</code>), clean and rebalance queuing, VRC staleness and start (<code>VrcReportStaleness</code>, <code>VrcNotIdleHoldsStart</code>), the patron no-show and a confirmed retrieve (<code>RetrieveNoShowErrorsAndReparks</code>, <code>ConfirmedRetrieveSucceeds</code>), the very-low-battery rules and requeues while charging</td></tr>
     <tr><td><code>execution_state_tests.cpp</code></td><td>Command and event matching for every machine; building from a plan, including the source check (<code>LiftAtAnotherNodeRejected</code>, <code>MoveFromAnotherNodeRejected</code>, <code>MoveWithWrongLiftRejected</code>); sending and chaining AGV commands; BLift holds; VRC moves keeping gates and diverging on ERROR; batches held behind a closed gate</td></tr>
     <tr><td><code>schedule_tests.cpp</code></td><td><code>Schedule::Append</code> validation, the same-machine parent rule, infinite durations, the split</td></tr>
     <tr><td><code>execution_garage_state_tests.cpp</code></td><td>Applying each kind of action node to a garage state</td></tr>

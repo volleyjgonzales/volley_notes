@@ -1,6 +1,6 @@
 # Scheduler Engineering Guide
 
-A guide to the volley `scheduler` for an engineer who knows C++ and ROS 2, is new to the scheduler, and will change its code. It explains how one `Plan()` call turns a list of jobs into a timed, dependency-ordered schedule, how Dispatch uses that schedule, how to build, test, debug and simulate a change, and where the scheduler core refactor stands. Every tab describes volley `main` at `0c91dfda0` (2026-11-24) and says so in its opening box.
+A guide to the volley `scheduler` for an engineer who knows C++ and ROS 2, is new to the scheduler, and will change its code. It explains how one `Plan()` call turns a list of jobs into a timed, dependency-ordered schedule, how Dispatch uses that schedule, how to build, test, debug and simulate a change, and where the scheduler core refactor stands. Every tab describes volley `main` at `86310aafb` (2026-12-03) and says so in its opening box.
 
 | Group | Tab | Type | What it covers |
 |---|---|---|---|
@@ -23,13 +23,13 @@ A guide to the volley `scheduler` for an engineer who knows C++ and ROS 2, is ne
 
 **Markdown copies.** `md/` holds Markdown copies of the nine tabs the site had before the 2026-11-24 rework. Nothing generates or updates them, and they contradict the site; see [`md/README.md`](md/README.md).
 
-**How the site was reworked.** `docs_plan/PLAN.md` is the plan of the 2026-11 rework (twelve tabs, page pattern, level-of-detail rules); `docs_plan/handoff/` holds one note per stage and tab, ending with `13-integration.md`, which lists what is still unverified and the suspected code issues found while writing.
+**How the site was reworked.** `docs_plan/PLAN.md` is the plan of the 2026-11 rework (twelve tabs, page pattern, level-of-detail rules); `docs_plan/handoff/` holds one note per stage and tab, ending with `13-integration.md`, which lists what is still unverified and the suspected code issues found while writing. The delta update to `86310aafb` on 2026-12-03 followed `docs_plan/UPDATE-2026-12-03.md`; its notes, ending with `integration.md`, are in `docs_plan/handoff/update-2026-12-03/`.
 
 ![Planning pipeline](figures/01_pipeline.svg)
 
 ## Sources
 
-The site's statements were checked against an export of volley `main` at `0c91dfda0`. The hover cards and some figures read snapshots of that export in `sources/`, so rebuilding after a refresh updates them:
+The site's statements were checked against an export of volley `main` at `86310aafb` (2026-12-03; first at `0c91dfda0`, 2026-11-24, then updated with the diff between the two). The hover cards and some figures read snapshots of that export in `sources/`, so rebuilding after a refresh updates them:
 
 | Snapshot | Package | Holds |
 |---|---|---|
@@ -95,8 +95,8 @@ python3 scripts/diagrams/build.py 13 15_   # only figures whose file name starts
 | `fig_code4.py` | 32 trajectories to `ActionNode[]`, 33 bay states and rebalancing, 34 coupling matrix and 35 test entry points (both parsed from the snapshot) | 05, 07, 09, 11 |
 | `fig_jobs.py` | 36 the expansion loop, 37 job building blocks and 38 job-method data flow (parsed from the snapshot), 40–50 one 2D scenario per job type | 05 |
 | `fig_concepts.py` | 51 `Layout` vs `GarageGraph`, 52 `CollisionTable`, 53 topological ordering | 02, 04 |
-| `fig_trayassign.py` | 55 `AssignEmptyTrayToMove`, 56 `AssignDestinationAndUnblockingMoves` | 05 |
-| `fig_proposal.py` | 58 tray-assignment data flow (deck only), 60 the SW2-1203 `tray_assignment` module (branch), 99 swappable motion planners | 11, deck |
+| `fig_trayassign.py` | 55 `ChooseEmptyTray`, 56 `AssignDestinationAndUnblockingMoves` | 05 |
+| `fig_proposal.py` | 58 tray-assignment data flow (deck only), 60 the `tray_assignment` module of SW2-1203 (on `main`), 99 swappable motion planners | 11, deck |
 | `fig_context.py` | 61 `PlanContext` anatomy, 62 its life cycle, 69 `scheduled_jobs`, 70 `last_event_by_entity`, 71 `first_event_by_tray`, 73 `ScheduledJobData` UML, 74 `ScheduledJobData` on a 2D example | 04 |
 | `fig_eventdag.py` | 63 `EventDag` and the `Dag` family, 64 storage and event identity, 65 operations, 66 the work queue, 67 `TrayMove::ApplyTo`, 68 how `EventDag` orders events | 04 |
 | `fig_garagemodel.py` | 75 the four garage-model classes, 76 a `GarageGraph` `Vertex`, 77 `CollisionTable` storage, 78 headings, 79 node, pose, vertex, 80 asset types | 02 |

@@ -3,7 +3,7 @@
 Doc 10-simulation.html. Facts from sources/repomix-launcher.xml (launch/sim.launch.py, launcher/sim_nodes.py,
 utils.py, bay_nodes.py, central_nodes.py, vecs_nodes.py, vrc_nodes.py, params/*), sources/repomix-scenario.xml
 (scenario/exercise_sim_events.py, scenario/events/*.py, scenarios/*.yaml, batch_configs/*.yaml) and
-sources/5675_pecos_combined.yaml. Checked against main at 0c91dfda0 (2026-11-24).
+sources/5675_pecos_combined.yaml. Checked against main at 86310aafb (2026-12-03).
 """
 from __future__ import annotations
 
@@ -205,15 +205,15 @@ def sim_site_archetypes():
     d.line(X + 118, bot - 30, X + 200, bot - 30, stroke=T.green, sw=1.6, dash="5 4")
     d.arrowhead((X + 200, bot - 30), (X + 118, bot - 30), kind="filled", color=T.green, size=9)
     rowsB = ["launcher: bay::BliftStateMachineComponent",
-             "  + bay::VrcLiftBridgeComponent (/vrc/r<id>/report -> /lift/l<bay>/report)",
+             "  bay.vrc_id = 1: the bay follows /vrc/r1/report",
              "  + /vrc/r<id>/manager (VRC state machine, mock hardware driver)",
              "params: bay.floor_spec = 38_gramercy_blift"]
     for i, r in enumerate(rowsB):
         d.text(X, G + 40 + i * 19, r, size=11.5, family="mono", fill=T.fg2)
     frame(d, title="Two kinds of site: a bay at grade, and a bay on a VRC",
           subtitle="The launcher chooses the bay state machine from the node type. A Bay node gets the standard "
-                   "machine; a BLift node gets the BLift machine and a bridge to its VRC, and every vrcs entry gets "
-                   "a VRC node. The scheduler, not the bay, commands the VRC.",
+                   "machine; a BLift node gets the BLift machine, which reads its VRC's report, and every vrcs entry "
+                   "gets a VRC node. The scheduler, not the bay, commands the VRC.",
           badge_key="schematic",
           legend=[("box", T.blue, "bay"), ("box", T.violet, "VRC"), ("box", T.amber, "tray"),
                   ("box", T.pink, "vehicle"), ("box", T.green, "AGV")],

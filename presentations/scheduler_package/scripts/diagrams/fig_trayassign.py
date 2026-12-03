@@ -1,5 +1,6 @@
-"""Tray-assignment helpers drawn the same way as the job figures: AssignEmptyTrayToMove and
-AssignDestinationAndUnblockingMoves (with ResolveBlockingTrays), src/tray_assignment.cpp."""
+"""Tray-assignment helpers drawn the same way as the job figures: ChooseEmptyTray (empty_tray.cpp) and
+AssignDestinationAndUnblockingMoves (tray_assignment.cpp) with ChooseTrayParkingPlan and FindTrayParkingPlan
+(src/task_planning/tray_assignment/)."""
 from __future__ import annotations
 
 import fig_jobs as J
@@ -39,32 +40,31 @@ def wave(d, m, nid, n, *, dx=0, dy=-18, color=T.sky):
 
 
 # --------------------------------------------------------------------------------------
-@figure("55_assign_tray_id_empty", "AssignEmptyTrayToMove", DOC1)
+@figure("55_assign_tray_id_empty", "ChooseEmptyTray", DOC1)
 def assign_tray_id():
     GENERAL["55_assign_tray_id_empty"] = [
-        "An empty-tray move must at least say where the tray should go. Without a destination there is nothing "
-        "to search from.",
-        "The search starts at the destination and grows outward, because the question is 'which empty tray is "
-        "closest to where it is needed?'.",
+        "AssignTrays meets a move with no tray. It must at least say where the tray should go (without a "
+        "destination there is nothing to search from); AssignTrays then asks the free function ChooseEmptyTray.",
+        "The destination must be a vertex of the motion graph. The search starts there and grows outward, because "
+        "the question is 'which empty tray is closest to where it is needed?'.",
         "Build the traversability mask for a tray footprint that lets the search pass every AGV and every mobile "
         "tray. Trays held in bays that are not ready to retrieve, and trays standing in any other bay, are immobile: "
         "the search neither passes nor takes them.",
         "Run the search. The environment's goal is a node that holds a tray with no payload. Each edge costs its "
         "trapezoid time plus 30 s for every tray it crosses, so a near tray behind blockers can lose to a farther one.",
         "If no empty tray is reachable, the whole tray assignment fails with this message.",
-        "Take the tray on the node the search reached and write its id into the existing event. The event "
-        "object is edited in place; nothing is added to the DAG.",
-        "Avoid a pointless rotation: if the tray already sits on the same axis as the destination heading, keep "
-        "the tray's heading.",
-        "Return. AssignTrays then treats the event like any other complete move and runs the blocking-tray "
-        "loop for it.",
+        "Take the tray on the node the search reached. ChooseEmptyTray changes nothing: it only reads the state.",
+        "Avoid a pointless rotation: if the tray already sits on the same axis as the destination heading, the "
+        "chosen destination keeps the tray's heading.",
+        "Return the choice as a plain TrayChoice. AssignTrays writes it into the existing event (no event or edge "
+        "is added) and runs the blocking-tray loop for it like any other complete move.",
     ]
 
     def draw(d, m, sc):
-        # steps: 0 start, 1 dest check, 2 start vertex, 3 filter, 4 search, 5 fail check (skipped),
-        # 6 tray id written, 7 heading check, 8 return; then the playback steps
+        # steps: 0 start, 1 dest check + call, 2 start vertex, 3 filter, 4 search, 5 fail check (skipped),
+        # 6 tray chosen, 7 heading check, 8 return + written by the caller; then the playback steps
         PE = J._PLAN_END
-        _EV_STEP[2] = 6                       # the "after" box appears when the tray id is written
+        _EV_STEP[2] = 8                       # the "after" box appears when AssignTrays writes the choice
         bay_pill(d, m, 21, "B21 READY_TO_RETRIEVE (empty)")
         sc.tray("T23 (empty)", 23, emphasis=True, chip_pos="bl")
         sc.tray("T15 (empty)", 15, chip_pos="bl")
@@ -74,7 +74,7 @@ def assign_tray_id():
         sc.tray("T24", 24, payload=True, chip_pos="bl")
         sc.agv("AGV-1", 27, heading=90, label_side="above")   # invented: the helper assigns no AGV
         bx, by = m.P(21)
-        with d.at(0, 5):                      # the blank: which tray?
+        with d.at(0, 7):                      # the blank: which tray? (written by AssignTrays at step 8)
             d.circle(bx + 40, by + 34, 12, fill=T.bg_deep, stroke=TRAY, sw=2, layer="top")
             d.text(bx + 40, by + 34.5, "?", size=14, family="mono", weight=700, fill=TRAY, anchor="middle",
                    layer="top")
@@ -125,16 +125,17 @@ def assign_tray_id():
                        bg=T.bg_deep, border=T.sky)
 
     return job_figure(
-        "55_assign_tray_id_empty", heading="AssignEmptyTrayToMove: which empty tray?",
-        subtitle="A READY_FOR_INSERT job asked for 'an empty tray into bay B21' without saying which. This helper "
-                 "searches outward from the bay for the nearest tray without a payload and writes its id into the "
-                 "event.",
-        req=[("call", "AssignEmptyTrayToMove(*move, state.working_state)"),
-             ("move", "TrayMove&: tray_id ?, dest {node_id: 21, heading: -90}"),
+        "55_assign_tray_id_empty", heading="ChooseEmptyTray: which empty tray?",
+        subtitle="A READY_FOR_INSERT job asked for 'an empty tray into bay B21' without saying which. This free "
+                 "function searches outward from the bay for the nearest tray without a payload and returns it; "
+                 "the caller writes it into the event.",
+        req=[("call", "ChooseEmptyTray(services_, state.working_state,\n  move->GetDestination().value())"),
+             ("services", "const GarageServices&: graph, collisions, costs, layout"),
+             ("state", "const DiscreteGarageState&: the garage after all earlier events"),
+             ("destination", "GaragePose {node_id: 21, heading: -90}, from the TrayMove"),
              ("", "  created by ExpandReadyForInsertJob (job 0)"),
-             ("working_state", "const DiscreteGarageState&: the garage after all earlier events"),
              ("called from", "AssignTrays, AssignTraysToBayFillMoves"),
-             ("returns", "stdx::Result")],
+             ("returns", "stdx::Expected<TrayChoice>: {tray_id, destination}")],
         request_title="Input", region="qa", draw_map=draw,
         map_caption="search from B21 outward; numbers = order the nodes are reached (illustrative)",
         events=[("TrayMove", "tray_id ? -> {node_id: 21, heading: -90}", 0, "optional", "before: tray id blank"),
@@ -142,10 +143,11 @@ def assign_tray_id():
         edges=[],
         events_title="The event, before and after", events_sub="no events or edges are added by this helper",
         steps=[
-            ("if(!move.GetDestination())\n  return stdx::Unexpected(\"Can't resolve a tray move with no tray id or dest\")",
-             "dest = {node_id: 21, heading: -90}, the bay's inbound pose (heading 90, faces_reciprocal: true).", "passes", "ok"),
-            ("motion_graph_.GetVertexFromPose(dest) must exist", "The vertex for {node_id: 21, heading: -90} exists.",
-             "start = B21", "ok"),
+            ("// AssignTrays\nif(!move->GetDestination()) return Unexpected(\n  \"Can't resolve a tray move with no tray id or dest\");\n"
+             "choice_or = ChooseEmptyTray(services_, ..., dest)",
+             "dest = {node_id: 21, heading: -90}, the bay's inbound pose (heading 90, faces_reciprocal: true).", "call", "call"),
+            ("motion_graph.GetVertexFromPose(dest)\n  else Unexpected(\"Tray pose does not\n  exist in garage graph\")",
+             "The vertex for {node_id: 21, heading: -90} exists.", "start = B21", "ok"),
             ("immobile = CollectTraysHeldInBays(working_state)\n  + trays in bays other than dest;\n"
              "mask = BuildImmobileTrayMask(TRAY,\n  working_state, immobile)",
              "No tray stands in a bay here, so every tray and every AGV is passable.", "mask",
@@ -156,20 +158,23 @@ def assign_tray_id():
              "found P23", "ok"),
             ("if(!tray_to_use_opt)\n  return stdx::Unexpected(\"Failed to find empty tray ...\")", "A tray was found.",
              "skipped", "skip"),
-            ("move.SetTrayId(tray_to_use.id)", "The event now reads T23: P23 -> B21.", "tray = 23", "event"),
-            ("if IsSameOrOppositeHeading(tray.heading, dest.heading)\n  && tray.heading != dest.heading:\n"
-             "  dest.heading = tray.heading;\n  move.SetDestination(dest)",
+            ("tray_to_use = tray_to_use_opt.value();\nchosen_destination = destination",
+             "T23 is the choice. Nothing is written yet.", "tray = 23", "ok"),
+            ("if IsSameOrOppositeHeading(tray.heading, dest.heading)\n  && the destination is a layout node:\n"
+             "  chosen_destination.heading = tray.heading",
              "T23 faces 90, the reverse of the destination's -90: the destination takes 90, saving a rotation.",
-             "heading = 90", "event"),
-            ("return {};", "Next: the blocking-tray loop for T23's path to B21 (P23 -> W22 -> W41 -> B21).",
-             "success", "ok"),
+             "heading = 90", "ok"),
+            ("return TrayChoice{.tray_id = 23,\n  .destination = chosen_destination};\n"
+             "// AssignTrays: move->SetTrayId(...); move->SetDestination(...)",
+             "The event now reads T23: P23 -> B21. Next: the blocking-tray loop for T23's path to B21.",
+             "tray, dest set", "event"),
         ],
         notes=[("Why the destination is the start", "The job knows where a tray is needed but not which tray is "
                 "best. Searching from the destination finds the closest candidate, so the AGV carries an empty tray "
                 "as short a way as possible.", T.sky),
                ("Not reserved", "Nothing marks T23 as taken. Later moves see it in B21 because AssignTrays "
                 "applies each move to working_state before the next event.", T.amber),
-               ("Same helper, two callers", "ExpandReadyForInsertJob calls it early through AssignTraysToBayFillMoves "
+               ("Same function, two callers", "ExpandReadyForInsertJob calls it early through AssignTraysToBayFillMoves "
                 "(best effort: a failure defers the move); AssignTrays calls it for every move still blank, with the "
                 "full picture of all jobs.",
                 T.border)],
@@ -182,31 +187,35 @@ def assign_dest():
     GENERAL["56_assign_dest_untargeted"] = [
         "A move without a destination must at least name its tray, and that tray must exist in the current "
         "garage.",
-        "A tray with a car must end at a heading that allows a fast retrieve later; an empty tray may park any "
-        "way.",
-        "Ask ResolveBlockingTrays for a parking spot. Steps 4 to 7 happen inside it, on a private copy of the "
-        "garage.",
+        "Build the ParkingRequest: a tray with a car must end at a heading that allows a fast retrieve later; AGVs "
+        "with moves still ahead in the DAG may not be evicted. The hooks lend the free-charger search and the "
+        "eviction-order check, which need the plan context.",
+        "Ask the free function ChooseTrayParkingPlan for a plan. It calls FindTrayParkingPlan; steps 4 to 7 happen "
+        "inside that, on a private copy of the garage.",
         "Search outward from the tray for the cheapest free parking node. The search may path through other "
         "trays; it returns the spot and the trays in the way. The nodes on that path (except the spot itself) "
         "become off-limits for blockers.",
         "Find a new spot for the first blocker that can be resolved. If that spot is blocked too, recurse into "
-        "ResolveBlockingTrays with the root tray marked immobile. If no parking is reachable, try a waypoint "
+        "FindTrayParkingPlan with the root tray marked immobile. If no parking is reachable, try a waypoint "
         "stash (tier 2).",
-        "Record the blocker's move and apply it to the private copy, so the next search sees the new layout.",
-        "Search again for the root tray. Repeat until a spot with nothing in the way is found, or fail (after "
-        "the tier-2 waypoint stash).",
-        "Choose the heading (parking node: empty tray keeps its axis, loaded tray uses the preferred heading) and "
-        "write the destination into the existing event.",
-        "Turn the recorded blocker moves into real events: apply each, add it to the DAG, chain them in order, "
-        "chain per tray, and add edges from earlier moves that used the same space (occupancy_history).",
-        "Apply the root move and make it wait for the last blocker move; update the per-tray chain and "
-        "first_event_by_tray.",
+        "Record the blocker's move as a PlannedTrayMove and apply it to the private copy, so the next search sees "
+        "the new layout.",
+        "Search again for the root tray. Repeat until a spot with nothing in the way is found, or fail. A waypoint "
+        "destination would make ChooseTrayParkingPlan try to evict parked AGVs; P23 is a stall, so it does not.",
+        "ChooseTrayParkingPlan sets the parking heading (ResolveTrayParkingPose: an empty tray keeps its axis, a "
+        "loaded tray takes the retrieval heading) and returns the plain plan. The caller writes the destination "
+        "into the existing event.",
+        "TrayDagWriter::EmitMoveChain turns the planned moves into events: apply each, add it to the DAG, chain "
+        "them in order and per tray, order each after earlier occupants of its occupied poses and record them "
+        "and its source in occupancy_history.",
+        "CommitRootMove applies the root move, makes it wait for the last planned move and chains it per tray. It "
+        "records nothing in occupancy_history and is ordered after no earlier occupant.",
         "Return. AssignTrays skips its main blocking-tray loop for this event (continue), because its "
         "blockers were handled here.",
     ]
 
     def draw(d, m, sc):
-        # steps: 0 start, 1 tray check, 2 payload, 3 call RBT, 4 1st search, 5 blocker resolution,
+        # steps: 0 start, 1 tray check, 2 request, 3 call ChooseTrayParkingPlan, 4 1st search, 5 blocker resolution,
         # 6 record + apply to private copy, 7 search again, 8 dest set, 9 blocker events, 10 root move, 11 return;
         # then the playback steps
         PE = J._PLAN_END
@@ -231,10 +240,10 @@ def assign_dest():
             label_pill(d, bx - 30, by + 40, "T21 empty: any heading", color=T.green, size=10, anchor="start",
                        bg=T.bg_deep, border=T.green)
         b = m.box
-        with d.at(3, 7):                      # ResolveBlockingTrays works on a private copy
+        with d.at(3, 7):                      # FindTrayParkingPlan works on a private copy
             d.rect(b.x0 + 4, b.y0 + 4, b.w - 8, b.h - 8, rx=9, fill="none", stroke=T.teal, sw=2, dash="8 5",
                    layer="top")
-            label_pill(d, b.x1 - 14, b.y1 - 18, "inside ResolveBlockingTrays: private copy of the garage",
+            label_pill(d, b.x1 - 14, b.y1 - 18, "inside FindTrayParkingPlan: private copy of the garage",
                        color=T.teal, size=10, anchor="end", bg=T.bg_deep, border=T.teal)
         with d.at(4, PE):                     # tier-1 search: P24, T23 in the way
             m.route([21, 41, 22, 23, 24], T.red, sw=2.5, dash="3 4", offset=(0, -10), num=1, num_at=1)
@@ -282,13 +291,13 @@ def assign_dest():
 
     return job_figure(
         "56_assign_dest_untargeted", heading="AssignDestinationAndUnblockingMoves: where should this tray go?",
-        subtitle="A RETRIEVE job planned 'empty tray T21 out of bay B21' without saying where. This helper asks "
-                 "ResolveBlockingTrays for a parking spot, which may first move other trays out of the way, then "
-                 "turns those extra moves into events.",
+        subtitle="A RETRIEVE job planned 'empty tray T21 out of bay B21' without saying where. This Scheduler "
+                 "method asks the tray_assignment module for a parking plan, which may first move other trays out "
+                 "of the way, then turns the plan into events.",
         req=[("call", "AssignDestinationAndUnblockingMoves(ctx, state, event)"),
              ("event", "const std::shared_ptr<ScheduleEvent>&: TrayMove tray 21, dest ?"),
              ("", "  (created by ExpandRetrieveJob)"),
-             ("ctx", "PlanContextSPtr: event_dag and first_event_by_tray are CHANGED"),
+             ("ctx", "PlanContextSPtr: event_dag, first_event_by_tray,\n  agv_evictions are CHANGED"),
              ("state", "TrayAssignmentState&: CHANGED"),
              ("", "  .working_state: moves are applied"),
              ("", "  .occupancy_history: who used which pose"),
@@ -305,38 +314,46 @@ def assign_dest():
         steps=[
             ("if(!move->GetTrayId()) fail;\ntray_opt = working_state.GetTray(*move->GetTrayId())",
              "T21 is in B21.", "passes", "ok"),
-            ("payload_opt = state.working_state.GetPayload(\n  tray_opt->payload_id)",
-             "T21 is empty.", "nullopt", "ok"),
-            ("auto [dest, required_moves] = ResolveBlockingTrays(\n  state.working_state, {.tray_id = 21,\n"
-             "  .is_retrieval_heading_enforced = false}, job_index)",
-             "is_waypoint_stash_allowed keeps its default, true.", "call", "call"),
-            ("FindDestinationForRootTray(working_state, request,\n  collision_entity)   // tier 1 first",
+            ("request = ParkingRequest{.tray_id = 21,\n  .unevictable_agvs = AGVs with pending moves,\n"
+             "  .is_retrieval_heading_enforced = has payload};\nhooks = {free_chargers_fn, eviction_order_check_fn}",
+             "T21 is empty, so the retrieval heading is not enforced. is_waypoint_stash_allowed keeps its default, "
+             "true.", "request", "ok"),
+            ("plan_or = ChooseTrayParkingPlan(services_,\n  state.working_state, request, hooks)\n"
+             "  -> FindTrayParkingPlan(services, state, request)",
+             "Both are free functions in the tray_assignment module.", "call", "call"),
+            ("FindDestinationForRootTray(services, working_state,\n  request, collision_id)   // tier 1 first",
              "Every free spot near B21 is boxed in. Suppose the search returns P24 via P23, with T23 in the way "
              "(T9 sits on the W25 route).", "P24, 1 blocker", "ok"),
-            ("FindBlockingTrayResolution(working_state, request,\n  T23, illegal_poses, job_index)",
+            ("FindBlockingTrayResolution(services, working_state,\n  request, T23, illegal_poses)",
              "W41, W22 and P23 are now off-limits for T23, but the target P24 is allowed: T23 can move one step "
              "deeper.", "T23 -> P24", "ok"),
-            ("new_move = MakeTrayMove(job_index, 23, P24);\nnew_move->ApplyTo(private copy);\n"
-             "required_moves.push_back({.move, .occupied_poses})", "P23 is free in the private copy.", "recorded", "ok"),
-            ("loop: FindDestinationForRootTray(...) again\n  no blocking trays -> dest = that pose",
+            ("blocker_move = PlannedTrayMove{23, P24,\n  .occupied_poses = T23's path};\n"
+             "ApplyTrayMove(private copy, blocker_move);\nrequired_moves.push_back(blocker_move)",
+             "P23 is free in the private copy.", "recorded", "ok"),
+            ("loop: FindDestinationForRootTray(...) again\n  no blocking trays -> return TrayParkingPlan{\n"
+             "  P23, required_moves}; not a waypoint: no eviction",
              "The best spot is now P23, with nothing in the way.", "dest = P23", "ok"),
-            ("parking + empty tray:\n  KeepTrayHeadingIfEquivalent(*dest, tray.heading);\nmove->SetDest(*dest)",
-             "T21 faces 90 and so does P23.", "dest set", "event"),
-            ("for each required move: ApplyTo(working_state); AddEvent;\n  AddDependency(last_move, m);\n"
-             "  ChainTrayEvent(*ctx, state, tray, m);\n  OrderAfterPriorOccupants + AddOccupant per pose",
+            ("plan.destination = ResolveTrayParkingPose(...);\n// AssignDestinationAndUnblockingMoves:\n"
+             "move->SetDestination(plan.destination)",
+             "T21 is empty: it keeps its axis. T21 faces 90 and so does P23.", "dest set", "event"),
+            ("writer.EmitMoveChain(plan.tray_moves, job_index,\n  agv_moves, ChainKind::PARKING_PLAN)\n"
+             "  // apply, AddEvent, chain, ChainTrayEvent,\n  // OrderAfterPriorOccupants + AddOccupant",
              "Adds event 2, T23: P23 -> P24. first_event_by_tray[23] = event 2.", "adds 1 event", "event"),
-            ("move->ApplyTo(state.working_state);\nAddDependency(last_move, event);\n"
-             "ChainTrayEvent(*ctx, state, 21, event)", "Edge event 2 -> event 3: T23 must be gone before T21 arrives.",
+            ("writer.CommitRootMove(event, 21, std::nullopt,\n  {last planned move})\n"
+             "  // apply, AddDependency, ChainTrayEvent",
+             "Edge event 2 -> event 3: T23 must be gone before T21 arrives. No occupancy recorded for event 3.",
              "adds 1 edge", "event"),
             ("return {};   // AssignTrays: continue", "The main blocking-tray loop is skipped "
              "for this event.", "success", "ok"),
         ],
-        notes=[("Why 'push deeper'", "The code comment: resolve blocking trays 'one at a time, fewest extra moves "
-                "first ... This pushes them deeper instead of reparking them across the garage'. "
-                "Here the blocker moves one stall and the root tray takes its place.", T.green),
-               ("Two copies of the garage", "Steps 4 to 7 work on ResolveBlockingTrays' own copy. Step 9 applies "
-                "the same moves again to the caller's working_state, which later events will see.", T.sky),
+        notes=[("Why 'push deeper'", "The code comment in FindTrayParkingPlan: 'One blocker at a time, then "
+                "re-search: pushes blockers deeper instead of across the garage.' Here the blocker moves one stall "
+                "and the root tray takes its place.", T.green),
+               ("Plan, then write", "Steps 3 to 7 only read: FindTrayParkingPlan works on its own copy and returns "
+                "plain data. Step 8 writes the destination into the event; steps 9 and 10 apply the same moves to "
+                "the caller's working_state and write the DAG.",
+                T.sky),
                ("Waypoint stash", "If no parking spot is reachable at all, tier 2 may return a waypoint (T9 on W25 "
-                "is such a leftover). A later CLEAN_GARAGE job puts stashed trays back (ReparkWaypointStashedTrays).",
-                T.amber)],
+                "is such a leftover); ChooseTrayParkingPlan then tries to evict parked AGVs to chargers first. A "
+                "later CLEAN_GARAGE job puts stashed trays back.", T.amber)],
         legend_override=LEGEND, bw=330)

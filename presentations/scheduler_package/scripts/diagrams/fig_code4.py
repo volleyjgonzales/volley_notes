@@ -141,11 +141,11 @@ def bay_logic():
             "ComputeBayRebalancingActions().")
     # ---- animation: commands, classification rules, then ComputeBayRebalancingActions() one loop at a time
     d.step("The three bay commands the scheduler issues: TRANSITION_TO_RETRIEVE (from READY_TO_INSERT or "
-           "VEHICLE_INSERTED), TRANSITION_TO_INSERT (from READY_TO_RETRIEVE) and PROCESS_RETRIEVE. The other "
+           "AWAITING_INSERT_JOB), TRANSITION_TO_INSERT (from READY_TO_RETRIEVE) and PROCESS_RETRIEVE. The other "
            "states are reached through bay or customer activity.")
     d.step("ClassifyBays() turns each bay's state, plus whether a tray and a payload sit in it, into a "
-           "classification. A disabled bay, or a payload without a tray, is NOT_USABLE; a bay that is processing "
-           "is INSERT_IN_PROGRESS or RETRIEVE_IN_PROGRESS.")
+           "classification. A disabled bay, or a payload without a tray, is NOT_USABLE; a bay in one of the insert-flow "
+           "or retrieve-flow states that holds a tray and a car is INSERT_IN_PROGRESS or RETRIEVE_IN_PROGRESS.")
     d.step("Worked example: four bays in bay_prioritization order [1, 2, 3, 4]. Classified, bays 1 and 4 are "
            "RETRIEVE_READY (no tray) and bays 2 and 3 are INSERT_READY (empty tray, no car). None is NOT_USABLE.")
     d.step("CalculateDesiredBaySplit(): 4 eligible bays x target_insert_ready_bay_fraction 0.75, rounded up = 3 insert-ready bays wanted, "
@@ -166,14 +166,16 @@ def bay_logic():
     # --- state boxes
     S_ = {
         "RTI": (0, 80, "READY_TO_INSERT"),
-        "VI": (0, 220, "VEHICLE_INSERTED"),
+        "VI": (0, 220, "AWAITING_INSERT_JOB"),
         "RTR": (330, 150, "READY_TO_RETRIEVE"),
-        "PR": (330, 290, "PROCESSING_RETRIEVE"),
-        "PI": (0, 350, "PROCESSING_INSERT"),
+        "PR": (None, 290, "TRANSITIONING_TO_PROCESSING_RETRIEVE"),
+        "PI": (0, 350, "AWAITING_VEHICLE"),
     }
     B = {}
     for k, (x, y, name) in S_.items():
         w = text_width(name, 12, "mono", 700) + 30
+        if x is None:   # centred under READY_TO_RETRIEVE, so the PROCESS_RETRIEVE arrow stays vertical
+            x = B["RTR"].cx - w / 2
         bb = BBox(x, y, x + w, y + 42)
         d.rect(bb.x0, bb.y0, bb.w, bb.h, rx=21, fill=T.card, stroke=C_ if (C_ := T.teal) else T.teal, sw=1.4)
         d.text(bb.cx, bb.cy, name, size=12, family="mono", weight=700, fill=T.fg, anchor="middle")
@@ -195,9 +197,11 @@ def bay_logic():
     connect(d, [(B["RTR"].cx + 40, B["RTR"].y1), (B["PR"].cx + 40, B["PR"].y0)], kind="flow", color=BAYC, size=8,
             sw=1.6, label="PROCESS_RETRIEVE", label_at=(B["PR"].cx + 40, (B["RTR"].y1 + B["PR"].y0) / 2))
     for k_, ln_ in enumerate([
-            "VEHICLE_INSERTED and PROCESSING_* come from bay / customer activity (BayReport.msg states 5, 6, 9).",
-            "In the scheduler's own replay (BayTransition::ApplyTo), PROCESS_RETRIEVE goes straight from",
-            "READY_TO_RETRIEVE to READY_TO_INSERT: the car leaves. Other bay states: BOOTING, DOOR_VALIDATION,",
+            "AWAITING_INSERT_JOB and the flow states come from bay / customer activity. Insert flow: AWAITING_VEHICLE,",
+            "GUIDING_VEHICLE, AWAITING_INSERT_CONFIRMATION, VERIFYING_INSERT, ABORTING_INSERT. Retrieve flow:",
+            "TRANSITIONING_TO_PROCESSING_RETRIEVE, AWAITING_PATRON, AWAITING_VEHICLE_RETRIEVAL, AWAITING_BAY_CLEAR,",
+            "ABORTING_RETRIEVE. In the scheduler's own replay (BayTransition::ApplyTo), PROCESS_RETRIEVE goes straight",
+            "from READY_TO_RETRIEVE to READY_TO_INSERT: the car leaves. Other bay states: BOOTING, VALIDATING_DOORS,",
             "TRANSITIONING_TO_INSERT / _RETRIEVE, ERROR. MOVE_LIFT_TO_FLOOR is sent by Dispatch for BLift bays."]):
         d.text(0, B["PI"].y1 + 24 + k_ * 16, ln_, size=11, fill=T.muted)
     # --- classification table
@@ -208,8 +212,8 @@ def bay_logic():
     rows = [("any", "no", "yes", "NOT_USABLE"), ("READY_TO_INSERT", "yes", "no", "INSERT_READY"),
             ("READY_TO_INSERT", "other", "", "INSERT_NEEDS_EMPTY_TRAY"), ("READY_TO_RETRIEVE", "no", "no", "RETRIEVE_READY"),
             ("READY_TO_RETRIEVE", "other", "", "RETRIEVE_NEEDS_TRAY_REMOVAL"),
-            ("PROCESSING_INSERT", "yes", "yes", "INSERT_IN_PROGRESS"),
-            ("PROCESSING_RETRIEVE", "yes", "yes", "RETRIEVE_IN_PROGRESS"), ("anything else / disabled", "", "", "NOT_USABLE")]
+            ("insert-flow state", "yes", "yes", "INSERT_IN_PROGRESS"),
+            ("retrieve-flow state", "yes", "yes", "RETRIEVE_IN_PROGRESS"), ("anything else / disabled", "", "", "NOT_USABLE")]
     cw = [170, 44, 54, 0]
     y = 30
     d.rect(tx, y, 1120 - tx, 24, rx=5, fill=T.muted_bg)
@@ -229,7 +233,7 @@ def bay_logic():
                        sw=1.4, layer="bg")
     _tab.__exit__(None, None, None)
     # --- rebalancing example
-    ey = 500
+    ey = 530
     with d.at(2):
         d.text(0, ey, "ComputeBayRebalancingActions(): worked example", size=12.5, weight=600, fill=T.fg)
         d.text(0, ey + 22, "bay_prioritization = [1, 2, 3, 4]  (front = preferred for insert, back = preferred for "
@@ -298,6 +302,7 @@ TRAY_FILE = "src/tray_assignment.cpp"
 AGV_FILE = "src/agv_assignment.cpp"
 COLS = [("layout_", "layout_", "member"), ("graph", "motion_graph_", "member"),
         ("table", "collision_table_", "member"), ("cost_", "cost_model_", "member"), ("log", "logger_", "member"),
+        ("svc", "services_", "member"),
         ("dag", "event_dag", "ctx"), ("init", "initial_state", "ctx"), ("first", "first_event_by_tray", "ctx"),
         ("mask", "FindKeepOutMask|keep_out_masks", "ctx"),
         ("Tray", "tray_path_search::FindPath|tray_path_search::FindPathToOpenSpace|tray_path_search::FindNearestEmptyTray",
@@ -380,7 +385,7 @@ def coupling_matrix():
     section("tray assignment: src/tray_assignment.cpp", tray_rows, TRAY)
     section("AGV assignment: src/agv_assignment.cpp", agv_rows, AGV)
     d.text(0, y + 4, "Column key: graph = motion_graph_, table = collision_table_, cost_ = cost_model_, log = logger_, "
-                     "dag = event_dag, init = initial_state, first = first_event_by_tray, mask = FindKeepOutMask,",
+                     "svc = services_ (GarageServices), dag = event_dag, init = initial_state, first = first_event_by_tray, mask = FindKeepOutMask,",
            size=11, fill=T.muted)
     d.text(0, y + 20, "Tray = tray_path_search::FindPath / FindPathToOpenSpace / FindNearestEmptyTray, "
                       "Mask = BuildTraversabilityMask(s), Path = FindPosePath "
@@ -389,11 +394,12 @@ def coupling_matrix():
     frame(d, title="What AssignTrays and AssignAgvs touch",
           subtitle="Each row is a function defined in one of the two stage files, entry point first. Filled dots mark "
                    "what its body names. The right column lists callers outside the two files: helpers that cannot "
-                   "simply move into a solver.",
+                   "simply move into a solver. Tray assignment's decisions are free functions of the tray_assignment "
+                   "module (SW2-1203) and are not rows.",
           badge_key="as-built",
           legend=[("dot", T.sky, "Scheduler member"), ("dot", T.green, "PlanContext field or helper"),
                   ("dot", T.violet, "function from another package")],
-          footnote="Generated by scripts/diagrams/fig_code4.py from sources/repomix-scheduler.xml (main at 0c91dfda0; "
+          footnote="Generated by scripts/diagrams/fig_code4.py from sources/repomix-scheduler.xml (main at 86310aafb; "
                    "comments blanked, text match on the function body). Indirect use through a callee is not counted "
                    "on the caller's row; state passed in as TrayAssignmentState / AgvAssignmentState is not a column.")
     return d
@@ -405,16 +411,22 @@ def coupling_matrix():
 
 ENTRY = [
     ("Plan() + scenario file", ["Plan", "ExpectDeterministic"], T.sky),
-    ("tray assignment", ["AssignTrays", "ResolveBlockingTrays"], TRAY),
+    ("tray assignment", ["AssignTrays", "ChooseEmptyTray", "FindTrayParkingPlan", "ApplyTrayMove",
+                         "ChooseTrayParkingPlan", "FindParkingPlanByEvictingAgvs", "PlanRootMove",
+                         "PlanRootPathClearing", "CollectTraysBlockingPath", "ResolveDestinationHeading",
+                         "ResolveTrayParkingPose", "GetPreferredRetrievalHeading", "BuildImmobileTrayMask",
+                         "GetTrayCollisionId", "CollectTraysHeldInBays", "CollectTraysHeldInBaysExcept",
+                         "ListTraysHeldInBays"], TRAY),
     ("AGV assignment", ["AssignAgvs", "ComputeTravelDuration", "ComputeAgvPickupDuration",
                         "ComputeAgvAssignmentCost"], AGV),
     ("validation / motion / action graph", ["ValidateEventSequence", "PlanMotions", "BuildActionGraph"], T.violet),
     ("utils, context & YAML", ["ValidateBaseState", "ClassifyBay", "ClassifyBays", "ComputeBayRebalancingActions",
-                               "CalculateDesiredBaySplit", "CountEmptyTrays", "SetBayReadinessRatioCallback",
+                               "CalculateDesiredBaySplit", "CountEmptyTrays", "IsParkingNode", "IsWaypointNode",
+                               "SetBayReadinessRatioCallback",
                                "ChainAfterLastEntityEvent", "YAML::Load"], T.teal),
 ]
 CALL_PAT = {"Plan": r"(?:scenarios::|[.>])Plan\(", "YAML::Load": r"\bYAML::Load\("}
-FOLDER_COL = {"jobs": T.sky, "stages": T.pink, "utils": T.teal}
+FOLDER_COL = {"jobs": T.sky, "stages": T.pink, "tray_assignment": T.amber, "utils": T.teal}
 GAP_CANDIDATES = ["ExpandJob", "OrderAgvMovesAfterBlockingAgvs", "OrderAllTransitionsAroundAgvLifts",
                   "ValidateMoveDestinationAndPath", "InsertVrcActionsIntoDag"]
 
@@ -508,7 +520,8 @@ def test_map():
          ("No test calls " + ", ".join(untested) + " directly; they run only inside larger tests. " if untested else "")
          + "Each Plan() test loads test/scenarios/plan/<suite>/<Name>.yaml; each job file's Deterministic test plans "
            "every scenario of its suite twice and compares the responses. Stage tests load "
-           "test/scenarios/task_planning/<stage>/. A recorded output is compared only with "
+           "test/scenarios/task_planning/<stage>/. The tray assignment module tests call the module's free functions "
+           "on initial states alone, with no scenario file and no recording. A recorded output is compared only with "
            "SCHEDULER_CHECK_RECORDINGS=1.", title="Gaps worth knowing", accent=T.amber)
     frame(d, title="Where the scheduler's tests enter the pipeline",
           subtitle=f"{len(tests)} TEST cases in {files} files (one gtest binary each), placed under the earliest stage "
@@ -517,6 +530,7 @@ def test_map():
           badge_key="as-built",
           legend=[("fill", FOLDER_COL["jobs"], "test/src/jobs/"),
                   ("fill", FOLDER_COL["stages"], "test/src/stages/"),
+                  ("fill", FOLDER_COL["tray_assignment"], "test/src/task_planning/tray_assignment/"),
                   ("fill", FOLDER_COL["utils"], "test/src/utils/")],
-          footnote="Generated from sources/repomix-scheduler.xml (main at 0c91dfda0) by scripts/diagrams/fig_code4.py.")
+          footnote="Generated from sources/repomix-scheduler.xml (main at 86310aafb) by scripts/diagrams/fig_code4.py.")
     return d

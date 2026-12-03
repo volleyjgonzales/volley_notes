@@ -1,6 +1,6 @@
 """fig_searches: the single-agent searches and traversability masks of motion_planner (140-147).
 
-On main 0c91dfda0 the Motion planning tab uses 142, 143 and 144, updated to the current names
+On main 86310aafb the Motion planning tab uses 142, 143 and 144, updated to the current names
 (BuildTraversabilityMask, tray_path_search, FindAgvArrangementUnderTrays). 140, 141, 145, 146 and 147 still
 show the names from before the November 2026 rename and are not used by any tab.
 
@@ -409,7 +409,7 @@ def blocking_tray_search():
          ["no tray on it, not an illegal pose, retrieval heading", "if asked, an EV-charge node for a car that asked,",
           "height fits; a free waypoint too if stashing is allowed"], pop_step[B_OPEN]),
         ("tray_path_search::FindNearestEmptyTray", "IsGoal: a node holding a tray without a payload",
-         ["searches from the destination outward; see", "AssignEmptyTrayToMove (Task planning tab)"], None),
+         ["searches from the destination outward; see", "ChooseEmptyTray (Task planning tab)"], None),
     ]
     ty = mb.y0 + 24
     for title, test, lines, k in tests:

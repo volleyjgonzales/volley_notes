@@ -46,7 +46,6 @@ launch/
   bagplay.launch.py
   bay.launch.py
   central.launch.py
-  lift.launch.py
   sim.launch.py
   vecs.launch.py
 launcher/
@@ -54,7 +53,6 @@ launcher/
   bay_nodes.py
   central_nodes.py
   layout_plotter.py
-  lift_nodes.py
   paths.py
   sim_nodes.py
   utils.py
@@ -74,14 +72,11 @@ params/
     params_576_eccles_mini.yaml
     params_576_eccles.yaml
     params_vrc_sandbox.yaml
-  lifts/
-    params_l8.yaml
   params_agv.yaml
   params_b21.yaml
   params_b7.yaml
   params_bay.yaml
   params_central.yaml
-  params_lift.yaml
   params_sim.yaml
   params_vecs.yaml
   params.yaml
@@ -443,45 +438,6 @@ def generate_launch_description() -> LaunchDescription:
     return ld
 </file>
 
-<file path="launch/lift.launch.py">
-"""
-Launch file for the lift node, only run this for statndalone lift nodes,
-a blift will integrate the lift directly (or maybe launch is in bay.layout.py)
-"""
-
-from launch_ros.actions import ComposableNodeContainer
-from launch import LaunchDescription
-from launcher import utils
-from launcher.lift_nodes import get_composable_nodes
-
-
-def generate_launch_description():
-    # Load parameters from params.yaml, params_lift.yaml and installation
-    # specific parameters.
-    # Also extracts device_id, layout, and installation id from environment
-    # variables.
-    params, device_id = utils.load_params("lift")
-
-    nodes = get_composable_nodes(params, device_id)
-    launch_description_entities = [
-        ComposableNodeContainer(
-            name="lift_nodes",
-            namespace="/lift/l" + str(device_id),
-            package="rclcpp_components",
-            executable="component_container",
-            arguments=["--executor-type", "multi-threaded"],
-            composable_node_descriptions=nodes,
-            output="screen",
-            emulate_tty=True,
-            remappings=[
-                ("/rosout", "/lift/l" + str(device_id) + "/rosout"),
-            ],
-        )
-    ]
-
-    return LaunchDescription(launch_description_entities)
-</file>
-
 <file path="launch/sim.launch.py">
 # The launch file that launches a simulation
 
@@ -593,15 +549,18 @@ def get_core_composable_nodes(params):
         else:
             state_machine_plugin = "volley::bay::StateMachineComponent"
 
-        # For a TYPE_BLIFT the bay's "lift" is a VRC commanded by the scheduler as part of
-        # AGV cross-floor plans, so the bay must NOT command the lift itself — it observes
-        # the lift's reports and waits for the carriage to arrive. Legacy multi-floor
-        # Bay+Lift installations keep driving the lift internally (false here).
         bay_state_machine_params = {
             "bay_id": bay_id,
-            "bay.external_lift_driver": bay_node.type == GarageNode.TYPE_BLIFT,
             "bay.floor_spec": _floor_spec_for_bay(params, bay_node),
         }
+        if _is_multi_floor_bay(bay_node):
+            # The bay follows the VRC that serves it by reading the VRC's reports.
+            vrc_id = _find_vrc_id_for_bay(layout, bay_id)
+            if vrc_id is None:
+                raise RuntimeError(
+                    f"Multi-floor bay {bay_id} has no matching VRC in layout.vrcs"
+                )
+            bay_state_machine_params["bay.vrc_id"] = vrc_id
 
         core_nodes = [
             ComposableNode(
@@ -636,32 +595,6 @@ def get_core_composable_nodes(params):
             ),
         ]
 
-        # BLift nodes are bays AND lifts. The bay state machine's LiftInterface
-        # speaks LiftReport, but the actual hardware moving vehicles between
-        # floors is a VRC that publishes VrcReport. Spawn a bridge per BLift
-        # that maps /vrc/r{vrc_id}/report -> /lift/l{bay_id}/report.
-        if bay_node.type == GarageNode.TYPE_BLIFT:
-            vrc_id = _find_vrc_id_for_bay(layout, bay_id)
-            if vrc_id is None:
-                raise RuntimeError(
-                    f"BLift bay {bay_id} has no matching VRC in layout.vrcs"
-                )
-            core_nodes.append(
-                ComposableNode(
-                    package="bay",
-                    plugin="volley::bay::VrcLiftBridgeComponent",
-                    name="vrc_lift_bridge",
-                    namespace="/bay/b" + str(bay_id),
-                    parameters=[params],
-                    remappings=[
-                        ("/rosout", "rosout"),
-                        ("lift/report", f"/lift/l{bay_id}/report"),
-                        ("lift/move", f"/lift/l{bay_id}/move"),
-                        ("vrc/report", f"/vrc/r{vrc_id}/report"),
-                        ("vrc/move", f"/vrc/r{vrc_id}/move"),
-                    ],
-                )
-            )
         bay_id_to_core_nodes[bay_id] = core_nodes
 
     return bay_id_to_core_nodes
@@ -1047,24 +980,6 @@ def main():
 
 if __name__ == "__main__":
     main()
-</file>
-
-<file path="launcher/lift_nodes.py">
-from launch_ros.descriptions import ComposableNode
-
-
-def get_composable_nodes(params, device_id):
-    lift_name = f"l{device_id}"
-    print(f"namespacing to lift/{lift_name}")
-    return [
-        ComposableNode(
-            package="lift",
-            plugin="lift::LiftComponent",
-            name="lift_node",
-            namespace=f"lift/{lift_name}",
-            parameters=[params],
-        )
-    ]
 </file>
 
 <file path="launcher/paths.py">
@@ -2023,14 +1938,6 @@ bay:
       width_m: 2.2098
 </file>
 
-<file path="params/lifts/params_l8.yaml">
-lift:
-  type: "autoquip"
-  hostname: 192.168.1.10
-  port: 502
-  tick_ms: 1500
-</file>
-
 <file path="params/params_agv.yaml">
 
 </file>
@@ -2079,10 +1986,6 @@ bay:
 </file>
 
 <file path="params/params_central.yaml">
-
-</file>
-
-<file path="params/params_lift.yaml">
 
 </file>
 
@@ -2196,11 +2099,6 @@ garage_tracker:
     password: 'password'
     database: 'scheduler'
 
-lift:
-  type: 'autoquip'
-  hostname: 192.168.1.10
-  port: 502
-
 scheduler:
   bay_readiness_ratio: 0.5 # fraction of bays we wish to be ready-to-insert
   cost_audit: false # if true, emit CSV per-segment cost audit lines for each plan
@@ -2222,8 +2120,7 @@ vecs:
   transition_time: 120.0 # [s]
 
 # Vertical Reciprocating Conveyor (VRC) motion params used by the scheduler when costing
-# floor-to-floor moves, and by the VRC sim driver. Hardware driver config lives in the `lift:`
-# section below. All VRC gates use the same open/close timing.
+# floor-to-floor moves, and by the VRC sim driver. All VRC gates use the same open/close timing.
 vrc:
   performance_limits:
     transit:

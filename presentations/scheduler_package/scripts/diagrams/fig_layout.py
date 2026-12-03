@@ -347,12 +347,12 @@ def layout_consumers():
     cards = [
         ("Scheduler: task planning", "scheduler.cpp, job_expansion.cpp, ...", [
             ("L", "bay_prioritization_: FindBayForRetrieve walks it in reverse"),
-            ("", "  (B21 first), ComputeBayRebalancingActions, StorePreferred..."),
+            ("", "  (B21 first), ComputeBayRebalancingActions, StoreRetrieval..."),
             ("L", "headings[0] + faces_reciprocal: bay and charger inbound pose"),
             ("L", "node type AgvCharge: charger search in ExpandAgvChargeJob"),
             ("L", "max_resource_size: bay fit (window length, width, height)"),
-            ("G", "node_retrieval_heading_: written by StorePreferredPayload-"),
-            ("", "  HeadingsForRetrieval, read by FindPreferredTrayHeading..."),
+            ("G", "node_retrieval_heading_: written by StoreRetrievalHeadings,"),
+            ("", "  read by GetPreferredRetrievalHeading (tray_assignment)"),
             ("C", "tray_path_search (open space, blocking trays), AGV arrangement"),
             ("L", "md5sum_ -> VersionInfo.layout_md5sum")]),
         ("Motion planning: PlanEventTrajectories, safe intervals", "motion_planner, cost_functions", [
@@ -368,7 +368,8 @@ def layout_consumers():
             ("L", "md5sum_ -> VersionInfo; ConsistencyMonitor compares it"),
             ("L", "vrcs_ (root_node, stops) -> trays carried with the VRC"),
             ("C", "blockers of a pose or edge before an action is applied"),
-            ("L", "bay inbound heading -> ODP pose; vrcs_ -> VRC gate check")]),
+            ("L", "bay inbound heading -> ODP pose; vrcs_ -> VRC gate check"),
+            ("L", "PruneToLayout: drop state entities the layout lacks (tests only)")]),
         ("vis: tape layout and LayoutVisualizer", "common_ros tape_layout.cpp, vis", [
             ("L", "x, y and graph_ -> tape lines; headings -> extension length"),
             ("L", "rotation_allowed + tape_circle_radius_ -> tape circles"),
@@ -429,7 +430,7 @@ def layout_consumers():
           badge_key="as-built",
           legend=[("box", LAY, "Layout and its fields"), ("box", PG, "PoseGraph"), ("box", GG, "GarageGraph"),
                   ("box", CT, "CollisionTable"), ("arrow", T.faint, "built from / read by")],
-          footnote="Sources (main at 0c91dfda0): layout.hpp, layout.cpp (Layout(YAML::Node), GetGarageLayout), pose_graph.cpp, "
+          footnote="Sources (main at 86310aafb): layout.hpp, layout.cpp (Layout(YAML::Node), GetGarageLayout), pose_graph.cpp, "
                    "garage_graph.cpp, collision_geometry.cpp (CollisionTable ctor, BuildEntityTable, GetCacheFilePath), "
                    "scheduler_ros.cpp, scheduler.cpp, job_expansion.cpp, traversability_mask.cpp, safe_interval_path_planning.cpp, "
                    "static_path_planning.cpp, action_graph.cpp, garage_safety_checker.cpp, central garage_tracker.cpp, "
@@ -745,7 +746,7 @@ def layout_yaml_to_map():
                   ("box", C_BAY, "bay"), ("ring", C_CHG, "AGV charger"), ("dot", C_WP, "waypoint"),
                   ("arrow", PG, "pose heading (facing, body +x)"), ("dashbox", T.fg2, "rotation footprint")],
           footnote="Parser behaviour from layout.cpp (Layout(YAML::Node)), pose_utils.cpp (GetAllowedHeadings) and "
-                   "collision_geometry.cpp (BuildEntityTable uses the unbuffered window), main at 0c91dfda0. Line "
+                   "collision_geometry.cpp (BuildEntityTable uses the unbuffered window), main at 86310aafb. Line "
                    "numbers in the panel are the file's own.")
     return d
 

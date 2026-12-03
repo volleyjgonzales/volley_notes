@@ -1272,8 +1272,11 @@ void BaySim::Tick(const std::optional<Tray>& tray_opt, const rclcpp::Time& now) 
     }
   }
 
-  // Break the patron tire sensor if needed
-  if(report_.state == report_.STATE_PROCESSING_INSERT && tire_trip_counter_.has_value() &&
+  // Break the patron tire sensor as each axle drives on: the first while the bay awaits the vehicle,
+  // the second while it guides it.
+  const bool is_vehicle_driving_on =
+      report_.state == report_.STATE_AWAITING_VEHICLE || report_.state == report_.STATE_GUIDING_VEHICLE;
+  if(is_vehicle_driving_on && tire_trip_counter_.has_value() &&
       tire_trip_counter_.value()++ < kTireSensorBrokenCounts) {
     io_link_sensors->tire_patron = io_link_sensors->BREAK_BEAM_BROKEN;
   }
@@ -1365,9 +1368,8 @@ void BaySim::Tick(const std::optional<Tray>& tray_opt, const rclcpp::Time& now) 
   }
 
   // Auto-confirm the patron retrieve from the sim side. The bay only accepts confirm_retrieve in
-  // awaiting_patron. It also reports PROCESSING_RETRIEVE during transitioning_to_processing_retrieve (closing
-  // current-floor doors, moving the lift), so gate on the state name rather than the coarse state.
-  if(report_.state_string == bay::sm::kStateAwaitingPatron && !retrieve_confirm_sent_) {
+  // awaiting_patron.
+  if(report_.state == report_.STATE_AWAITING_PATRON && !retrieve_confirm_sent_) {
     for(const auto& door_report : report_.doors_reports) {
       if(door_report.floor == report_.current_floor && door_report.state == DoorsReportMsg::DOORS_CLOSED) {
         auto request = std::make_shared<TriggerSrv::Request>();
@@ -1378,8 +1380,8 @@ void BaySim::Tick(const std::optional<Tray>& tray_opt, const rclcpp::Time& now) 
     }
   }
 
-  // Reset once the bay leaves PROCESSING_RETRIEVE, so the next retrieve cycle can track confirm set
-  if(retrieve_confirm_sent_ && report_.state != report_.STATE_PROCESSING_RETRIEVE) {
+  // Reset once the bay leaves awaiting_patron, so the next retrieve sends its own confirm
+  if(retrieve_confirm_sent_ && report_.state != report_.STATE_AWAITING_PATRON) {
     retrieve_confirm_sent_ = false;
   }
 

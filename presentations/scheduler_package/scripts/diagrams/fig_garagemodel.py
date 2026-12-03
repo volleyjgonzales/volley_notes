@@ -228,7 +228,7 @@ def garage_model_classes():
     note(d, 0, yb, ct.x1, "Scheduler::Scheduler builds them in this order and never changes them afterwards: "
          "layout_(make_shared<Layout>(file)), motion_graph_(PoseGraph(layout_)), collision_table_(motion_graph_, logger); "
          "the PoseGraph is a temporary. The only later write is motion_graph_.SetRetrievalHeading(...) from "
-         "StorePreferredPayloadHeadingsForRetrieval(), still inside the constructor. GarageGraph keeps no pointer to "
+         "tray_assignment::StoreRetrievalHeadings(...), still inside the constructor. GarageGraph keeps no pointer to "
          "the PoseGraph: it copies poses and neighbours into its own Boost graph.",
          title="One chain, built once", accent=GG)
     frame(d, title="The static garage model: four classes and what they store",

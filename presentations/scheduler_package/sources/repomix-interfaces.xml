@@ -64,6 +64,7 @@ external_interfaces/
   examples/
     registry_garage_state.json
   schemas/
+    bay_guidance.schema
     registry_garage_state.schema
   test/
     test_cpp_gen.cpp
@@ -104,10 +105,7 @@ interfaces/
     BayStateChanged.msg
     CollisionBody.msg
     ConsistencyReport.msg
-    ContinuousGarageAgvInfo.msg
-    ContinuousGarageBayInfo.msg
     ContinuousGarageInfo.msg
-    ContinuousGarageVecsInfo.msg
     DisabledResourceInfo.msg
     DisallowedEdgeOrientation.msg
     DiscreteAgvState.msg
@@ -139,7 +137,6 @@ interfaces/
     GarageTray.msg
     GeometricPose.msg
     Guid.msg
-    LiftReport.msg
     NodeDisablednessChanged.msg
     OdpObserver.msg
     ParkingWindow.msg
@@ -711,6 +708,193 @@ volley_ament_auto_package()
 }
 </file>
 
+<file path="external_interfaces/schemas/bay_guidance.schema">
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "bay_guidance",
+  "description": "Bay state data use when displaying guidance information.",
+  "type": "object",
+  "required": [
+    "timestamp",
+    "version",
+    "bay_state",
+    "state_name",
+    "door_state",
+    "lidars",
+    "tire_patron_tripped",
+    "tire_system_tripped",
+    "num_axles_on_tray",
+    "vehicle"
+  ],
+  "properties": {
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp in ISO8601 format (YYYY-MM-DDTHH:mm:ss.fffZ) of when this guidance was computed.",
+      "examples": [
+        "1991-03-11T11:40:03.120Z"
+      ]
+    },
+    "version": {
+      "type": "string",
+      "description": "Version of the protocol [Major].[Minor].[Patch]",
+      "const": "1.0.0"
+    },
+    "bay_state": {
+      "type": "string",
+      "description": "Human-readable raw bay state.",
+      "enum":
+      [
+        "booting",
+        "validating_doors",
+        "ready_to_retrieve",
+        "ready_to_insert",
+        "awaiting_insert_job",
+        "error",
+        "transitioning_to_retrieve",
+        "transitioning_to_insert",
+        "transitioning_to_processing_retrieve",
+        "awaiting_vehicle",
+        "guiding_vehicle",
+        "awaiting_insert_confirmation",
+        "verifying_insert",
+        "aborting_insert",
+        "awaiting_patron",
+        "awaiting_vehicle_retrieval",
+        "awaiting_bay_clear",
+        "aborting_retrieve"
+      ]
+    },
+    "state_name": {
+      "type": "string",
+      "description": "The guidance state to show.",
+      "enum": [
+        "ERROR",
+        "DO_NOT_ENTER",
+        "WELCOME",
+        "GUIDING",
+        "PARKING_COMPLETE",
+        "INSERT_EXIT",
+        "RETRIEVE_EXIT",
+        "CANNOT_PARK"
+      ]
+    },
+    "door_state": {
+      "type": "string",
+      "description": "Describes which of the patron/system door is open/moving as a single combined value.",
+      "enum": [
+        "DOORS_UNKNOWN",
+        "DOORS_CLOSED",
+        "SYSTEM_OPEN",
+        "PATRON_OPEN",
+        "SYSTEM_CLOSED",
+        "PATRON_CLOSED",
+        "DOORS_ERROR"
+      ]
+    },
+    "lidars": {
+      "type": "object",
+      "description": "Lidar beam trip states.",
+      "required": ["patron_tripped", "system_tripped", "right_tripped", "left_tripped"],
+      "properties": {
+        "patron_tripped": {
+          "type": "boolean",
+          "description": "True if the patron-side lidar beam is tripped/obstructed."
+        },
+        "system_tripped": {
+          "type": "boolean",
+          "description": "True if the system-side lidar beam is tripped/obstructed."
+        },
+        "right_tripped": {
+          "type": "boolean",
+          "description": "True if the right lidar beam is tripped/obstructed."
+        },
+        "left_tripped": {
+          "type": "boolean",
+          "description": "True if the left lidar beam is tripped/obstructed."
+        }
+      }
+    },
+    "tire_patron_tripped": {
+      "type": "boolean",
+      "description": "True if a tire is detected on the patron side of the tray."
+    },
+    "tire_system_tripped": {
+      "type": "boolean",
+      "description": "True if a tire is detected on the system side of the tray."
+    },
+    "num_axles_on_tray": {
+      "type": "integer",
+      "description": "How many vehicle axles are detected on the tray."
+    },
+    "vehicle": {
+      "type": "object",
+      "description": "Vehicle position, velocity, and physical characteristics.",
+      "required": ["velocity", "dimensions", "mass"],
+      "properties": {
+        "pose": {
+          "type": "object",
+          "description": "Vehicle position relative to the center of the tray, in meters. Omitted when the bay cannot measure the vehicle position.",
+          "required": ["x", "y"],
+          "properties": {
+            "x": {
+              "type": "number",
+              "description": "Vehicle position relative to the center of the tray, in meters."
+            },
+            "y": {
+              "type": "number",
+              "description": "Vehicle position relative to the center of the tray, in meters."
+            }
+          }
+        },
+        "velocity": {
+          "type": "object",
+          "description": "Vehicle velocity relative to the center of the tray, in meters/second.",
+          "required": ["x_dot", "y_dot"],
+          "properties": {
+            "x_dot": {
+              "type": "number",
+              "description": "Vehicle velocity, in meters/second."
+            },
+            "y_dot": {
+              "type": "number",
+              "description": "Vehicle velocity, in meters/second."
+            }
+          }
+        },
+        "dimensions": {
+          "type": "object",
+          "description": "Vehicle physical characteristics, in meters. Depending on the sensing configuration of the bay, these may not be measurable and will be 0.",
+          "required": ["height", "width", "length", "wheelbase"],
+          "properties": {
+            "height": {
+              "type": "number",
+              "description": "Total distance from wheels to roof, in meters."
+            },
+            "width": {
+              "type": "number",
+              "description": "Total distance from driver side to passenger side, in meters."
+            },
+            "length": {
+              "type": "number",
+              "description": "Total distance from the hood to the tail, in meters."
+            },
+            "wheelbase": {
+              "type": "number",
+              "description": "Total distance between front and rear wheels, in meters."
+            }
+          }
+        },
+        "mass": {
+          "type": "number",
+          "description": "Vehicle physical characteristic, in kilograms. "
+        }
+      }
+    }
+  }
+}
+</file>
+
 <file path="external_interfaces/schemas/registry_garage_state.schema">
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1108,11 +1292,9 @@ volley_ament_auto_package(
 
 #include "interfaces/srv/bay_command.hpp"
 #include "interfaces/srv/set_payload_info.hpp"
-#include "interfaces/srv/set_u_int8.hpp"
 
 namespace interfaces {
 
-inline constexpr volley::rclcppx::Service<srv::SetUInt8> kLiftMoveService {.name = "move"};
 inline constexpr volley::rclcppx::Service<srv::BayCommand> kBayCommandService {.name = "command"};
 inline constexpr volley::rclcppx::Service<srv::SetPayloadInfo> kBayConfirmInsertService {
     .name = "confirm_insert"};
@@ -1133,17 +1315,11 @@ inline constexpr volley::rclcppx::Service<std_srvs::srv::Trigger> kBayFaultReset
 #include "interfaces/msg/bay_report.hpp"
 #include "interfaces/msg/dispatch_report.hpp"
 #include "interfaces/msg/door_report.hpp"
-#include "interfaces/msg/lift_report.hpp"
 #include "interfaces/msg/odp_observer.hpp"
 #include "interfaces/msg/vehicle_bay_pose.hpp"
 #include "interfaces/msg/version_info.hpp"
 
 namespace interfaces {
-
-inline constexpr volley::rclcppx::Topic<msg::LiftReport> kLiftReportTopic {
-    .name = "report",
-    .qos = volley::rclcppx::kQoSProfileReliable,
-};
 
 inline constexpr volley::rclcppx::Topic<msg::BayReport> kBayReportTopic {
     .name = "report",
@@ -1476,16 +1652,25 @@ bool disabled # if true, then the bay is disabled in the scheduler and will not 
 </file>
 
 <file path="interfaces/msg/BayReport.msg">
+# Bay state machine states. Each value is exactly one state; state_string carries its name.
 uint8 STATE_BOOTING = 0
-uint8 STATE_DOOR_VALIDATION = 1
+uint8 STATE_VALIDATING_DOORS = 1
 uint8 STATE_READY_TO_RETRIEVE = 2
 uint8 STATE_READY_TO_INSERT = 3
-uint8 STATE_TRANSITIONING_TO_INSERT = 4
-uint8 STATE_PROCESSING_RETRIEVE = 5
-uint8 STATE_PROCESSING_INSERT = 6
-uint8 STATE_TRANSITIONING_TO_RETRIEVE = 7
-uint8 STATE_ERROR = 8
-uint8 STATE_VEHICLE_INSERTED = 9
+uint8 STATE_AWAITING_INSERT_JOB = 4
+uint8 STATE_ERROR = 5
+uint8 STATE_TRANSITIONING_TO_RETRIEVE = 6
+uint8 STATE_TRANSITIONING_TO_INSERT = 7
+uint8 STATE_TRANSITIONING_TO_PROCESSING_RETRIEVE = 8
+uint8 STATE_AWAITING_VEHICLE = 9
+uint8 STATE_GUIDING_VEHICLE = 10
+uint8 STATE_AWAITING_INSERT_CONFIRMATION = 11
+uint8 STATE_VERIFYING_INSERT = 12
+uint8 STATE_ABORTING_INSERT = 13
+uint8 STATE_AWAITING_PATRON = 14
+uint8 STATE_AWAITING_VEHICLE_RETRIEVAL = 15
+uint8 STATE_AWAITING_BAY_CLEAR = 16
+uint8 STATE_ABORTING_RETRIEVE = 17
 
 uint8 COMMAND_STATUS_UNKNOWN = 0
 uint8 COMMAND_STATUS_IN_PROGRESS = 1
@@ -1513,11 +1698,6 @@ string state_string                  # Human-readable representation of the stat
 string command_id                    # Most recent command_id from the scheduler. Initialized to
                                      # empty.
 uint8 command_id_status              # Status of the most recent command_id from the scheduler
-int8 internal_state                  # Defined in the code. Negative value
-                                     # means no valid internal state. State
-                                     # internal to the operation of the bay
-
-string internal_state_string         # Human-readable representation of the internal state.
 
 DoorsReport[] doors_reports          # The state of each doors interface on each floor
 </file>
@@ -1569,28 +1749,13 @@ std_msgs/Header header
 bool consistent # If true, then entity version info is consistent and the scheduler may start
 </file>
 
-<file path="interfaces/msg/ContinuousGarageAgvInfo.msg">
-AgvReport report
-float32 staleness # seconds since last received report
-</file>
-
-<file path="interfaces/msg/ContinuousGarageBayInfo.msg">
-BayReport report
-float32 staleness                   # seconds since last received report
-</file>
-
 <file path="interfaces/msg/ContinuousGarageInfo.msg">
 std_msgs/Header header
 
-ContinuousGarageAgvInfo[] agvs
-ContinuousGarageBayInfo[] bays
-ContinuousGarageVecsInfo[] vexen
+AgvReport[] agvs
+BayReport[] bays
+VecsReport[] vexen
 vrc_interfaces/VrcReport[] vrcs
-</file>
-
-<file path="interfaces/msg/ContinuousGarageVecsInfo.msg">
-VecsReport report
-float32 staleness                   # seconds since last received report
 </file>
 
 <file path="interfaces/msg/DisabledResourceInfo.msg">
@@ -2086,23 +2251,6 @@ float32 yaw # [rad]
 # Such an identifier has a very low probability of being duplicated.
 # Source: https://docs.microsoft.com/en-us/dotnet/api/system.guid?view=net-6.0
 uint8[16] bytes
-</file>
-
-<file path="interfaces/msg/LiftReport.msg">
-# Model is that of a lift with a gate. Actual lifts may not have a gate.
-
-uint8 STATE_ERROR = 0
-uint8 STATE_RESET = 1         # Close gate if open. Move to a floor.
-uint8 STATE_AT_FLOOR = 2      # Gate is closed. Lift not moving.
-uint8 STATE_MOVE_REQUEST = 3  # Gate may be open and will then close. Lift starts moving.
-uint8 STATE_MOVING = 4        # Gate is closed. Lift is moving.
-uint8 STATE_OPENING = 5       # Gate is opening.
-uint8 STATE_OPEN = 6          # Gate is open. Payload may be inserted/removed.
-
-uint8 state
-string state_string
-
-uint8 floor # Set if state is not STATE_MOVE_REQUEST, STATE_MOVING or STATE_RESET
 </file>
 
 <file path="interfaces/msg/NodeDisablednessChanged.msg">

@@ -61,6 +61,7 @@ include/
     execution_state.hpp
     garage_monitor_ros.hpp
     garage_monitor.hpp
+    garage_state_pruning.hpp
     garage_tracker_mysql_io.hpp
     garage_tracker_recovery_args.hpp
     garage_tracker_ros.hpp
@@ -94,6 +95,7 @@ src/
   garage_monitor_component.cpp
   garage_monitor_ros.cpp
   garage_monitor.cpp
+  garage_state_pruning.cpp
   garage_tracker_component.cpp
   garage_tracker_mysql_io.cpp
   garage_tracker_recovery_args.cpp
@@ -227,10 +229,7 @@ private:
 #include <interfaces/msg/bay_state.hpp>
 #include <interfaces/msg/bay_state_changed.hpp>
 #include <interfaces/msg/consistency_report.hpp>
-#include <interfaces/msg/continuous_garage_agv_info.hpp>
-#include <interfaces/msg/continuous_garage_bay_info.hpp>
 #include <interfaces/msg/continuous_garage_info.hpp>
-#include <interfaces/msg/continuous_garage_vecs_info.hpp>
 #include <interfaces/msg/discrete_agv_state.hpp>
 #include <interfaces/msg/discrete_bay_state.hpp>
 #include <interfaces/msg/discrete_garage_event.hpp>
@@ -307,11 +306,8 @@ using BayStateMsg = interfaces::msg::BayState;
 using ConsistencyReportMsg = interfaces::msg::ConsistencyReport;
 using ConsistencyReportMsgUPtr = ConsistencyReportMsg::UniquePtr;
 
-using ContinuousGarageAgvInfoMsg = interfaces::msg::ContinuousGarageAgvInfo;
-using ContinuousGarageBayInfoMsg = interfaces::msg::ContinuousGarageBayInfo;
 using ContinuousGarageInfoMsg = interfaces::msg::ContinuousGarageInfo;
 using ContinuousGarageInfoMsgUPtr = ContinuousGarageInfoMsg::UniquePtr;
-using ContinuousGarageVecsInfoMsg = interfaces::msg::ContinuousGarageVecsInfo;
 
 using DoorReportMsg = interfaces::msg::DoorReport;
 using DoorsReportMsg = interfaces::msg::DoorsReport;
@@ -484,7 +480,7 @@ bool OnChargeNode(const DiscreteAgvStateMsg& agv, PoseGraphCSPtr pose_graph);
 // jobs that are bound to fail since this gets called every tick when the dispatcher is in charge
 // mode
 std::vector<uint16_t> ChargeAgvs(const volley::DiscreteGarageState& future_state, PoseGraphCSPtr pose_graph,
-    std::vector<ContinuousGarageAgvInfoMsg> agv_infos, double low_battery_thresh);
+    std::vector<AgvReportMsg> agv_reports, double low_battery_thresh);
 
 }  // namespace volley
 </file>
@@ -1352,17 +1348,18 @@ public:
   bool IsConsistencyReportStale(const rclcpp::Time& now) const;
   // Whether our latest continuous garage info message is stale
   bool IsContinuousGarageInfoStale(const rclcpp::Time& now) const;
-  // The given AGV's entry in the continuous garage info, or std::nullopt if it is not present
-  std::optional<ContinuousGarageAgvInfoMsg> FindAgvGarageInfo(uint16_t agv_id) const;
+  // The given AGV's report in the continuous garage info, or std::nullopt if it is not present
+  std::optional<AgvReportMsg> FindAgvReport(uint16_t agv_id) const;
   // Whether the given bay is stale according to the continuous garage info
   bool IsBayGarageInfoStale(uint16_t bay_id) const;
   // Whether the given VECS is stale according to the continuous garage info
   bool IsVecsGarageInfoStale(uint16_t vecs_id) const;
-  /// @return Whether the given VRC's report in the continuous garage info is older than kVrcUpdateStaleness
-  /// at @p now
-  bool IsVrcGarageInfoStale(uint16_t vrc_id, const rclcpp::Time& now) const;
-  /// @return Whether the given VRC report is older than kVrcUpdateStaleness at @p now
-  static bool IsVrcReportStale(const vrc_interfaces::msg::VrcReport& report, const rclcpp::Time& now);
+  /// @return Whether the given VRC's report in the continuous garage info is stale
+  bool IsVrcGarageInfoStale(uint16_t vrc_id) const;
+  /// @return Whether the report with @p report_header was older than @p threshold when the continuous garage
+  /// info carrying it was published
+  bool IsGarageInfoReportStale(
+      const std_msgs::msg::Header& report_header, std::chrono::nanoseconds threshold) const;
 
   // Whether the dispatcher can currently accept an auto job
   BoolStringPair CanAcceptAutoJob() const;
@@ -1453,8 +1450,12 @@ private:
   // STOPPED
   void MoveAllVexenToStopped(const rclcpp::Time& now);
 
-  // Create jobs based off of new events
+  /// Queues an InsertJob when a bay with a payload enters AWAITING_INSERT_JOB, first erroring out the
+  /// bay's retrieve if the patron didn't show.
   void CreateJobsFromEvents(const DiscreteGarageEventMsg& event, const rclcpp::Time& now);
+
+  /// Errors out the active retrieve of @p payload_id planned to @p bay_id, if there is one.
+  void FailRetrieveOnPatronNoShow(uint16_t bay_id, const GuidMsg& payload_id, const rclcpp::Time& now);
 
   // Register a new pending job
   void RegisterPendingJob(std::unique_ptr<Job> job);
@@ -1961,6 +1962,23 @@ private:
 };
 
 }  // namespace volley
+</file>
+
+<file path="include/central/garage_state_pruning.hpp">
+#pragma once
+
+#include <common_ros/discrete_garage_state.hpp>
+#include <common_ros/layout.hpp>
+#include <nlohmann/json.hpp>
+#include <stdx/expected.hpp>
+
+namespace volley::central {
+
+stdx::Expected<DiscreteGarageState> PruneToLayout(const DiscreteGarageState& state, const Layout& layout);
+
+stdx::Expected<nlohmann::json> PruneDocumentToLayout(const nlohmann::json& document, const Layout& layout);
+
+}  // namespace volley::central
 </file>
 
 <file path="include/central/garage_tracker_mysql_io.hpp">
@@ -3370,28 +3388,28 @@ AgvMonitor::AgvMonitor(double low_agv_battery_fraction_threshold,
 }
 
 void AgvMonitor::SetContinuousGarageInfo(ContinuousGarageInfoMsg::UniquePtr info) {
-  for(const auto& agv_info : info->agvs) {
+  for(const auto& agv_report : info->agvs) {
     // NOTE: This implementation does not do any debouncing, and triggers on the first low
     //       voltage report. In the future, we may wish to add debouncers for every AGV, and
     //       dynamically add new debouncers as new AGVs are added.
 
-    if(agv_info.report.battery_fraction < low_agv_battery_fraction_threshold_) {
+    if(agv_report.battery_fraction < low_agv_battery_fraction_threshold_) {
       // AGV has low voltage.
       // Only respond to AGVs that we have in our map
       // We want to avoid weird race conditions on startup. If they are not in the discrete
       // garage state, then telling the garage tracker to disable them won't do anything
       // anyway.
-      auto it = agv_disabledness_map_.find(agv_info.report.agv_id);
+      auto it = agv_disabledness_map_.find(agv_report.agv_id);
       if(it != agv_disabledness_map_.end()) {
         // Disable the AGV if it is not already disabled.
         if(!it->second) {
           // Disable the AGV
-          WARNS(logger_, "a" << std::to_string(agv_info.report.agv_id) << " battery fraction "
-                             << agv_info.report.battery_fraction << " is below "
+          WARNS(logger_, "a" << std::to_string(agv_report.agv_id) << " battery fraction "
+                             << agv_report.battery_fraction << " is below "
                              << low_agv_battery_fraction_threshold_ << ". Disabling.");
 
           auto request = std::make_shared<SetResourceDisablednessSrv::Request>();
-          request->resource_id = agv_info.report.agv_id;
+          request->resource_id = agv_report.agv_id;
           request->disable = true;
           disable_agv_(request);
         }
@@ -3411,6 +3429,7 @@ void AgvMonitor::SetDiscreteGarageState(DiscreteGarageStateMsg::UniquePtr state)
 </file>
 
 <file path="src/charge_agvs.cpp">
+#include <algorithm>
 #include <central/charge_agvs.hpp>
 
 namespace volley {
@@ -3433,7 +3452,7 @@ bool OnChargeNode(const DiscreteAgvStateMsg& agv, PoseGraphCSPtr pose_graph) {
 }
 
 std::vector<uint16_t> ChargeAgvs(const volley::DiscreteGarageState& future_state, PoseGraphCSPtr pose_graph,
-    std::vector<ContinuousGarageAgvInfoMsg> agv_infos, double low_battery_thresh) {
+    std::vector<AgvReportMsg> agv_reports, double low_battery_thresh) {
   std::vector<uint16_t> agvs_to_charge;
 
   // Only create as many AGV Charge Jobs as we have AGV Charge nodes in the layout.
@@ -3442,15 +3461,12 @@ std::vector<uint16_t> ChargeAgvs(const volley::DiscreteGarageState& future_state
 
   // Sort the AGVs by battery fraction, such that AGVs that need
   // charging the most come first.
-  std::sort(agv_infos.begin(), agv_infos.end(),
-      [](const ContinuousGarageAgvInfoMsg& a, const ContinuousGarageAgvInfoMsg& b) {
-        return a.report.battery_fraction < b.report.battery_fraction;  // increasing order
-      });
+  std::ranges::sort(agv_reports, {}, &AgvReportMsg::battery_fraction);
 
   // First count all the AGVs that already are charging in the future state, so we know exactly
   // how many charge nodes are available
-  for(const auto& agv_info : agv_infos) {
-    auto future_agv = future_state.GetAgv(agv_info.report.agv_id);
+  for(const auto& agv_report : agv_reports) {
+    auto future_agv = future_state.GetAgv(agv_report.agv_id);
     if(future_agv.has_value()) {
       // Decrease available charge nodes if this AGV is already ending up on one
       available_charge_nodes -= OnChargeNode(future_agv.value(), pose_graph);
@@ -3458,12 +3474,12 @@ std::vector<uint16_t> ChargeAgvs(const volley::DiscreteGarageState& future_state
   }
 
   // Determine which AGVs should be sent to charge
-  for(const auto& agv_info : agv_infos) {
+  for(const auto& agv_report : agv_reports) {
     if(available_charge_nodes == 0) {
       break;
     }
     // Skip any AGV that, for some reason, does not exist
-    auto future_agv = future_state.GetAgv(agv_info.report.agv_id);
+    auto future_agv = future_state.GetAgv(agv_report.agv_id);
     if(!future_agv.has_value()) {
       continue;
     }
@@ -3494,14 +3510,14 @@ std::vector<uint16_t> ChargeAgvs(const volley::DiscreteGarageState& future_state
       // transition the bay to free the AGV, so we do not create the job
       bool bay_in_retrieve = future_bay->state == BayReportMsg::STATE_READY_TO_RETRIEVE;
       bool bay_in_insert = future_bay->state == BayReportMsg::STATE_READY_TO_INSERT;
-      bool agv_low_battery = agv_info.report.battery_fraction < low_battery_thresh;
+      bool agv_low_battery = agv_report.battery_fraction < low_battery_thresh;
       if(!(bay_in_retrieve || (bay_in_insert && agv_low_battery))) {
         continue;
       }
     }
 
     // If there are no issues, add a pending job for this AGV
-    agvs_to_charge.push_back(agv_info.report.agv_id);
+    agvs_to_charge.push_back(agv_report.agv_id);
 
     // If we are going to add a pending job for this AGV, decrease the available nodes counter
     --available_charge_nodes;
@@ -4698,6 +4714,7 @@ void DispatchRos::CallPlanner() {
 </file>
 
 <file path="src/dispatch.cpp">
+#include <algorithm>
 #include <central/central_msgs.hpp>
 #include <central/central_timing.hpp>
 #include <central/dispatch.hpp>
@@ -4745,9 +4762,9 @@ void Dispatch::ConsistencyReportCallback(ConsistencyReportMsg::UniquePtr report)
 void Dispatch::ContinuousGarageInfoCallback(ContinuousGarageInfoMsg::UniquePtr info) {
   continuous_garage_info_ = *info;
 
-  for(const auto& agv_info : continuous_garage_info_.agvs) {
-    const uint16_t agv_id = agv_info.report.agv_id;
-    const float battery_fraction = agv_info.report.battery_fraction;
+  for(const auto& agv_report : continuous_garage_info_.agvs) {
+    const uint16_t agv_id = agv_report.agv_id;
+    const float battery_fraction = agv_report.battery_fraction;
     if(battery_fraction < very_low_agv_battery_fraction_ && very_low_battery_agvs_.insert(agv_id).second) {
       LOG_INFO(logger_,
           "a{} battery {:.3f} is below {}. Sending it to charge and assigning it no work until {}.", agv_id,
@@ -5541,42 +5558,42 @@ void Dispatch::MainTimerCallback(const rclcpp::Time& now) {
 
   bool any_active_enabled_agv_timed_out = false;
   std::string stale_agvs = "";
-  for(const auto& agv_info : continuous_garage_info_.agvs) {
-    auto agv_opt = discrete_garage_state_.GetAgv(agv_info.report.agv_id);
+  for(const auto& agv_report : continuous_garage_info_.agvs) {
+    auto agv_opt = discrete_garage_state_.GetAgv(agv_report.agv_id);
     // NOTE: If lookup fails, we assume it is an old AGV that is not in our discrete state,
     //       so we can safely ignore it. The discrete state is the source of truth.
     if(agv_opt.has_value() && !agv_opt->disabled && agv_opt->state == AgvReportMsg::STATE_ACTIVE &&
-        (agv_info.staleness > volley::ChronoDurationToSeconds(central::kAgvUpdateStaleness))) {
+        IsGarageInfoReportStale(agv_report.header, central::kAgvUpdateStaleness)) {
       any_active_enabled_agv_timed_out = true;
-      stale_agvs += "a" + std::to_string(agv_info.report.agv_id) + " ";
+      stale_agvs += "a" + std::to_string(agv_report.agv_id) + " ";
     }
   }
 
   bool any_enabled_bay_timed_out = false;
   std::string stale_bays = "";
-  for(const auto& bay_info : continuous_garage_info_.bays) {
-    auto bay_opt = discrete_garage_state_.GetBay(bay_info.report.bay_id);
+  for(const auto& bay_report : continuous_garage_info_.bays) {
+    auto bay_opt = discrete_garage_state_.GetBay(bay_report.bay_id);
     // NOTE: If lookup fails, we assume it is an old bay (for some reason) that is not in our
     // discrete state, so we can safely ignore it. The discrete state is the source of truth.
     // Disabled bays won't be used, so they shouldn't cause the dispatcher to stop
     if(bay_opt.has_value() && !bay_opt->disabled &&
-        (bay_info.staleness > volley::ChronoDurationToSeconds(central::kBayUpdateStaleness))) {
+        IsGarageInfoReportStale(bay_report.header, central::kBayUpdateStaleness)) {
       any_enabled_bay_timed_out = true;
-      stale_bays += "b" + std::to_string(bay_info.report.bay_id) + " ";
+      stale_bays += "b" + std::to_string(bay_report.bay_id) + " ";
     }
   }
 
   bool any_enabled_vecs_timed_out = false;
   std::string stale_vexen = "";
-  for(const auto& vecs_info : continuous_garage_info_.vexen) {
-    auto vecs_opt = discrete_garage_state_.GetVecs(vecs_info.report.vecs_id);
+  for(const auto& vecs_report : continuous_garage_info_.vexen) {
+    auto vecs_opt = discrete_garage_state_.GetVecs(vecs_report.vecs_id);
     // NOTE: If lookup fails, we assume it is an old VECS (for some reason) that is not in our
     // discrete state, so we can safely ignore it. The discrete state is the source of truth.
     // Disabled vexen won't be used, so they shouldn't cause the dispatcher to stop
     if(vecs_opt.has_value() && !vecs_opt->disabled &&
-        (vecs_info.staleness > volley::ChronoDurationToSeconds(central::kVecsUpdateStaleness))) {
+        IsGarageInfoReportStale(vecs_report.header, central::kVecsUpdateStaleness)) {
       any_enabled_vecs_timed_out = true;
-      stale_vexen += "v" + std::to_string(vecs_info.report.vecs_id) + " ";
+      stale_vexen += "v" + std::to_string(vecs_report.vecs_id) + " ";
     }
   }
 
@@ -5585,7 +5602,8 @@ void Dispatch::MainTimerCallback(const rclcpp::Time& now) {
   bool any_vrc_timed_out = false;
   std::string stale_vrcs = "";
   for(const auto& report : continuous_garage_info_.vrcs) {
-    if(discrete_garage_state_.HasVrc(report.id) && IsVrcReportStale(report, now)) {
+    if(discrete_garage_state_.HasVrc(report.id) &&
+        IsGarageInfoReportStale(report.header, central::kVrcUpdateStaleness)) {
       any_vrc_timed_out = true;
       stale_vrcs += "r" + std::to_string(report.id) + " ";
     }
@@ -5644,41 +5662,42 @@ bool Dispatch::IsContinuousGarageInfoStale(const rclcpp::Time& now) const {
   return staleness > central::kAgvUpdateStaleness || staleness > central::kBayUpdateStaleness;
 }
 
-std::optional<ContinuousGarageAgvInfoMsg> Dispatch::FindAgvGarageInfo(uint16_t agv_id) const {
-  for(const auto& agv_info : continuous_garage_info_.agvs) {
-    if(agv_info.report.agv_id == agv_id) {
-      return agv_info;
+std::optional<AgvReportMsg> Dispatch::FindAgvReport(uint16_t agv_id) const {
+  for(const auto& agv_report : continuous_garage_info_.agvs) {
+    if(agv_report.agv_id == agv_id) {
+      return agv_report;
     }
   }
   return std::nullopt;
 }
 
 bool Dispatch::IsBayGarageInfoStale(uint16_t bay_id) const {
-  for(const auto& bay_info : continuous_garage_info_.bays) {
-    if(bay_info.report.bay_id == bay_id) {
-      return bay_info.staleness > volley::ChronoDurationToSeconds(central::kBayUpdateStaleness);
+  for(const auto& bay_report : continuous_garage_info_.bays) {
+    if(bay_report.bay_id == bay_id) {
+      return IsGarageInfoReportStale(bay_report.header, central::kBayUpdateStaleness);
     }
   }
   return true;  // We assume it is stale if it is not found.
 }
 
 bool Dispatch::IsVecsGarageInfoStale(uint16_t vecs_id) const {
-  for(const auto& vecs_info : continuous_garage_info_.vexen) {
-    if(vecs_info.report.vecs_id == vecs_id) {
-      return vecs_info.staleness > volley::ChronoDurationToSeconds(central::kVecsUpdateStaleness);
+  for(const auto& vecs_report : continuous_garage_info_.vexen) {
+    if(vecs_report.vecs_id == vecs_id) {
+      return IsGarageInfoReportStale(vecs_report.header, central::kVecsUpdateStaleness);
     }
   }
   return true;  // We assume it is stale if it is not found.
 }
 
-bool Dispatch::IsVrcReportStale(const vrc_interfaces::msg::VrcReport& report, const rclcpp::Time& now) {
-  return volley::GetMessageStaleness(report.header, now) > central::kVrcUpdateStaleness;
+bool Dispatch::IsGarageInfoReportStale(
+    const std_msgs::msg::Header& report_header, std::chrono::nanoseconds threshold) const {
+  return volley::GetDt(report_header, continuous_garage_info_.header) > threshold;
 }
 
-bool Dispatch::IsVrcGarageInfoStale(uint16_t vrc_id, const rclcpp::Time& now) const {
+bool Dispatch::IsVrcGarageInfoStale(uint16_t vrc_id) const {
   for(const auto& report : continuous_garage_info_.vrcs) {
     if(report.id == vrc_id) {
-      return IsVrcReportStale(report, now);
+      return IsGarageInfoReportStale(report.header, central::kVrcUpdateStaleness);
     }
   }
   return true;  // We assume it is stale if it is not found.
@@ -5745,14 +5764,14 @@ void Dispatch::ActOnRunningIdle(const rclcpp::Time& now) {
   const bool idle_for_charge =
       time_became_idle_.has_value() && now - time_became_idle_.value() >= kTimeoutCharge;
   if(enable_dispatch_charging_mode_ && exec_state_ != nullptr) {
-    auto agv_infos = continuous_garage_info_.agvs;
+    auto agv_reports = continuous_garage_info_.agvs;
     if(!idle_for_charge) {
-      std::erase_if(agv_infos, [this](const ContinuousGarageAgvInfoMsg& agv_info) {
-        return !very_low_battery_agvs_.contains(agv_info.report.agv_id);
+      std::erase_if(agv_reports, [this](const AgvReportMsg& agv_report) {
+        return !very_low_battery_agvs_.contains(agv_report.agv_id);
       });
     }
     auto agvs_to_charge =
-        ChargeAgvs(exec_state_->GetFuture().GetGarageState(), pose_graph_, agv_infos, kAgvLowBattery);
+        ChargeAgvs(exec_state_->GetFuture().GetGarageState(), pose_graph_, agv_reports, kAgvLowBattery);
     for(auto agv_id : agvs_to_charge) {
       auto job = std::make_unique<ChargeAgvJob>(GenerateGuid(now), now, agv_id);
       RegisterPendingJob(std::move(job));
@@ -5802,19 +5821,19 @@ void Dispatch::ActOnStarting(const rclcpp::Time& now) {
     if(agv.disabled) {
       continue;
     }
-    const std::optional<ContinuousGarageAgvInfoMsg> agv_info = FindAgvGarageInfo(agv_id);
-    if(!agv_info || agv_info->staleness > volley::ChronoDurationToSeconds(central::kAgvUpdateStaleness)) {
+    const std::optional<AgvReportMsg> agv_report = FindAgvReport(agv_id);
+    if(!agv_report || IsGarageInfoReportStale(agv_report->header, central::kAgvUpdateStaleness)) {
       all_enabled_agvs_have_recent_reports = false;
       stale_report_agvs += std::format("a{} ", agv_id);
       continue;
     }
-    if(agv_info->report.state != AgvReportMsg::STATE_ACTIVE) {
+    if(agv_report->state != AgvReportMsg::STATE_ACTIVE) {
       all_enabled_agvs_are_active = false;
       inactive_agvs += std::format("a{} ", agv_id);
       command_send_->activateAgv(agv_id);
       continue;
     }
-    if(agv_info->report.lift_state != AgvReportMsg::LIFT_STATE_DOWN) {
+    if(agv_report->lift_state != AgvReportMsg::LIFT_STATE_DOWN) {
       all_enabled_agvs_have_lift_down = false;
       lift_up_agvs += std::format("a{} ", agv_id);
 
@@ -5860,7 +5879,7 @@ void Dispatch::ActOnStarting(const rclcpp::Time& now) {
   bool all_vrcs_have_recent_reports = true;
   std::string stale_report_vrcs = "";
   for(const auto& [vrc_id, vrc] : discrete_garage_state_.GetVrcs()) {
-    if(IsVrcGarageInfoStale(vrc_id, now)) {
+    if(IsVrcGarageInfoStale(vrc_id)) {
       all_vrcs_have_recent_reports = false;
       stale_report_vrcs += "r" + std::to_string(vrc_id) + " ";
     }
@@ -6124,9 +6143,7 @@ void Dispatch::CullOldTerminalJobs(const rclcpp::Time& now) {
 }
 
 void Dispatch::CreateJobsFromEvents(const DiscreteGarageEventMsg& event, const rclcpp::Time& now) {
-  // For now, we only create jobs based off of BayStateChanged events. In the future, if we
-  // consider other event types, we should change the structure of this, maybe to a series of
-  // if/else's
+  // Create jobs based off of BayStateChanged events.
   if(event.type != "BayStateChanged") {
     return;
   }
@@ -6138,23 +6155,56 @@ void Dispatch::CreateJobsFromEvents(const DiscreteGarageEventMsg& event, const r
   }
   auto bay_state_change = discrete_garage_event_opt.value();
 
-  // If the bay is transitioning from PROCESSING INSERT to STATE_VEHICLE_INSERTED, create an
-  // Insert Job and then follow-up with rebalance + clean garage.
-  if(bay_state_change.state_curr == BayReportMsg::STATE_PROCESSING_INSERT &&
-      bay_state_change.state_next == BayReportMsg::STATE_VEHICLE_INSERTED) {
-    auto tray_in_bay = discrete_garage_state_.GetTrayOnNode(bay_state_change.bay_id);
-    // Check there is a tray, and a payload in the bay.
-    if(tray_in_bay.has_value() && tray_in_bay->payload_id != volley::kEmptyGuid) {
-      // InsertJob has to make sure the bay door is open before reparking the tray.
-      auto insert_job = std::make_unique<InsertJob>(
-          GenerateGuid(now), now, bay_state_change.bay_id, tray_in_bay->payload_id);
-      RegisterPendingJob(std::move(insert_job));
-      if(mode_ == Mode::AUTO) {
-        auto rebalance_job = std::make_unique<RebalanceGarageJob>(GenerateGuid(now), now);
-        RegisterPendingJob(std::move(rebalance_job));
-      }
-    }
+  if(bay_state_change.state_next != BayReportMsg::STATE_AWAITING_INSERT_JOB) {
+    return;
   }
+
+  // Check there is a tray, and a payload in the bay.
+  auto tray_in_bay = discrete_garage_state_.GetTrayOnNode(bay_state_change.bay_id);
+  if(!tray_in_bay.has_value() || tray_in_bay->payload_id == volley::kEmptyGuid) {
+    return;
+  }
+
+  // A bay leaving a retrieve for AWAITING_INSERT_JOB had a patron no-show. Bay reports are
+  // sampled, so ABORTING_RETRIEVE may not be seen between AWAITING_PATRON and here.
+  const bool retrieve_aborted = bay_state_change.state_curr == BayReportMsg::STATE_ABORTING_RETRIEVE ||
+                                bay_state_change.state_curr == BayReportMsg::STATE_AWAITING_PATRON;
+  if(retrieve_aborted) {
+    FailRetrieveOnPatronNoShow(bay_state_change.bay_id, tray_in_bay->payload_id, now);
+  }
+
+  // Both an inserted car and a car from an aborted retrieve get reparked.
+  // InsertJob has to make sure the bay door is open before reparking the tray.
+  auto insert_job =
+      std::make_unique<InsertJob>(GenerateGuid(now), now, bay_state_change.bay_id, tray_in_bay->payload_id);
+  RegisterPendingJob(std::move(insert_job));
+  if(mode_ == Mode::AUTO) {
+    auto rebalance_job = std::make_unique<RebalanceGarageJob>(GenerateGuid(now), now);
+    RegisterPendingJob(std::move(rebalance_job));
+  }
+}
+
+void Dispatch::FailRetrieveOnPatronNoShow(
+    uint16_t bay_id, const GuidMsg& payload_id, const rclcpp::Time& now) {
+  const auto is_retrieve_in_bay = [&](const GuidMsg& guid) {
+    const auto* retrieve_job = dynamic_cast<const RetrieveJob*>(jobs_.at(guid).get());
+    return retrieve_job != nullptr && retrieve_job->GetBayId() == bay_id &&
+           retrieve_job->GetPayloadId() == payload_id;
+  };
+  const auto active_it = std::ranges::find_if(jobs_active_, is_retrieve_in_bay);
+  if(active_it == jobs_active_.end()) {
+    LOG_WARN(logger_, "b{} aborted a retrieve of payload {}, but no active retrieve job matches", bay_id,
+        std::to_string(payload_id));
+    return;
+  }
+
+  auto& job = jobs_.at(*active_it);
+  job->SetNote(job->GetNote() + " | Patron did not arrive");
+  job->OnError(now);
+  jobs_completed_.emplace_back(job->GetGuid());
+  jobs_active_.erase(active_it);
+  LOG_WARN(logger_, "Patron did not arrive at b{}. Errored out {} job {}; its payload will be reparked.",
+      bay_id, job->GetName(), std::to_string(job->GetGuid()));
 }
 
 void Dispatch::LogState() const {
@@ -6254,9 +6304,7 @@ void Dispatch::LogGarageStateAgvsAndBays(const volley::DiscreteGarageState& stat
 
   LOG_DEBUG(logger_, "BAYS:");
   for(const auto& [bay_id, bay] : state.GetBays()) {
-    LOG_DEBUG(logger_, "\tb{}: {}  {}  Disabled: {}", bay_id,
-        (bay.state == BayReportMsg::STATE_READY_TO_RETRIEVE ? "READY_TO_RETRIEVE" : "NOT READY"),
-        std::to_string(bay.state), bay.disabled);
+    LOG_DEBUG(logger_, "\tb{}: {}  Disabled: {}", bay_id, volley::BayStateName(bay.state), bay.disabled);
   }
 }
 
@@ -6420,7 +6468,7 @@ std::vector<uint16_t> Dispatch::GetUnassignableAgvs(const volley::DiscreteGarage
     auto agv_opt = base_state.GetAgv(agv_id);
     if(agv_opt.has_value()) {
       auto bay_opt = base_state.GetBay(agv_opt->pose.node_id);
-      if(bay_opt.has_value() && bay_opt->state == BayReportMsg::STATE_VEHICLE_INSERTED) {
+      if(bay_opt.has_value() && bay_opt->state == BayReportMsg::STATE_AWAITING_INSERT_JOB) {
         continue;
       }
     }
@@ -6432,9 +6480,9 @@ std::vector<uint16_t> Dispatch::GetUnassignableAgvs(const volley::DiscreteGarage
 std::vector<uint16_t> Dispatch::GetUnevictableAgvs(const std::vector<uint16_t>& unassignable_agvs) const {
   std::vector<uint16_t> unevictable_agvs;
   for(const uint16_t agv_id : unassignable_agvs) {
-    const auto agv_info = FindAgvGarageInfo(agv_id);
+    const auto agv_report = FindAgvReport(agv_id);
     // Below very-low, the drive to another charger risks agv_monitor disabling it on the way
-    if(!agv_info.has_value() || agv_info->report.battery_fraction < very_low_agv_battery_fraction_) {
+    if(!agv_report.has_value() || agv_report->battery_fraction < very_low_agv_battery_fraction_) {
       unevictable_agvs.push_back(agv_id);
     }
   }
@@ -7301,6 +7349,38 @@ std::optional<int> ExecutionGarageState::GetTrayResourceSizeIndex(const Discrete
 
 namespace volley {
 
+namespace {
+
+// Whether @p state is part of an insert, from the patron arriving until the bay waits for the insert job.
+bool IsInsertInProgress(uint8_t state) {
+  switch(state) {
+  case BayReportMsg::STATE_AWAITING_VEHICLE:
+  case BayReportMsg::STATE_GUIDING_VEHICLE:
+  case BayReportMsg::STATE_AWAITING_INSERT_CONFIRMATION:
+  case BayReportMsg::STATE_VERIFYING_INSERT:
+  case BayReportMsg::STATE_ABORTING_INSERT:
+    return true;
+  default:
+    return false;
+  }
+}
+
+// Whether @p state is part of a retrieve, from bringing the vehicle up until the bay is clear.
+bool IsRetrieveInProgress(uint8_t state) {
+  switch(state) {
+  case BayReportMsg::STATE_TRANSITIONING_TO_PROCESSING_RETRIEVE:
+  case BayReportMsg::STATE_AWAITING_PATRON:
+  case BayReportMsg::STATE_AWAITING_VEHICLE_RETRIEVAL:
+  case BayReportMsg::STATE_AWAITING_BAY_CLEAR:
+  case BayReportMsg::STATE_ABORTING_RETRIEVE:
+    return true;
+  default:
+    return false;
+  }
+}
+
+}  // namespace
+
 bool AgvCommandMatchesAgvEvent(const AgvCommandMsg& agv_command, const AgvLiftChangedMsg& agv_lift_changed) {
   bool command_is_lift_change = (agv_command.src.lift != agv_command.dst.lift);
   return command_is_lift_change && agv_lift_changed.raised == agv_command.dst.lift;
@@ -7342,56 +7422,45 @@ bool AgvCommandMatchesAgvEvent(
 }
 
 int BayCommandMatchesBayEvent(const BayCommandMsg& bay_command, const BayStateChangedMsg& bay_state_changed) {
-  // Determine based on the command type
-  uint8_t state_next = bay_state_changed.state_next;
-  uint8_t command_type = bay_command.command_type;
-  if(command_type == BayCommandMsg::COMMAND_TYPE_TRANSITION_TO_RETRIEVE) {
+  const uint8_t state_next = bay_state_changed.state_next;
+  switch(bay_command.command_type) {
+  case BayCommandMsg::COMMAND_TYPE_TRANSITION_TO_RETRIEVE:
     if(state_next == BayReportMsg::STATE_READY_TO_RETRIEVE ||
-        state_next == BayReportMsg::STATE_VEHICLE_INSERTED) {
+        state_next == BayReportMsg::STATE_AWAITING_INSERT_JOB) {
       return 1;
     }
-    else if(state_next == BayReportMsg::STATE_TRANSITIONING_TO_RETRIEVE ||
-            state_next == BayReportMsg::STATE_PROCESSING_INSERT) {
-      // NOTE: We allow for PROCESSING_INSERT here. This occurs when there is a race
-      //       condition, and we plan to swap a bay over to ready-to-retrieve but a
-      //       customer arrives and triggers the processing-insert instead. The
-      //       end result is the same (except now a payload will be on the tray),
-      //       so we allow it.
+    // A patron can start an insert before the bay takes the command. The bay drops the command once
+    // the insert finishes, and the insert job then transitions the bay to retrieve instead.
+    if(state_next == BayReportMsg::STATE_TRANSITIONING_TO_RETRIEVE || IsInsertInProgress(state_next)) {
       return 0;
     }
-    else {
-      return -1;
-    }
-  }
-  else if(command_type == BayCommandMsg::COMMAND_TYPE_TRANSITION_TO_INSERT) {
-    if(state_next == BayReportMsg::STATE_READY_TO_INSERT ||
-        state_next == BayReportMsg::STATE_PROCESSING_INSERT) {
-      // Processing insert is also ok here because a waiting customer can trigger an insert
-      // nearly instantly and so the dispatcher may never see the ready_to_insert state.
+    return -1;
+
+  case BayCommandMsg::COMMAND_TYPE_TRANSITION_TO_INSERT:
+    // A waiting patron can start an insert as soon as the bay is ready, so the dispatcher may never
+    // see READY_TO_INSERT.
+    if(state_next == BayReportMsg::STATE_READY_TO_INSERT || IsInsertInProgress(state_next)) {
       return 1;
     }
-    else if(state_next == BayReportMsg::STATE_TRANSITIONING_TO_INSERT) {
+    if(state_next == BayReportMsg::STATE_TRANSITIONING_TO_INSERT) {
       return 0;
     }
-    else {
-      return -1;
-    }
-  }
-  else if(command_type == BayCommandMsg::COMMAND_TYPE_PROCESS_RETRIEVE) {
-    // We complete the command in either READY_TO_RETRIEVE or READY_TO_INSERT.
+    return -1;
+
+  case BayCommandMsg::COMMAND_TYPE_PROCESS_RETRIEVE:
     if(state_next == BayReportMsg::STATE_READY_TO_INSERT ||
         state_next == BayReportMsg::STATE_READY_TO_RETRIEVE ||
-        state_next == BayReportMsg::STATE_VEHICLE_INSERTED) {
+        state_next == BayReportMsg::STATE_AWAITING_INSERT_JOB) {
       return 1;
     }
-    else if(state_next == BayReportMsg::STATE_PROCESSING_RETRIEVE) {
+    if(IsRetrieveInProgress(state_next)) {
       return 0;
     }
-    else {
-      return -1;
-    }
+    return -1;
+
+  default:
+    return 0;
   }
-  return 0;
 }
 
 int VecsCommandMatchesVecsEvent(
@@ -8777,11 +8846,11 @@ using namespace std::chrono_literals;
 // Maximum allowed staleness in seconds for the DispatchReport.
 constexpr auto kMaxDispatchReportStaleness = 3s;
 
-// Maximum allowed staleness (float32) in seconds for AGV report in ContinuousAgvInfo.msg.
-constexpr float kMaxAgvStaleness = 3.0f;
+// Maximum allowed staleness of an AGV report, relative to the ContinuousGarageInfo carrying it.
+constexpr auto kMaxAgvStaleness = 3s;
 
-// Maximum allowed staleness (float32) in seconds for Bay report in ContinuousBayInfo.msg.
-constexpr float kMaxBayStaleness = 3.0f;
+// Maximum allowed staleness of a bay report, relative to the ContinuousGarageInfo carrying it.
+constexpr auto kMaxBayStaleness = 3s;
 
 GarageMonitor::GarageMonitor(const rclcpp::Logger& logger) : logger_(logger) {
 }
@@ -8829,24 +8898,20 @@ GarageStatusReportMsg GarageMonitor::GenerateGarageStatusReport(const rclcpp::Ti
 void GarageMonitor::ReadContinuousGarageInfo(ContinuousGarageInfoMsg::UniquePtr msg) {
   received_continuous_garage_info_ = true;
 
-  for(const auto& agv_info : msg->agvs) {
-    if(agv_info.report.state == AgvReportMsg::STATE_ACTIVE && agv_info.staleness <= kMaxAgvStaleness) {
-      agv_status_[agv_info.report.agv_id] = true;
-    }
-    else {
-      agv_status_[agv_info.report.agv_id] = false;
-    }
+  for(const auto& agv_report : msg->agvs) {
+    agv_status_[agv_report.agv_id] = agv_report.state == AgvReportMsg::STATE_ACTIVE &&
+                                     volley::GetDt(agv_report.header, msg->header) <= kMaxAgvStaleness;
   }
 
-  for(const auto& bay_info : msg->bays) {
-    switch(bay_info.report.state) {
+  for(const auto& bay_report : msg->bays) {
+    switch(bay_report.state) {
     case BayReportMsg::STATE_BOOTING:
-    case BayReportMsg::STATE_DOOR_VALIDATION:
+    case BayReportMsg::STATE_VALIDATING_DOORS:
     case BayReportMsg::STATE_ERROR:
-      bay_status_[bay_info.report.bay_id] = false;
+      bay_status_[bay_report.bay_id] = false;
       break;
     default:
-      bay_status_[bay_info.report.bay_id] = bay_info.staleness <= kMaxBayStaleness ? true : false;
+      bay_status_[bay_report.bay_id] = volley::GetDt(bay_report.header, msg->header) <= kMaxBayStaleness;
     }
   }
 
@@ -8933,6 +8998,98 @@ std::pair<uint32_t, uint32_t> GarageMonitor::CalculateUptimeAndDowntimeForReport
 }
 
 }  // namespace volley
+</file>
+
+<file path="src/garage_state_pruning.cpp">
+#include "central/garage_state_pruning.hpp"
+
+#include <central/conversion/garage_state.hpp>
+#include <external_interfaces/registry_garage_state.hpp>
+#include <interfaces/msg/discrete_garage_state.hpp>
+#include <rclcpp/time.hpp>
+#include <set>
+
+namespace volley::central {
+
+namespace {
+
+using GaragePoseMsg = interfaces::msg::GaragePose;
+using GarageNodeMsg = interfaces::msg::GarageNode;
+
+bool IsUnlocalized(const GaragePoseMsg& pose) {
+  return pose.node_id == 0 && pose.heading == 0;
+}
+
+}  // namespace
+
+stdx::Expected<DiscreteGarageState> PruneToLayout(const DiscreteGarageState& state, const Layout& layout) {
+  auto msg = state.GetDiscreteGarageStateMessage();
+
+  std::set<uint16_t> agv_ids;
+  for(const auto& agv : msg.agvs) {
+    if(IsUnlocalized(agv.pose) || layout.HasGaragePose(agv.pose)) {
+      agv_ids.insert(agv.id);
+    }
+  }
+  std::set<uint16_t> tray_ids;
+  for(const auto& tray : msg.trays) {
+    if(layout.HasGaragePose(tray.pose)) {
+      tray_ids.insert(tray.id);
+    }
+  }
+
+  std::erase_if(msg.agvs, [&](const auto& agv) {
+    return !agv_ids.contains(agv.id) || (agv.tray_id != 0 && !tray_ids.contains(agv.tray_id));
+  });
+  std::erase_if(msg.trays, [&](const auto& tray) {
+    return !tray_ids.contains(tray.id) || (tray.agv_id != 0 && !agv_ids.contains(tray.agv_id));
+  });
+
+  std::set<uint16_t> kept_tray_ids;
+  for(const auto& tray : msg.trays) {
+    kept_tray_ids.insert(tray.id);
+  }
+  std::erase_if(msg.payloads, [&](const auto& payload) { return !kept_tray_ids.contains(payload.tray_id); });
+
+  std::erase_if(msg.bays, [&](const auto& bay) { return !layout.GetBayInboundHeading(bay.id).has_value(); });
+  std::erase_if(msg.vexen, [&](const auto& vecs) {
+    const auto node = layout.GetNodeById(vecs.id);
+    return !node || node->type != GarageNodeMsg::TYPE_EV_CHARGE;
+  });
+  std::erase_if(msg.vrcs, [&](const auto& vrc) { return !layout.GetVrc(vrc.id).has_value(); });
+  std::erase_if(msg.disabled_nodes, [&](uint32_t node_id) { return !layout.HasNode(node_id); });
+
+  DiscreteGarageState pruned;
+  if(const auto set = pruned.Set(msg); !set) {
+    return stdx::Unexpected(set.error());
+  }
+  return pruned;
+}
+
+stdx::Expected<nlohmann::json> PruneDocumentToLayout(const nlohmann::json& document, const Layout& layout) {
+  if(document.empty()) {
+    return document;
+  }
+
+  const auto parsed = external_interfaces::registry_garage_state::Parse(document);
+  if(!parsed) {
+    return stdx::Unexpected(parsed.error());
+  }
+  const auto state = central::conversion::FromRegistryGarageState(parsed.value());
+  if(!state) {
+    return stdx::Unexpected(state.error());
+  }
+  const auto pruned = PruneToLayout(state.value(), layout);
+  if(!pruned) {
+    return stdx::Unexpected(pruned.error());
+  }
+
+  nlohmann::json result = central::conversion::ToRegistryGarageState(pruned.value(), rclcpp::Time(0, 0));
+  result["timestamp"] = document.at("timestamp");
+  return result;
+}
+
+}  // namespace volley::central
 </file>
 
 <file path="src/garage_tracker_component.cpp">
@@ -10610,8 +10767,8 @@ void GarageTracker::BayReportCallback(BayReportMsg::UniquePtr report) {
     // Check for a bay state change
     if(report->state != bay.state) {
       INFOS(logger_, "GarageTracker::BayReportCallback  Bay " << report->bay_id << " has changed state from "
-                                                              << std::to_string(bay.state) << " to "
-                                                              << std::to_string(report->state));
+                                                              << volley::BayStateName(bay.state) << " to "
+                                                              << volley::BayStateName(report->state));
 
       BayStateChangedMsg event {};
       event.bay_id = report->bay_id;
@@ -11311,22 +11468,13 @@ void GarageTracker::SetTrayPoseSrvCallback(
 ContinuousGarageInfoMsg::UniquePtr GarageTracker::GetContinuousGarageInfo(const rclcpp::Time& now) const {
   auto message = std::make_unique<ContinuousGarageInfoMsg>();
   for(const auto& [agv_id, report] : agv_reports_) {
-    ContinuousGarageAgvInfoMsg info;
-    info.report = report;
-    info.staleness = static_cast<float>((now - rclcpp::Time(report.header.stamp)).seconds());
-    message->agvs.emplace_back(info);
+    message->agvs.emplace_back(report);
   }
   for(const auto& [bay_id, report] : bay_reports_) {
-    ContinuousGarageBayInfoMsg info;
-    info.report = report;
-    info.staleness = static_cast<float>((now - rclcpp::Time(report.header.stamp)).seconds());
-    message->bays.emplace_back(info);
+    message->bays.emplace_back(report);
   }
   for(const auto& [vecs_id, report] : vecs_reports_) {
-    ContinuousGarageVecsInfoMsg info;
-    info.report = report;
-    info.staleness = static_cast<float>((now - rclcpp::Time(report.header.stamp)).seconds());
-    message->vexen.emplace_back(info);
+    message->vexen.emplace_back(report);
   }
   for(const auto& [vrc_id, report] : vrc_reports_) {
     message->vrcs.emplace_back(report);
@@ -11588,6 +11736,7 @@ RCLCPP_COMPONENTS_REGISTER_NODE(central::MetricsRecorderComponent)
 #include <cmath>
 #include <common/math_utils.hpp>
 #include <common/topics_central.hpp>
+#include <common/utils.hpp>
 #include <common_ros/ros_utils.hpp>
 #include <otel/metrics_client_ros.hpp>
 #include <rclcpp/time.hpp>
@@ -11788,13 +11937,14 @@ void MetricsRecorder::OnNodeAccuracyReport(const NodeAccuracyMsg& msg) {
 }
 
 void MetricsRecorder::OnContinuousGarageInfo(const ContinuousGarageInfoMsg& msg) {
-  for(const auto& agv_info : msg.agvs) {
-    EnsureGaugeHandle(agv_info.report.agv_id, agv_staleness_values_, "agv.report_staleness", "agv_id",
-        "Seconds since the AGV's last report was received (ContinuousGarageAgvInfo.staleness)");
+  for(const auto& agv_report : msg.agvs) {
+    EnsureGaugeHandle(agv_report.agv_id, agv_staleness_values_, "agv.report_staleness", "agv_id",
+        "Age of the AGV's last report when the ContinuousGarageInfo carrying it was published, in seconds");
   }
   std::shared_lock lock(gauge_values_mutex_);
-  for(const auto& agv_info : msg.agvs) {
-    agv_staleness_values_.at(agv_info.report.agv_id).store(agv_info.staleness);
+  for(const auto& agv_report : msg.agvs) {
+    agv_staleness_values_.at(agv_report.agv_id)
+        .store(volley::ChronoDurationToSeconds(volley::GetDt(agv_report.header, msg.header)));
   }
 }
 
@@ -12015,13 +12165,13 @@ MqttBridgeRos::MqttBridgeRos(NodeSPtr node) : node_(node) {
 // to their reports and adds to the vecs_report_subs_ map.
 void MqttBridgeRos::ReadContinuousGarageInfo(ContinuousGarageInfoMsg::UniquePtr msg) {
   // Check for new VECS reports and subscribe to them.
-  for(const auto& vecs : msg->vexen) {
-    if(vecs_report_subs_.count(vecs.report.vecs_id) == 0) {
-      const std::string topic = "/vecs/" + vecs.report.name + "/report";
+  for(const auto& vecs_report : msg->vexen) {
+    if(vecs_report_subs_.count(vecs_report.vecs_id) == 0) {
+      const std::string topic = "/vecs/" + vecs_report.name + "/report";
       rclcpp::Subscription<VecsReportMsg>::SharedPtr sub =
           node_->create_subscription<VecsReportMsg>(topic, volley::GetBestEffortQoS(1),
               [this](VecsReportMsg::UniquePtr msg) { mqtt_bridge_->PublishVecsReport(std::move(msg)); });
-      vecs_report_subs_.insert({vecs.report.vecs_id, sub});
+      vecs_report_subs_.insert({vecs_report.vecs_id, sub});
     }
   }
 }
@@ -13062,6 +13212,7 @@ volley_add_library(
   src/execution_garage_state.cpp
   src/execution_state_util.cpp
   src/execution_state.cpp
+  src/garage_state_pruning.cpp
   src/garage_tracker.cpp
   src/garage_tracker_mysql_io.cpp
   src/schedule_execution.cpp
@@ -13219,6 +13370,8 @@ if(BUILD_TESTING)
   volley_add_gtest(dispatch_jobs_tests test/dispatch_jobs_tests.cpp LINK_LIBRARIES central_lib)
 
   volley_add_gtest(dispatch_tests test/dispatch_tests.cpp TIMEOUT 500 LINK_LIBRARIES central_lib)
+
+  volley_add_gtest(garage_state_pruning_tests test/garage_state_pruning_tests.cpp LINK_LIBRARIES central_lib)
 
   volley_add_gtest(
     garage_tracker_mysql_io_tests

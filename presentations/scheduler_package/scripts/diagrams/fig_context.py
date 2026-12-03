@@ -1,6 +1,6 @@
 """PlanContext figures for doc 01: anatomy (fields, groups, related types) and lifecycle
 (which Plan() stage creates, reads or writes each field). Code: include/scheduler/plan_context.hpp and
-src/*.cpp at main 0c91dfda0."""
+src/*.cpp at main 86310aafb."""
 from __future__ import annotations
 
 from components import chip, connect, frame, label_pill, note, uml_class
@@ -497,7 +497,7 @@ def first_tray_event_flow():
             "  ctx.first_event_by_tray[tray_id] = event;  // first move",
             "state.last_event_by_tray[tray_id] = event;"]
     from components import code_panel
-    cp = code_panel(d, 0, y + 10, 520, code, title="ChainTrayEvent (tray_assignment.cpp:28): every tray move",
+    cp = code_panel(d, 0, y + 10, 520, code, title="ChainTrayEvent (tray_assignment.cpp): every tray move",
                     size=11.5)
     # ---- right: using ----
     rx = 700

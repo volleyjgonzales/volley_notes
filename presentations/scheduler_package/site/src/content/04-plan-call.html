@@ -22,7 +22,7 @@
 <blockquote class="scope">
   <p><strong>You will learn:</strong> what a <code>PlanRequest</code> and a <code>PlanResponse</code> carry and what their fields mean together; what <code>Scheduler::Plan</code> does, step by step, and which stage tab owns each step; how a failure becomes a job result; and the four data structures every stage shares: the reserved <code>initial_state</code>, events, the <code>EventDag</code> and <code>PlanContext</code>.</p>
   <p><strong>Read first:</strong> <a href="#doc-overview">Overview</a>, and the <a href="#doc-garage-model">Garage model</a> for <code>DiscreteGarageState</code>. <strong>Not covered here:</strong> what each stage decides (<a href="#doc-task-planning">Task planning</a>, <a href="#doc-motion-planning">Motion planning</a>, <a href="#doc-action-graph">Action graph</a>); how Dispatch builds requests and reacts to responses (<a href="#doc-dispatch">Dispatch</a>); graph theory (<a href="#doc-theory">Theory and design notes</a>).</p>
-  <p><strong>Checked against:</strong> <code>main</code> at <code>0c91dfda0</code> (2026-11-24).</p>
+  <p><strong>Checked against:</strong> <code>main</code> at <code>86310aafb</code> (2026-12-03).</p>
 </blockquote>
 
 <h2 data-num id="bg-ros-messages-and-services">The <code>Plan</code> service and its messages</h2>
@@ -106,7 +106,7 @@
     <tr><td><code>payload_id</code>, <code>disabled</code></td><td>Car on it; out of service</td><td><code>payload_id</code> is rebuilt from <code>payload.tray_id</code>; a disabled tray is never a candidate</td></tr>
     <tr><td rowspan="2"><code>DiscretePayloadState</code></td><td><code>payload</code> (id, size, mass, <code>ev_charge_requested</code>)</td><td>The car</td><td>The size picks the smallest enclosing resource window (Layout file tab, <a class="ref" href="#ly-parking-windows-and-the-buffer">section 6</a>); a car that fits none rejects the request. <code>mass</code> is not read</td></tr>
     <tr><td><code>tray_id</code>, <code>reciprocal_to_tray</code>, <code>charging</code></td><td>Tray it is on; car faces the other way; car is charging</td><td><code>tray_id</code> is authoritative; <code>reciprocal_to_tray</code> decides the heading at the bay; <code>charging</code> is not read (the VECS state is)</td></tr>
-    <tr><td><code>DiscreteBayState</code></td><td><code>id</code>, <code>state</code>, <code>disabled</code></td><td>Bay id (also its node id); a <code>BayReport.STATE_*</code> value; out of service</td><td>Bays are sorted by state; a bay that is not <code>READY_TO_RETRIEVE</code> blocks its overdrive-plate area</td></tr>
+    <tr><td><code>DiscreteBayState</code></td><td><code>id</code>, <code>state</code>, <code>disabled</code></td><td>Bay id (also its node id); a <code>BayReport.STATE_*</code> value, the bay's exact state-machine state (<code>STATE_AWAITING_INSERT_JOB</code> was <code>STATE_VEHICLE_INSERTED</code>); out of service</td><td>Bays are sorted by state; a bay that is not <code>READY_TO_RETRIEVE</code> blocks its overdrive-plate area</td></tr>
     <tr><td><code>DiscreteVecsState</code></td><td><code>id</code>, <code>state</code>, <code>disabled</code></td><td>VECS id (its node id); a <code>VecsReport</code> state; out of service</td><td>A car on a charging VECS gets a stop-charging event before it moves</td></tr>
     <tr><td><code>DiscreteVrcState</code></td><td><code>id</code>, <code>state</code>, <code>gates</code>, <code>current_floor</code>, <code>requested_floor</code></td><td>Vertical lift</td><td>Read when VRC actions are added to the action graph</td></tr>
   </tbody>
@@ -228,10 +228,10 @@
 </table>
 
 <h2 data-num id="bg-objects-ownership-and-lifetimes">Objects, ownership and lifetimes</h2>
-<p>Two lifetimes matter. One <code>Scheduler</code> lives as long as the node and holds the static garage model, built once from the layout. One <code>PlanContext</code> lives for one <code>Plan()</code> call and holds everything that call creates. Nothing planned survives to the next call.</p>
+<p>Two lifetimes matter. One <code>Scheduler</code> lives as long as the node and holds the static garage model, built once from the layout, plus a <code>GarageServices</code> bundle of read-only references to it for the tray assignment functions. One <code>PlanContext</code> lives for one <code>Plan()</code> call and holds everything that call creates. Nothing planned survives to the next call.</p>
 <figure id="bg-fig-21_runtime_objects">
   <img src="figures/21_runtime_objects.svg" alt="Runtime objects and lifetimes">
-  <figcaption>Two lifetimes. The node keeps one <code>Scheduler</code> whose members are built in a fixed order, each from the one before it. Every plan request gets a fresh <code>PlanContext</code> that holds all mutable planning data and is released when <code>Plan()</code> returns.</figcaption>
+  <figcaption>Two lifetimes. The node keeps one <code>Scheduler</code> whose members are built in a fixed order, each from the ones before it; <code>services_</code> refers to four of the members above it (all but the logger), and the constructor body then stores the retrieval headings on the motion graph. Every plan request gets a fresh <code>PlanContext</code> that holds all mutable planning data and is released when <code>Plan()</code> returns.</figcaption>
 </figure>
 
 <h3 data-num id="pc-the-scheduler-node">The scheduler node</h3>
@@ -245,7 +245,7 @@
 <p>The <code>plan</code> callback calls <code>Scheduler::Plan(request->request_data, node_->now())</code>, stamps <code>job.time_planned</code> on every entry of the result, and returns it. Plan calls run in the node's default callback group, one at a time.</p>
 
 <h3 data-num id="bg-constructing-the-scheduler">Constructing the Scheduler</h3>
-<p>The <code>Scheduler</code> constructor builds the static garage model in a fixed chain: layout, motion graph, collision table. Members are initialised in declaration order, and each is built from the one before it.</p>
+<p>The <code>Scheduler</code> constructor builds the static garage model in a fixed chain: layout, motion graph, collision table, cost model, then <code>services_</code>, which refers to all four. Members are initialised in declaration order, and each is built from the ones before it.</p>
 <pre><code class="language-cpp">// src/scheduler.cpp
 Scheduler::Scheduler(std::string layout_filepath, rclcpp::Logger logger, const SchedulerParams&amp; params) :
     layout_(std::make_shared&lt;Layout>(layout_filepath)),
@@ -253,12 +253,35 @@ Scheduler::Scheduler(std::string layout_filepath, rclcpp::Logger logger, const S
     collision_table_(motion_graph_, logger),    // precomputed footprint conflicts
     logger_(logger),
     cost_model_(params.motion_cost),
+    services_ {.motion_graph = motion_graph_,
+        .collision_table = collision_table_,
+        .cost_model = cost_model_,
+        .layout = *layout_},
     target_insert_ready_bay_fraction_(params.target_insert_ready_bay_fraction),   // std::atomic&lt;float>
     is_cost_audit_enabled_(params.is_cost_audit_enabled) {
-  StorePreferredPayloadHeadingsForRetrieval();
+  if(const auto stored =
+          task_planning::tray_assignment::StoreRetrievalHeadings(motion_graph_, *layout_, cost_model_);
+      !stored) {
+    LOG_ERROR(logger_, "{}", stored.error());
+  }
 }
 </code></pre>
-<p><code>StorePreferredPayloadHeadingsForRetrieval</code> takes the bay at the back of <code>Layout::GetBayPrioritization()</code> (the bay a retrieve tries first), computes the heading a tray must face to drive into it, and stores that heading on every parking node that allows it and can reach the bay. Job methods and tray assignment then park loaded trays facing that way (<code>FindPreferredTrayHeadingForRetrieval</code>), so retrieves need fewer rotations. This is the only change made to the motion graph after construction.</p>
+<p><code>tray_assignment::StoreRetrievalHeadings</code> (<code>task_planning/tray_assignment/headings.cpp</code>) takes the bay at the back of <code>Layout::GetBayPrioritization()</code> (the bay a retrieve tries first), computes the heading a tray must face to drive into it, and stores that heading on every parking node that allows it and can reach the bay. It fails, and the constructor only logs the error, when that bay has no inbound heading. Job methods and tray assignment then park loaded trays facing that way (<code>tray_assignment::GetPreferredRetrievalHeading</code>), so retrieves need fewer rotations. This is the only change made to the motion graph after construction. Renamed from: <code>Scheduler::StorePreferredPayloadHeadingsForRetrieval</code> and <code>Scheduler::FindPreferredTrayHeadingForRetrieval</code>, which were members before the tray assignment module.</p>
+
+<h3 data-num id="pc-garage-services"><code>GarageServices</code>: the static model, by reference</h3>
+<p><code>GarageServices</code> (<code>garage_services.hpp</code>) is how code outside <code>Scheduler</code> reads the static garage model. It is a struct of four <code>const</code> references, and the <code>Scheduler</code> owns one, <code>services_</code>, that points at its own members:</p>
+<pre><code class="language-cpp">// include/scheduler/garage_services.hpp
+struct GarageServices {
+  GarageServices&amp; operator=(const GarageServices&amp;) = delete;
+  GarageServices&amp; operator=(GarageServices&amp;&amp;) = delete;
+
+  const GarageGraph&amp; motion_graph;
+  const CollisionTable&amp; collision_table;
+  const cost::MotionCostModel&amp; cost_model;
+  const Layout&amp; layout;
+};
+</code></pre>
+<p>The free functions of the tray assignment module (<code>task_planning/tray_assignment/</code>: <code>ChooseEmptyTray</code>, <code>PlanRootMove</code>, <code>FindTrayParkingPlan</code>, <code>ChooseTrayParkingPlan</code> and the rest) take a <code>const GarageServices&amp;</code> and a <code>DiscreteGarageState</code> instead of a <code>Scheduler</code>, and return plain results; <code>AssignTrays</code> and the job methods pass <code>services_</code>, and helpers outside the class reach it through <code>Scheduler::GetServices()</code>. How the module decides is in the <a href="#doc-task-planning">Task planning</a> tab. Two consequences for the lifetimes above: a <code>GarageServices</code> is valid only while the <code>Scheduler</code> that made it lives, and <code>Scheduler</code> is neither copyable nor movable (its copy and move operations are deleted), because a copy would keep references into the original.</p>
 
 <h3 data-num id="bg-creating-the-per-call-context">Creating the per-call context</h3>
 <p><code>Plan()</code> is a <code>const</code> method: it cannot change the layout, the motion graph or the collision table. It creates a <code>PlanContext</code> and hands the same <code>std::shared_ptr</code> (<code>PlanContextSPtr</code>) to every stage, and all planning state lives there. The stage methods (<code>AssignTrays(PlanContextSPtr ctx) const</code> and so on) change <code>*ctx</code>, not the <code>Scheduler</code>.</p>
@@ -371,7 +394,7 @@ for(const interfaces::msg::SchedulerJob&amp; job : request_data.pending_jobs) {
     <tr><td>Is this place free after the events replayed so far?</td><td><code>BuildTraversabilityMask(collision_id, working_state, collision_table_, ignored)</code></td><td>on demand, from a working state</td></tr>
   </tbody>
 </table>
-<p>Job methods use the first to reject a job early with a precise reason (“Payload requested for retrieve is in a disabled area”, “Destination for repark tray is in a disabled area”, “Tried to move an agv to a disabled location”); <code>ValidateMoveDestinationAndPath</code> uses it to tell “never usable” from “occupied for now”; the charger search uses it to skip reserved chargers. Masks built from a working state block the same disabled assets and nodes, so later searches respect the reservation too. Read the map through <code>FindKeepOutMask</code>, which fails with “No keep-out mask for collision id …” for a missing footprint (see the <a href="#bg-gotchas-1"><code>PlanContext</code> gotchas</a>).</p>
+<p>Job methods use the first to reject a job early with a precise reason (“Payload requested for retrieve is in a disabled area”, “Destination for repark tray is in a disabled area”, “Tried to move an agv to a disabled location”); <code>ValidateMoveDestinationAndPath</code> uses it to tell “never usable” from “occupied for now”; the charger search uses it to skip reserved chargers. Masks built from a working state block the same disabled assets and nodes, so later searches respect the reservation too. Read the map through <code>FindKeepOutMask</code>, which fails with “No keep-out mask for collision id …” for a missing footprint (see the <a href="#bg-gotchas-1"><code>PlanContext</code> gotchas</a>). Tray assignment builds its working-state masks in its own module: <code>BuildImmobileTrayMask</code> and <code>GetTrayCollisionId</code> are in <code>task_planning/tray_assignment/masks.cpp</code> (members of <code>Scheduler</code> before, as <code>BuildImmobileTrayMask</code> and <code>ComputeTrayCollisionId</code>), and the eviction search builds one per tray in <code>agv_eviction.cpp</code>. Both call <code>BuildTraversabilityMask</code>, so they respect the reservation too.</p>
 <p>Renamed from: <code>keep_out_filter_by_footprint</code> (and earlier <code>disabledness_filters</code>), <code>BuildKeepOutFilters</code>, <code>FindKeepOutFilter</code>, <code>GraphFilterProperties</code>; the static filter builders became <code>BuildTraversabilityMask(s)</code>.</p>
 
 <details class="deep-dive" id="pc-deep-dive-reservation">
@@ -410,7 +433,7 @@ for(const interfaces::msg::SchedulerJob&amp; job : request_data.pending_jobs) {
       <tr><td>Job expansion</td><td><code>ExpandAgvChargeJob</code>, <code>FindUnoccupiedChargersByTravelTime</code></td><td><code>agv.disabled</code>; the AGV keep-out mask</td><td>The job fails; reserved chargers are skipped</td></tr>
       <tr><td>Job expansion</td><td><code>ExpandRetrieveJob</code>, <code>FindBayForRetrieve</code></td><td>the keep-out mask at the payload's tray; <code>bay.disabled</code></td><td>“in a disabled area”; a reserved bay is not chosen</td></tr>
       <tr><td>Job expansion</td><td><code>ExpandReparkTrayJob</code>, <code>CheckReparkDestination</code>, <code>ExpandInsertJob</code>, <code>ExpandBayTransitionJob</code></td><td><code>tray.disabled</code>, <code>bay.disabled</code>, the keep-out mask at the destination</td><td>The job fails</td></tr>
-      <tr><td>Tray assignment</td><td>eviction candidates</td><td><code>agv.disabled</code></td><td>A disabled AGV is never evicted</td></tr>
+      <tr><td>Tray assignment</td><td><code>FindParkingPlanByEvictingAgvs</code> (<code>task_planning/tray_assignment/agv_eviction.cpp</code>)</td><td><code>agv.disabled</code></td><td>A disabled AGV is never evicted</td></tr>
       <tr><td>AGV assignment</td><td><code>AssignAgvs</code>, <code>OrderAgvMoveAfterBlockerDeparture</code></td><td><code>agv.disabled</code></td><td>Never a candidate; never counted as able to move out of the way</td></tr>
       <tr><td>Sanity check</td><td><code>ValidateMoveDestinationAndPath</code></td><td>the keep-out mask, then a mask built from the working state</td><td>“Tried to move to a disabled location”</td></tr>
       <tr><td>Every path search</td><td><code>BuildTraversabilityMask</code></td><td>disabled AGVs, trays, bays and nodes</td><td>Blocked at every heading</td></tr>
@@ -519,7 +542,7 @@ using ScheduleEventSPtr = std::shared_ptr&lt;ScheduleEvent>;
   <tbody>
     <tr><td><code>TrayMove</code></td><td><code>tray_id_</code>, <code>dest_</code>, <code>agv_id_</code>: each <code>std::optional</code>, with getters and setters (<code>GetDestination</code> / <code>SetDestination</code>)</td><td>the tray, or <code>std::nullopt</code> while the tray is blank</td><td>Four cases (next figure)</td></tr>
     <tr><td><code>AgvMove</code></td><td><code>state_change_</code>: <code>std::variant&lt;AgvLiftChanged, AgvPoseChanged></code> (<code>GetStateChange</code>); <code>GetSource</code>, <code>GetDestination</code>, <code>SetSourcePose</code></td><td>the AGV</td><td><code>std::visit</code> applies whichever message it holds: lift or lower, or drive or rotate (with any carried tray)</td></tr>
-    <tr><td><code>BayTransition</code></td><td><code>src_state_</code> (bay state, includes the id), <code>command_</code> (<code>BayCommand</code>)</td><td>the bay</td><td>Fails unless the bay's state equals <code>src_state_.state</code>, then <code>ApplyBayCommand</code>: <code>TRANSITION_TO_INSERT</code>, <code>PROCESS_RETRIEVE</code> (needs a tray with a payload on the bay node; removes the payload), <code>TRANSITION_TO_RETRIEVE</code></td></tr>
+    <tr><td><code>BayTransition</code></td><td><code>src_state_</code> (bay state, includes the id), <code>command_</code> (<code>BayCommand</code>)</td><td>the bay</td><td>Fails unless the bay's state equals <code>src_state_.state</code>, then <code>ApplyBayCommand</code>: <code>TRANSITION_TO_INSERT</code>, <code>PROCESS_RETRIEVE</code> (needs a tray with a payload on the bay node; removes the payload), <code>TRANSITION_TO_RETRIEVE</code> (only from <code>STATE_READY_TO_INSERT</code> or <code>STATE_AWAITING_INSERT_JOB</code>, renamed from <code>STATE_VEHICLE_INSERTED</code>). <code>ToString</code> names the bay state (<code>BayStateName</code>) instead of printing its number</td></tr>
     <tr><td><code>VecsTransition</code></td><td><code>state_change_</code> (<code>VecsStateChanged</code>)</td><td>the VECS</td><td>Applies the message</td></tr>
     <tr><td><code>VrcTransition</code></td><td><code>state_change_</code> (<code>VrcStateChanged</code>), from and to VRC node</td><td>the VRC</td><td>IDLE → MOVING → IDLE on the new floor, then moves every AGV and every loose tray on the VRC node to the other floor's node. The scheduler never creates one</td></tr>
   </tbody>
@@ -694,7 +717,7 @@ public:
   </thead>
   <tbody>
     <tr><td>Job expansion (<a class="ref" href="#bg-job-expansion-from-jobs-to-events">section 0</a>)</td><td><code>TrayMove</code>, <code>AgvMove</code>, <code>BayTransition</code>, <code>VecsTransition</code>: each job's intent</td><td>Same asset across jobs (<code>ChainAfterLastEntityEvent</code>); leaves of the same job (<code>OrderAfterJobLeafEvents</code>); into a bay or VECS (<code>OrderAfterBayAndChargerEvents</code>); a few direct edges in job methods (<a class="ref" href="#bg-where-the-edges-come-from">section 0</a>)</td></tr>
-    <tr><td>Tray assignment (<a class="ref" href="#bg-tray-assignment-dotrayassignments">section 0</a>)</td><td>Blocker <code>TrayMove</code>s; AGV evictions (<code>AgvMove</code>s recorded in <code>agv_evictions</code>)</td><td>Per-tray chain (<code>ChainTrayEvent</code>); blocker → root move; earlier users of each pose (<code>OrderAfterPriorOccupants</code>); every earlier tray move → each eviction</td></tr>
+    <tr><td>Tray assignment (<a class="ref" href="#bg-tray-assignment-dotrayassignments">section 0</a>)</td><td>Blocker <code>TrayMove</code>s; AGV evictions (<code>AgvMove</code>s recorded in <code>agv_evictions</code>)</td><td>Per-tray chain (<code>ChainTrayEvent</code>); blocker → root move; earlier users of each pose (<code>TrayDagWriter::OrderAfterPriorOccupants</code>, file-local in <code>tray_assignment.cpp</code>, which also emits each chain of blocker moves once, in <code>EmitMoveChain</code>); every tray's last move so far → each eviction</td></tr>
     <tr><td>AGV assignment (<a class="ref" href="#bg-agv-assignment-doagvassignments">section 0</a>)</td><td>Approach, lift and lower <code>AgvMove</code>s</td><td>Per-AGV chain; node arrival order; wait for a blocking tray's first move (<code>OrderAfterTraysOnPath</code>, cycle-checked); path repair (<code>OrderAgvMovesAfterBlockingAgvs</code>, cycle-checked); transitions around lifts</td></tr>
     <tr><td><code>RemoveRedundantEdges()</code></td><td>—</td><td><strong>Removes</strong> edges implied by longer paths: at the end of <code>AssignAgvs</code>, and again in <code>Plan()</code></td></tr>
     <tr><td>Sanity check, motion planning, action graph</td><td>—</td><td>— (read only; <code>TransferEventDagDepsToActionDag</code> turns each edge u → v into “last action of u → first action of v”)</td></tr>

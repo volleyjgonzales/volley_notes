@@ -10,7 +10,7 @@ YAML. The keep-out overlay is drawn from the rule "a vertex or edge touching a r
 off" and is illustrative: the real sets come from CollisionTable::Query.
 
 117 follows EventDag::ApplyEventsTo (event_dag.cpp), AgvMove::ApplyTo (schedule_events.cpp) and
-DiscreteGarageState::ApplyEvent(const AgvPoseChanged&) (common_ros discrete_garage_state.cpp), main 0c91dfda0.
+DiscreteGarageState::ApplyEvent(const AgvPoseChanged&) (common_ros discrete_garage_state.cpp), main 86310aafb.
 """
 from __future__ import annotations
 

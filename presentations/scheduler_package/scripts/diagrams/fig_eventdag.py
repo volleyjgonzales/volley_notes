@@ -1,6 +1,6 @@
 """EventDag figures for doc 01 ("Directed acyclic graphs, then EventDag"): class family, storage and identity, the operations
 on a small example, and the shallow copy used as a work queue in AssignAgvs.
-Types from sources/repomix-planner-core.xml (main 0c91dfda0) and the interfaces .msg files."""
+Types from sources/repomix-planner-core.xml (main 86310aafb) and the interfaces .msg files."""
 from __future__ import annotations
 
 from components import EVENT_COLOR, chip, connect, frame, label_pill, note, uml_class

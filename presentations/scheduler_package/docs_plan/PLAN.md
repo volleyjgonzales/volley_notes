@@ -1,5 +1,8 @@
 # Scheduler study site: restructure and update plan (2026-11-24)
 
+> **2026-12-03:** the site was updated to `main` at `86310aafb`; that delta update followed
+> `docs_plan/UPDATE-2026-12-03.md`, which replaces the commit and export path named below.
+
 This is the shared brief for every agent working on the site in `presentations/scheduler_package/`.
 Read all of it before you touch a file. Your own task message says which part is yours.
 

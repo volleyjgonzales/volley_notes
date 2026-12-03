@@ -2304,6 +2304,7 @@ void PrintGraph(const std::string& label, const std::string& dotcontents, rclcpp
 #include <common_ros/common_ros_msgs.hpp>
 #include <common_ros/pose_utils.hpp>
 #include <common_ros/ros_utils.hpp>
+#include <cstdint>
 #include <ostream>
 #include <string>
 
@@ -2359,6 +2360,13 @@ std::string to_string(const AgvLiftChangedMsg& lift_changed);
 std::string to_string(const AgvPoseChangedMsg& pose_changed);
 
 }  // namespace std
+
+namespace volley {
+
+/// The BayReport STATE_ constant name for @p state, e.g. "STATE_READY_TO_RETRIEVE".
+std::string BayStateName(uint8_t state);
+
+}  // namespace volley
 </file>
 
 <file path="include/common_ros/ros_utils.hpp">
@@ -6525,8 +6533,9 @@ BoolStringPair GarageSafetyChecker::IsSafe(
           continue;
         }
         const auto bay = state.GetBay(static_cast<uint16_t>(vrc_node.id));
-        const bool bay_is_idle = bay.has_value() && (bay->state == BayReportMsg::STATE_READY_TO_RETRIEVE ||
-                                                        bay->state == BayReportMsg::STATE_VEHICLE_INSERTED);
+        const bool bay_is_idle =
+            bay.has_value() && (bay->state == BayReportMsg::STATE_READY_TO_RETRIEVE ||
+                                   bay->state == BayReportMsg::STATE_AWAITING_INSERT_JOB);
         if(!bay_is_idle) {
           return {false, "VRC r" + std::to_string(node.vrc_id) + " command blocked: b" +
                              std::to_string(vrc_node.id) + " is not in an idle state (state " +
@@ -7892,6 +7901,9 @@ void PrintGraph(
 
 <file path="src/print_utils.cpp">
 #include <common_ros/print_utils.hpp>
+#include <cstdint>
+#include <format>
+#include <string>
 
 namespace std {
 
@@ -8154,46 +8166,8 @@ std::string to_string(const DiscreteAgvStateMsg& state) {
 
 // NOLINTNEXTLINE
 std::string to_string(const DiscreteBayStateMsg& state) {
-  std::ostringstream os;
-  os << std::to_string(volley::BayId(state.id));
-  switch(state.state) {
-  case BayReportMsg::STATE_BOOTING:
-    os << " STATE_BOOTING";
-    break;
-  case BayReportMsg::STATE_DOOR_VALIDATION:
-    os << " STATE_DOOR_VALIDATION";
-    break;
-  case BayReportMsg::STATE_READY_TO_RETRIEVE:
-    os << " STATE_READY_TO_RETRIEVE";
-    break;
-  case BayReportMsg::STATE_READY_TO_INSERT:
-    os << " STATE_READY_TO_INSERT";
-    break;
-  case BayReportMsg::STATE_TRANSITIONING_TO_INSERT:
-    os << " STATE_TRANSITIONING_TO_INSERT";
-    break;
-  case BayReportMsg::STATE_PROCESSING_RETRIEVE:
-    os << " STATE_PROCESSING_RETRIEVE";
-    break;
-  case BayReportMsg::STATE_PROCESSING_INSERT:
-    os << " STATE_PROCESSING_INSERT";
-    break;
-  case BayReportMsg::STATE_TRANSITIONING_TO_RETRIEVE:
-    os << " STATE_TRANSITIONING_TO_RETRIEVE";
-    break;
-  case BayReportMsg::STATE_ERROR:
-    os << " STATE_ERROR";
-    break;
-  case BayReportMsg::STATE_VEHICLE_INSERTED:
-    os << " STATE_VEHICLE_INSERTED";
-    break;
-  default:
-    os << " Unknown state: " << std::to_string(state.state);
-    break;
-  }
-  os << (state.disabled ? " Disabled" : " Enabled");
-
-  return os.str();
+  return std::format("{} {} {}", std::to_string(volley::BayId(state.id)), volley::BayStateName(state.state),
+      state.disabled ? "Disabled" : "Enabled");
 }
 
 // NOLINTNEXTLINE
@@ -8324,6 +8298,53 @@ std::string to_string(const AgvPoseChangedMsg& pose_changed) {
 }
 
 }  // namespace std
+
+namespace volley {
+
+std::string BayStateName(uint8_t state) {
+  switch(state) {
+  case BayReportMsg::STATE_BOOTING:
+    return "STATE_BOOTING";
+  case BayReportMsg::STATE_VALIDATING_DOORS:
+    return "STATE_VALIDATING_DOORS";
+  case BayReportMsg::STATE_READY_TO_RETRIEVE:
+    return "STATE_READY_TO_RETRIEVE";
+  case BayReportMsg::STATE_READY_TO_INSERT:
+    return "STATE_READY_TO_INSERT";
+  case BayReportMsg::STATE_AWAITING_INSERT_JOB:
+    return "STATE_AWAITING_INSERT_JOB";
+  case BayReportMsg::STATE_ERROR:
+    return "STATE_ERROR";
+  case BayReportMsg::STATE_TRANSITIONING_TO_RETRIEVE:
+    return "STATE_TRANSITIONING_TO_RETRIEVE";
+  case BayReportMsg::STATE_TRANSITIONING_TO_INSERT:
+    return "STATE_TRANSITIONING_TO_INSERT";
+  case BayReportMsg::STATE_TRANSITIONING_TO_PROCESSING_RETRIEVE:
+    return "STATE_TRANSITIONING_TO_PROCESSING_RETRIEVE";
+  case BayReportMsg::STATE_AWAITING_VEHICLE:
+    return "STATE_AWAITING_VEHICLE";
+  case BayReportMsg::STATE_GUIDING_VEHICLE:
+    return "STATE_GUIDING_VEHICLE";
+  case BayReportMsg::STATE_AWAITING_INSERT_CONFIRMATION:
+    return "STATE_AWAITING_INSERT_CONFIRMATION";
+  case BayReportMsg::STATE_VERIFYING_INSERT:
+    return "STATE_VERIFYING_INSERT";
+  case BayReportMsg::STATE_ABORTING_INSERT:
+    return "STATE_ABORTING_INSERT";
+  case BayReportMsg::STATE_AWAITING_PATRON:
+    return "STATE_AWAITING_PATRON";
+  case BayReportMsg::STATE_AWAITING_VEHICLE_RETRIEVAL:
+    return "STATE_AWAITING_VEHICLE_RETRIEVAL";
+  case BayReportMsg::STATE_AWAITING_BAY_CLEAR:
+    return "STATE_AWAITING_BAY_CLEAR";
+  case BayReportMsg::STATE_ABORTING_RETRIEVE:
+    return "STATE_ABORTING_RETRIEVE";
+  default:
+    return std::format("UNKNOWN_STATE({})", state);
+  }
+}
+
+}  // namespace volley
 </file>
 
 <file path="src/ros_utils.cpp">

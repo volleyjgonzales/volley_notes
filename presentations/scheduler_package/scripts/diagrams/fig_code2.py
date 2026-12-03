@@ -290,7 +290,7 @@ def retrieve_walkthrough():
                 "T21 out of the bay (destination unknown), bring T17 into B21, then PROCESS_RETRIEVE.")
     S2 = d.step("Tray assignment gives T21 a destination: P23. Event 1 becomes concrete; the other job events are "
                 "unchanged.")
-    S3 = d.step("Tray assignment also finds blocker T15 on T17's critical path and inserts event 4 (T15 -> P19). "
+    S3 = d.step("Tray assignment also finds blocker T15 on T17's root path and inserts event 4 (T15 -> P19). "
                 "T17's move into the bay now waits for it.")
     S4 = d.step("AGV assignment wraps every TrayMove in move -> lift -> carry -> lower. In this order AGV-1 first "
                 "drives to P15 and moves the blocker T15 to P19. The dashed arrow previews its first drive.")
@@ -386,7 +386,7 @@ def retrieve_walkthrough():
                                ("TrayMove", "T21 -> ?", 1, "solid"), ("TrayMove", "T17 -> B21", 2, "solid"),
                                ("BayTransition", "B21: PROCESS_RETRIEVE", 3, "solid")], gap=40)
     # band 2: after tray assignment
-    t2 = band("2 · after AssignTrays()", "T21 gets a destination; blocker T15 on T17's critical path is moved first",
+    t2 = band("2 · after AssignTrays()", "T21 gets a destination; blocker T15 on T17's root path is moved first",
               120, TRAY, S2, S3)
     with d.at(S2):
         b2 = _chain(d, 16, t2 + 10, [("BayTransition", "B21: TO_RETRIEVE", 0, "faded"),

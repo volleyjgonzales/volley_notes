@@ -496,6 +496,7 @@ using VrcStateChangedMsg = interfaces::msg::VrcStateChanged;
 #include <common/enum.hpp>
 #include <common_ros/discrete_garage_state.hpp>
 #include <common_ros/print_utils.hpp>
+#include <format>
 #include <interfaces/msg/agv_lift_changed.hpp>
 #include <interfaces/msg/agv_pose_changed.hpp>
 #include <interfaces/msg/bay_command.hpp>
@@ -634,11 +635,8 @@ public:
   [[nodiscard]] stdx::Result ApplyTo(volley::DiscreteGarageState& state) const override;
 
   std::string ToString() const override {
-    std::string result = ScheduleEvent::ToString();
-    result += " Bay Id: " + std::to_string(GetBayId());
-    result += " State: " + std::to_string(src_state_.state);
-    result += " Command: " + std::to_string(command_.command_type);
-    return result;
+    return std::format("{} Bay Id: {} State: {} Command: {}", ScheduleEvent::ToString(), GetBayId(),
+        volley::BayStateName(src_state_.state), std::to_string(command_));
   }
 
 private:
@@ -864,8 +862,8 @@ stdx::Result ApplyBayCommand(
     if(bay_opt->state == BayReportMsg::STATE_READY_TO_INSERT) {
       bay_state_changed.state_curr = BayReportMsg::STATE_READY_TO_INSERT;
     }
-    else if(bay_opt->state == BayReportMsg::STATE_VEHICLE_INSERTED) {
-      bay_state_changed.state_curr = BayReportMsg::STATE_VEHICLE_INSERTED;
+    else if(bay_opt->state == BayReportMsg::STATE_AWAITING_INSERT_JOB) {
+      bay_state_changed.state_curr = BayReportMsg::STATE_AWAITING_INSERT_JOB;
     }
     else {
       return stdx::Unexpected("Bay {} is not in a state that can transition to retrieve", bay_id);

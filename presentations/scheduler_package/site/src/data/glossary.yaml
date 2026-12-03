@@ -28,6 +28,12 @@
   to: bg-disabledness-filters-the-keep-out-map
   def: "Keep-out masks built once per Plan() call by motion_planner::BuildKeepOutMasks: per footprint, a TraversabilityMask of the motion-graph vertices and edges that reserved or disabled assets and nodes make unusable. Was keep_out_filter_by_footprint (BuildKeepOutFilters), and disabledness_filters before that."
 
+- term: GarageServices
+  decl: "GarageServices"
+  code: [GarageServices, services_, GetServices, "Scheduler::GetServices"]
+  to: pc-garage-services
+  def: "Four const references to the Scheduler's static model (motion graph, collision table, cost model, layout); the Scheduler owns one (services_) and passes it to the free functions of the tray assignment module (garage_services.hpp, SW2-1203)."
+
 - term: base_schedule reservation
   code: [ExcludeCommittedResources, SetAgvDisabled, SetNodeDisabled, SetBayDisabled, SetVecsDisabled]
   to: bg-the-base-schedule-reserved-assets-and-keep-out-filters
@@ -216,28 +222,33 @@
   code: [AssignTrays, TrayAssignmentState, DoTrayAssignments]
   text: [tray assignment, Tray assignment]
   to: bg-tray-assignment-dotrayassignments
-  def: "Stage 2 (tray_assignment.cpp; DoTrayAssignments before PR #1018): fills blank tray ids and destinations and adds moves for blocking trays."
+  def: "Stage 2 (tray_assignment.cpp; DoTrayAssignments before PR #1018): fills blank tray ids and destinations and adds moves for blocking trays. The decisions are free functions in task_planning/tray_assignment; AssignTrays writes their results into the DAG."
 
 - term: Blocking trays
-  code: [ResolveBlockingTrays, FindBlockingTrayResolution, FindDestinationForRootTray, TrayDestinationPlan]
+  code: [PlanRootMove, PlanRootPathClearing, FindRootTrayPath, CollectTraysBlockingPath, ResolveDestinationHeading, RootTrayPath, RootPathClearing, ClearingFailure]
   text: [blocking trays, blocking tray]
   to: bg-the-blocking-tray-loop
-  def: Trays standing on the route another tray must take; they are moved first.
+  def: "Trays standing on the route another tray must take; they are moved first. PlanRootMove finds the root tray's path and the trays on it, PlanRootPathClearing plans their moves on a copy of the state (root_path.cpp); AssignTrays emits them."
 
-- term: AssignEmptyTrayToMove
-  code: [AssignEmptyTrayToMove, AssignTrayIdForEmptyMove]
+- term: FindTrayParkingPlan
+  code: [FindTrayParkingPlan, TrayParkingPlan, PlannedTrayMove, ParkingRequest, ApplyTrayMove, FindBlockingTrayResolution, FindDestinationForRootTray, ResolveBlockingTrays, "Scheduler::ResolveBlockingTrays", TrayDestinationPlan]
+  to: bg-inside-resolveblockingtrays
+  def: "Free function (blocking_trays.cpp): a parking spot for a tray and the tray moves that clear the way to it, as a TrayParkingPlan, or the reason none was found; it moves one blocker at a time and fails when an arrangement repeats. Was Scheduler::ResolveBlockingTrays, which returned a TrayDestinationPlan."
+
+- term: ChooseEmptyTray
+  code: [ChooseEmptyTray, TrayChoice, AssignEmptyTrayToMove, "Scheduler::AssignEmptyTrayToMove", AssignTrayIdForEmptyMove]
   to: bg-filling-a-blank-tray-id-assigntrayidforemptymove
-  def: "Chooses an empty tray for a TrayMove that has no tray id (AssignTrayIdForEmptyMove before PR #1018)."
+  def: "Free function (empty_tray.cpp) that returns the empty tray cheapest to bring to a destination, as a TrayChoice the caller writes into the TrayMove. Was Scheduler::AssignEmptyTrayToMove (AssignTrayIdForEmptyMove before PR #1018)."
 
 - term: AssignDestinationAndUnblockingMoves
-  code: [AssignDestinationAndUnblockingMoves, AssignDestForUntargetedMove]
+  code: [AssignDestinationAndUnblockingMoves, AssignDestForUntargetedMove, ChooseTrayParkingPlan, ResolveTrayParkingPose]
   to: bg-filling-a-blank-destination-assigndestforuntargetedmove
-  def: "Chooses a parking destination for a TrayMove that has none, and adds the moves that clear its way (AssignDestForUntargetedMove before PR #1018)."
+  def: "Scheduler member that gets a parking destination for a TrayMove that has none from ChooseTrayParkingPlan (agv_eviction.cpp) and emits the evictions, the clearing moves and the move itself (AssignDestForUntargetedMove before PR #1018)."
 
 - term: occupancy_history
-  code: [occupancy_history, "state.occupancy_history", OrderAfterPriorOccupants, GarageOccupancyChecker, freeing_moves]
+  code: [occupancy_history, "state.occupancy_history", OrderAfterPriorOccupants, "TrayDagWriter::OrderAfterPriorOccupants", GarageOccupancyChecker, freeing_moves, RecordTransitionOccupancy, RootOccupancy]
   to: bg-occupancy-becomes-dependencies-freeing_moves
-  def: "TrayAssignmentState::occupancy_history (freeing_moves before PR #1018): which event occupies each pose, so a later move into it can be ordered after that event."
+  def: "TrayAssignmentState::occupancy_history (freeing_moves before PR #1018): which event occupies each pose, so a later move into it can be ordered after that event. A move whose destination tray assignment fills in is not recorded."
 
 - term: AssignAgvs
   code: [AssignAgvs, AgvAssignmentState, ScheduleAgvMoveToPickup, OrderAllTransitionsAroundAgvLifts, OrderTransitionAroundAgvLifts, DoAgvAssignments, AddDepsAfterAmiga, MoveAgvToTrayPose]
@@ -269,10 +280,10 @@
   def: "Dag<uint16_t> of the AGVs matched in one round, with an edge A -> B when AGV A stands on B's pickup; matches are expanded in its topological order."
 
 - term: AGV eviction
-  code: [ResolveByEvictingAgvs, PlanAgvEvictionsToChargers, agv_evictions, AreTrayMovesReachable]
+  code: [FindParkingPlanByEvictingAgvs, ResolveByEvictingAgvs, PlanAgvEvictionsToChargers, agv_evictions, AreTrayMovesReachable, ParkingHooks, FreeChargersCallback, ChargerQuery, EvictionOrderCheckCallback]
   text: [eviction, evictions]
   to: tp-parked-agvs-and-evictions
-  def: "Tray assignment moves parked AGVs to free chargers when the only other destination for a tray is a waypoint stash."
+  def: "Tray assignment moves parked AGVs to free chargers when the only other destination for a tray is a waypoint stash (FindParkingPlanByEvictingAgvs in agv_eviction.cpp; was Scheduler::ResolveByEvictingAgvs)."
 
 - term: Held tray
   code: [CollectTraysHeldInBays, CollectTraysHeldInBaysExcept]
@@ -342,9 +353,10 @@
   def: "A value or an error (stdx::Result: success or an error message); the return type of every scheduler and planner_core function that can fail (PRs #1018, #1056), replacing BoolStringPair."
 
 - term: tray_assignment module
-  code: [GarageServices, ChooseEmptyTray, FindTrayParkingPlan, ChooseTrayParkingPlan, FindRootTrayPath, EmitMoveChain]
-  to: pr-the-new-pieces-and-how-they-fit-together
-  def: "SW2-1203 (draft PR #1099, not on main): tray assignment's decisions as free functions over a read-only GarageServices bundle, returning plain data; EmitMoveChain and CommitRootMove write the DAG."
+  code: [scheduler_tray_assignment, "task_planning/tray_assignment", "task_planning/tray_assignment/", TrayDagWriter, EmitMoveChain, CommitRootMove, "TrayDagWriter::EmitMoveChain", "TrayDagWriter::CommitRootMove"]
+  text: [tray assignment module]
+  to: tp-who-decides-and-who-writes
+  def: "Tray assignment's decisions as free functions in task_planning/tray_assignment (static library scheduler_tray_assignment) over a read-only GarageServices, returning plain data or a failure with its reason; the Scheduler writes their results into the DAG in tray_assignment.cpp (EmitMoveChain and CommitRootMove of the file-local TrayDagWriter). Merged in SW2-1203, PR #1099, 2026-11-30."
 
 - term: Proposed tray solver
   code: ["tray_assignment::Solver", "tray_assignment::DefaultSolver", DefaultSolver]

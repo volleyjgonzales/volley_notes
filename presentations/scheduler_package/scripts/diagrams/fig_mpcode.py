@@ -1,5 +1,5 @@
 """Motion planning code structure: 100 the event trajectory planner's classes, 101 the search layer, 102 the timeline
-data model (all as on main 0c91dfda0). 103 (one PlanMotions call) and 104 (Trajectory storage) describe the code
+data model (all as on main 86310aafb). 103 (one PlanMotions call) and 104 (Trajectory storage) describe the code
 before the November 2026 rename and are no longer used by any tab."""
 from __future__ import annotations
 
@@ -153,7 +153,7 @@ def uml_chugg_classes():
                   ("comp", CH, "composition (owns)"), ("assoc", T.fg2, "association (holds a pointer)"),
                   ("dep", T.fg2, "dependency (creates, calls, returns)")],
           footnote="Abridged from event_trajectory_planner.hpp and .cpp, planning_inputs.hpp, safe_interval_agv_planner.hpp, "
-                   "safe_interval_path_planning.hpp, garage_timeline.hpp and traversability_mask.hpp at main 0c91dfda0.")
+                   "safe_interval_path_planning.hpp, garage_timeline.hpp and traversability_mask.hpp at main 86310aafb.")
     return d
 
 
@@ -251,7 +251,7 @@ def uml_sipp_classes():
                   ("assoc", T.fg2, "holds a reference"), ("dep", T.fg2, "calls, returns")],
           footnote="Abridged from best_first_search.hpp, safe_interval_path_planning.hpp and .cpp, safe_interval_table.hpp, "
                    "interval.hpp, static_path_planning.cpp, tray_path_search.cpp and agv_arrangement_under_trays.cpp "
-                   "at main 0c91dfda0.")
+                   "at main 86310aafb.")
     return d
 
 
@@ -329,6 +329,6 @@ def uml_timeline_data():
                   ("box", SCH, "scheduler (Action graph tab)"), ("comp", DAT, "composition (owns)"),
                   ("dep", T.fg2, "dependency")],
           footnote="Abridged from garage_timeline.hpp, trajectory.hpp and interval.hpp; ScheduledMotions and "
-                   "MotionScheduleOrder are in the scheduler's action_graph.cpp. main 0c91dfda0.")
+                   "MotionScheduleOrder are in the scheduler's action_graph.cpp. main 86310aafb.")
     return d
 

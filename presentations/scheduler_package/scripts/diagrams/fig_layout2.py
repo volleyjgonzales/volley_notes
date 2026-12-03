@@ -7,7 +7,7 @@
 
 Sources: sources/5675_pecos_combined.yaml and sources/repomix-common-ros.xml (src/layout.cpp,
 src/pose_graph.cpp, src/pose_utils.cpp, src/agv_motion_type.cpp, include/common_ros/collision_geometry.hpp),
-checked against main at 0c91dfda0. Code is cited by file and function, not by line.
+checked against main at 86310aafb. Code is cited by file and function, not by line.
 """
 from __future__ import annotations
 
@@ -341,7 +341,7 @@ def resource_windows():
                    "sorting and checks from layout.cpp Layout(YAML::Node); buffer from GetBufferedResourceWindowHelper; "
                    "consumers from collision_geometry.hpp/.cpp, the motion planner (traversability_mask.cpp, "
                    "safe_interval_path_planning.cpp, tray_path_search.cpp), the scheduler (IsPayloadWithinBaySizeLimits) "
-                   "and vis; main at 0c91dfda0. Clearances are computed from the YAML numbers (float32 storage changes "
+                   "and vis; main at 86310aafb. Clearances are computed from the YAML numbers (float32 storage changes "
                    "them by micrometres).")
     return d
 
@@ -658,7 +658,7 @@ def edge_classification():
                   ("line", T.pink, "yaw reference"), ("dash", T.red, "hypothetical edit")],
           footnote="Coordinates and edges from 5675_pecos_combined.yaml; the edge W8–W5, the orientation on W8–W13 and "
                    "the moved W31 are hypothetical. Rules from pose_graph.cpp (PoseGraph::PoseGraph) and agv_motion_type.cpp, "
-                   "main at 0c91dfda0. SignedAngleDist(a, b) = b - a (common/math_utils.hpp), the convention under "
+                   "main at 86310aafb. SignedAngleDist(a, b) = b - a (common/math_utils.hpp), the convention under "
                    "which GetBayOutboundPose's documented 'always LEFT' holds for bays "
                    "7 and 21. The enum order is FORWARD 0, RIGHT 1, BACK 2, LEFT 3 (pose_graph.hpp); the code tests "
                    "FORWARD, LEFT, BACK, RIGHT, which cannot matter because the wedges do not overlap.")
@@ -1121,7 +1121,7 @@ def layout_validation():
           legend=[("box", OK, "checked: throws"), ("box", BAD, "not checked"), ("box", WARN, "warning or unvalidated"),
                   ("box", T.blue, "Bay"), ("box", T.sky, "Parking"), ("box", T.fg2, "Waypoint")],
           footnote="The four-node layout is illustrative; parser behaviour and the quoted lines are from layout.cpp, "
-                   "pose_utils.cpp and pose_graph.cpp on main at 0c91dfda0. "
+                   "pose_utils.cpp and pose_graph.cpp on main at 86310aafb. "
                    "Node 12 and the values in the step-7 messages are examples. The consequence of (e) beyond 'undefined "
                    "behaviour' is inferred, as is the yaml-cpp behaviour for a missing key.")
     return d

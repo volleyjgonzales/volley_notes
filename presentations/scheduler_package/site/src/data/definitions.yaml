@@ -138,6 +138,10 @@ cpp:
     from: scheduler
     file: include/scheduler/scheduler.hpp
     parts: ["class Scheduler {"]
+  - names: [GarageServices]
+    from: scheduler
+    file: include/scheduler/garage_services.hpp
+    parts: ["struct GarageServices {"]
   - names: [SchedulerComponent]
     from: scheduler
     file: src/scheduler_component.cpp
@@ -161,7 +165,7 @@ cpp:
     file: include/common_ros/collision_geometry.hpp
     parts: ["using Pose = GaragePoseMsg", "using Edge = std::array<Pose", "using PoseOrEdge", "using PoseSet", "using EdgeSet", "using ResMap", "using PosePoseMap", "using PoseEdgeMap", "using EdgePoseMap", "using EdgeEdgeMap"]
 
-  # ---- motion_planner (sources/repomix-motion-planner.xml), main at 0c91dfda0. Old names (CHUGG, SIPP,
+  # ---- motion_planner (sources/repomix-motion-planner.xml), main at 86310aafb (unchanged since 0c91dfda0). Old names (CHUGG, SIPP,
   # ContinuousState, the static filters, the tray searches) stay in `names` so older text still links.
   - names: [GarageTimeline, "motion_planner::GarageTimeline", ContinuousState, "volley::ContinuousState", "std::optional<volley::ContinuousState>", "ContinuousState::GetTrajectories", "GarageTimeline::GetTrajectories"]
     from: motion-planner
@@ -340,19 +344,21 @@ cpp:
       /* Unexpected(std::string) */                        // return stdx::Unexpected("...")
       }
 
-  # ---- proposed code (Refactor tab): extracted from its own C++ blocks, shown only there
-  - names: [GarageServices]
-    title: "GarageServices (SW2-1203 branch, not on main)"
-    from: content
-    file: 11-refactor.html
-    only_prefix: "pr-"
-    parts: ["struct GarageServices {"]
-  - names: [TrayChoice, PlannedTrayMove, TrayParkingPlan, ParkingRequest, RootTrayPath]
-    title: "tray_assignment module types (SW2-1203 branch, not on main)"
-    from: content
-    file: 11-refactor.html
-    only_prefix: "pr-"
-    parts: ["struct TrayChoice {", "struct PlannedTrayMove {", "struct TrayParkingPlan {", "struct ParkingRequest {", "struct RootTrayPath {"]
+  # ---- the tray_assignment module of SW2-1203 (on main since PR #1099)
+  - names: [TrayChoice]
+    from: scheduler
+    file: include/scheduler/task_planning/tray_assignment/empty_tray.hpp
+    parts: ["struct TrayChoice {"]
+  - names: [PlannedTrayMove, PlannedAgvMove, TrayParkingPlan, ParkingRequest]
+    title: "tray_assignment parking plan types"
+    from: scheduler
+    file: include/scheduler/task_planning/tray_assignment/blocking_trays.hpp
+    parts: ["struct PlannedTrayMove {", "struct PlannedAgvMove {", "struct TrayParkingPlan {", "struct ParkingRequest {"]
+  - names: [RootTrayPath, RootPathClearing]
+    title: "tray_assignment root path types"
+    from: scheduler
+    file: include/scheduler/task_planning/tray_assignment/root_path.hpp
+    parts: ["struct RootTrayPath {", "struct RootPathClearing {"]
   # ---- the Action graph tab's compiled example
   - names: [Action, Dependency, Adg]
     title: "Action, Dependency, Adg (Action graph tab example)"

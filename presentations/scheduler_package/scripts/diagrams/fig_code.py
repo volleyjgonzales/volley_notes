@@ -101,7 +101,7 @@ def system_context():
     frame(d, title="The scheduler node and its ROS interfaces",
           subtitle="SchedulerComponent (rclcppx::Component<SchedulerRos>) builds SchedulerRos, which reads the ROS "
                    "parameters (layout name, motion-cost limits, bay readiness ratio) and owns the Scheduler. Arrows show "
-                   "who initiates each exchange. main at 0c91dfda0.",
+                   "who initiates each exchange. main at 86310aafb.",
           badge_key="as-built",
           legend=[("arrow", T.sky, "called from outside (plan: by Dispatch)"), ("arrow", T.amber, "scheduler asks Dispatch"),
                   ("dasharrow", T.green, "published every 5 s")])
@@ -115,11 +115,12 @@ def system_context():
 @figure("21_runtime_objects", "Runtime objects and lifetimes", DOC1)
 def runtime_objects():
     d = Doc("21_runtime_objects", "Who owns what, and for how long",
-            "Node-lifetime objects (component, SchedulerRos, Scheduler and its graph/collision/cost members) versus "
+            "Node-lifetime objects (component, SchedulerRos, Scheduler and its graph/collision/cost members and "
+            "the GarageServices that refers to them) versus "
             "the per-call PlanContext created inside Plan().")
     W = 1000
     # band 1: node lifetime
-    b1y, b1h = 0, 440
+    b1y, b1h = 0, 470
     d.text(16, b1y + 20, "lives as long as the ROS node", size=12, family="mono", weight=600, fill=T.sky)
     comp = uml_class(d, 20, 44, "SchedulerComponent", accent=T.fg2, stereo="rclcpp component", size=11.5,
                      attrs=["- scheduler_node_: unique_ptr<SchedulerRos>"], compact=True)
@@ -130,10 +131,11 @@ def runtime_objects():
     sch = uml_class(d, max(ros.x1, comp.x1) + 70, 44, "Scheduler", accent=T.sky, stereo="const planning service", size=11.5,
                     attrs=["- layout_: LayoutSPtr", "- motion_graph_: GarageGraph", "- collision_table_: CollisionTable",
                            "- logger_: rclcpp::Logger", "- cost_model_: cost::MotionCostModel",
+                           "- services_: GarageServices",
                            "- target_insert_ready_bay_fraction_: atomic<float>",
                            "- is_cost_audit_enabled_: const bool"],
                     methods=["+ Plan(request, now) const", "+ AssignTrays(ctx) const",
-                             "+ AssignAgvs(ctx) const"])
+                             "+ AssignAgvs(ctx) const", "+ GetServices(): const GarageServices&"])
     connect(d, [(ros.x1, ros.y0 + 50), (sch.x0, ros.y0 + 50)], kind="comp", color=T.fg2, label="shared_ptr",
             label_at=((ros.x1 + sch.x0) / 2, ros.y0 + 36))
     # construction order strip
@@ -143,7 +145,9 @@ def runtime_objects():
              ("motion_graph_", "GarageGraph(PoseGraph(layout_))", "node x heading poses -> search graph"),
              ("collision_table_", "CollisionTable(motion_graph_, logger)", "pairwise conflicts"),
              ("cost_model_", "MotionCostModel(params.motion_cost)", "speeds, lift, doors"),
-             ("motion_graph_", "StorePreferredPayloadHeadingsForRetrieval()", "caches best parking heading")]
+             ("services_", "GarageServices{motion_graph_, collision_table_, cost_model_, *layout_}",
+              "const references for the tray assignment functions"),
+             ("motion_graph_", "tray_assignment::StoreRetrievalHeadings(...)", "constructor body: best parking heading")]
     W = max(W, cx + max(text_width(c, 11.5, "mono") for _, c, _ in steps) + 50)
     d.rect(0, b1y, W, b1h, rx=12, fill=T.tint(T.sky, 0.03, T.bg), stroke=T.tint(T.sky, 0.4, T.bg), sw=1, dash="6 5",
            layer="bg")
@@ -159,7 +163,8 @@ def runtime_objects():
             connect(d, [(prev.x0 + 30, prev.y1), (bb.x0 + 30, bb.y0)], kind="flow", color=T.faint, size=7)
         prev = bb
         y = bb.y1 + 12
-    d.text(cx, y + 8, "each member is built from the one before it", size=11, fill=T.muted)
+    d.text(cx, y + 8, "each member is built from the ones before it; not copyable or movable", size=11,
+           fill=T.muted)
     # band 2: per call
     b2y = b1h + 30
     b2h = 300
@@ -187,7 +192,8 @@ def runtime_objects():
          "The context is created at the start of Plan() and released when Plan() returns. Nothing persists "
          "between plan calls except the Scheduler members above.", title="No hidden state between calls")
     frame(d, title="Who owns what, and for how long",
-          subtitle="Two lifetimes matter. The node keeps one Scheduler with its graphs and cost model; every plan "
+          subtitle="Two lifetimes matter. The node keeps one Scheduler with its graphs, its cost model and a "
+                   "GarageServices that refers to them; every plan "
                    "request gets a fresh PlanContext that holds all mutable planning data.",
           badge_key="as-built",
           legend=[("comp", T.fg2, "owns (member)"), ("dep", T.green, "creates per call"),
@@ -312,7 +318,7 @@ def job_recipes():
          "heading may change to the cached retrieval heading"),
         ("TYPE_INSERT", "ExpandInsertJob",
          [("BayTransition", "TO_RETRIEVE (open door)", "s"), ("TrayMove", "loaded tray -> ?", "s"),
-          ("async", "ask /central for READY_FOR_INSERT", "a")], "bay must be VEHICLE_INSERTED or READY_TO_RETRIEVE"),
+          ("async", "ask /central for READY_FOR_INSERT", "a")], "bay must be AWAITING_INSERT_JOB or READY_TO_RETRIEVE"),
         ("TYPE_READY_FOR_INSERT", "ExpandReadyForInsertJob",
          [("recipe", "CHARGE_PAYLOAD", "o"), ("TrayMove", "? empty tray -> bay", "s"),
           ("BayTransition", "TO_INSERT", "s")], "bay must be READY_TO_RETRIEVE"),
@@ -332,7 +338,7 @@ def job_recipes():
          "rejected if the bay ODP area is occupied"),
         ("TYPE_CHARGE_PAYLOAD", "ExpandChargePayloadJob",
          [("TrayMove", "tray -> VECS", "o"), ("VecsTransition", "start charging", "s")],
-         "VECS picked with ResolveBlockingTrays if the tray is not on one"),
+         "VECS picked with FindTrayParkingPlan if the tray is not on one"),
     ]
     lw = 268
     rh = 86
@@ -351,7 +357,7 @@ def job_recipes():
                  "tray (chosen later, '?') into the bay and then switches it to insert mode. READY_FOR_RETRIEVE "
                  "switches an insert-mode bay to retrieve mode and moves the tray in it out, to a VECS if its car "
                  "asked for charging."),
-        ([10, 8], "Charging. CHARGE_PAYLOAD moves the tray onto a VECS found by ResolveBlockingTrays (unless it "
+        ([10, 8], "Charging. CHARGE_PAYLOAD moves the tray onto a VECS found by FindTrayParkingPlan (unless it "
                   "already sits on a ready one) and starts charging. CHARGE_AGV drives the AGV to the fastest free "
                   "charger; only an AGV trapped in an insert-mode bay needs the bay switched to retrieve mode first "
                   "and back to insert mode afterwards."),

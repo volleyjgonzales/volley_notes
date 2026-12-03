@@ -1,6 +1,6 @@
 """fig_actiondag: building the action DAG, motion by motion (126).
 
-Doc 07-action-graph.html. Follows Scheduler::BuildActionGraph (src/action_graph.cpp, main at 0c91dfda0):
+Doc 07-action-graph.html. Follows Scheduler::BuildActionGraph (src/action_graph.cpp, main at 86310aafb):
 CollectAndCollapseTrajectoryMotions (waits dropped, std::set<Motion, MotionScheduleOrder>: start time, then
 action id = event vertex, then hash, then every other field), BuildActionDagFromMotions (ToActionNode ->
 stdx::Expected, action_span_by_event, last_entity_action chain,

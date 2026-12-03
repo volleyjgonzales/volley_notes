@@ -1,6 +1,6 @@
 """fig_dispatch: the central package and the plan call seen from Dispatch (123, 124, 175-178).
 
-Tab 08-dispatch.html. Facts from sources/repomix-central.xml (main at 0c91dfda0):
+Tab 08-dispatch.html. Facts from sources/repomix-central.xml (main at 86310aafb):
 * dispatch_ros.cpp: publishers/subscriptions/services/clients (Plan client "/scheduler/plan", per-entity
   /command, /commandlist, VRC action), planner timer kPlannerPeriod = 850 ms, plan request/response published
   for bagging.
@@ -11,7 +11,8 @@ Tab 08-dispatch.html. Facts from sources/repomix-central.xml (main at 0c91dfda0)
 * scheduler_ros.cpp: the scheduler calls /central/clean_garage, /central/rebalance_garage and
   /central/transition_bay_to_insert back (fire and forget).
 * 175 status: Dispatch::MainTimerCallback (stop conditions), StartSrvCallback, ActOnStarting, ActOnStoppedOrStopping.
-* 176 jobs: RegisterPendingJob, GetPlannerServiceRequest, PlanClientCallback, CompleteJobs, CullOldTerminalJobs.
+* 176 jobs: RegisterPendingJob, CreateJobsFromEvents (AWAITING_INSERT_JOB), FailRetrieveOnPatronNoShow,
+  GetPlannerServiceRequest, PlanClientCallback, CompleteJobs, CullOldTerminalJobs.
 * 177 checks: PlanClientCallback and CreateExecutionStatePtr in check order; Schedule::Append.
 * 178 sending: ExecutionState::SendReady{Bay,Vecs,Vrc}Command and SendReadyAgvAdaptor::SendReadyAgvCommand.
 """
@@ -287,10 +288,11 @@ def dispatch_status():
     # Stop conditions note
     note(d, 0, bb["PAUSED"].y0 - 10, 1040,
          "Stop conditions (Dispatch::MainTimerCallback): continuous garage info older than 60 s; an enabled, "
-         "ACTIVE AGV silent for 90 s; an enabled bay silent for 60 s; any VRC in the discrete state whose report "
-         "is older than 10 s (VRCs cannot be disabled); a diverged execution state; a faulted garage; an "
-         "inconsistent consistency report. A silent VECS is logged but does not stop Dispatch. Mode (AUTO or "
-         "MANUAL) can be changed only in STOPPED or STOPPING.",
+         "ACTIVE AGV report older than 90 s; an enabled bay report older than 60 s; any VRC in the discrete state "
+         "whose report is older than 10 s (VRCs cannot be disabled); a diverged execution state; a faulted garage; "
+         "an inconsistent consistency report. A report's age is taken against the header of the garage info that "
+         "carries it. A stale VECS is logged but does not stop Dispatch. Mode (AUTO or MANUAL) can be changed only "
+         "in STOPPED or STOPPING.",
          title="What sends Dispatch to STOPPING", accent=T.pink)
     frame(d, title="Dispatcher status: when Dispatch plans and sends",
           subtitle="Dispatch calls the scheduler and sends commands only in RUNNING. Any stop condition, in any "
@@ -314,7 +316,7 @@ def dispatch_job_lifecycle():
     gone = _state(d, 1560, 220, 150, "culled", ["after 1 h"], T.muted, dashed=True)
 
     # registration sources
-    _cond(d, pend.cx, pend.y0 - 76, ["services (retrieve, move_agv, ...),", "bay event VEHICLE_INSERTED -> INSERT,",
+    _cond(d, pend.cx, pend.y0 - 76, ["services (retrieve, move_agv, ...),", "bay event AWAITING_INSERT_JOB -> INSERT,",
                                      "Dispatch's own clean, rebalance, charge"], col=T.sky)
     _cond(d, pend.cx, pend.y0 - 18, ["RegisterPendingJob"], col=T.muted)
 
@@ -332,6 +334,11 @@ def dispatch_job_lifecycle():
     # in flight -> error
     connect(d, [(fly.cx, fly.y1), (fly.cx, err.cy), (err.x0, err.cy)], kind="flow", color=T.pink, sw=1.6, size=9)
     _cond(d, fly.cx + 14, err.cy - 40, ["response: STATE_ERROR, not retained,", "or more than 10 requeues"],
+          col=T.pink, anchor="start")
+    # active -> error: patron no-show at the bay (CreateJobsFromEvents -> FailRetrieveOnPatronNoShow)
+    nx = err.x0 + 50
+    connect(d, [(act.x1, act.y1 - 16), (nx, act.y1 - 16), (nx, err.y0)], kind="flow", color=T.pink, sw=1.6, size=9)
+    _cond(d, nx + 12, act.y1 + 22, ["RETRIEVE, patron no-show:", "bay -> AWAITING_INSERT_JOB", "(FailRetrieveOnPatronNoShow)"],
           col=T.pink, anchor="start")
     # active -> success
     connect(d, [(act.cx, act.y0), (act.cx, suc.cy), (suc.x0, suc.cy)], kind="flow", color=T.green, sw=1.6, size=9)

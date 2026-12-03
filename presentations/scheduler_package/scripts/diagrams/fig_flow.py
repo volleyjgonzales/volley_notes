@@ -138,7 +138,7 @@ def pipeline():
     frame(d, title="Scheduler::Plan: from jobs to an action DAG",
           subtitle="Stages 1-3 build one event DAG; PlanEventTrajectories turns it into timed trajectories; the response "
                    "builds a second DAG, of actions, from those trajectories. Simplified: checks and failure paths are "
-                   "omitted. main at 0c91dfda0.",
+                   "omitted. main at 86310aafb.",
           badge_key="as-built",
           legend=[("dot", BAY, "BayTransition"), ("dot", TRAY, "TrayMove"), ("dot", AGV, "AgvMove"),
                   ("hollow", TRAY, "incomplete TrayMove"), ("ring", T.muted, "added in this stage"),

@@ -385,7 +385,7 @@ GENERAL = {
     REPLAY,
     "Find the car and the tray it is on.",
     "If the tray already sits on an EV charging node whose VECS is ready, no move is needed.",
-    "Otherwise search for a reachable VECS spot, reusing the open-space search of ResolveBlockingTrays.",
+    "Otherwise search for a reachable VECS spot with the parking search of tray assignment (FindTrayParkingPlan).",
     "The search must have found a node, and that node must have a VECS (an EV_CHARGE node).",
     "Plan the tray onto the VECS (reuses ExpandReparkTrayJob).",
     "Start charging once the tray is there.",
@@ -583,7 +583,7 @@ def _playback(d, sc, events, play):
         for tray, dst in play.get("pre", {}).get(i, []):
             move_tray(tray, dst, i, f"blocker. {tray} stands in the way of event {i}: ", [i], f"moving {tray}", True)
             d.steps[-1] += (f" {_lab(dst)} is illustrative: this blocker move is added later by tray assignment "
-                            f"(ResolveBlockingTrays), not by the job method.")
+                            f"(PlanRootPathClearing), not by the job method.")
         if kind == "TrayMove":
             mt = re.match(r"(?:tray_id\s+|T)(\d+):", text)
             md = re.search(r"->\s*(?:\{node_id:\s*(\d+)|[PWBCV](\d+)|(\?))", text)
@@ -930,14 +930,14 @@ JOB_TYPES = {"ExpandAgvMoveJob": "MOVE_AGV", "ExpandRetrieveJob": "RETRIEVE",
              "AssignTraysToBayFillMoves": "(helper)"}
 CALL_COLS = ["ExpandReparkTrayJob", "ExpandAgvMoveJob", "ExpandBayTransitionJob", "AddBayTransitionToRetrieve",
              "ExpandChargePayloadJob", "ExpandReadyForInsertJob", "ExpandReadyForRetrieveJob",
-             "MoveAgvsUnderTrays", "ReparkWaypointStashedTrays", "AssignTraysToBayFillMoves", "ResolveBlockingTrays",
-             "FindPreferredTrayHeadingForRetrieval", "AddChargingStopBeforeTrayMove", "FindAgvArrangementUnderTrays",
+             "MoveAgvsUnderTrays", "ReparkWaypointStashedTrays", "AssignTraysToBayFillMoves", "FindTrayParkingPlan",
+             "ChooseEmptyTray", "ResolveTrayParkingPose", "AddChargingStopBeforeTrayMove", "FindAgvArrangementUnderTrays",
              "ComputeBayRebalancingActions"]
 SHORT = {"ExpandReparkTrayJob": "Repark", "ExpandAgvMoveJob": "AgvMove", "ExpandBayTransitionJob": "BayTrans",
          "AddBayTransitionToRetrieve": "ToRet", "ExpandChargePayloadJob": "ChgPay", "ExpandReadyForInsertJob": "RdyIns",
          "ExpandReadyForRetrieveJob": "RdyRet", "ReparkWaypointStashedTrays": "Stash",
-         "AssignTraysToBayFillMoves": "Fill", "ResolveBlockingTrays": "Resolve",
-         "FindPreferredTrayHeadingForRetrieval": "RetHdg", "AddChargingStopBeforeTrayMove": "StopChg",
+         "AssignTraysToBayFillMoves": "Fill", "FindTrayParkingPlan": "Park",
+         "ChooseEmptyTray": "Empty", "ResolveTrayParkingPose": "PkPose", "AddChargingStopBeforeTrayMove": "StopChg",
          "FindAgvArrangementUnderTrays": "Arrange", "MoveAgvsUnderTrays": "Under", "ComputeBayRebalancingActions": "Rebal",
          "ChainAfterLastEntityEvent": "Chain", "OrderAfterJobLeafEvents": "Leaf",
          "OrderAfterBayAndChargerEvents": "BayChg"}
@@ -1038,8 +1038,8 @@ def building_blocks():
     d.text(0, y + 14, "Column key: Repark / AgvMove / BayTrans / ChgPay = Expand{ReparkTray,AgvMove,BayTransition,"
                       "ChargePayload}Job, ToRet = AddBayTransitionToRetrieve, RdyIns / RdyRet = "
                       "ExpandReadyFor{Insert,Retrieve}Job,", size=10.5, fill=T.muted)
-    d.text(0, y + 30, "Stash = ReparkWaypointStashedTrays, Fill = AssignTraysToBayFillMoves, Resolve = "
-                      "ResolveBlockingTrays, RetHdg = FindPreferredTrayHeadingForRetrieval, StopChg = "
+    d.text(0, y + 30, "Stash = ReparkWaypointStashedTrays, Fill = AssignTraysToBayFillMoves, Park = FindTrayParkingPlan, "
+                      "Empty = ChooseEmptyTray, PkPose = ResolveTrayParkingPose (tray_assignment), StopChg = "
                       "AddChargingStopBeforeTrayMove,", size=10.5, fill=T.muted)
     d.text(0, y + 46, "Under = MoveAgvsUnderTrays, Arrange = FindAgvArrangementUnderTrays (motion_planner), Rebal = ComputeBayRebalancingActions. "
                       "Chain = AddChainedEvent / ChainAfterLastEntityEvent, Leaf = OrderAfterJobLeafEvents, "
@@ -1114,13 +1114,13 @@ def job_retrieve():
              "P17 has no VECS.", "skipped", "skip"),
             ("bay_opt = FindBayForRetrieve(working_state, payload)\n  reverse(bay_prioritization); skip missing,\n"
              "  disabled or too small; READY_TO_RETRIEVE ->\n  take it; else first READY_TO_INSERT\n"
-             "  or VEHICLE_INSERTED",
+             "  or AWAITING_INSERT_JOB",
              "Assume the layout prioritises [B7, B21]. Walking from the back: B21 is READY_TO_INSERT, so it is "
              "remembered; B7 is disabled and skipped. No bay is READY_TO_RETRIEVE, so B21 is used.",
              "bay = B21", "ok"),
             ("no bay -> JobFailure{\"No Bay available for\n  retrieve!\", is_retryable = true}",
              "A bay was found.", "skipped", "skip"),
-            ("bay READY_TO_INSERT or VEHICLE_INSERTED ->\n  BayTransition(TRANSITION_TO_RETRIEVE,\n"
+            ("bay READY_TO_INSERT or AWAITING_INSERT_JOB ->\n  BayTransition(TRANSITION_TO_RETRIEVE,\n"
              "  retrieve floor); AddChainedEvent",
              "B21 must switch to retrieve mode before trays can go in or out on the garage side.", "adds 1", "event"),
             ("GetTrayOnNode(bay) -> ExpandReparkTrayJob(ctx,\n  tray, job_index, true)   // no dest",
@@ -1256,8 +1256,8 @@ def job_repark():
             ("VECS at the tray's node ->\n  AddChargingStopBeforeTrayMove(...):\n  CHARGING -> stop, AddChainedEvent;\n"
              "  READY_TO_CHARGE -> nothing; other -> Fail",
              "P19 has no VECS.", "skipped", "skip"),
-            ("retrieval = FindPreferredTrayHeadingForRetrieval(\n  dest node, payload);\n"
-             "allowed && IsParkingWithoutBayOrCharger(dest):\n  loaded -> retrieval heading;\n"
+            ("allowed -> dest = ResolveTrayParkingPose(\n  services_, working_state, tray, dest):\n"
+             "  parking node, no bay or VECS in the state:\n  loaded -> retrieval heading;\n"
              "  empty -> KeepTrayHeadingIfEquivalent",
              "Job 0: P24 is parking and T19 carries a car, so the heading becomes P24's retrieval heading. "
              "Job 1 has allow_reciprocal = false, so its commanded heading is kept.", "heading set", "ok"),
@@ -1290,7 +1290,7 @@ def job_repark():
 def job_insert():
     def draw(d, m, sc):
         sc.tray("T21", 21, payload=True, emphasis=True, chip_pos="tr")
-        bay_pill(d, m, 21, "B21 VEHICLE_INSERTED")
+        bay_pill(d, m, 21, "B21 AWAITING_INSERT_JOB")
         sc.tray("T15", 15, chip_pos="bl")
         sc.tray("T20", 20, payload=True, chip_pos="bl")
         sc.tray("T23", 23, chip_pos="bl")
@@ -1317,7 +1317,7 @@ def job_insert():
              "passes", "ok"),
             ("tray_opt = GetTrayOnNode(bay.id);\nno tray -> Fail; !HasPayload(tray) -> Fail",
              "T21 is in the bay and carries the customer's car.", "passes", "ok"),
-            ("state must be VEHICLE_INSERTED or READY_TO_RETRIEVE", "B21 is VEHICLE_INSERTED.", "passes", "ok"),
+            ("state must be AWAITING_INSERT_JOB or READY_TO_RETRIEVE", "B21 is AWAITING_INSERT_JOB.", "passes", "ok"),
             ("AddBayTransitionToRetrieve(ctx, bay, job_index):\n  floor = GetFirstSystemFloor(bay) (none -> fail);\n"
              "  BayTransition(TRANSITION_TO_RETRIEVE);\n  AddChainedEvent; OrderAfterJobLeafEvents",
              "Added even when the bay is already READY_TO_RETRIEVE.", "adds 1", "event"),
@@ -1335,7 +1335,7 @@ def job_insert():
                 "lifts it.", T.violet),
                ("Why not refill the bay here?", "The comment in the code: as a separate job, a missing empty tray or "
                 "an AGV conflict cannot fail this insert. A separate job can fail on its own.", T.teal),
-               ("Not decided yet", "Where T21 parks (AssignTrays, with ResolveBlockingTrays), which AGV and "
+               ("Not decided yet", "Where T21 parks (AssignTrays, with ChooseTrayParkingPlan), which AGV and "
                 "which route. The playback shows one plausible outcome.", T.border)],
         bw=300, play=dict(dest={2: 19}))
 
@@ -1379,14 +1379,15 @@ def job_ready_for_insert():
              "put: AssignTrays() later treats it as blocking the destination and moves it.", "adds 1", "event"),
             ("empty tray already in bay -> nothing to move", "Not this case.", "skipped", "skip"),
             ("AssignTraysToBayFillMoves(ctx, job_index):\n  replay again; for this job's TrayMoves with\n"
-             "  a dest but no tray, in topological order:\n  AssignEmptyTrayToMove(*move, fill_state)",
+             "  a dest but no tray, in topological order:\n  ChooseEmptyTray(services_, fill_state, dest);\n"
+             "  SetTrayId, SetDestination from the choice",
              "Nearest empty tray by graph search: T23 (illustrative). The move is chained after T23's last event now (ChainAfterLastEntityEvent). If no tray "
              "is found, the move stays '? -> B21' for AssignTrays().", "tray = T23", "ok"),
             ("BayTransition(TRANSITION_TO_INSERT);\nAddChainedEvent; OrderAfterJobLeafEvents",
              "After the tray is in.", "adds 2 · 1 -> 2", "event"),
             ("return {}", "", "success", "ok"),
         ],
-        notes=[("Two ways to get a tray", "Early, here, with AssignEmptyTrayToMove; or late, in AssignTrays(), "
+        notes=[("Two ways to get a tray", "Early, here, with ChooseEmptyTray; or late, in AssignTrays(), "
                 "which sees trays freed by every other job too. Failing early is only a warning.", T.amber),
                ("A loaded tray in the bay", "If the car asked for EV charging, ExpandChargePayloadJob() sends it to "
                 "a VECS first. Otherwise nothing moves it explicitly; it is cleared as a blocking tray.", T.pink),
@@ -1495,7 +1496,7 @@ def job_clean_garage():
                ("Why under trays?", "An AGV parked under a tray takes no extra space and is out of the aisles. "
                 "If the pose is in a bay, the bay's next transition waits for the AGV (ChainAfterLastEntityEvent on the bay).",
                 T.green),
-               ("Waypoint stash", "When ResolveBlockingTrays() finds no parking it may leave a blocker on a "
+               ("Waypoint stash", "When FindTrayParkingPlan() finds no parking it may leave a blocker on a "
                 "waypoint (tier 2, 'Tray assignment'). CLEAN_GARAGE is what puts it back.", T.border)],
         bw=300, play=dict(carrier="AGV-2", dest={3: 23},
                           notes={3: "AGV-2 ends under a tray again, now under T9."}))
@@ -1659,7 +1660,7 @@ def job_bay_transition():
              "job 1 fails", "fail"),
             ("TO_INSERT: bay must be READY_TO_RETRIEVE", "Job 1 never gets here.", "not reached", "skip"),
             ("TO_RETRIEVE: floor = GetFirstSystemFloor(bay)\n  (none -> Fail); bay must be READY_TO_INSERT\n"
-             "  or VEHICLE_INSERTED", "Job 0: B21 is READY_TO_INSERT.", "passes", "ok"),
+             "  or AWAITING_INSERT_JOB", "Job 0: B21 is READY_TO_INSERT.", "passes", "ok"),
             ("other command type -> Fail", "", "skipped", "skip"),
             ("BayTransition(MakeBayCommand(cmd, ..., floor));\nAddChainedEvent; OrderAfterJobLeafEvents",
              "Job 0 only.", "adds 1", "event"),
@@ -1710,11 +1711,11 @@ def job_charge_payload():
              "ok"),
             ("tray on a TYPE_EV_CHARGE node whose VECS is\nREADY_TO_CHARGE -> use it, no tray move",
              "P20 is plain parking.", "no", "skip"),
-            ("auto [dest, _] = ResolveBlockingTrays(\n  working_state, {.tray_id = tray.id}, job_index)\n"
-             "// TrayDestinationPlan: required_moves discarded",
+            ("plan_or = tray_assignment::FindTrayParkingPlan(\n  services_, working_state, {.tray_id = tray.id})\n"
+             "// TrayParkingPlan: only .destination is used",
              "The open-space search only accepts a spot with a VECS for an EV-charge payload "
              "(tray_path_search::FindPathToOpenSpace): V23 here.", "dest = V23", "ok"),
-            ("no dest -> Fail; dest has no VECS -> Fail", "V23 is a VECS.", "passes", "ok"),
+            ("no plan -> Fail; destination has no VECS -> Fail", "V23 is a VECS.", "passes", "ok"),
             ("ExpandReparkTrayJob(ctx, tray.id, job_index,\n  false, dest)",
              "Adds the TrayMove with AddChainedEvent (T20); OrderAfterBayAndChargerEvents would wait for V23's last "
              "event (none yet).",
@@ -1724,8 +1725,8 @@ def job_charge_payload():
         ],
         notes=[("Also called by bay jobs", "READY_FOR_INSERT and READY_FOR_RETRIEVE call it when the car in the "
                 "bay asked for EV charging, so the car goes to a VECS instead of ordinary parking.", T.pink),
-               ("Discarded unblocking moves", "ResolveBlockingTrays() also returns the moves needed to reach the "
-                "VECS (TrayDestinationPlan::required_moves). They are ignored here; AssignTrays() finds blockers "
+               ("Discarded unblocking moves", "FindTrayParkingPlan() also returns the moves needed to reach the "
+                "VECS (TrayParkingPlan::tray_moves). They are ignored here; AssignTrays() finds blockers "
                 "again later.", T.amber),
                ("Stop-charging events", "RETRIEVE and REPARK add the opposite transition (CHARGING -> "
                 "READY_TO_CHARGE) through AddChargingStopBeforeTrayMove(). Since PR #1018 it is chained after the "

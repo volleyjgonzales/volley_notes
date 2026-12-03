@@ -87,8 +87,8 @@ def layout_vs_graph():
     d.text(0, 74, "Scheduler::Scheduler(): motion_graph_(PoseGraph(layout_)), collision_table_(motion_graph_, logger): "
                   "each member is built from the previous one, once, at start-up; the PoseGraph is a temporary.",
            size=11.5, fill=T.muted)
-    d.text(0, 92, "StorePreferredPayloadHeadingsForRetrieval() then caches a retrieval heading per parking node in "
-                  "motion_graph_.", size=11.5, fill=T.muted)
+    d.text(0, 92, "tray_assignment::StoreRetrievalHeadings(motion_graph_, *layout_, cost_model_) then caches a retrieval "
+                  "heading per parking node in motion_graph_.", size=11.5, fill=T.muted)
 
     # ---- left panel: Layout ----
     top = 112
@@ -319,8 +319,8 @@ def collision_table():
              "Once per Plan(), from motion_planner: ctx->keep_out_masks, one TraversabilityMask per collision id, "
              "counting only disabled entities and entities on disabled nodes; read through ctx->FindKeepOutMask(id).",
              T.violet),
-            ("collision_table_.Query(...) in AssignTrays",
-             "Does another tray block the root tray's next pose on its critical path?", TRAY),
+            ("services.collision_table.Query(...) in CollectTraysBlockingPath",
+             "Tray assignment module: does another tray block a pose or a swept edge on the moving tray's path?", TRAY),
             ("collision_table_.Query(...) in FindAssignedAgvsBlockingPickup",
              "Would another AGV at its pose conflict with this AGV at the tray? Then order that AGV first.", AGV)]
     yy = y + 20

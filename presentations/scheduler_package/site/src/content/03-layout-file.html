@@ -22,7 +22,7 @@
 <blockquote class="scope">
   <p><strong>You will learn:</strong> where a layout file is found and which programs read it; every key in each block (top level, nodes, edges, parking windows, floors, VRCs) with its type, default and readers; what the parser rejects and what it accepts silently; which problems are still open on <code>main</code>.</p>
   <p><strong>Read first:</strong> <a href="#doc-garage-model">Garage model</a> (frames, headings, how nodes become poses and graph edges, VRCs end to end). <strong>Not covered here:</strong> the pose graph, garage graph and collision table themselves (<a href="#doc-garage-model">Garage model</a>); edge timing and the cost parameters (<a href="#doc-motion-planning">Motion planning</a>); bay order in task planning (<a href="#doc-task-planning">Task planning</a>).</p>
-  <p><strong>Checked against:</strong> <code>main</code> at <code>0c91dfda0</code> (2026-11-24).</p>
+  <p><strong>Checked against:</strong> <code>main</code> at <code>86310aafb</code> (2026-12-03).</p>
 </blockquote>
 <p>All examples use the Pecos layout, <code>src/config/site_config/layouts/5675_pecos_combined.yaml</code> (copy in <code>sources/5675_pecos_combined.yaml</code>). The parser is <code>Layout::Layout(YAML::Node)</code> in <code>common_ros/src/layout.cpp</code>. Statements about behaviour are read from the code; none was observed in a run unless the text says so.</p>
 
@@ -43,11 +43,15 @@
     <tr>
       <td>Python <code>common_py.layout</code></td>
       <td><code>load_layout(name)</code>, <code>load_garage_layout_from_yaml_dict</code></td>
-      <td>The launcher (bay, VRC, VECS and sim nodes), the REST API in <code>central_api</code>, the plan viewer, sim metrics, system tests</td>
+      <td>The launcher (bay, VRC, VECS and sim nodes; it also gives each multi-floor bay the id of its VRC, <code>bay.vrc_id</code>), the REST API in <code>central_api</code>, the plan viewer, sim metrics, system tests</td>
     </tr>
   </tbody>
 </table>
-<p>This tab documents the C++ parser. The Python one reads the same keys into a <code>GarageLayout</code> message, with the differences listed in <a class="ref" href="#ly-python-loader-differences">section 9.6</a>.</p>
+<p>This tab documents the C++ parser. The Python one reads the same keys into a <code>GarageLayout</code> message, with the differences listed in <a class="ref" href="#ly-python-loader-differences">section 9.6</a>. Two newer readers:</p>
+<ul>
+  <li><strong><code>volley::central::PruneToLayout(state, layout)</code></strong> (<code>central/garage_state_pruning.hpp</code>) drops from a <code>DiscreteGarageState</code> what a <code>Layout</code> does not hold: AGVs and trays on a pose the layout lacks (an unlocalised AGV, pose <code>{0, 0}</code>, is kept), a carrier whose partner was dropped, payloads on dropped trays, bays without an inbound heading, VECS not on an <code>EvCharge</code> node, unknown VRCs and disabled nodes. <code>PruneDocumentToLayout</code> does the same to a registry garage-state JSON document. On <code>main</code> only their tests call them, pruning a state of <code>5675_pecos_combined</code> to <code>5675_pecos_sandbox_eng</code> or <code>_qa</code> (<code>central/test/garage_state_pruning_tests.cpp</code>).</li>
+  <li><strong>The REST API's <code>GET /api/layout</code></strong> (<code>central_api/rest_api.py</code>, <code>layout_document.py</code>) returns the running garage's layout file as JSON, keys in file order, with the layout name in an <code>X-Layout-Name</code> header. It finds the file with <code>common_py.layout.get_layout_filepath</code> and reads it with <code>yaml.safe_load</code>, once at start-up, so the client gets the file itself, not either parser's view of it.</li>
+</ul>
 <p><strong>What the scheduler builds from it.</strong> The constructor parses the file and expands it into the planning graph and the collision table, once:</p>
 <pre><code class="language-cpp">// planner/scheduler/src/scheduler.cpp, Scheduler::Scheduler(layout_filepath, logger, params)
 layout_(std::make_shared&lt;Layout&gt;(layout_filepath)),   // parse the YAML
@@ -153,7 +157,7 @@ collision_table_(motion_graph_, logger),               // which poses and edges 
   </thead>
   <tbody>
     <tr><td><code>5675_pecos_combined</code></td><td>no</td><td>The default simulation site; scenario families, launcher, plan viewer, agvctl. The layout this site uses throughout</td></tr>
-    <tr><td><code>5675_pecos_sandbox_eng</code>, <code>5675_pecos_sandbox_qa</code></td><td>no</td><td>One half of Pecos each; central dispatch tests, Python tests, QA scenarios and batch configs</td></tr>
+    <tr><td><code>5675_pecos_sandbox_eng</code>, <code>5675_pecos_sandbox_qa</code></td><td>no</td><td>One half of Pecos each; central dispatch and layout-pruning tests, Python tests, QA scenarios and batch configs</td></tr>
     <tr><td><code>5675_pecos_all</code>, <code>5675_pecos_showcase</code></td><td>2 floors, 2 VRCs</td><td>Scheduler scenario tests (bay rebalancing, retrieve), sim metrics tests</td></tr>
     <tr><td><code>5675_pecos_bench</code></td><td>no</td><td>No reference outside the layouts folder</td></tr>
     <tr><td><code>275_sunrise_b</code></td><td>no</td><td>Most scheduler scenario tests (<code>test/scenarios/plan/</code>)</td></tr>
@@ -167,7 +171,7 @@ collision_table_(motion_graph_, logger),               // which poses and edges 
     <tr><td><code>CambridgesideV8</code>, <code>415_east_grand_ave</code>, <code>HQ_ev_test</code>, <code>corridors_3_10</code>, <code>minimum_spaced_node_maze</code>, <code>multisize_height</code>, <code>varheight_parking</code></td><td>no</td><td>Python and central tests, single scenarios</td></tr>
   </tbody>
 </table>
-<p>A multi-floor bay (a <code>BLift</code>, or a bay with more than one system floor) also needs a <em>floor spec</em> in <code>site_config/floor_specs/</code>, which the launcher passes to the bay node (<code>launcher/bay_nodes.py</code>). The scheduler does not read floor specs.</p>
+<p>A multi-floor bay (a <code>BLift</code>, or a bay with more than one system floor) also needs a <em>floor spec</em> in <code>site_config/floor_specs/</code>, which the launcher passes to the bay node (<code>launcher/bay_nodes.py</code>), together with <code>bay.vrc_id</code>, the VRC in <code>vrcs</code> whose stops include the bay; the launcher stops with an error if there is none. The bay follows that VRC's reports. The scheduler does not read floor specs.</p>
 <p>Two facts about the set, from a script over the folder, not from the parser: no layout on <code>main</code> uses a key the parser does not read, and <code>prioritization_value</code> appears once, on bay 7 of <code>5675_pecos_combined</code>.</p>
 
 <h2 data-num id="ly-nodes">Node keys</h2>
@@ -297,7 +301,7 @@ collision_table_(motion_graph_, logger),               // which poses and edges 
     </tr>
     <tr>
       <td><code>Parking</code></td><td><code>TYPE_PARKING</code></td><td>no</td><td>10</td>
-      <td>Park destinations and open-space search targets; the retrieval-heading cache (<code>StorePreferredPayloadHeadingsForRetrieval</code>) covers only these nodes</td>
+      <td>Park destinations and open-space search targets; the retrieval-heading cache (<code>StoreRetrievalHeadings</code>) covers only these nodes</td>
     </tr>
     <tr>
       <td><code>Bay</code></td><td><code>TYPE_BAY</code></td><td>yes</td><td>2</td>
@@ -349,7 +353,7 @@ collision_table_(motion_graph_, logger),               // which poses and edges 
 <h3 data-num id="ly-bay-only-fields">Bay keys: <code>prioritization_value</code>, <code>insert_floor</code>, <code>system_floors</code></h3>
 <p>The parser reads these three keys only on <code>Bay</code> and <code>BLift</code> nodes.</p>
 <ul>
-  <li><strong><code>prioritization_value</code></strong> sorts the bays, highest first, into <code>bay_prioritization_</code> (<code>GetBayPrioritization</code>). The first bay is the one most preferred to be ready for insert, the last the one most preferred to be ready for retrieve. Ties go to the <em>higher bay id first</em>, because the parser uses a <code>std::priority_queue&lt;std::pair&lt;int, uint16_t&gt;&gt;</code>; <code>LayoutTests.MissingBayPrioritization</code> pins this. Pecos gives bay 7 the value 1 and bay 21 none (0), so the order is <code>[7, 21]</code>: B7 is preferred insert-ready, and B21 is tried first for a retrieve and sets the retrieval-heading cache. Readers: <code>ComputeBayRebalancingActions</code> (through <code>ExpandRebalanceGarageJob</code>), <code>FindBayForRetrieve</code> (walks the order in reverse) and <code>StorePreferredPayloadHeadingsForRetrieval</code> (uses the last bay). How these use the order is in <a href="#doc-task-planning">Task planning</a>. The C++ parser does not copy the value into <code>GarageNode.bay_prioritization</code>, which stays 0.</li>
+  <li><strong><code>prioritization_value</code></strong> sorts the bays, highest first, into <code>bay_prioritization_</code> (<code>GetBayPrioritization</code>). The first bay is the one most preferred to be ready for insert, the last the one most preferred to be ready for retrieve. Ties go to the <em>higher bay id first</em>, because the parser uses a <code>std::priority_queue&lt;std::pair&lt;int, uint16_t&gt;&gt;</code>; <code>LayoutTests.MissingBayPrioritization</code> pins this. Pecos gives bay 7 the value 1 and bay 21 none (0), so the order is <code>[7, 21]</code>: B7 is preferred insert-ready, and B21 is tried first for a retrieve and sets the retrieval-heading cache. Readers: <code>ComputeBayRebalancingActions</code> (through <code>ExpandRebalanceGarageJob</code>), <code>FindBayForRetrieve</code> (walks the order in reverse) and <code>StoreRetrievalHeadings</code> (uses the last bay; renamed from <code>StorePreferredPayloadHeadingsForRetrieval</code> when it moved to <code>task_planning/tray_assignment/headings.cpp</code>). How these use the order is in <a href="#doc-task-planning">Task planning</a>. The C++ parser does not copy the value into <code>GarageNode.bay_prioritization</code>, which stays 0.</li>
   <li><strong><code>insert_floor</code></strong> is stored in the node message and <code>bay_insert_floors_</code>. No code in the scheduler or central reads it. The launcher (<code>bay_nodes.py</code>) uses it, through the Python loader, to decide whether a bay is multi-floor, and the bay sim compares door reports with it.</li>
   <li><strong><code>system_floors</code></strong>: the first entry is the floor a bay opens on for a retrieve. <code>Scheduler::GetFirstSystemFloor</code> fails the job when the list is missing or empty; <code>Layout::GetBayRetrieveFloor</code> (used by job expansion and <code>Dispatch</code>) returns <code>std::nullopt</code> instead, and its callers fall back to floor 0.</li>
 </ul>
@@ -586,6 +590,8 @@ collision_table_(motion_graph_, logger),               // which poses and edges 
     <tr><td>Poses, neighbour slots, VRC slots</td><td><code>common_ros/test/pose_graph_tests.cpp</code></td></tr>
     <tr><td>Garage graph, charger and bay poses</td><td><code>common_ros/test/garage_graph_tests.cpp</code></td></tr>
     <tr><td>Lookup by name</td><td><code>config/site_config/test/test_paths.cpp</code></td></tr>
+    <tr><td>Pruning a garage state to a layout</td><td><code>central/test/garage_state_pruning_tests.cpp</code></td></tr>
+    <tr><td>The layout document served at <code>/api/layout</code></td><td><code>central_api/test/test_layout_document.py</code></td></tr>
     <tr><td>Every layout loads (Python), names unique</td><td><code>common_py/test/test_load_all_layout_yamls.py</code></td></tr>
   </tbody>
 </table>
