@@ -650,6 +650,18 @@ the sum of three vectors in the body frame:
 | $c_y \mathbf{d}(\beta - e_\theta - 90^\circ)$ | Slide: a push at right angles to the tape, the same on both wheels |
 | $\pm c_\theta \hat{\mathbf{y}}$ | Rotate: opposite sideways pushes on the two wheels, which turn the body about its centre |
 
+Where the two directions come from:
+
+- **$\beta$ is the travel direction, measured from the body's $x$ axis:** 0° forward, 90° leftside, 180° backward,
+  −90° rightside. It is fixed for the whole edge. $\mathbf{d}(\beta)$ is the unit vector that points that way.
+- **$e_\theta$ is how far the body is turned from the tape.** Seen from the body, the tape therefore runs along
+  $\mathbf{d}(\beta - e_\theta)$: the travel direction turned back by the heading error.
+- **A further −90° gives the direction at right angles to the tape,** to the right of travel:
+  $\mathbf{d}(\beta - e_\theta - 90^\circ)$. The slide term pushes along it, so the body moves straight towards the
+  tape even while it is turned.
+
+<!-- widget: wheel-vectors -->
+
 The same thing as one product, with the mixing matrix $\mathbf{B} \in \mathbb{R}^{4 \times 3}$:
 
 ```math
