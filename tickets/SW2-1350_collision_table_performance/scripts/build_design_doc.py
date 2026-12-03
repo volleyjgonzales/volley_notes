@@ -5,13 +5,12 @@ Usage: python3 scripts/build_design_doc.py
      prose of design_doc.src.html with every figure inlined and the fonts embedded once).
 
 Drawn with the scheduler_package SVG kit (light theme), like the SW2-1284 and SW2-1121 figures. Every number
-in a figure comes from findings.md, pr_body.md or the code of PR #1098 at 57091c75c (cited in the HTML).
+in a figure comes from findings.md, pr_body.md or the code of PR #1098 at f0a510466 (cited in the HTML).
 Figure 1 and 4 share one toy layout (8 poses, 20 directed edges) whose answers are computed here with the
 same rule as the table: shapes overlap. Footprints are to scale (tray 14 ft x 7 ft, AGV 157.5 in x 73.5 in).
 """
 from __future__ import annotations
 
-import base64
 import math
 import re
 import sys
@@ -42,7 +41,7 @@ def tint(hex_color: str, alpha: float, over: str = LIGHT["bg"]) -> str:
 theme.T.tint = staticmethod(tint)
 
 from components import chip, connect, label_pill, legend_block, num_badge  # noqa: E402
-from svgkit import FACES, FONT_DIR, BBox, Doc, wrap  # noqa: E402
+from svgkit import FACES, FONT_DIR, BBox, Doc, _subset_woff2, wrap  # noqa: E402
 from theme import S, T  # noqa: E402
 
 FIG_DIR = TICKET / "figures"
@@ -162,6 +161,59 @@ HIT_EDGES = [i for i, (a, b) in enumerate(EDGES)
 TOY_R, TOY_P, TOY_E = 5, len(POSES), len(EDGES)      # BAY_ODP, TRAY_LEGS, TRAY, AGV, one payload window
 TOY_L = TOY_P + TOY_E
 TOY_LIST = 2 * ((2 * TOY_L + REF_POSE) * TOY_R + 3)
+
+# The whole toy table, built with the generator's rules, so that figures 3 and 4 show real offsets and counts.
+# Resource ids are the real ones. Simplified footprints: no bay poses (BAY_ODP is never placed), tray legs are
+# four 3 in squares centred on the tray's corners, and the one payload window is an invented 4.8 m x 1.9 m car.
+LEG = 3 * IN
+PAYLOAD = (4.8, 1.9)
+RESOURCE_NAMES = ["BAY_ODP", "TRAY_LEGS", "TRAY", "AGV", "PAYLOAD"]
+
+
+def toy_shape(resource, location):
+    """A footprint as a list of axis-aligned rectangles, or None where the resource is not placed."""
+    if resource == 0:
+        return None
+    if location < TOY_P:
+        c = POSES[location]
+        if resource == 1:
+            return [aabb((c[0] + sx * TRAY[0] / 2, c[1] + sy * TRAY[1] / 2), (LEG, LEG))
+                    for sx in (-1, 1) for sy in (-1, 1)]
+        return [aabb(c, {2: TRAY, 3: AGV, 4: PAYLOAD}[resource])]
+    a, b = EDGES[location - TOY_P]
+    ends = [toy_shape(resource, a), toy_shape(resource, b)]
+    boxes = [r for end in ends for r in end]            # convex hull of both ends: their bounding rectangle
+    return [(min(r[0] for r in boxes), min(r[1] for r in boxes), max(r[2] for r in boxes), max(r[3] for r in boxes))]
+
+
+def toy_overlap(r, l, c, k):
+    one, two = toy_shape(r, l), toy_shape(c, k)
+    return one is not None and two is not None and any(overlaps(x, y) for x in one for y in two)
+
+
+def build_toy_table():
+    offsets, indices = [], []
+    for r in range(TOY_R):
+        for l in range(TOY_L):
+            for c in range(TOY_R):
+                offsets.append(len(indices))
+                indices += [p for p in range(TOY_P) if not (r == 0 and c == 0) and toy_overlap(r, l, c, p)]
+                offsets.append(len(indices))
+                indices += [e for e in range(TOY_E)
+                            if toy_overlap(r, l, c, TOY_P + e) or (l >= TOY_P and toy_overlap(r, TOY_P + e, c, l))]
+    offsets.append(len(indices))
+    return offsets, indices
+
+
+TOY_OFFSETS, TOY_INDICES = build_toy_table()
+TOY_O = TOY_OFFSETS[TOY_LIST]
+assert TOY_INDICES[TOY_O:TOY_OFFSETS[TOY_LIST + 1]] == HIT_POSES
+assert TOY_INDICES[TOY_OFFSETS[TOY_LIST + 1]:TOY_OFFSETS[TOY_LIST + 2]] == HIT_EDGES
+HEADER = 56
+FILE_OFFSETS_AT = HEADER
+FILE_INDICES_AT = HEADER + 4 * len(TOY_OFFSETS)
+FILE_CHECKSUM_AT = FILE_INDICES_AT + 2 * len(TOY_INDICES)
+FILE_SIZE = FILE_CHECKSUM_AT + 8
 
 
 def edge_name(i):
@@ -434,10 +486,428 @@ def cells(d: Doc, x, y, values, *, w=34, h=26, color=T.fg2, fill=T.bg, stroke=T.
     return BBox(x, y, x + len(values) * w, y + h)
 
 
-def fig_storage() -> Doc:
-    d = Doc("03_storage_before_after", "Storage of the table, before and after",
-            "Four nested hash maps on main against two flat arrays and two location lists in this PR.")
-    # ---- before
+def toy_map(d: Doc, x0, y0, m, *, hits=False, edge_numbers=False, labels=True):
+    """The toy layout with the tray at P1. Returns at(point) -> px. Map spans x -2.3..11.9 m, y -1.4..4.0 m."""
+    ox, oy = x0 + 2.3 * m, y0 + 1.4 * m
+
+    def at(p):
+        return ox + p[0] * m, oy + p[1] * m
+
+    for a, b in UNDIRECTED:
+        hit = hits and EDGES.index((a, b)) in HIT_EDGES
+        (x1, y1), (x2, y2) = at(POSES[a]), at(POSES[b])
+        d.line(x1, y1, x2, y2, stroke=C_HIT if hit else T.border, sw=3 if hit else 1.4, layer="edges")
+        if edge_numbers:
+            i = EDGES.index((a, b))
+            mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+            if y1 == y2:
+                d.text(mx, my - 9, f"{i},{i + 1}", size=10, family="mono", fill=T.violet, anchor="middle",
+                       layer="top", halo=T.bg_deep)
+            else:
+                d.text(mx + 5, my, f"{i},{i + 1}", size=10, family="mono", fill=T.violet, layer="top",
+                       halo=T.bg_deep)
+    r = TRAY_AT_REF
+    d.rect(ox + r[0] * m, oy + r[1] * m, (r[2] - r[0]) * m, (r[3] - r[1]) * m, rx=2, fill=tint(C_TRAY, 0.22),
+           stroke=C_TRAY, sw=1.4)
+    for i, p in enumerate(POSES):
+        x, y = at(p)
+        hit = hits and i in HIT_POSES
+        d.circle(x, y, 4, fill=C_HIT if hit else T.bg, stroke=C_HIT if hit else T.fg2, sw=1.4, layer="top")
+        if labels:
+            d.text(x - 7, y + (12 if i < 4 else -11), f"P{i}", size=10.5, family="mono", weight=600,
+                   fill=C_HIT if hit else T.fg2, anchor="end", layer="top", halo=T.bg_deep)
+    return at
+
+
+def zoom(d: Doc, a: BBox, b: BBox, color=T.sky):
+    """Shaded funnel from the bottom of cell a to the top of strip b."""
+    d.polygon([(a.x0, a.y1), (a.x1, a.y1), (b.x1, b.y0), (b.x0, b.y0)], fill=tint(color, 0.07), layer="bg")
+    d.line(a.x0, a.y1, b.x0, b.y0, stroke=tint(color, 0.5), sw=1, dash="3 3", layer="bg")
+    d.line(a.x1, a.y1, b.x1, b.y0, stroke=tint(color, 0.5), sw=1, dash="3 3", layer="bg")
+
+
+def strip(d: Doc, x, y, w, labels, *, hot=None, h=30, size=11, subs=None, color=T.sky):
+    """Equal cells across width w. Returns the cell boxes."""
+    cw = w / len(labels)
+    boxes = []
+    for i, lab in enumerate(labels):
+        on = i == hot
+        d.rect(x + i * cw, y, cw, h, fill=tint(color, 0.16) if on else T.bg, stroke=color if on else T.border_soft,
+               sw=1.4 if on else 1)
+        d.text(x + i * cw + cw / 2, y + (h / 2 if not subs else h / 2 - 6), lab, size=size, family="mono",
+               weight=600 if on else 400, fill=color if on else T.fg2, anchor="middle")
+        if subs:
+            d.text(x + i * cw + cw / 2, y + h / 2 + 8, subs[i], size=10, fill=T.muted, anchor="middle")
+        boxes.append(BBox(x + i * cw, y, x + (i + 1) * cw, y + h))
+    return boxes
+
+
+def band(d: Doc, y, n, text):
+    num_badge(d, 52, y, n, T.fg2)
+    d.text(70, y, text, size=14, weight=600, fill=T.fg)
+
+
+def fig_layouts() -> Doc:
+    d = Doc("03_layout_memory_file", "From the layout to memory to the file",
+            "How the toy layout's poses and edges are numbered, how the list of one key is found among all lists, "
+            "what its numbers mean, and where the same numbers sit in the cache file.")
+    x0, SW = 40, 760                       # strips on the left
+    nx, nw = x0 + SW + 28, 302              # explanation column on the right
+    W = nx + nw - x0
+    n_off, n_ent = len(TOY_OFFSETS), len(TOY_INDICES)
+    per_r, per_l = 2 * TOY_L * TOY_R, 2 * TOY_R
+    r_ref, c_ref = 2, 3
+    tray_first = r_ref * per_r
+    loc_first = tray_first + REF_POSE * per_l
+    e_ref = 16
+    e_first = tray_first + (TOY_P + e_ref) * per_l
+    o0, o1, o2 = TOY_OFFSETS[TOY_LIST:TOY_LIST + 3]
+
+    def explain(y, n, title, body):
+        num_badge(d, nx + 10, y + 8, n, T.sky, r=9)
+        d.text(nx + 26, y + 8, title, size=12.5, weight=600, fill=T.fg)
+        lines = wrap(body, nw - 4, 11.5, "sans", 400)
+        d.text_lines(nx, y + 22, lines, size=11.5, fill=T.fg2, lh=1.45)
+        return y + 22 + len(lines) * 11.5 * 1.45
+
+    # ---- band 1: numbering -------------------------------------------------------------------
+    band(d, 40, 1, "The layout: every pose and every directed edge gets a number")
+    d.rect(x0, 62, 440, 222, rx=10, fill=T.bg_deep, stroke=T.border_soft)
+    at = toy_map(d, x0 + 20, 78, 28, edge_numbers=True)
+    d.text(x0 + 14, 270, "Pn is pose n. Violet: the numbers of an edge's two directions.", size=11, fill=T.fg2)
+    ax = x0 + 480
+    d.text(ax, 76, "poses_", size=12.5, family="mono", weight=600, fill=T.fg)
+    d.text(ax + 56, 76, f"vector<Pose>, {TOY_P} in vertex order", size=11.5, fill=T.muted)
+    pose_cells = strip(d, ax, 88, 8 * 50, [f"P{i}" for i in range(TOY_P)], hot=REF_POSE, h=26, color=T.fg2)
+    for i, c in enumerate(pose_cells):
+        d.text(c.cx, c.y1 + 10, str(i), size=10, family="mono", fill=T.muted, anchor="middle")
+    d.text(ax, 146, "edges_", size=12.5, family="mono", weight=600, fill=T.fg)
+    d.text(ax + 56, 146, f"vector<Edge>, {TOY_E} in edge order (a->b is Pa->Pb)", size=11.5, fill=T.muted)
+    edge_cells = []
+    for row in range(2):
+        labels = [f"{EDGES[i][0]}->{EDGES[i][1]}" for i in range(row * 10, row * 10 + 10)]
+        cells_ = strip(d, ax, 158 + row * 44, 600, labels, h=26, size=10.5, color=T.violet,
+                       hot=e_ref - 10 if row == 1 else None)
+        for k, c in enumerate(cells_):
+            d.text(c.cx, c.y1 + 10, str(row * 10 + k), size=10, family="mono", fill=T.muted, anchor="middle")
+        edge_cells += cells_
+    px_, py_ = at(POSES[REF_POSE])
+    d.path(f"M{px_ + 5:.1f} {py_ - 4:.1f} C{px_ + 160:.1f} {py_ - 60:.1f} {ax - 60:.1f} {120:.1f} "
+           f"{pose_cells[1].cx - 8:.1f} {pose_cells[1].y0 - 1:.1f}", stroke=T.fg2, sw=1.2, dash="4 3", layer="over",
+           bbox=BBox(px_, 88, pose_cells[1].cx, py_))
+    (ex1, ey1), (ex2, ey2) = at(POSES[2]), at(POSES[6])
+    e16 = edge_cells[e_ref]
+    lane = e16.y1 + 26
+    d.polyline([(ex1 + 16, (ey1 + ey2) / 2 + 6), (ex1 + 16, lane), (e16.cx, lane), (e16.cx, e16.y1 + 16)],
+               stroke=T.violet, sw=1.2, dash="4 3", radius=6, layer="over")
+    d.arrowhead((e16.cx, e16.y1 + 15), (e16.cx, lane), kind="filled", color=T.violet, size=7)
+    lines = wrap("The constructor walks the garage graph once: its vertices become poses_ and its edges become "
+                 "edges_, numbered in graph order. pose_indices_ and edge_indices_ map a Pose or an Edge back to "
+                 f"its number. A location number l is a pose's number, or P + an edge's number: edge {e_ref} "
+                 f"(P2->P6) is location {TOY_P} + {e_ref} = {TOY_P + e_ref}.", 600, 11.5, "sans", 400)
+    d.text_lines(ax, 268, lines, size=11.5, fill=T.fg2, lh=1.45)
+
+    # ---- band 2: memory ------------------------------------------------------------------------
+    y = 352
+    band(d, y, 2, "In memory: every list, in key order, in two flat arrays")
+    d.text(nx, y, "Filled by BuildLists, or by Load from the file", size=11.5, fill=T.muted)
+    y += 34
+    # the names in the list formula, with the toy values
+    n_lists = n_off - 1
+    assert n_lists == 2 * TOY_R * TOY_L * TOY_R and TOY_OFFSETS[-1] == n_ent
+    lg_y = y - 16
+    d.rich(x0 + 14, y + 2, [("The names in the formula  ", "sans", 600, T.fg),
+                            ("list = 2·((r·L + l)·R + c)", "mono", 600, T.sky)], size=13)
+    col_w = (W - 28) / 2
+    groups = [
+        ("Sizes: the same for every query, stored in the header", [
+            ("R", f"= {TOY_R}", "resources: BAY_ODP, TRAY_LEGS, TRAY, AGV, PAYLOAD"),
+            ("P", f"= {TOY_P}", "poses, poses_.size()"),
+            ("L", f"= {TOY_L}", f"locations: the P poses, then the {TOY_E} edges"),
+        ]),
+        ("The key: what one query asks, here Query(TRAY, AGV, P1)", [
+            ("r", f"= {r_ref}", "reference resource, the one standing at the location: TRAY"),
+            ("l", f"= {REF_POSE}", "location: a pose's number, or P + an edge's number: P1"),
+            ("c", f"= {c_ref}", "candidate resource, the one asked about: AGV"),
+        ]),
+    ]
+    for k, (head, rows) in enumerate(groups):
+        gx = x0 + 14 + k * (col_w + 14)
+        d.text(gx, y + 26, head, size=11, weight=600, fill=T.muted)
+        for i, (sym, val, meaning) in enumerate(rows):
+            d.rich(gx, y + 46 + i * 19, [(sym, "mono", 700, T.sky), (f" {val:<5}", "mono", 600, T.violet),
+                                         (meaning, "sans", 400, T.fg2)], size=11.5)
+    lg_lines = wrap(f"The 2 is the two lists of every key, pose numbers first, then edge numbers. So there are "
+                    f"2·R·L·R = 2·{TOY_R}·{TOY_L}·{TOY_R} = {n_lists:,} lists, and list_offsets_ has one entry more, "
+                    f"{n_off:,}: list n ends where list n+1 starts, at offsets[n+1], so the last list needs an end "
+                    f"too. offsets[{n_lists:,}] = {n_ent:,}, the length of collision_indices_.",
+                    W - 28, 11.5, "sans", 400)
+    d.text_lines(x0 + 14, y + 112, lg_lines, size=11.5, fill=T.fg2, lh=1.45)
+    lg_end = y + 112 + len(lg_lines) * 11.5 * 1.45 + 4
+    d.rect(x0, lg_y, W, lg_end - lg_y, rx=10, fill=T.bg_deep, stroke=T.border_soft, layer="under")
+
+    # the members: type, length, and what a position and a value mean
+    ty = lg_end + 22
+    d.text(x0, ty + 8, "The members of CollisionTable: what a position holds and what its value means",
+           size=13, weight=600, fill=T.fg)
+    cols = [("member", 138, "mono"), ("C++ type", 226, "mono"), ("toy length", 66, "sans"),
+            ("position (index)", 280, "sans"), ("value", W - 138 - 226 - 66 - 280, "sans")]
+    rows = [
+        ("poses_", "vector<Pose>", f"{TOY_P}", f"a pose number, 0 to {TOY_P - 1}",
+         "that pose, a GaragePoseMsg", T.fg2),
+        ("edges_", "vector<Edge>, Edge = array<Pose, 2>", f"{TOY_E}", f"an edge number, 0 to {TOY_E - 1}",
+         "that directed edge: its start and end pose", T.fg2),
+        ("pose_indices_", "unordered_map<Pose, uint16_t>", f"{TOY_P}", "keyed by a Pose",
+         "its pose number: the inverse of poses_", T.fg2),
+        ("edge_indices_", "unordered_map<Edge, uint16_t>", f"{TOY_E}", "keyed by an Edge",
+         "its edge number: the inverse of edges_", T.fg2),
+        ("list_offsets_", "vector<uint32_t>", f"{n_off:,}",
+         "a list number n = 2·((r·L + l)·R + c), +1 for the edge list: one key and one kind",
+         f"where list n starts in collision_indices_: a position, 0 to {n_ent:,}. Not a pose or an edge.", C_NEW),
+        ("collision_indices_", "vector<uint16_t>  (LocationIndex)", f"{n_ent:,}",
+         "an entry of some list; list_offsets_ says which list owns it",
+         "a candidate location: a pose number in a pose list, an edge number in an edge list", C_NEW),
+    ]
+    hy0 = ty + 26
+    cx_ = [x0]
+    for _, w, _ in cols[:-1]:
+        cx_.append(cx_[-1] + w)
+    for (head, _, _), cx in zip(cols, cx_):
+        d.text(cx + 8, hy0 + 10, head, size=11, weight=600, fill=T.muted)
+    ry = hy0 + 22
+    d.line(x0, ry, x0 + W, ry, stroke=T.border, sw=1)
+    for row in rows:
+        *vals, col = row
+        wrapped = [wrap(v, w - 14, 11.5, fam, 600 if k == 0 else 400) for k, (v, (_, w, fam)) in
+                   enumerate(zip(vals, cols))]
+        rh = max(len(w_) for w_ in wrapped) * 11.5 * 1.4 + 12
+        if col is C_NEW:
+            d.rect(x0, ry, W, rh, fill=tint(C_NEW, 0.06), layer="under")
+        for k, (lines_, cx) in enumerate(zip(wrapped, cx_)):
+            fam = cols[k][2]
+            d.text_lines(cx + 8, ry + 6, lines_, size=11.5, lh=1.4, family=fam, weight=600 if k == 0 else 400,
+                         fill=T.fg if k == 0 else (col if k == 1 else T.fg2))
+        ry += rh
+        d.line(x0, ry, x0 + W, ry, stroke=T.border_soft, sw=1)
+    note = wrap("Two integer widths, not one. Offsets are uint32_t because they count entries of the whole table, "
+                "about 12 million on Arkona, far past 65,535. Indices are uint16_t because each counts only the poses, or "
+                "only the edges, of one layout: at most 65,536 of each. A pose number and an edge number can be "
+                "equal; the list they sit in says which one it is. Resources are CollisionEntityId (uint8_t) and "
+                "are never stored: they only pick the list. In terms of (r1, p1, r2, p2): the position n in "
+                "list_offsets_ fixes r1 = r, p1 = l, r2 = c and whether p2 is a pose or an edge; the p2 values are "
+                "the uint16_t entries of that list.", W - 16, 11.5, "sans", 400)
+    d.text_lines(x0 + 8, ry + 10, note, size=11.5, lh=1.45, fill=T.fg2)
+    y = ry + 10 + len(note) * 11.5 * 1.45 + 40
+    d.rich(x0, y, [("list_offsets_", "mono", 600, T.fg),
+                   (f"  uint32 x {n_off:,} = 2·R·L·R + 1: list n is collision_indices_[offsets[n], offsets[n+1])",
+                    "sans", 400, T.muted)], size=12)
+    ya = y + 14
+    lvl_a = strip(d, x0, ya, SW, [f"r = {i}  {RESOURCE_NAMES[i]}" for i in range(TOY_R)], hot=r_ref, h=40,
+                  subs=[f"lists {i * per_r}-{(i + 1) * per_r - 1}" for i in range(TOY_R)], size=10.5)
+    explain(ya - 8, 1, "Reference resource",
+            f"Each owns L·R·2 = {per_r} lists. TRAY is r = {r_ref}, so its lists are {tray_first} to "
+            f"{tray_first + per_r - 1}, and its numbers fill collision_indices_[{TOY_OFFSETS[tray_first]:,}, "
+            f"{TOY_OFFSETS[tray_first + per_r]:,}).")
+
+    yb = ya + 40 + 62
+    loc_labels = [f"P{i}" for i in range(TOY_P)] + [f"e{i}" for i in range(TOY_E)]
+    lvl_b = strip(d, x0, yb, SW, loc_labels, hot=REF_POSE, h=28, size=9.5)
+    eb = lvl_b[TOY_P + e_ref]
+    d.rect(eb.x0, eb.y0, eb.w, eb.h, fill="none", stroke=T.violet, sw=1.6, layer="over")
+    d.text(eb.cx, eb.y1 + 11, f"l={TOY_P + e_ref}", size=9.5, family="mono", fill=T.violet, anchor="middle")
+    d.text(lvl_b[REF_POSE].cx, lvl_b[REF_POSE].y1 + 11, "l=1", size=9.5, family="mono", fill=T.sky,
+           anchor="middle")
+    zoom(d, lvl_a[r_ref], BBox(x0, yb, x0 + SW, yb + 28))
+    explain(yb - 22, 2, "Reference location",
+            f"Inside TRAY, each of the {TOY_L} locations owns R·2 = {per_l} lists, poses first. P1 is l = 1: "
+            f"{tray_first} + 1·{per_l} = lists {loc_first} to {loc_first + per_l - 1}. Edge {e_ref} (violet) is "
+            f"l = {TOY_P + e_ref}: lists {e_first} to {e_first + per_l - 1}.")
+
+    yc = yb + 28 + 62
+    lvl_c = strip(d, x0, yc, SW, [f"c = {i}  {RESOURCE_NAMES[i]}" for i in range(TOY_R)], hot=c_ref, h=40,
+                  subs=[f"lists {loc_first + 2 * i}, {loc_first + 2 * i + 1}" for i in range(TOY_R)], size=10.5)
+    zoom(d, lvl_b[REF_POSE], BBox(x0, yc, x0 + SW, yc + 40))
+    explain(yc - 8, 3, "Candidate resource",
+            f"Inside P1, each candidate owns 2 lists. AGV is c = {c_ref}: {loc_first} + {c_ref}·2 = lists "
+            f"{TOY_LIST} and {TOY_LIST + 1}. In one formula: 2·((r·L + l)·R + c).")
+
+    yd = yc + 40 + 56
+    lvl_d = strip(d, x0, yd, SW, [f"list {TOY_LIST}: poses", f"list {TOY_LIST + 1}: edges"], h=40, size=12,
+                  subs=[f"offsets[{TOY_LIST}] = {o0:,} to offsets[{TOY_LIST + 1}] = {o1:,}",
+                        f"offsets[{TOY_LIST + 1}] = {o1:,} to offsets[{TOY_LIST + 2}] = {o2:,}"], color=C_NEW)
+    zoom(d, lvl_c[c_ref], BBox(x0, yd, x0 + SW, yd + 40))
+    explain(yd - 8, 4, "Two lists per key",
+            f"List {TOY_LIST} holds pose numbers and {TOY_LIST + 1} edge numbers. Three neighbouring offsets bound "
+            f"both: {o0:,}, {o1:,} and {o2:,}.")
+
+    ye = yd + 40 + 64
+    d.rich(x0 + 70, ye - 34, [("collision_indices_", "mono", 600, T.fg),
+                         (f"  uint16 x {n_ent:,}, sorted in each list", "sans", 400, T.muted)], size=12,
+           halo=T.bg)
+    n_cells = 2 + len(HIT_POSES) + len(HIT_EDGES)
+    cw = 40
+    ex = x0 + 70
+    cells(d, ex, ye, ["…"], w=cw)
+    cells(d, ex + cw, ye, HIT_POSES, w=cw, highlight=range(len(HIT_POSES)), hcolor=T.red)
+    cells(d, ex + cw * (1 + len(HIT_POSES)), ye, HIT_EDGES, w=cw, highlight=range(len(HIT_EDGES)), hcolor=T.violet)
+    cells(d, ex + cw * (n_cells - 1), ye, ["…"], w=cw)
+    starts = [ex + cw, ex + cw * (1 + len(HIT_POSES)), ex + cw * (1 + len(HIT_POSES) + len(HIT_EDGES))]
+    for sx, idx in zip(starts, (o0, o1, o2)):
+        d.text(sx, ye - 8, f"[{idx:,}]", size=10, family="mono", fill=T.fg2, anchor="middle", layer="top",
+               halo=T.bg)
+    zoom(d, lvl_d[0], BBox(starts[0], ye, starts[1], ye + 26), color=T.red)
+    zoom(d, lvl_d[1], BBox(starts[1], ye, starts[2], ye + 26), color=T.violet)
+    d.text(ex - 10, ye + 13, "value", size=10.5, family="mono", fill=T.muted, anchor="end")
+    # what the numbers mean
+    yn = ye + 26 + 14
+    names = [f"P{i}" for i in HIT_POSES] + [f"{EDGES[i][0]}->{EDGES[i][1]}" for i in HIT_EDGES]
+    for k, name in enumerate(names):
+        cx = starts[0] + k * cw + cw / 2
+        col = T.red if k < len(HIT_POSES) else T.violet
+        d.line(cx, ye + 27, cx, yn - 1, stroke=tint(col, 0.6), sw=1)
+        d.rect(cx - cw / 2 + 1, yn, cw - 2, 24, rx=3, fill=T.bg, stroke=tint(col, 0.6), sw=1)
+        d.text(cx, yn + 12, name, size=9.5, family="mono", fill=col, anchor="middle")
+    d.text(ex - 10, yn + 12, "means", size=10.5, family="mono", fill=T.muted, anchor="end")
+    d.text(starts[0], yn + 40, "poses_[0..2]", size=10.5, family="mono", fill=T.red)
+    d.text(starts[1], yn + 40, "edges_[0..5] and edges_[12..17], from band 1", size=10.5, family="mono",
+           fill=T.violet)
+    explain(ye - 30, 5, "The numbers",
+            f"collision_indices_[{o0:,}, {o2:,}) holds {len(HIT_POSES)} pose numbers, then {len(HIT_EDGES)} edge "
+            "numbers. Each names an entry of poses_ or edges_ from band 1: this is the answer of figure 1, card 4.")
+
+    # ---- band 3: the file ------------------------------------------------------------------------
+    y3 = yn + 92
+    band(d, y3, 3, "On disk")
+    d.text(nx, y3, "Written by Save, read back by Load", size=11.5, fill=T.muted)
+    yf = y3 + 40
+    parts = [("header", f"0 to {HEADER - 1}", 140, T.violet),
+             ("list_offsets_", f"{FILE_OFFSETS_AT:,} to {FILE_INDICES_AT - 1:,}", 220, C_NEW),
+             ("collision_indices_", f"{FILE_INDICES_AT:,} to {FILE_CHECKSUM_AT - 1:,}", 320, C_NEW),
+             ("checksum", f"{FILE_CHECKSUM_AT:,}+", 80, T.violet)]
+    boxes = {}
+    xx = x0
+    for name, rng, w, col in parts:
+        d.rect(xx, yf, w, 40, fill=tint(col, 0.08), stroke=tint(col, 0.6), sw=1.1)
+        d.text(xx + w / 2, yf + 20, name, size=11.5, family="mono", weight=600, fill=T.fg, anchor="middle")
+        d.text(xx + w / 2, yf + 54, "bytes " + rng, size=10, family="mono", fill=T.muted, anchor="middle")
+        boxes[name] = BBox(xx, yf, xx + w, yf + 40)
+        xx += w
+    ob, ib = boxes["list_offsets_"], boxes["collision_indices_"]
+    tx_off = ob.x0 + ob.w * TOY_LIST / n_off
+    tx_ind = ib.x0 + ib.w * o0 / n_ent
+    for tx, mark in [(tx_off, ob), (tx_ind, ib)]:
+        d.line(tx, mark.y0 - 4, tx, mark.y1 + 4, stroke=T.red, sw=1.8, layer="over")
+    green_x = lvl_d[0].x0 + 6
+    d.polyline([(green_x, lvl_d[0].y1), (green_x, yf - 22), (tx_off, yf - 22), (tx_off, ob.y0 - 3)], stroke=C_NEW,
+               sw=1.2, dash="3 3", radius=5, layer="over")
+    d.text(tx_off + 6, yf - 9, f"offsets[{TOY_LIST}]: byte {HEADER + 4 * TOY_LIST:,}", size=10, family="mono",
+           fill=C_NEW, layer="top", halo=T.bg)
+    d.polyline([(starts[0] - 6, ye + 20), (starts[0] - 6, yf - 32), (tx_ind, yf - 32), (tx_ind, ib.y0 - 3)],
+               stroke=T.red, sw=1.2, dash="3 3", radius=5, layer="over")
+    d.text(tx_ind + 6, yf - 9, f"indices[{o0:,}]: byte {FILE_INDICES_AT + 2 * o0:,}", size=10, family="mono",
+           fill=T.red, layer="top", halo=T.bg)
+    # header values
+    hv = [("magic", "VCTB", ""), ("format", "1", ""), ("identity", "hash", "(figure 7)"),
+          ("resources", str(TOY_R), "R"), ("poses", str(TOY_P), "poses_.size()"),
+          ("edges", str(TOY_E), "edges_.size()"), ("offsets", f"{n_off:,}", "list_offsets_.size()"),
+          ("entries", f"{n_ent:,}", "collision_indices_.size()")]
+    hy = yf + 80
+    heading(d, x0, hy, "The header's eight fields")
+    for k, (name, value, src) in enumerate(hv):
+        hx, hyy = x0 + (k % 2) * 380, hy + 20 + (k // 2) * 19
+        d.rich(hx, hyy, [(f"{name} ", "sans", 400, T.muted), (value, "mono", 600, T.violet)]
+               + ([(("  " if src.startswith("(") else "  = ") + src, "mono", 400, T.fg2)] if src else []),
+               size=11.5)
+    explain(yf - 8, 6, "The file",
+            "The header says which table the file holds: Load checks the identity and the counts against the table "
+            "being built before reading anything else (figure 10). The two arrays follow unchanged, then an FNV-1a "
+            "checksum (boost::hash2::fnv1a_64) of every byte before it. Load reads each array straight into its vector.")
+    # what is not in the file
+    yc2 = hy + 20 + 4 * 19 + 14
+    box(d, x0, yc2, W, "Not in the file: poses_, edges_, pose_indices_ and edge_indices_",
+        "The constructor rebuilds them from the graph at every start, in the same order, and the identity hashes "
+        "every pose and edge in that order. A file is therefore only read against the numbering it was written "
+        "with: a layout whose numbering differs gets another file name.", accent=T.amber, fill=tint(T.amber, 0.05))
+    return d
+
+
+def fig_one_query() -> Doc:
+    d = Doc("04_one_query", "One list query through map, memory and file",
+            "Query(TRAY, AGV, P1) step by step: from the key on the map to the numbers in memory and the bytes in "
+            "the file, and back to poses and edges on the map.")
+    x0, W = 40, 1080
+    o0, o1, o2 = TOY_OFFSETS[TOY_LIST:TOY_LIST + 3]
+
+    for k, (title, hits) in enumerate([("The key: a TRAY at P1. Where may an AGV not be?", False),
+                                       ("The answer: CollisionLocations { poses, edges }", True)]):
+        px0 = x0 + k * (W - 420)
+        d.rect(px0, 40, 420, 190, rx=10, fill=T.bg_deep, stroke=T.border_soft)
+        d.text(px0 + 14, 60, title, size=12.5, weight=600, fill=T.fg)
+        toy_map(d, px0 + 20, 82, 26, hits=hits)
+    code(d, x0 + 440, 96, W - 880, [[("Query(", T.fg, 400), ("TRAY", C_TRAY, 600), (", ", T.fg, 400),
+                                    ("AGV", C_AGV, 600), (", P1)", T.fg, 400)]], size=12.5)
+    arrow(d, [(x0 + 430, 170), (x0 + W - 430, 170)], color=T.fg2)
+    d.text(x0 + W / 2, 186, "steps 1 to 5 below", size=11, fill=T.muted, anchor="middle")
+
+    y = 262
+    desc_w, vx = 330, x0 + 380
+    state = {"y": y}
+
+    def step(n, title, body, h):
+        y = state["y"]
+        d.rect(x0, y, W, h, rx=10, fill=T.card, stroke=T.border_soft)
+        num_badge(d, x0 + 20, y + 20, n, T.sky)
+        d.text(x0 + 38, y + 20, title, size=13, weight=600, fill=T.fg)
+        d.text_lines(x0 + 16, y + 40, wrap(body, desc_w - 20, 11.5, "sans", 400), size=11.5, fill=T.fg2, lh=1.45)
+        state["y"] = y + h + 14
+        return BBox(x0, y, x0 + W, y + h)
+
+    s1 = step(1, "Number the reference location", "pose_indices_ turns the Pose P1 into its number. An unknown "
+              "location returns empty views here.", 84)
+    code(d, vx, s1.y0 + 16, 480, [[("pose_indices_.find(P1)", T.fg, 400), (" -> ", T.muted, 400),
+                                   ("1", T.sky, 600)]], size=12)
+    s2 = step(2, "Compute the list number", "Lists are in key order: reference resource, reference location, "
+              "candidate resource, then poses before edges.", 84)
+    code(d, vx, s2.y0 + 16, 690, [[("2 · ((r · L + l) · R + c)", T.fg, 400),
+                                   (f" = 2 · ((2 · {TOY_L} + 1) · {TOY_R} + 3) = ", T.muted, 400),
+                                   (str(TOY_LIST), T.sky, 600), (f"; edges: {TOY_LIST + 1}", T.muted, 400)]],
+         size=12)
+    s3 = step(3, "Read three offsets", f"Offsets {TOY_LIST} to {TOY_LIST + 2} bound both lists. In the file they "
+              f"are the 12 bytes from {HEADER + 4 * TOY_LIST:,}.", 98)
+    labels = [f"{TOY_OFFSETS[TOY_LIST - 1]:,}", f"{o0:,}", f"{o1:,}", f"{o2:,}", f"{TOY_OFFSETS[TOY_LIST + 3]:,}"]
+    cells(d, vx, s3.y0 + 22, labels, w=80, highlight=(1, 2, 3), hcolor=C_NEW)
+    for i in range(5):
+        d.text(vx + 80 * i + 40, s3.y0 + 14, f"[{TOY_LIST - 1 + i}]", size=10, family="mono", fill=T.muted,
+               anchor="middle")
+    chip(d, vx + 120, s3.y0 + 70, f"file bytes {HEADER + 4 * TOY_LIST:,} to {HEADER + 4 * TOY_LIST + 11:,}",
+         T.violet, size=10.5)
+    d.text(vx, s3.y0 + 70, "list_offsets_", size=11, family="mono", fill=T.muted)
+    s4 = step(4, "Read the indices between them", f"{o1 - o0} pose numbers, then {o2 - o1} edge numbers. A pair "
+              "query stops here with a binary search for one number.", 98)
+    cw = 38
+    cells(d, vx, s4.y0 + 22, HIT_POSES, w=cw, highlight=range(len(HIT_POSES)), hcolor=T.red)
+    cells(d, vx + cw * len(HIT_POSES), s4.y0 + 22, HIT_EDGES, w=cw, highlight=range(len(HIT_EDGES)),
+          hcolor=T.violet)
+    for i, idx in [(0, o0), (len(HIT_POSES), o1)]:
+        d.text(vx + cw * i, s4.y0 + 14, f"[{idx:,}]", size=10, family="mono", fill=T.muted, anchor="middle")
+    d.text(vx, s4.y0 + 70, "collision_indices_", size=11, family="mono", fill=T.muted)
+    first = FILE_INDICES_AT + 2 * o0
+    chip(d, vx + 160, s4.y0 + 70, f"file bytes {first:,} to {first + 2 * (o2 - o0) - 1:,}", T.violet,
+         size=10.5)
+    s5 = step(5, "Name them", "Each number indexes poses_ or edges_. The views hold the numbers and the arrays; "
+              "nothing is copied.", 98)
+    cells(d, vx, s5.y0 + 22, [f"P{i}" for i in HIT_POSES], w=cw, highlight=range(3), hcolor=T.red)
+    names = [f"{EDGES[i][0]}->{EDGES[i][1]}" for i in HIT_EDGES]
+    cells(d, vx + cw * 3 + 14, s5.y0 + 22, names, w=44, highlight=range(len(names)), hcolor=T.violet, size=10)
+    d.text(vx, s5.y0 + 70, "poses_[0..2]", size=11, family="mono", fill=T.muted)
+    d.text(vx + cw * 3 + 14, s5.y0 + 70, "edges_[...], a->b is Pa->Pb", size=11, family="mono", fill=T.muted)
+    arrow(d, [(x0 + 210, 230), (x0 + 210, s1.y0)], color=T.sky)
+    rx = x0 + W + 18
+    arrow(d, [(x0 + W, s5.cy), (rx, s5.cy), (rx, 145), (x0 + W, 145)], color=T.sky)
+    return d
+
+
+# ---- before
     x, y, w = 40, 40, 440
     heading(d, x, y, "main: nested hash maps, ×4", color=C_OLD)
     levels = [
@@ -500,78 +970,6 @@ def fig_storage() -> Doc:
 # ------------------------------------------------------------------------------------------------
 # Figure 4: addressing one list
 # ------------------------------------------------------------------------------------------------
-
-def fig_addressing() -> Doc:
-    d = Doc("04_list_addressing", "How a query finds its list",
-            "The list number from the key, the two offsets that bound it, and the indices it holds.")
-    x = 40
-    lx = x + 190
-    heading(d, x, 40, f"Toy layout of figure 1: R = {TOY_R} resources, P = {TOY_P} poses, E = {TOY_E} edges, "
-            f"L = P + E = {TOY_L}")
-    y = 76
-    cx = x
-    for label, col in [("reference resource r = TRAY = 2", C_TRAY), ("reference location l = P1 = 1", T.fg2),
-                       ("candidate resource c = AGV = 3", C_AGV)]:
-        cx = chip(d, cx, y, label, col, size=12).x1 + 12
-    code(d, x, y + 26, 836, [
-        [("list = 2 · ((r · L + l) · R + c)", T.fg, 600), ("  = 2 · ((2 · 28 + 1) · 5 + 3) = ", T.fg2, 400),
-         (str(TOY_LIST), T.red, 600)],
-        "// list is the pose list, list + 1 the edge list. l of an edge is P + its edge index.",
-        "// Lists are ordered by reference resource, then reference location, then candidate resource.",
-    ], size=12.5)
-
-    # offsets
-    y0 = 236
-    d.text(x, y0 + 6, "list_offsets_", size=12.5, family="mono", weight=600, fill=C_NEW)
-    d.text(x, y0 + 24, f"uint32, 2·R·L·R + 1 = {2 * TOY_R * TOY_L * TOY_R + 1:,}", size=11, family="mono",
-           fill=T.muted)
-    ow = 74
-    n_pose, n_edge = len(HIT_POSES), len(HIT_EDGES)
-    cells(d, lx, y0, ["…", "o", f"o+{n_pose}", f"o+{n_pose + n_edge}", "…"], w=ow, highlight=(1, 2, 3),
-          hcolor=C_NEW)
-    for i in (1, 2, 3):
-        d.text(lx + ow * i + ow / 2, y0 - 10, f"[{TOY_LIST + i - 1}]", size=10.5, family="mono", fill=T.muted,
-               anchor="middle")
-    notes = [f"[{TOY_LIST}]: where the pose list starts", f"[{TOY_LIST + 1}]: where the edge list starts",
-             f"[{TOY_LIST + 2}]: where the edge list ends"]
-    for i, s in enumerate(notes):
-        d.text(lx + 5 * ow + 24, y0 + 2 + i * 16, s, size=11.5, fill=T.fg2)
-
-    # indices
-    y1 = 352
-    d.text(x, y1 + 6, "collision_indices_", size=12.5, family="mono", weight=600, fill=C_NEW)
-    d.text(x, y1 + 24, "uint16, sorted in each list", size=11, family="mono", fill=T.muted)
-    cw = 38
-    cells(d, lx, y1, ["…"], w=cw)
-    cells(d, lx + cw, y1, HIT_POSES, w=cw, highlight=range(n_pose), hcolor=T.red)
-    cells(d, lx + cw * (1 + n_pose), y1, HIT_EDGES, w=cw, highlight=range(n_edge), hcolor=T.violet)
-    cells(d, lx + cw * (1 + n_pose + n_edge), y1, ["…"], w=cw)
-    targets = [lx + cw, lx + cw * (1 + n_pose), lx + cw * (1 + n_pose + n_edge)]
-    for k, tx in enumerate(targets, start=1):
-        sx = lx + ow * k + ow / 2
-        ly = y0 + 26 + 14 + (k - 1) * 14
-        arrow(d, [(sx, y0 + 26), (sx, ly), (tx, ly), (tx, y1 - 2)], color=C_NEW, sw=1.3)
-    by = y1 + 34
-    for a, b, col, lab in [(targets[0], targets[1], T.red, f"pose list {TOY_LIST}"),
-                           (targets[1], targets[2], T.violet, f"edge list {TOY_LIST + 1}")]:
-        d.polyline([(a + 2, by), (a + 2, by + 6), (b - 2, by + 6), (b - 2, by)], stroke=col, sw=1.3, radius=0)
-        d.text((a + b) / 2, by + 20, lab, size=11.5, family="mono", fill=col, anchor="middle")
-
-    y2 = by + 46
-    res_poses = "  ".join(f"poses_[{i}] = P{i}" for i in HIT_POSES)
-    res_edges = "  ".join(f"edges_[{i}] = {edge_name(i)}" for i in HIT_EDGES[:4]) + "  …"
-    code(d, x, y2, 836, [
-        "// List query: two views over the lists, nothing is copied",
-        [("Query(TRAY, AGV, P1)", T.fg, 600), (" -> CollisionLocations { poses, edges }", T.fg2, 400)],
-        [("  poses  ", T.muted, 400), (res_poses, T.red, 400)],
-        [("  edges  ", T.muted, 400), (res_edges, T.violet, 400)],
-        "// Pair query: the candidate's index, then a binary search in one list",
-        [("Query(TRAY, AGV, P1, P3)", T.fg, 600), ("  IndexOf(P3) = 3, binary_search({0, 1, 2}, 3) -> ", T.fg2,
-                                                     400), ("false", T.fg, 600)],
-        "// An unknown resource or location collides with nothing (empty views, false).",
-    ], size=12)
-    return d
-
 
 # ------------------------------------------------------------------------------------------------
 # Figure 5: generator pipeline
@@ -736,7 +1134,7 @@ def fig_identity() -> Doc:
         ("resource, pose and edge counts", "the dimensions of the table", T.fg2),
         ("every pose and edge", "node id and heading, in index order", T.fg2),
         ("every location's metadata", "floors, on a VRC, is a bay pose", T.fg2),
-        ("every placed footprint", "bounding circle, shape kind, every ring vertex as raw doubles", C_TRAY),
+        ("every placed footprint", "bounding circle, shape kind, every ring vertex (bits of each double)", C_TRAY),
     ]
     y = 40
     heading(d, x, y, "Hashed, in this order")
@@ -748,7 +1146,7 @@ def fig_identity() -> Doc:
         ends.append(b)
         y = b.y1 + 8
     hx, hy = x + w + 90, (ends[0].y0 + ends[-1].y1) / 2 - 40
-    hb = box(d, hx, hy, 190, "FNV-1a, 64 bits", "the identity: 16 hex digits", accent=T.violet,
+    hb = box(d, hx, hy, 190, "FNV-1a, 64 bits", "boost::hash2::fnv1a_64; the identity is 16 hex digits", accent=T.violet,
              fill=tint(T.violet, 0.06))
     for b in ends:
         arrow(d, [(b.x1, b.cy), (b.x1 + 45, b.cy), (b.x1 + 45, hb.cy), (hb.x0, hb.cy)], color=T.faint, sw=1.1)
@@ -823,7 +1221,7 @@ def fig_file_layout() -> Doc:
     by = y2 + 96
     end = x + 230 + 450
     d.polyline([(x, by - 6), (x, by), (end, by), (end, by - 6)], stroke=T.violet, sw=1.3, radius=0)
-    d.text((x + end) / 2, by + 15, "FNV-1a 64 over the header and both arrays = the stored checksum", size=11.5,
+    d.text((x + end) / 2, by + 15, "boost::hash2::fnv1a_64 over the header and both arrays = the stored checksum", size=11.5,
            fill=T.violet, anchor="middle")
     d.text(x, by + 44, "Arkona: 56 + 3,322,804 + 23,502,256 + 8 bytes = 26.8 MB.  275_sunrise_b: 11.6 MB.  "
            "550_w21st: 0.4 MB.", size=12, fill=T.fg2)
@@ -956,7 +1354,7 @@ def fig_ci() -> Doc:
     return d
 
 
-FIGURES = [fig_what_it_answers, fig_lookup_vs_fly, fig_storage, fig_addressing, fig_generator, fig_phases,
+FIGURES = [fig_what_it_answers, fig_lookup_vs_fly, fig_layouts, fig_one_query, fig_generator, fig_phases,
            fig_identity, fig_file_layout, fig_startup, fig_load_checks, fig_ci]
 
 
@@ -964,14 +1362,15 @@ FIGURES = [fig_what_it_answers, fig_lookup_vs_fly, fig_storage, fig_addressing, 
 # HTML
 # ------------------------------------------------------------------------------------------------
 
-def font_css() -> str:
+def font_css(chars: str) -> str:
+    """Each face once, cut down to the characters of the page (its markup included, so nothing is missed)."""
     seen = set()
     css = []
     for (family, weight, style), (css_family, file) in FACES.items():
         if file in seen:
             continue
         seen.add(file)
-        data = base64.b64encode((FONT_DIR / file).read_bytes()).decode()
+        data = _subset_woff2(FONT_DIR / file, chars)
         css.append(f"@font-face{{font-family:'{css_family}';font-weight:{weight};font-style:{style};"
                    f"font-display:swap;src:url(data:font/woff2;base64,{data}) format('woff2');}}")
     return "\n".join(css)
@@ -996,13 +1395,18 @@ def build_html(svgs: dict[str, str]) -> str:
             raise KeyError(f"unknown figure {name}")
         numbers[name] = len(numbers) + 1
         return (f'<div class="fig-canvas" id="fig-{name}">' + inline_svg(svgs[name], name) +
+                '<button class="fig-zoom" type="button" aria-label="Open this figure full screen">'
+                '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4'
+                'M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>'
+                'Full screen</button>'
                 f'<a class="fig-file" href="figures/{name}.svg">{name}.svg</a></div>')
 
     src = re.sub(r"<!--\s*fig:(\w+)\s*-->", figure, src)
     missing = set(svgs) - set(numbers)
     if missing:
         raise KeyError(f"figures not placed in the page: {sorted(missing)}")
-    return src.replace("/*FONTS*/", font_css())
+    chars = "".join(sorted(set(src) - set("\n\r\t")))
+    return src.replace("/*FONTS*/", font_css(chars))
 
 
 def main() -> int:
