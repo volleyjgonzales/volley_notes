@@ -1,0 +1,81 @@
+<!-- Slide 1: what I own and where each piece stands. Facts and sources: ../../talking_points.md -->
+<section class="status">
+<div class="frame two">
+
+  <header class="top">
+    <div>
+      <div class="eyebrow"><span class="dash"></span>Software planning</div>
+      <h1>Scheduling &amp; Motion Planning</h1>
+    </div>
+    <div class="meta">
+      <div class="who">Jon M Gonzales</div>
+      <div class="when">Engineering meeting · Dec 4, 2026</div>
+    </div>
+  </header>
+
+  <div class="board">
+    <div class="b-row head">
+      <span>Project</span><span>Status</span><span>Progress</span><span>Next milestone</span>
+    </div>
+
+    <div class="b-row">
+      <div class="proj">
+        <span class="badge"><i data-icon="list-checks"></i></span>
+        <div><h3>Scheduler refactor <span class="pkg">(task_planning)</span></h3><p>SW2-482 · due Dec 31</p></div>
+      </div>
+      <span><span class="chip s-risk"><i data-icon="clock"></i>Delayed</span></span>
+      <div class="prog"><div class="track"><div class="fill blue" style="width:56%"></div></div><small>5 of 9 stages merged</small></div>
+      <div class="cell"><b>Tray solver interface</b>, then the AGV assignment module<span class="when">SW2-484 · SW2-1205</span></div>
+    </div>
+
+    <div class="b-row">
+      <div class="proj">
+        <span class="badge"><i data-icon="route"></i></span>
+        <div><h3>Motion planner refactor</h3><p>within SW2-482</p></div>
+      </div>
+      <span><span class="chip s-done"><i data-icon="check"></i>Complete</span></span>
+      <div class="prog"><div class="track"><div class="fill" style="width:100%"></div></div><small>5 PRs merged; 13 follow-ups filed</small></div>
+      <div class="cell"><b>Redesign the interfaces</b><span class="when">January</span></div>
+    </div>
+
+    <div class="b-row">
+      <div class="proj">
+        <span class="badge"><i data-icon="building-2"></i></span>
+        <div><h3>Site fixes</h3><p>Pecos, Arkona Court, 175 E 82nd · SW2-1067 [NRI]</p></div>
+      </div>
+      <span><span class="chip s-prog"><i data-icon="loader"></i>In progress</span></span>
+      <div class="prog"><div class="track"><div class="fill blue" style="width:35%"></div></div><small>8 merged · 2 in review · 13 open</small></div>
+      <div class="cell"><b>Open PRs for site issues</b> (Arkona Court)<span class="when">SW2-1309 to SW2-1313 · December</span></div>
+    </div>
+
+    <div class="b-row">
+      <div class="proj">
+        <span class="badge"><i data-icon="route"></i></span>
+        <div><h3>Multi-agent path finding R&amp;D</h3></div>
+      </div>
+      <span><span class="chip s-idle"><i data-icon="circle-pause"></i>Not started</span></span>
+      <div class="prog"><div class="track"></div><small>Alternative problem formulations</small></div>
+      <div class="cell"><b>Research focus</b> targeted for early 2027<span class="when">Q1 2027</span></div>
+    </div>
+
+    <div class="b-row aux">
+      <div class="proj">
+        <span class="badge"><i data-icon="wrench"></i></span>
+        <div><h3>AGV Hito firmware <span class="pkg">(support)</span></h3><p>Gitee</p></div>
+      </div>
+      <span><span class="chip s-prog"><i data-icon="refresh-cw"></i>Ongoing</span></span>
+      <div class="prog"><small>v2.2.6 released Dec 2; 2 PRs authored, 3 reviewed</small></div>
+      <div class="cell"><b>Hito decisions</b> on software-only fixes<span class="when">Jan 31</span></div>
+    </div>
+  </div>
+
+</div>
+<aside class="notes">
+  About 45 seconds. One epic is mine, the scheduler refactor, due Dec 31. Tray assignment became its own module on
+  Dec 1, so five of the nine refactor stages are merged; the next one is the tray solver interface, then the AGV
+  assignment module. The motion planner cleanup is done, with thirteen follow-ups filed for the interface redesign
+  in January. Most of the last four weeks went to site fixes, on Pecos, Arkona Court and 175 E 82nd: eight merged, two in
+  review, and PRs for the Arkona Court site issues are next. For multi-agent path finding, research focus is targeted for early
+  2027. On the Hito firmware I am in support; it is now in our Gitee repo, v2.2.6.
+</aside>
+</section>

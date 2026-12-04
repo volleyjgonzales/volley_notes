@@ -1,0 +1,15 @@
+{
+  "name": "eng-meeting-2026-12-04",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "serve": "node build.mjs && python3 -m http.server 8011 --directory dist",
+    "export": "node build.mjs && node export.mjs",
+    "pptx": "node build.mjs && node extract.mjs && python3 pptx.py"
+  },
+  "dependencies": {
+    "lucide-static": "0.460.0",
+    "reveal.js": "5.1.0"
+  }
+}

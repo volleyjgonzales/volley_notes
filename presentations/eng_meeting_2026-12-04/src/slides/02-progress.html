@@ -1,0 +1,164 @@
+<!-- Slide 2: progress against the Nov 6 roadmap. Bars take dates; build.mjs places them in data-from .. data-to.
+     Grey dashed strips are the Nov 6 plan; green is done; blue dashed is the current target. -->
+<section class="status">
+<div class="frame">
+
+  <header class="top">
+    <div>
+      <div class="eyebrow"><span class="dash"></span>Software planning · Oct 2026 – Mar 2027</div>
+      <h1>Progress</h1>
+    </div>
+    <div class="meta">
+      <div class="who">Jon M Gonzales</div>
+      <div class="when">Engineering meeting · Dec 4, 2026</div>
+    </div>
+  </header>
+
+  <div class="gantt compact pva" data-from="2026-10-01" data-to="2027-04-01">
+    <div class="g-head">
+      <ul class="legend">
+        <li><span class="sw done"></span>Done</li>
+        <li><span class="sw plan"></span>Current target</li>
+        <li><span class="sw ghost"></span>Nov 6 plan</li>
+      </ul>
+      <div class="scale">
+        <div class="years">
+          <span data-start="2026-10-01" data-end="2027-01-01">2026</span>
+          <span data-start="2027-01-01" data-end="2027-04-01">2027</span>
+        </div>
+        <div class="months">
+          <span data-start="2026-10-01" data-end="2026-11-01">Oct</span>
+          <span data-start="2026-11-01" data-end="2026-12-01">Nov</span>
+          <span data-start="2026-12-01" data-end="2027-01-01">Dec</span>
+          <span data-start="2027-01-01" data-end="2027-02-01">Jan</span>
+          <span data-start="2027-02-01" data-end="2027-03-01">Feb</span>
+          <span data-start="2027-03-01" data-end="2027-04-01">Mar</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="g-body">
+      <div class="overlay" aria-hidden="true">
+        <span class="gridline" data-start="2026-11-01"></span>
+        <span class="gridline" data-start="2026-12-01"></span>
+        <span class="gridline year" data-start="2027-01-01"></span>
+        <span class="gridline" data-start="2027-02-01"></span>
+        <span class="gridline" data-start="2027-03-01"></span>
+        <span class="today" data-start="2026-12-04"><span class="dot"></span><b>Today</b></span>
+      </div>
+
+      <div class="lane stair">
+        <div class="lane-label">
+          <span class="badge"><i data-icon="list-checks"></i></span>
+          <div><h3>Scheduler <span class="pkg">(task_planning)</span></h3><p>SW2-482 · due Dec 31</p></div>
+        </div>
+        <div class="lane-track">
+          <div class="row">
+            <div class="bar done" data-start="2026-10-13" data-end="2026-11-06">Tests &amp; restructure</div>
+            <div class="bar ghost" data-start="2026-11-09" data-end="2026-11-17"></div>
+            <div class="bar done" data-start="2026-11-09" data-end="2026-12-01"><i data-icon="check"></i>Tray assignment</div>
+          </div>
+          <div class="row">
+            <div class="bar ghost" data-start="2026-12-09" data-end="2026-12-16"></div>
+            <div class="bar ghost" data-start="2027-01-04" data-end="2027-01-12"></div>
+            <div class="bar plan short" data-start="2026-12-07" data-end="2026-12-12"><span class="ol"></span><span class="lbl">Job expansion</span></div>
+            <div class="bar plan short" data-start="2027-01-18" data-end="2027-02-06"><span class="ol"></span><span class="lbl">Cleanup, benchmarks</span></div>
+          </div>
+          <div class="row">
+            <div class="bar ghost" data-start="2026-11-30" data-end="2026-12-08"></div>
+            <div class="bar plan short" data-start="2026-12-14" data-end="2026-12-19"><span class="ol"></span><span class="lbl">AGV assignment module</span></div>
+          </div>
+          <div class="row">
+            <div class="bar ghost" data-start="2026-11-18" data-end="2026-11-25"></div>
+            <div class="bar plan short" data-start="2026-12-21" data-end="2026-12-31"><span class="ol"></span><span class="lbl">Tray solver interface</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="lane">
+        <div class="lane-label">
+          <span class="badge"><i data-icon="building-2"></i></span>
+          <div><h3>Site fixes</h3><p>Pecos, Arkona Court, 175 E 82nd</p></div>
+        </div>
+        <div class="lane-track">
+          <div class="row">
+            <div class="bar done" data-start="2026-11-09" data-end="2026-12-04"><i data-icon="check"></i>8 fixes merged</div>
+            <div class="bar plan short" data-start="2026-12-07" data-end="2026-12-19"><span class="ol"></span><span class="lbl">Site issue PRs (Arkona Court)</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="lane">
+        <div class="lane-label">
+          <span class="badge"><i data-icon="route"></i></span>
+          <div><h3>Motion planner</h3><p>Cleanup, then interface redesign</p></div>
+        </div>
+        <div class="lane-track">
+          <div class="row">
+            <div class="bar done" data-start="2026-10-13" data-end="2026-11-06"><i data-icon="check"></i>Planner study</div>
+            <div class="bar done" data-start="2026-11-09" data-end="2026-11-24">Cleanup</div>
+            <div class="bar plan" data-start="2027-02-08" data-end="2027-03-31">Redesign the interfaces</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="lane">
+        <div class="lane-label">
+          <span class="badge"><i data-icon="route"></i></span>
+          <div><h3>Multi-agent path finding</h3><p>Research</p></div>
+        </div>
+        <div class="lane-track">
+          <div class="row">
+            <div class="bar prelim" data-start="2026-10-13" data-end="2026-11-30">Preliminary notes</div>
+            <div class="bar ghost" data-start="2026-12-01" data-end="2027-01-30">Preliminary literature review</div>
+            <div class="bar plan" data-start="2027-02-08" data-end="2027-03-31">Research focus targets</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="lane aux">
+        <div class="lane-label">
+          <span class="badge"><i data-icon="wrench"></i></span>
+          <div><h3>AGV Hito firmware <span class="pkg">(support)</span></h3><p>Gitee</p></div>
+        </div>
+        <div class="lane-track">
+          <div class="row">
+            <div class="bar quiet open behind" data-start="2026-10-01" data-end="2027-04-15">Reviews, fixes and field issues</div>
+            <div class="bar done tight" data-start="2026-10-01" data-end="2026-10-13">SW2-876</div>
+            <div class="bar plan short" data-start="2027-01-25" data-end="2027-02-01"><span class="ol"></span><span class="lbl">AGV requirements</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bottom two-col">
+    <div class="card">
+      <h2><i data-icon="git-merge"></i>Completed since Nov 6</h2>
+      <ul class="tally">
+        <li><span class="area">Site fixes</span><span class="ref">8 PRs</span><span>Pecos, Arkona Court, 175 E 82nd</span></li>
+        <li><span class="area">Motion planner</span><span class="ref">5 PRs</span><span>Cleanup through to reporting why planning failed</span></li>
+        <li><span class="area">Scheduler refactor</span><span class="ref">4 PRs</span><span>Tray assignment module, rclcppx, event results, test viewer</span></li>
+        <li><span class="area">Garage state</span><span class="ref">1 PR</span><span>Event handlers check before they change state</span></li>
+        <li><span class="area">Hito firmware</span><span class="ref">2 PRs</span><span>On Volley's Gitee repo; v2.2.6 released Dec 2</span></li>
+      </ul>
+    </div>
+    <div class="card side">
+      <h2><i data-icon="arrow-right"></i>Next 4 weeks</h2>
+      <ul>
+        <li><span class="sq"></span>Build the <b>tray solver interface</b> (SW2-484)</li>
+        <li><span class="sq"></span>Open PRs for <b>site issues</b> (Arkona Court)</li>
+        <li><span class="sq"></span>Merge <b>#1108</b> (Pecos fill) and <b>#1098</b> (collision table)</li>
+      </ul>
+    </div>
+  </div>
+
+</div>
+<aside class="notes">
+  About 30 seconds. Grey dashed strips are what I showed on Nov 6. Tray assignment merged on Dec 1 instead of mid
+  November, and every later stage moved by about two weeks. The site fixes lane is why: eight fixes on Pecos, 175 E 82nd
+  and Arkona Court that were not on the plan. Job expansion, the AGV assignment module and the tray solver interface are
+  planned for December; cleanup and benchmarks follow in January. Research focus targets for early 2027
+  start in February.
+</aside>
+</section>
