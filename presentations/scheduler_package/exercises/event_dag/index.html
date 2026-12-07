@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Event DAG exercise</title>
+<link rel="stylesheet" href="exercise.css">
+<script>
+  // Apply a stored theme before the first paint, so the page does not flash.
+  try { var t = localStorage.getItem('exercise-theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch (e) {}
+</script>
+</head>
+<body>
+<a class="skip" href="#step-pane">Skip to the step</a>
+
+<nav id="site-back" class="site-back" aria-label="Site" hidden>
+  <a href="../../index.html#bg-how-the-dag-grows-during-plan">&larr; Scheduler Engineering Guide</a>
+</nav>
+<script>
+  // Show the way back only in a copy served with the built site (site/dist/exercises/event_dag/), where
+  // ../../index.html is the guide: over http(s) the folder sits at the server root (/exercises/event_dag/),
+  // from disk it sits in a folder named dist. The source folder (scheduler_package/exercises/event_dag/,
+  // or the scheduler-exercises server's /event_dag/) has no guide two levels up, so the link stays hidden.
+  (function () {
+    var m = /^(.*\/)exercises\/event_dag\/(index\.html)?$/.exec(location.pathname);
+    var inSite = !!m && (location.protocol === 'file:' ? /\/dist\/$/.test(m[1]) : m[1] === '/');
+    if (inSite) document.getElementById('site-back').hidden = false;
+  })();
+</script>
+
+<div id="banner" class="banner" role="alert" hidden></div>
+
+<header class="page-head">
+  <div class="head-text">
+    <p class="eyebrow">Exercise</p>
+    <h1 id="title">Event DAG</h1>
+    <div id="intro" class="prose intro"></div>
+    <p id="scope" class="scope"></p>
+  </div>
+  <aside id="job" class="job-card" aria-label="The job" hidden></aside>
+</header>
+
+<nav class="controls" aria-label="Step controls">
+  <div class="controls-inner">
+    <div id="chips" class="chips" role="group" aria-label="Stages"></div>
+    <div class="stepper">
+      <button type="button" id="prev" class="btn" aria-label="Previous step" title="Previous step (left arrow)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+      </button>
+      <span id="counter" class="counter" aria-live="off">Step 0 / 0</span>
+      <button type="button" id="next" class="btn btn-primary" aria-label="Next step" title="Next step (right arrow)">
+        <span>Next</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
+      </button>
+      <button type="button" id="play" class="btn" aria-pressed="false" title="Play the steps one after another">
+        <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg>
+        <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9M11 3.5v9"/></svg>
+        <span class="play-label">Play</span>
+      </button>
+      <input type="range" id="slider" class="slider" min="1" max="1" value="1" aria-label="Step">
+      <button type="button" id="theme" class="btn btn-icon" aria-label="Switch colour theme" title="Switch colour theme">
+        <svg class="i-sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6 13 13M3 13l1.4-1.4M11.6 4.4 13 3"/></svg>
+        <svg class="i-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5z"/></svg>
+      </button>
+    </div>
+  </div>
+</nav>
+
+<main class="layout">
+  <section id="dag-pane" class="pane dag-pane" aria-labelledby="dag-h">
+    <div class="pane-head">
+      <h2 id="dag-h">DAG</h2>
+      <p id="dag-step" class="dag-step"></p>
+      <div id="dag-summary" class="dag-summary"></div>
+    </div>
+    <div id="dag-scroll" class="dag-scroll">
+      <div id="dag" class="dag">
+        <div id="dag-grid" class="dag-grid"></div>
+        <p id="dag-empty" class="dag-empty" hidden>No node yet: the DAG is empty.</p>
+        <svg id="dag-svg" class="dag-svg" aria-hidden="false"></svg>
+        <div id="dag-labels" class="dag-labels" aria-hidden="true"></div>
+        <div id="tip" class="tip" role="tooltip" hidden></div>
+      </div>
+    </div>
+    <div id="dag-legend" class="legend"></div>
+  </section>
+
+  <aside id="step-pane" class="pane step-pane" tabindex="-1" aria-label="This step">
+    <div id="step-live" aria-live="polite" aria-atomic="true">
+      <p id="step-meta" class="step-meta"></p>
+      <h2 id="step-title" class="step-title"></h2>
+      <div id="stage-note" hidden></div>
+      <p id="step-where" class="step-where"></p>
+      <div id="step-text" class="prose step-text"></div>
+    </div>
+    <div id="step-inferred" class="inferred" hidden></div>
+    <div id="step-io" class="io"></div>
+    <div id="step-code"></div>
+    <div id="step-check"></div>
+  </aside>
+
+  <section id="map-pane" class="pane map-pane" aria-labelledby="map-h">
+    <div class="pane-head"><h2 id="map-h">Map</h2><p id="map-note" class="pane-note"></p></div>
+    <div class="map-scroll"><svg id="map-svg" class="map-svg" role="group" aria-label="Map of the garage to scale: stalls, trays, AGVs, the current path and an arrow for every move in the DAG"></svg></div>
+    <ol id="map-marks" class="map-marks"></ol>
+    <div id="map-legend" class="legend"></div>
+    <p id="map-caption" class="map-caption" hidden></p>
+  </section>
+
+  <section id="tables-pane" class="pane tables-pane" aria-labelledby="tables-h">
+    <div class="pane-head"><h2 id="tables-h">Tables</h2></div>
+    <div id="tables"></div>
+  </section>
+</main>
+
+<script>
+  // Load the data, then the engine. ?fixture loads the engine's own test data instead of steps.js.
+  (function () {
+    var data = /[?&]fixture\b/.test(location.search) ? 'steps.fixture.js' : 'steps.js';
+    function load(src, done) {
+      var s = document.createElement('script');
+      s.src = src;
+      s.onload = function () { done(true); };
+      s.onerror = function () { done(false); };
+      document.body.appendChild(s);
+    }
+    load(data, function (ok) {
+      window.EXERCISE_SOURCE = { file: data, loaded: ok };
+      load('engine.js', function () {});
+    });
+  })();
+</script>
+</body>
+</html>

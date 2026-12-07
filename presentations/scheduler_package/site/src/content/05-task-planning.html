@@ -38,6 +38,7 @@
   </tbody>
 </table>
 <p>Two rules hold for all of it. First, every stage works on a <strong>discrete</strong> copy of the garage (<code>DiscreteGarageState</code>) that it advances by applying events in DAG order: trays jump to their destinations, and time and paths do not exist yet. Second, every stage after expansion treats all successful jobs as one problem, so a failure there fails all of them (<a class="ref" href="#tp-what-a-failure-looks-like">section 6.4</a>).</p>
+<blockquote><p><strong>Exercise:</strong> the <a href="exercises/event_dag/index.html">event DAG exercise</a> follows one job through stages 1 to 3, step by step: the function that runs, the data it reads, and the event, field or edge it writes. The job is a MOVE_TRAY for tray 13 with two blocking trays in its way, from the stage test <code>TrayAssignment.ResolvesManyBlockersThenAssignsAgvs</code>, and the DAG after each stage is checked against the DAGs that test records.</p></blockquote>
 <h2 data-num id="bg-the-motion-planner-toolbox">Which searches task planning calls</h2>
 <p>Task planning needs answers that only a graph search can give: which trays stand in a tray's way, where a tray can park, which empty tray is nearest, how long an AGV takes to reach a tray. It calls single-agent searches in the <code>motion_planner</code> package for them. Each plans for one tray or AGV on a fixed snapshot of the garage and ignores everyone else's timing; how they work is in <a class="ref" href="#mp-single-agent-searches">section 0</a>.</p>
 <table>
@@ -398,6 +399,7 @@ struct GarageServices {
   <li><strong>Finish R's move</strong> (<code>CommitRootMove</code>): ordered after the earlier occupants of its destination and source (so a move out of a bay waits for the bay's last transition), recorded, applied, and chained after R's previous move.</li>
 </ol>
 <p>At the end the stage checks that the DAG still has a topological order ("Failed to get new total ordering"). It does not call <code>RemoveRedundantEdges</code>.</p>
+<p>The tray assignment stage of the <a href="exercises/event_dag/index.html">event DAG exercise</a> goes through these six steps for one root move, tray 13 behind trays 11 and 10, and shows each move and edge as <code>AssignTrays</code> writes it.</p>
 <details class="deep-dive" id="tp-deep-dive-blocking-loop">
   <summary>Deep dive: the blocking-tray loop, branch by branch</summary>
   <ul>

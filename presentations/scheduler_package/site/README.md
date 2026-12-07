@@ -15,12 +15,13 @@ npm run dev                 # http://localhost:4321 (reload after editing a cont
 npm run verify              # check every tab without writing anything; or: npm run verify -- <tab key or number>
 npm run verify -- --full    # also runs the Astro build into a temporary folder and checks the built page
 npm run check               # type-check the Astro/TypeScript sources
-npm run build               # -> dist/index.html + dist/figures/ (copies ../figures into public/figures first)
+npm run build               # -> dist/index.html + dist/figures/ + dist/exercises/ (copies ../figures and ../exercises into public/ first)
 npm run check-dist          # check a built page: twelve panels, five group labels, unique ids, no dangling links
 npm run artifact            # -> dist-artifact/ (dist/ without the html/head/body skeleton, for claude.ai artifacts)
 ```
 
-`dist/` is self-contained: one HTML file with inlined CSS and JS, plus the SVG figures. Open it from any static
+`dist/` is self-contained: one HTML file with inlined CSS and JS, plus the SVG figures and the event DAG exercise
+(`dist/exercises/event_dag/`, linked from tabs 04 and 05; see [`../exercises/event_dag/README.md`](../exercises/event_dag/README.md)). Open it from any static
 host or from disk. Web fonts load from Google Fonts and fall back to system fonts offline.
 
 `npm run verify` renders all twelve tabs with the real pipeline in one Node process (a few seconds), reports every
@@ -67,7 +68,7 @@ edits. `npm run build` fails with the same list.
 | Styles (design tokens at the top) | `src/styles/site.css`; figure light theme `src/styles/figures-light.css` (generated) |
 | Client behaviour (routing, aliases, scroll spy, search, lightbox, deep-dive opening) | `src/scripts/app.js` |
 | Design system and this page's overrides | `design-system/scheduler-study/` |
-| Checks and helpers | `scripts/verify.mjs`, `scripts/check-dist.mjs`, `scripts/sync-figures.mjs` (`predev` / `prebuild`), `scripts/make-artifact.mjs` |
+| Checks and helpers | `scripts/verify.mjs`, `scripts/check-dist.mjs`, `scripts/sync-figures.mjs` and `scripts/sync-exercises.mjs` (`predev` / `prebuild`), `scripts/make-artifact.mjs` |
 
 The pipeline parses the sources with unified/rehype directly (not Astro's Markdown support), so numbers, references
 and keyword links are computed with every tab's headings known. The build **fails** on a duplicate id, a heading or

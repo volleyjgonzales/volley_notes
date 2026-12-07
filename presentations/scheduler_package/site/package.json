@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "predev": "node scripts/sync-figures.mjs",
+    "predev": "node scripts/sync-figures.mjs && node scripts/sync-exercises.mjs",
     "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev",
-    "prebuild": "node scripts/sync-figures.mjs",
+    "prebuild": "node scripts/sync-figures.mjs && node scripts/sync-exercises.mjs",
     "build": "ASTRO_TELEMETRY_DISABLED=1 astro build",
     "preview": "astro preview",
     "check": "astro check",

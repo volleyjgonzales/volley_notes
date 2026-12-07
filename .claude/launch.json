@@ -18,6 +18,12 @@
       "runtimeExecutable": "python3",
       "runtimeArgs": ["-m", "http.server", "8010", "--directory", "presentations/scheduler_package/deck/dist"],
       "port": 8010
+    },
+    {
+      "name": "scheduler-exercises",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "8012", "--directory", "presentations/scheduler_package/exercises"],
+      "port": 8012
     }
   ]
 }

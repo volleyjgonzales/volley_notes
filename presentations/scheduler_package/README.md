@@ -21,6 +21,8 @@ A guide to the volley `scheduler` for an engineer who knows C++ and ROS 2, is ne
 
 **Present it as slides.** [`deck/`](deck/README.md) is a reveal.js deck for stakeholders new to the scheduler, built from the same palette, fonts and figures. Build with `cd deck && npm ci && npm run build`, then open `deck/dist/index.html`. It reads `figures/58_tray_dataflow.svg`, which no tab uses; that figure stays registered for the deck.
 
+**Watch the event DAG get built.** [`exercises/event_dag/`](exercises/event_dag/README.md) is a standalone, step-by-step replay of how `Scheduler::Plan()` builds the event DAG for one MOVE_TRAY job (tray 13 behind two blocking trays, from the stage test `TrayAssignment.ResolvesManyBlockersThenAssignsAgvs`), checked against that test's recorded DAGs. Tabs 04 and 05 link to it; the site build copies it to `site/dist/exercises/`. Open `exercises/event_dag/index.html`, or the site; `node exercises/event_dag/check.js` replays and checks its data.
+
 **How the site was reworked.** `docs_plan/PLAN.md` is the plan of the 2026-11 rework (twelve tabs, page pattern, level-of-detail rules). The delta update to `86310aafb` on 2026-12-03 followed `docs_plan/UPDATE-2026-12-03.md`. The per-agent hand-off and review notes of both (`docs_plan/handoff/`, `docs_plan/review/`) and the Markdown copies of the old nine-tab site (`md/`) were removed on 2026-12-03; they are in git history, last present in `685cb80`.
 
 ![Planning pipeline](figures/01_pipeline.svg)
