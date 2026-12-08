@@ -271,6 +271,130 @@
   Jon agreed; Codex review folded in (survey section 9): charger search and travel duration in a shared utility, ratio read
   timing kept, insert request in Plan()'s success branch with a focused test. Q3: public setter struct for the callbacks (Jon). Ticket created: SW2-1353 (blocked by SW2-1203, blocks SW2-1204). SW2-1204 and SW2-1205 scope lines updated in Jira and
   `jira_ticket_drafts.md` the same day.
+- **SW2-1353 planned (2026-12-04, `SW2-1353_job_expansion/plan.md`), awaiting Jon's review.** Surveyed on main
+  `10951d605` (SW2-1203 merged). Six commits: shared bay / AGV travel helpers, `GarageRequests` setter, bay-to-insert
+  request in `Plan()`, free functions in place, the `scheduler_job_expansion` library, module tests. Differences from the
+  survey: `GarageServices` has no logger (an `ExpansionSettings` struct carries it and the ratio), a third charger-search
+  caller in `agv_assignment.cpp`, `Garage` already stores retrieval headings, and the rebalance callback is never called
+  by `Scheduler` (Q2: two callbacks, ticket says three). Seven open questions. No branch, no code yet.
+  Codex review 1 folded in the same day (plan revision 2, section 8): commit 2 also moves the initial DAG-printing value
+  into `SchedulerParams` (`SchedulerRos` wrote the member through the friend access), the charger members stay as
+  adapters under their names, explicit ratio and logger parameters, a later-stage-failure case in the callback test, six
+  module suites grouped by behaviour. Four points left to Jon (D1 fixture, D2 callback names and the unused retrieve
+  client, D3 floor helper name, D4 shared test helpers); Jira scope draft in plan section 7.
+  **Approved by Jon 2026-12-04 with my D1-D4 picks.** Branch `jmg/SW2-1353/job-expansion-module` from `10951d605`.
+  Commit 1 edited by an Opus agent and checked against the plan (7 files changed, 6 added; unstaged, not built):
+  bodies verbatim, charger members kept as adapters. Not coverable from recorded layouts: the "empty list of system
+  floors" text and a travel-time tie. Unverified until the build: `TrayInFrontBlocksOdp` (tray on w31 vs bay 7's ODP)
+  and the derived charger orders. Waiting for Jon's review before the gate.
+  Name sweep with Jon (plan section 9): `keep_out_mask`, `working_state`, `AgvToChargerSearchInputs`,
+  `is_agv_carrying_tray` (scheduler package only), `GetBayRetrieveFloor`, files `travel_duration` and `agv_chargers`.
+  Gate passed on the unstaged tree: 0 warnings, scheduler 242 / advanced 7 / planner_core 24 green, recordings
+  identical. Committed on Jon's word as `57bb1eb2c` (body rewrapped at 72 columns at his request); tidy 0 findings.
+  Commit 2 edited by an Opus agent and checked against the plan (6 files changed, 1 test file added; unstaged, not
+  built): `GarageRequestCallbacks` setter, `is_dag_printing_enabled` in `SchedulerParams`, friend and
+  `bay_to_retrieve_cli_` removed, `RequestRebalanceGarage()`. Test builds its requests by hand on
+  `5675_pecos_combined/busy_garage_car_in_bay_7_heading_90`; the late-failure case marks every AGV unassignable.
+  Gate passed on the unstaged tree (one build fix: `MakeScenario` fills the scenario field by field,
+  `-Werror=missing-field-initializers`): 0 warnings, scheduler 247 / advanced 7 / planner_core 24 green, recordings
+  identical; the late-failure test fails at AGV assignment as intended. Committed on Jon's word as `b6d8eef91`; tidy 0.
+  Commit 3 edited (2 files, +5 / -5, unstaged, not built): the bay-to-insert request moved into `Plan()`'s success
+  branch before `AddScheduledJob`; `ExpandInsertJob` has one caller. Jon had the moved comment removed. Gate passed on the unstaged
+  tree: 0 warnings, 247 / 7 / 24 green, the four callback tests unedited and green, recordings identical. Committed on Jon's word as `b431db752`; tidy 0.
+  Commit 4 edited by an Opus agent (3 files changed, `job_expansion.hpp` added; unstaged, not built) and checked
+  mechanically: after the allowed substitutions the old and new `job_expansion.cpp` differ only in the forward
+  declarations, `[[nodiscard]]` on definitions, the namespace, `FindNearestUnoccupiedCharger`, `ExpandJob` and
+  `.load()`. The two charger members' definitions moved to `scheduler.cpp`. Gate passed on the unstaged tree:
+  0 warnings, 247 / 7 / 24 green, recordings identical. Committed on Jon's word as `9951f4731`; tidy 0.
+  Commit 5 edited by an Opus agent (four `git mv` renames staged, edits unstaged, not built): static
+  `scheduler_job_expansion`, `bay_rebalancing_tests` in a `job_expansion_tests` loop, one include line per moved
+  file, the plan_viewer comment. Jon had the two new CMake comments removed. Gate passed: 0 warnings,
+  247 / 7 / 24 green, recordings identical; `bay_rebalancing_tests` does not load `libscheduler.so` (ldd).
+  Committed on Jon's word as `7d38ef6e6`; tidy 0. Commit 6 pattern written by an Opus agent (unstaged, not built):
+  support header `test/task_planning/job_expansion.hpp` (`MakePlanContext`, `Expand`, `FindJobEvents`, four job
+  builders, lifted by me per D4) and `job_expansion_tests` (unknown type, chaining after an earlier job, charge
+  failure leaving the bay transition). Pattern built and passed 3/3. Five Opus agents then wrote one suite each in
+  parallel, unbuilt: tray_move (18 tests), retrieve (13), insert (8), bay_readiness (16), agv (23). I shortened 20
+  six-word test names, lifted `MakeNodeInboundPose`, `MakeAgvMoveJob` and `MakeTrayDisabling` into the header and
+  added the suites to CMake. Put-away cases with two retrieves need tray assignment (an unassigned bay-clearing
+  move removes the tray from the state), so they stay with their `Plan()` tests. Gate on commit 6: 80 of 81 new tests passed first time; one
+  bay-readiness test reworked (a disabled ready-to-retrieve bay fails with the "disabled area" text: the keep-out mask
+  catches a disabled bay before the "disabled bay" check). Then 0 warnings, scheduler 334 / advanced 7 /
+  planner_core 24 green, recordings identical. Jon asked for the insert fix: `ExpandInsertJob` skips the transition
+  to retrieve when the bay is already ready to retrieve (4 lines); test flipped to `ReparksFromRetrieveReadyBay`;
+  same gate green, recordings identical. Planned as commit 7 (`fix`), the commit-6 version of the insert test kept in
+  the scratchpad so commit 6 pins the old behaviour. Committed on Jon's word: tests `075d5a490`, fix `074061992`; tidy 0. Jon asked for the forward
+  declarations to go: an Opus agent reordered `job_expansion.cpp` callee-first (one anonymous namespace, public
+  functions last, nine forward declarations deleted; unstaged, not built). Checked by script: all 36 function
+  bodies identical to before, include block identical. Jon: fold it into commit 4 instead of a new commit. Done with a
+  fixup commit and `volley-in-container git rebase --autosquash b431db752` (the wrapper refuses `reset` and
+  `cherry-pick`); no conflicts. **Branch is now seven commits:** `57bb1eb2c`, `b6d8eef91`, `b431db752`, `51d1054af`
+  (free functions, callee-first), `c54c79b49` (library), `5b6f1f268` (tests), `5f5a1a99b` (insert fix). Final tree
+  identical to the pre-rebase tip `f8dabbd03`. Tip: 0 warnings, 334 / 7 / 24 green with the recording check, tidy 0.
+  Each rewritten commit (4, 5, 6) builds with 0 warnings and passes the recording run (colcon's count there includes
+  stale result files from later builds). Backups `jmg/SW2-1353/backup-074061992` and `backup-f8dabbd03` kept until
+  Jon says to delete. Not pushed, no PR. Backups deleted and the Jira description updated on Jon's word (two callbacks, DAG-printing switch,
+  headings sentence dropped, the insert fix added as a scope line). Left: PR text, push on Jon's word. Jon is
+  weighing ways to cut argument counts in job expansion (ratio in the plan context, a per-job expander object,
+  logger in the services); options given 2026-12-04. Decision after Codex review 2 and an independent Opus
+  review: keep the explicit arguments; nine review changes applied and folded (plan sections 10-12 and its last
+  entry). **Branch now** `7cd289a7e`, `61cb590fd`, `a119811ed`, `df4a318b3`, `b37abe08d`, `93a3779a8`, `465b8a2d6`:
+  gate green at the tip (341 / 7 / 24, recordings identical), every commit builds and passes the recording run, tidy 0.
+  Not pushed, no PR. Backups deleted on Jon's word; PR text drafted in
+  `SW2-1353_job_expansion/pr_description.md`. Pushed on Jon's word and **draft PR #1130** opened 2026-12-04
+  (no reviewers), head `465b8a2d6`. Jon's review edits (namespace flattened to `task_planning`,
+  `agv_keep_out_mask`, added comments removed, seven covered `Plan()` tests and one redundant new test deleted) folded
+  and rebased onto main `4ee2f5cf1`: local tip `a7a34051f`, every commit verified, tidy 0 (plan section 13 and its
+  last entry). Force-pushed by Jon (origin matches `a7a34051f`); PR #1130's body updated with the revised
+  text; backups deleted. Same evening, on Jon's word: all 16 other local branches rebased onto main `4ee2f5cf1` in a
+  scratchpad worktree (range-diff: every patch unchanged; main's eight commits touch none of their files; not built),
+  and `jmg/SW2-1350/collision-table-flat` (PR #1098) force-pushed with a lease, `f2cf89606` → `a93fa41b2`.
+  Later that evening: full #1108-style suite started and stopped twice for design changes (plan section 14);
+  `ExpandJob` now takes a const plan and returns an expanded copy (commit 8 `75066e77a`, local only, tidy 0; plan
+  sections 15-16). The "return DAG edits" redesign is deferred: sized as large by Codex and an independent agent;
+  draft ticket `SW2-1353_job_expansion/followup_ticket_expansion_edits.md`, not created. Follow-up idea, no ticket: transactional expansion.
+- **SW2-1205 AGV assignment first survey (2026-12-07), read-only on `origin/jmg/SW2-1353/job-expansion-module`
+  `714d05a86`; nothing built, no branch, no plan file yet.** Jon wants it as functional as possible: const input,
+  value output, parity, no slowdown. Finding: feasible by "copy on entry". The loop's read-back only needs a DAG
+  the stage owns; the real aliasing is two setters through shared pointers (`SetAgvId` agv_assignment.cpp:601,
+  `SetSourcePose` :490). Proposal: free `AssignAgvs(services, const input, logger)` copies the DAG, replaces every
+  tray move and eviction with a clone (`Dag::Replace` keeps vertex indices), runs the algorithm unchanged on the
+  private DAG with locally remapped `first_event_by_tray` / `agv_evictions`, returns the DAG plus the remapped
+  maps. Checked by an agent (read only): no pointer-order dependence (topological order by job index and vertex,
+  matching on `TrayMoveIndex`); no production reader of the pointer maps after the stage; charger search needs only
+  `keep_out_masks`. Required with it: return the remapped maps (the stage recorder `test/src/scenarios/stage.cpp:50-51`
+  looks up `first_event_by_tray` in the DAG and would throw), stage tests read AGV ids from the returned DAG
+  (`agv_assignment_tests.cpp` holds old pointers), remap must come from one place (unknown nodes make
+  `AddDependency` / `WouldCreateCycle` return false silently). No scheduler benchmark exists; hot spots are mask
+  builds, path searches, `OrderAgvMovesAfterBlockingAgvs`, `ComputeStateBefore`, not copies. Not verified: parity
+  (needs a prototype and the recording run). Ticket text still says `SolveInPlace` and "solver interface out of
+  scope": to revise if Jon takes this shape.
+  Same day, Jon asked whether the SW2-484 tray solver plan (PROMPT.md C2: `Input` steps by id, `Result` of
+  `Fill` / `NewMove` / `Edge`, adapter `ApplyResult`) still holds. My reading, not decided: the goal holds, the
+  mechanism is out of date. `AssignTrays` at `714d05a86` still writes ctx in place (setters at
+  tray_assignment.cpp:261, 262, 280, 396; `TrayDagWriter`; `first_event_by_tray`, `agv_evictions`,
+  `last_event_by_entity`). Since the plan was written it also emits eviction AGV moves and asks the live DAG
+  `WouldCreateCycle` (:370), which the id-based `Result` / `Input` cannot express without a graph of its own.
+  Suggested instead: the same DAG-in, DAG-out copy-on-entry shape for both stages. Not checked: pointer-order
+  dependence in tray assignment (`GarageOccupancyChecker` blocker order; SW2-484 lists "occupancy order by id").
+  2026-12-08, at Jon's request: stakeholder deck updated for his review (uncommitted in volley_notes):
+  `presentations/scheduler_package/deck/src/slides.html` Parts 2-3 now describe the code with PR #1130
+  (`714d05a86`) and the returned-plan proposal for both stages; figure `58_tray_dataflow` regenerated from
+  `scripts/diagrams/fig_proposal.py`; `deck/dist/index.html` rebuilt. Not updated: the study site
+  (`site/src/content/11-refactor.html`), figures 59/60, Part 1.
+  Second pass the same day (Jon: fact-check everything, CHUGG is gone, slide 15 overflows, adopt the latest
+  diagram style from a recently merged PR's ticket folder). Two read-only agents checked every slide against
+  `714d05a86`; corrections applied to all four parts (CHUGG is `PlanEventTrajectories` / the event trajectory
+  planner since `7d7da33eb`; `keep_out_masks`; `ScheduleEventDag` already `EventDag`; `BoolStringPair` gone from
+  planner packages; 104 scenarios + 103 initial states; data-ownership rows completed). Style reference:
+  SW2-1350 design doc (`build_design_doc.py`, PR #1098). New `scripts/diagrams/docstyle.py` (its card helpers on
+  the kit palette) and `fig_deck_arch.py` (deck figures `a01`..`a08`, replacing six hand-written SVGs and study
+  figures 58 and 99 in the deck). Slide 15 is now a ticket table. Still old style: study figures 84 and 97,
+  three small inline SVGs in Part 1, the d01-d07 maps. Open point surfaced by the check: the epic's DoD says
+  "two generic interfaces" while the proposal defers the virtual interface (on the decisions slide).
+  Third pass, on Jon's yes: the two Part 1 timeline figures and the three small inline diagrams redrawn too
+  (`a09`..`a13` in `fig_deck_arch.py`); no hand-written SVG is left in `slides.html`. Only the d01-d07 maps keep
+  their own style. Overflow check: none in 42 slides.
 
 ## Commit 1 as first built: parity references (A1, A2); superseded by the scenario files (history)
 
@@ -635,6 +759,19 @@ Still never covered end to end: REBALANCE_GARAGE, `planned_jobs`, `active_jobs`.
   outside `if(tray_opt)`; with no tray id (ExpandReadyForInsertJob passes
   nullopt) it dereferences an empty optional, undefined behaviour. Not fixed
   (rule 3).
+
+- **Insert from a ready-to-retrieve bay always fails (2026-12-04; on main, not fixed; checked in source):**
+  `ExpandInsertJob` accepts `STATE_READY_TO_RETRIEVE` but `AddBayTransitionToRetrieve` always adds a
+  TRANSITION_TO_RETRIEVE, which `ApplyBayCommand` (planner_core `schedule_events.cpp`) accepts only from
+  READY_TO_INSERT or AWAITING_INSERT_JOB; the repark's state replay then fails with "Failed to apply the planned
+  events ... Bay N is not in a state that can transition to retrieve". No recorded scenario covers it;
+  `InsertExpansion.RetrieveReadyBayFailsRepark` pinned it; fixed on Jon's word in this branch (commit 7).
+  Also: `ExpandChargePayloadJob` takes the nearest open space and fails if it has no charger rather than searching
+  for a charger; `IsPayloadWithinBaySizeLimits` cannot return false on current layouts for a validated state.
+- **Job expansion oddities seen while writing SW2-1353's tests (2026-12-04; not fixed):** `ExpandAgvChargeJob` reads
+  `working_state.GetBay(node)->state` unchecked for a bay node; `MakeTransitionToRetrieve` uses the retrieve floor
+  `value_or(0)` where `AddBayTransitionToRetrieve` and `ExpandBayTransitionJob` fail on a missing floor; the unknown
+  type text has no space ("Unknown job type 0(UNKNOWN)").
 
 ## Things a reviewer should know
 
@@ -3936,3 +4073,82 @@ the final SHA.)
   `c52422a83` (backup branch `jmg/SW2-1171/final`, tag `sw2-1171-final`, bundle in `~/volley-backups/`). Plan and
   as-built in `SW2-1171_motion_failure_reasons/archive/` (`pr_split_plan.md`, `history_rewrite_plan.md`). Superseded on
   2026-11-16 by twelve commits in five stacked PRs: see `SW2-1171_motion_failure_reasons/README.md`.
+
+### 2026-12-05: SW2-1353 full suite on `abf5ac800` (reverse order), all passed
+
+- Sim-in-cloud v1 inputs on `5675_pecos_all`, 7 fills (34/35/36 trays × 1/2 AGVs, plus 34 trays × 3 AGVs):
+  every insert succeeded, 0 failed jobs, 0 "no AGV has a cost", 0 refused lift commands.
+- `5675_pecos_all` 1-AGV fill with the 12-hour sim limit: passed in 18 min.
+- Nightly list run locally, 17 tests (pecos_all 2 and 3 AGVs, showcase, combined, sandbox_qa, sandbox_eng,
+  38_gramercy, 550_w21st, 175_e82nd; fill and drain): all rc=0, each inside its CI limit.
+- Unit and scenario tests with `SCHEDULER_CHECK_RECORDINGS=1`: motion_planner 89, scheduler 337,
+  scheduler_advanced_tests 7, planner_core 24, scenario 11, task_planner 12, common_ros 274, central 253,
+  sim 25, system_tests 4; 0 failures, tree clean afterwards.
+- Static analysis: prek on `origin/main..HEAD` passed, Pylint 10.00 and mypy clean on `records.py`,
+  clang-tidy 0 findings.
+- CI on `abf5ac800`: 39 passed, 2 skipped. Greptile has not reviewed (PR #1130 is a draft).
+- Not yet done: PR body's Testing section still has the short list; update on Jon's word.
+
+### 2026-12-05: SW2-1353 job_expansion.cpp simplification pass, folded (local tip `a6d49b1b2`, not pushed)
+
+- Reviewed by me, Codex and a fresh Fable agent; nine behaviour-exact changes applied: shared
+  `FindNearestUnoccupiedCharger` in `agv_chargers` (also used by AGV standby), merged put-away check
+  helpers, `bay_id_to_restore_to_insert` in `ExpandAgvChargeJob`, `AddBayTransitionToRetrieve` reuses
+  `MakeTransitionToRetrieve`, direct error returns, no `std::to_string` around entity ids in logs, dropped
+  `payload_name` and `<unordered_set>`, `FindBayDeparture` returns the event pointer.
+- Rejected: one keep-out mask helper (changes which failure wins in retrieve), collapsing
+  `OrderAfterBayAndChargerEvents`, reusing the first replay in clear-waypoints.
+- Jon: no boolean argument with a comment. `ExpandReparkTrayJob` takes `TrayMoveRequest {tray_id, dest,
+  is_reciprocal_heading_allowed = false}`; the flag only matters with both a tray and a destination, so only
+  the dispatcher sets it.
+- Jon: multi-line designated initialisers get a trailing comma (one field per line). Done for the 9 in files
+  the PR touches; 21 remain in tray-assignment files (blocking_trays.cpp 9, tray_root_path_tests.cpp 4,
+  root_path.cpp 3, agv_eviction.cpp 2, tray_agv_eviction_tests.cpp 2, empty_tray.cpp 1) for a separate change.
+- Folded with three fixups (commits 4, 5, 8) plus a reworded body for commit 8; tree identical to the gated
+  tree. Gate: build 0 warnings, scheduler 337 with recording check, advanced 7, planner_core 24, tidy 0.
+- Backup branch `backup-abf5ac800`. The full #1108 suite ran on `abf5ac800`, not on this tip. PR body still
+  names `abf5ac800`.
+
+### 2026-12-05: SW2-1353 Plan() naming pass, folded (local tip `859bb4f26`; `a6d49b1b2` is on origin)
+
+- Jon: `put_away`, `reduced`, `sanity_check` unclear. Now `tray_repark_after_retrieve` ("repark what?" → say
+  tray), `redundant_edge_removal`, `event_sequence_validation`. Tests `RetrieveExpansion.TrayReparkAfterRetrieve*`.
+- Failure text "Failed retrieve put-away check: " → "Failed tray repark after retrieve: " (plan response; one
+  recorded scenario updated, two scenario descriptions reworded). "Pre-motion planning sanity check failed"
+  left as is. Function `CheckRetrievedTraysCanLeaveBays` not renamed (offered `...CanBeReparked`).
+- TODO on `RemoveRedundantEdges` tested: without the call, 337 + 7 tests pass and no recording changes; moved
+  to just after tray assignment, `RetrieveJob.QueuedRetrievesWithAgvUnderEmptyTrayInBay` records a different
+  plan (job_id 1002 vs 1001), no failure. TODO replaced by "Runs after AGV assignment: removing redundant
+  edges before it changes the plan." Call kept.
+- Folded into commits 5 and 8; commit 8 body reworded. Gate: build 0 warnings, scheduler 337 with recording
+  check, advanced 7, planner_core 24, tidy 0. Backup branch `backup-a6d49b1b2`.
+- Pending: Jon's force push; PR body needs the failure-text line under behaviour changes.
+- 2026-12-05, later: Jon renamed `CheckRetrievedTraysCanLeaveBays` → `CheckRetrievedTraysCanBeReparked` (and the
+  private `...From` helper). All four files folded into commit 8, tests included, so commits 5-7 still build
+  with the old name. Gate and tidy clean; local tip `c4e6af39a`, origin at `859bb4f26` until Jon force-pushes.
+  Backup `backup-859bb4f26`. Commit 8's body and the PR's Renames section do not mention this rename yet.
+- 2026-12-07: Jon extended `is_agv_loaded` → `is_agv_carrying_tray` to `cost_functions` and `motion_planner`
+  (29 uses, 6 files; parameter and local names only). Amended into commit 8 with a message paragraph. Gate:
+  build 0 warnings, cost_functions 32, motion_planner 89, scheduler 337 with recording check, advanced 7,
+  planner_core 24, tidy 0. Local tip `504777648`, origin at `c4e6af39a` until Jon force-pushes. Backup
+  `backup-c4e6af39a`. PR Renames line still says the two packages keep the old name.
+- 2026-12-07 (later): Jon force-pushed `504777648`, PR body updated (Renames line covers all three packages),
+  `backup-c4e6af39a` deleted. Greptile reviewed `504777648`: 5/5, no actionable findings, no inline threads.
+  PR #1130 is no longer a draft. Then the #1098 session, at Jon's request, rebased the branch onto main
+  `926e6d38d` (PR #1100, GarageStateStore, `src/central` + one interfaces msg comment + a doc) in its scratchpad
+  worktree and force-pushed: `504777648` -> `150c14777`. Verified here: range-diff shows all 8 commits `=`, the
+  tree difference equals main's 15-file diff, local branch == origin. New hashes: `c521c4406`, `7431cc464`,
+  `fc10c2c32`, `6344620b2`, `d6c33d4bf`, `7e825e72a`, `24d1ce8a1`, `150c14777`. Not built or tested on the new
+  base.
+- 2026-12-07 (gate on the rebased tip `150c14777`, on Jon's word): build of scheduler, scheduler_advanced_tests,
+  cost_functions, motion_planner 0 warnings; with `SCHEDULER_CHECK_RECORDINGS=1` scheduler 337, advanced 7,
+  planner_core 24, cost_functions 32, motion_planner 89, 0 failures; tidy 0. `central` (the package main's
+  new commits touch) and the sim suite were not rerun. `~/volley` switched back to
+  `jmg/SW2-1350/collision-table-flat` afterwards.
+- 2026-12-07 (second rebase): #1098 (SW2-1350, collision table flat lists + binary cache) merged as main
+  `735506e60`; the #1098 session rebased this branch onto it and force-pushed: `150c14777` -> `714d05a86`.
+  Verified here: range-diff all 8 `=`, tree difference equals main's 21-file diff, local branch == origin.
+  New hashes: `8c4ba0d31`, `3923be455`, `90793c18c`, `d19b11165`, `58f2050da`, `ee42f63d7`, `d42720c41`,
+  `714d05a86`. Main's change this time reaches the planner's inputs (common_ros collision table,
+  `motion_planner/src/traversability_mask.cpp`), so the gate on `150c14777` does not cover it: not built or
+  tested on `714d05a86`. `~/volley` is checked out on `main`.
