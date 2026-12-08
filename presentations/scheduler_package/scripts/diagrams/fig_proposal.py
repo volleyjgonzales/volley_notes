@@ -28,15 +28,15 @@ def _lane(d: Doc, x, y, w, h, title, color):
 @figure("58_tray_dataflow", "Tray assignment data flow, today vs proposed", DOC2)
 def tray_dataflow():
     d = Doc("58_tray_dataflow", "How tray assignment reads and writes PlanContext",
-            "Today AssignTrays writes ctx throughout its loop. Proposed: Solve reads an Input, returns a "
-            "Result, and ApplyTrayAssignment writes ctx once.")
+            "Today AssignTrays writes ctx throughout its loop. Proposed: AssignTrays reads an Input, works "
+            "on a private copy of the DAG and returns an AssignedPlan.")
     W = 1440
-    ctx_lines = ["initial_state", "event_dag", "first_event_by_tray"]
+    ctx_lines = ["initial_state", "event_dag", "first_event_by_tray", "agv_evictions"]
 
     # ---- lane 1: today ----
     y0 = 0
-    _lane(d, 0, y0, W, 210, "today", T.muted)
-    c1 = card(d, 24, y0 + 48, 230, 140, title="PlanContext", accent=CTX, lines=ctx_lines,
+    _lane(d, 0, y0, W, 230, "today", T.muted)
+    c1 = card(d, 24, y0 + 48, 230, 162, title="PlanContext", accent=CTX, lines=ctx_lines,
               sub="ctx, owned by Plan()")
     s1 = card(d, 580, y0 + 48, 340, 140, title="AssignTrays(ctx)", accent=SOLVE, sub="Scheduler member",
               lines=["loop over the DAG; decides via", "tray_assignment free functions"], mono_lines=False)
@@ -45,47 +45,47 @@ def tray_dataflow():
     connect(d, [(s1.x0, c1.y0 + 104), (c1.x1, c1.y0 + 104)], kind="flow", color=WRITE,
             label="writes during the loop", label_at=((c1.x1 + s1.x0) / 2, c1.y0 + 88))
     note(d, s1.x1 + 30, y0 + 48, W - s1.x1 - 54,
-         "AddEvent, AddDependency, SetTrayId / SetDest on events, first_event_by_tray[...] happen inside the loop "
-         "and inside AssignDestinationAndUnblockingMoves. A failure halfway leaves ctx half-edited.",
+         "AddEvent, AddDependency, SetTrayId / SetDestination on existing events, first_event_by_tray[...] and "
+         "agv_evictions happen inside the loop and its two helpers. A failure halfway leaves ctx half-edited.",
          title="Writes are spread out", accent=WRITE)
 
     # ---- lane 2: proposed ----
-    y1 = 250
+    y1 = 270
     H2 = 330
     _lane(d, 0, y1, W, H2, "proposed", SOLVE)
-    c2 = card(d, 24, y1 + 52, 230, 140, title="PlanContext", accent=CTX, lines=ctx_lines,
+    c2 = card(d, 24, y1 + 52, 230, 162, title="PlanContext", accent=CTX, lines=ctx_lines,
               sub="ctx, owned by Plan()")
     # Solve box with nested Pass
     sx, sy, sw_, sh = 440, y1 + 52, 330, 232
     d.rect(sx, sy, sw_, sh, rx=10, fill=T.card, stroke=SOLVE, sw=1.5)
-    d.text(sx + 16, sy + 20, "DefaultSolver::Solve(input) const", size=13, family="mono", weight=600, fill=SOLVE)
-    d.text(sx + 16, sy + 40, "reads only; never writes ctx", size=S.small, fill=T.muted)
+    d.text(sx + 16, sy + 20, "AssignTrays(services, input)", size=13, family="mono", weight=600, fill=SOLVE)
+    d.text(sx + 16, sy + 40, "free function; never writes ctx or its events", size=S.small, fill=T.muted)
     px, py = sx + 16, sy + 56
     d.rect(px, py, sw_ - 32, 98, rx=8, fill=T.tint(PASS, 0.10, T.bg), stroke=PASS, sw=1.3)
-    d.text(px + 12, py + 16, "Pass  (private, one per call)", size=12, family="mono", weight=600, fill=PASS)
-    for i, ln in enumerate(["working_state_", "freeing_moves_, last_event_by_tray_", "result_  (built up here)"]):
+    d.text(px + 12, py + 16, "private copy  (one per call)", size=12, family="mono", weight=600, fill=PASS)
+    for i, ln in enumerate(["event_dag copy, tray moves cloned", "working_state, occupancy history",
+                            "today's loop writes here"]):
         d.text(px + 12, py + 38 + i * 19, ln, size=11.5, family="mono", fill=T.fg2)
     d.text(sx + 16, py + 116, "calls pure functions:", size=S.small, fill=T.muted)
     cx = sx + 16
-    for i, nm in enumerate(["ChooseEmptyTray", "FindTrayParkingPlan", "PlanRootMove", "..."]):
+    for i, nm in enumerate(["ChooseEmptyTray", "ChooseTrayParkingPlan", "PlanRootMove", "..."]):
         if i == 2:
             cx = sx + 16
         b = chip(d, cx, py + 140 + (i // 2) * 26, nm, PURE, size=11)
         cx = b.x1 + 8
     s2 = BBox(sx, sy, sx + sw_, sy + sh)
-    r2 = card(d, 930, y1 + 52, 190, 140, title="Result", accent=SOLVE,
-              lines=["fills", "edits  (ordered)", "first_event_by_tray"], sub="returned by value")
-    a2 = card(d, 1170, y1 + 52, 246, 140, title="ApplyTrayAssignment(ctx, result)", accent=WRITE,
-              lines=["replay edits", "set fills", "cycle check"], mono_lines=False)
+    r2 = card(d, 930, y1 + 52, 190, 140, title="AssignedPlan", accent=SOLVE,
+              lines=["event_dag", "first_event_by_tray", "agv_evictions"], sub="returned by value")
+    a2 = card(d, 1170, y1 + 52, 246, 140, title="Plan()", accent=CTX,
+              lines=["keeps the returned plan", "builds the AGV stage's Input", "from it"], mono_lines=False)
     # arrows
-    connect(d, [(c2.x1, c2.y0 + 50), (s2.x0, c2.y0 + 50)], kind="flow", color=CTX, label="Input{const&, const&}",
+    connect(d, [(c2.x1, c2.y0 + 50), (s2.x0, c2.y0 + 50)], kind="flow", color=CTX, label="Input (const pointers)",
             label_at=((c2.x1 + s2.x0) / 2, c2.y0 + 34))
-    connect(d, [(s2.x1, r2.y0 + 50), (r2.x0, r2.y0 + 50)], kind="flow", color=SOLVE, label="Expected<Result>",
+    connect(d, [(s2.x1, r2.y0 + 50), (r2.x0, r2.y0 + 50)], kind="flow", color=SOLVE, label="Expected<AssignedPlan>",
             label_at=((s2.x1 + r2.x0) / 2, r2.y0 + 34))
     connect(d, [(r2.x1, r2.y0 + 50), (a2.x0, r2.y0 + 50)], kind="flow", color=SOLVE)
     yb = y1 + H2 - 26
-    connect(d, [(a2.cx, a2.y1), (a2.cx, yb), (c2.cx, yb), (c2.cx, c2.y1)], kind="flow", color=WRITE,
-            label="the only write to ctx", label_at=((a2.cx + s2.x1) / 2 + 40, yb))
+    d.text(c2.x0, yb, "ctx and its events are the same before and after the call", size=S.small, fill=T.muted)
     connect(d, [(r2.cx, r2.y1), (r2.cx, r2.y1 + 44)], kind="flow", color=T.muted, dash="5 4")
     d.text(r2.cx + 8, r2.y1 + 30, "on error: Plan fails", size=S.small, fill=T.muted)
     d.text(r2.cx + 8, r2.y1 + 46, "every job, ctx untouched", size=S.small, fill=T.muted)
@@ -94,11 +94,11 @@ def tray_dataflow():
         d.circle(x, y + 4, 10, fill=T.fg2, layer="top")
         d.text(x, y + 4.5, str(n), size=11, family="mono", weight=700, fill=T.bg, anchor="middle", layer="top")
     frame(d, title="How tray assignment reads and writes PlanContext",
-          subtitle="Same work, different place for the writes. (1) Plan builds a read-only Input from ctx. "
-                   "(2) Solve returns everything it decided as a Result. (3) ApplyTrayAssignment writes it into "
-                   "ctx in one step.",
+          subtitle="Same work, on a private copy. (1) Plan builds a read-only Input from ctx. "
+                   "(2) AssignTrays copies the DAG, clones the tray moves it may change, runs today's loop on the "
+                   "copy and returns it. (3) Plan passes the returned plan to AGV assignment.",
           badge_key="proposed",
-          legend=[("box", CTX, "PlanContext (owned by Plan)"), ("box", SOLVE, "solver / its return value"),
+          legend=[("box", CTX, "PlanContext (owned by Plan)"), ("box", SOLVE, "the stage / its return value"),
                   ("box", PASS, "private mutable state"), ("box", PURE, "pure function"),
                   ("arrow", WRITE, "writes ctx")])
     return d
