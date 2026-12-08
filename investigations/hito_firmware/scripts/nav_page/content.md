@@ -71,6 +71,12 @@ Each tick in `Step_Run` `[v]`:
 - A subscript $n$ counts the frames from one tape sensor, which arrive on their own clock. A subscript in
   parentheses, as in $\tilde{m}_{(2)}$, is a rank by size.
 - Angles are in degrees, as in the code. Lengths are in mm and speeds in mm/s.
+- A bar on a speed, a velocity or a yaw rate marks a target: $\bar{v}_t$ is the target travel speed and
+  $\bar{\mathbf{v}}_f$ is the velocity the law wants at the front wheel, not measured ones. On the two sensor
+  values $\bar{m}$ and $\bar{z}$ the bar means "after the driver's filter" instead.
+- The subscript $cmd$ marks a value sent to a wheel drive: $v_{cmd,f}$ is the speed commanded to the front wheel.
+  It equals $\bar{v}_t$ only while the wheel points along the travel axis.
+- A hat marks a unit vector, of length 1: $\hat{\mathbf{x}}$.
 - Numbers that remain in the equations are geometry or unit conversion, not settings: $90^\circ$, $180^\circ$,
   $\tfrac{1}{2}$ and $\pi / 180$.
 
@@ -78,7 +84,7 @@ Each tick in `Step_Run` `[v]`:
 
 - On **errors** ($e_{y,f}$, $e_{y,b}$) they mean the leading and trailing tape sensor in the direction of travel. The
   physical sensors swap roles with the travel mode (`:602-633`).
-- On **wheels** ($\mathbf{w}_f$, $v_f$, $\delta_f$ and the $b$ versions) they mean the physical front and back
+- On **wheels** ($\bar{\mathbf{v}}_f$, $v_{cmd,f}$, $\delta_f$ and the $b$ versions) they mean the physical front and back
   wheel, which never swap.
 
 **The error is named by axis.** The error vector is bold, $\mathbf{e} = [e_y, e_\theta]^\top$: where the body is
@@ -138,17 +144,18 @@ All config keys are under `INavMagDS` in `iconfig.yaml` unless noted, and are lo
 | $e_\theta$ | deg | Heading error: the body's heading minus the edge's heading, counter-clockwise positive | `m_angle_diff` |
 | $\Delta e_{y,k}$ | mm | Change in $e_y$ since the last tick, after its limit (a scalar) | `delta_dis_diff` |
 | $r_y$, $r_\theta$ | none | Lateral and heading corrections before their limits | |
-| $c_y$ | none | Lateral correction after its limit, as a fraction of $v$ | `dis_adj_v` |
-| $c_\theta$ | none | Heading correction after its limit, as a fraction of $v$ | `vf`, `vb` |
-| $\beta$ | deg | Travel direction in the body frame: 0 forward, 180 backward, 90 leftside, −90 rightside | `m_angle_base` |
-| $v$ | mm/s | Ramped travel speed of the body, never negative | `m_last_run_ctrl_speed` |
+| $c_y$ | none | Lateral correction after its limit, as a fraction of $\bar{v}_t$ | `dis_adj_v` |
+| $c_\theta$ | none | Heading correction after its limit, as a fraction of $\bar{v}_t$ | `vf`, `vb` |
+| $\beta$ | deg | Angle from the body's front $\hat{\mathbf{x}}$ to its travel axis $\hat{\mathbf{t}}$: 0 forward, 180 backward, 90 leftside, −90 rightside | `m_angle_base` |
+| $\bar{\omega}$ | rad/s | Target yaw rate of the body while tracking, counter-clockwise positive: $\bar{v}_t c_\theta / \rho$, which is $-\bar{v}_t k_a e_\theta / \rho$ inside the limit | Not a variable in the code; it follows from the rotate term |
+| $\bar{v}_t$ | mm/s | Target travel speed: how fast the body should move along its travel axis $\hat{\mathbf{t}}$. It comes from the speed ramp and is never negative. A wheel's commanded speed can be larger. | `m_last_run_ctrl_speed` |
 | $v_{edge}$ | mm/s | Speed the edge asks for | `m_cur_path->max_speed` |
 | $v_{cruise}$ | mm/s | Cruise speed for the edge, after the caps | `m_run_speed_limit` |
 | $v_{lim}$ | mm/s | Speed the ramp is heading for this tick | `current_speed_limit` |
 | $v_{end}$ | mm/s | Speed wanted at the end of the edge | `m_end_part_speed_limit` |
 | $d$ | mm | Remaining distance at which braking starts | `m_decelerate_distance` |
 | $s$ | mm | Distance travelled along the current edge | `m_segment_mileage` |
-| $v_f$, $v_b$ | mm/s | Drive speed commanded to the front and back wheel | `ctrl_decision_f[0]`, `ctrl_decision_b[0]` |
+| $v_{cmd,f}$, $v_{cmd,b}$ | mm/s | Drive speed commanded to the front and back wheel: the length of the wheel's target velocity, not the travel speed | `ctrl_decision_f[0]`, `ctrl_decision_b[0]` |
 | $\delta_f$, $\delta_b$ | deg | Steering angle commanded to the front and back wheel | `ctrl_decision_f[1]`, `ctrl_decision_b[1]` |
 | $\omega$ | deg/s | Yaw rate during rotation in place | `m_last_turn_ctrl_speed` |
 | $\Delta s_f$, $\Delta s_b$ | mm | Distance each wheel rolled in one tick | `steer_rt_pos_dev[0]`, `[1]` |
@@ -163,9 +170,14 @@ All config keys are under `INavMagDS` in `iconfig.yaml` unless noted, and are lo
 | $\mathbf{r}$ | $\mathbb{R}^2$ | $[r_y, r_\theta]^\top$ | Corrections before their limits |
 | $\mathbf{c}$ | $\mathbb{R}^2$ | $[c_y, c_\theta]^\top$ | Corrections after their limits |
 | $\mathbf{d}(\alpha)$ | $\mathbb{R}^2$ | $[\cos\alpha, \sin\alpha]^\top$ | Unit vector at angle $\alpha$ in the body frame |
-| $\hat{\mathbf{y}}$ | $\mathbb{R}^2$ | $[0, 1]^\top$ | Unit vector along the body's $+y$ axis |
-| $\mathbf{w}_f$, $\mathbf{w}_b$ | $\mathbb{R}^2$ | $[w_{i,1}, w_{i,2}]^\top$ | Velocity wanted at the front and back wheel, in the body frame, as a fraction of $v$ |
-| $\mathbf{u}$ | $\mathbb{R}^4$ | $[v_f, \delta_f, v_b, \delta_b]^\top$ | Input vector: what is sent to the two wheel drives each tick |
+| $\hat{\mathbf{x}}$, $\hat{\mathbf{y}}$ | $\mathbb{R}^2$ | $[1, 0]^\top$, $[0, 1]^\top$ in the body frame | Unit vectors fixed to the body: out of its front and out of its left side |
+| $\hat{\mathbf{x}}_e$, $\hat{\mathbf{y}}_e$ | $\mathbb{R}^2$ | $[1, 0]^\top$, $[0, 1]^\top$ in the edge frame | Unit vectors fixed to the edge: along the tape in the direction of travel, and to its left |
+| $\hat{\mathbf{t}}$ | $\mathbb{R}^2$ | $\mathbf{d}(\beta)$ in the body frame | Unit vector along the body's travel axis: the way the body moves when it applies no correction |
+| $\hat{\mathbf{z}}$ | none | Out of the floor plane | Unit vector pointing up out of the floor: the axis the body turns about, counter-clockwise positive |
+| $\mathbf{r}_f$, $\mathbf{r}_b$ | $\mathbb{R}^2$ | $\rho\,\hat{\mathbf{x}}$, $-\rho\,\hat{\mathbf{x}}$ | Position of the front and back wheel, from the body centre |
+| $\bar{\mathbf{v}}$ | $\mathbb{R}^2$ | $\bar{v}_t\,(\hat{\mathbf{t}} - c_y\,\hat{\mathbf{y}}_e)$ | Target velocity of the body centre, in mm/s. $c_y$ is $k_p e_y$ plus the derivative term, inside its limit. |
+| $\bar{\mathbf{v}}_f$, $\bar{\mathbf{v}}_b$ | $\mathbb{R}^2$ | $[\bar{v}_{i,1}, \bar{v}_{i,2}]^\top$ in the body frame | Target velocity at the front and back wheel, in mm/s: $\bar{\mathbf{v}}$ plus the part that comes from turning. Its length is the wheel speed $v_{cmd,i}$ and its angle from $\hat{\mathbf{x}}$ the steering angle $\delta_i$ |
+| $\mathbf{u}$ | $\mathbb{R}^4$ | $[v_{cmd,f}, \delta_f, v_{cmd,b}, \delta_b]^\top$ | Input vector: what is sent to the two wheel drives each tick |
 
 ### Matrices
 
@@ -180,14 +192,14 @@ All config keys are under `INavMagDS` in `iconfig.yaml` unless noted, and are lo
 
 ### The input vector, entry by entry
 
-$\mathbf{u} = [v_f, \delta_f, v_b, \delta_b]^\top \in \mathbb{R}^4$ is the only output of the navigation to the
+$\mathbf{u} = [v_{cmd,f}, \delta_f, v_{cmd,b}, \delta_b]^\top \in \mathbb{R}^4$ is the only output of the navigation to the
 drives (`:3291-3292`) `[v]`.
 
 | Entry | Symbol | Unit | Meaning |
 |---|---|---|---|
-| 1 | $v_f$ | mm/s | Rolling speed of the front wheel along the direction it is steered to. Positive in forward and leftside travel, negative in backward and rightside travel. |
+| 1 | $v_{cmd,f}$ | mm/s | Rolling speed of the front wheel along the direction it is steered to. Positive in forward and leftside travel, negative in backward and rightside travel. |
 | 2 | $\delta_f$ | deg | Steering angle of the front wheel in the body frame. 0° points along the body's forward axis and 90° along its $+y$ axis. |
-| 3 | $v_b$ | mm/s | Rolling speed of the back wheel, same convention as $v_f$ |
+| 3 | $v_{cmd,b}$ | mm/s | Rolling speed of the back wheel, same convention as $v_{cmd,f}$ |
 | 4 | $\delta_b$ | deg | Steering angle of the back wheel, same convention as $\delta_f$ |
 
 How each entry is computed is in step 5 of the tracking law, and how large each can get is in
@@ -197,12 +209,13 @@ How each entry is computed is in step 5 of the tracking law, and how large each 
   `Steer_B_Run_Dir`, both −1 in the sample config).
 - **In the driver**, each angle is clamped to $\pm\delta_{max}$ without reporting it
   (`iElement/src/tongyi_steer_wheel.cpp:34-37`) `[v]`.
-- **When $v = 0$**, both speeds are set to 0 and both angles keep their last values (`:1753-1759`).
+- **When $\bar{v}_t = 0$**, both speeds are set to 0 and both angles keep their last values (`:1753-1759`).
 
 ## Vehicle and measurements
 
-- **Wheels:** two steer-drive wheels on the body centre line, one in front and one behind, each $\rho$ from the
-  centre.
+- **Wheels:** two steer-drive wheels, one in front of the body centre and one behind. The code has them on the
+  body's $x$ axis, each $\rho$ from the centre; Hito's wheel drawing has them slightly off it (see
+  [The law as kinematics](#the-law-as-kinematics)).
 - **Sensors:** four tape sensors. Forward and backward travel use the front / back pair; strafing uses the left /
   right pair. The pair and its spacing $\ell$ are chosen in `initModeRelatedParams` (`:592`) `[v]`.
 - **Travel mode:** forward, backward, leftside or rightside, from the edge's orientation (`getMainPathMoveMode`,
@@ -321,9 +334,9 @@ or vehicle code calls it.
 `[v]` for the frame and the driver. The sensor's own range and resolution are from its manual, by way of the sensor
 notes in [../hito_mag_sensors/README.md](../hito_mag_sensors/README.md).
 
-![The four tape sensors on the vehicle, and one sensor bar with its 16 sensing points and reading scale](../hito_mag_sensors/figures/agv_mag_sensor_layout.svg)
+![The four tape sensors on the vehicle, and one sensor bar with its 16 sensing points and reading scale](../hito_mag_sensors/figures/agv_mag_sensor_layout.svg "Panel A is the vehicle seen from above, with its four tape sensors: front, back, left and right. Panel B is one sensor bar: 16 sensing points 10 mm apart, and the scale of the reading it sends, from −75 to +75 mm.")
 
-Panel B of the figure is one sensor bar: 16 sensing points 10 mm apart, and the reading scale from −75 to +75 mm.
+Panel B of @fig:agv-mag-sensor-layout@ is the sensor bar that @fig:sensor-bar@ lets you move the tape under.
 
 <!-- widget: sensor-bar -->
 
@@ -516,7 +529,7 @@ together" means: left counts 1, middle counts 2, right counts 4.
 |---|---|---|---|
 | Map | A fixed point on the floor, from `map.json` | $x_{map}$ and $y_{map}$ of the node coordinates | The reported pose. Each edge runs at its own heading in this frame. |
 | Edge | The start node of the current edge | $x_e$ along the edge toward its end node, $y_e$ to the left of it | Progress $s$ along $x_e$, and the true lateral offset $y_c$ and heading $e_\theta$ of the body |
-| AGV | The body centre | $x$ forward, $y$ to the left | Sensor and wheel positions, the travel direction $\beta$, and the wheel velocities $\mathbf{w}_f$, $\mathbf{w}_b$ |
+| AGV | The body centre | $x$ forward, $y$ to the left | Sensor and wheel positions, the travel direction $\beta$, and the target wheel velocities $\bar{\mathbf{v}}_f$, $\bar{\mathbf{v}}_b$ |
 
 The edge frame is used here to explain the error. The code does not name it; it keeps only $s$, $e_y$ and $e_\theta$. When
 the travel mode is not forward, the AGV's $x$ axis does not point along $x_e$: the travel direction $\beta$ does.
@@ -559,7 +572,7 @@ Putting these into the two formulas of the code gives
 - **The lateral error is $y_c / \cos e_\theta$,** the offset measured along the bars, not the perpendicular distance
   $y_c$. Inside the sensors' range the two differ by at most 0.02 mm when driving and 0.06 mm when strafing, with
   the sample values.
-- **Checked numerically** in all four travel modes, with the sensor positions from the layout figure: 80,000 random
+- **Checked numerically** in all four travel modes, with the sensor positions from @fig:agv-mag-sensor-layout@: 80,000 random
   poses, and both identities held to rounding error.
 - **What it relies on:** the tape is straight between the two sensors; each bar is at right angles to the travel
   axis; and the two sensors are $\ell / 2$ either side of the body centre. The sample $\ell$ values are exactly
@@ -572,7 +585,95 @@ Putting these into the two formulas of the code gives
 
 ## Tracking law on straight edges
 
-`calc_ctrl_decision` (`:1636-1765`) `[v]`.
+The law is read here in two passes. The first is kinematics: what the body is asked to do, and what that means at
+each wheel. The second is the code, `calc_ctrl_decision` (`:1636-1765`), with each of its terms matched to the first
+pass.
+
+### The law as kinematics
+
+`[i]`: the code does not state the law this way. The equations below give the same wheel commands as the code's;
+[the second pass](#the-same-law-as-the-code-computes-it) shows the match term by term.
+
+**Three unit vectors carry all the geometry.**
+
+| Unit vector | Fixed to | Points |
+|---|---|---|
+| $\hat{\mathbf{y}}_e$ | The edge | To the left of the tape, looking along the travel direction. Its partner $\hat{\mathbf{x}}_e$ points along the tape. |
+| $\hat{\mathbf{t}}$ | The body | Along the body's travel axis: out of its front when driving forward, out of its left side when strafing left, and so on. It is at the angle $\beta$ from the body's front $\hat{\mathbf{x}}$, and the travel mode sets $\beta$. |
+| $\hat{\mathbf{y}}$ | The body | Out of the body's left side. |
+
+**The two errors say where the body is against the tape.**
+
+- **$e_y$ is the lateral error:** how far the body centre is to the left of the tape, along $\hat{\mathbf{y}}_e$.
+- **$e_\theta$ is the heading error:** the angle from the tape direction $\hat{\mathbf{x}}_e$ round to the travel
+  axis $\hat{\mathbf{t}}$. With no heading error the travel axis lies along the tape.
+
+**What the body is asked to do.** A rigid body on the floor has a velocity and a yaw rate, and the law sets a target
+for each. Each error is multiplied by a gain, $k_p$ for the lateral error and $k_a$ for the heading error, and
+$\bar{v}_t$ is the travel speed from the speed ramp:
+
+```math
+\bar{\mathbf{v}} = \bar{v}_t \left(\hat{\mathbf{t}} - k_p\, e_y\, \hat{\mathbf{y}}_e\right),
+\qquad
+\bar{\omega} = -\frac{\bar{v}_t\, k_a\, e_\theta}{\rho}
+```
+
+| Part | What it asks for |
+|---|---|
+| $\bar{v}_t\, \hat{\mathbf{t}}$ | Travel: move along the body's travel axis at the travel speed |
+| $-\bar{v}_t\, k_p\, e_y\, \hat{\mathbf{y}}_e$ | Slide: move straight towards the tape, in proportion to the lateral error. It is zero on the tape and changes side with the error. |
+| $\bar{\omega}$ | Turn: rotate about the body centre, in proportion to the heading error, in rad/s. Counter-clockwise is positive, so the minus sign turns the travel axis back onto the tape. |
+
+$k_p e_y$ and $k_a e_\theta$ are plain numbers, fractions of the travel speed. The code also adds a small derivative
+term to the first and holds each within a limit. The second pass names the results $c_y$ and $c_\theta$; steps 1 to
+3 there give them in full.
+
+**What each wheel is asked to do.** A point fixed to a rigid body, at position $\mathbf{r}$ from its centre, moves
+with the centre's velocity plus a part from the turning, $\bar{\omega}\, \hat{\mathbf{z}} \times \mathbf{r}$:
+at right angles to $\mathbf{r}$ and in proportion to its length. $\hat{\mathbf{z}}$ points up out of the floor.
+The wheels are at $\mathbf{r}_f = \rho\, \hat{\mathbf{x}}$ and $\mathbf{r}_b = -\rho\, \hat{\mathbf{x}}$, so:
+
+```math
+\bar{\mathbf{v}}_f = \bar{\mathbf{v}} + \bar{\omega}\, \hat{\mathbf{z}} \times \mathbf{r}_f = \bar{\mathbf{v}} + \bar{\omega} \rho\, \hat{\mathbf{y}},
+\qquad
+\bar{\mathbf{v}}_b = \bar{\mathbf{v}} + \bar{\omega}\, \hat{\mathbf{z}} \times \mathbf{r}_b = \bar{\mathbf{v}} - \bar{\omega} \rho\, \hat{\mathbf{y}}
+```
+
+Turning adds a velocity of $\bar{\omega} \rho = -\bar{v}_t k_a e_\theta$ along $\hat{\mathbf{y}}$ at the front wheel and
+takes the same away at the back wheel. That is the only difference between the two wheels.
+
+**The wheel commands are each target velocity as a speed and an angle.** For each wheel $i \in \{f, b\}$, the drive
+speed $v_{cmd,i}$ is the length of $\bar{\mathbf{v}}_i$ and the steering angle $\delta_i$ is the angle from the body's
+front $\hat{\mathbf{x}}$ round to $\bar{\mathbf{v}}_i$:
+
+```math
+v_{cmd,i} = \lVert \bar{\mathbf{v}}_i \rVert, \qquad \delta_i = \angle\!\left(\hat{\mathbf{x}},\ \bar{\mathbf{v}}_i\right)
+```
+
+@fig:wheel-vectors@ builds this up one piece at a time.
+
+<!-- widget: wheel-vectors -->
+
+**Where the wheels are.** The config gives each wheel a distance and an angle from the body centre (keys
+`auto_f_rho`, `auto_f_theta`, `auto_b_rho`, `auto_b_theta`), and the code takes the turning part at right angles
+to that position (`:1715-1716`) `[v]`. The sample config has 876 mm at 0° and at 180°: both wheels on the body's
+$x$ axis, which is where $\mathbf{r}_f = \rho\, \hat{\mathbf{x}}$ and $\mathbf{r}_b = -\rho\, \hat{\mathbf{x}}$
+come from. Hito's wheel location drawing, which @fig:agv-mag-sensor-layout@ follows, has the wheel centres at
+(905, 76.5) and (−905, −76.5) mm instead. With those positions the turning part would be 4.8° off
+$\hat{\mathbf{y}}$ and 3.7% longer `[i]`. @fig:cross-product@ shows the cross product in three dimensions, with
+either set of positions.
+
+<!-- widget: cross-product -->
+
+**One departure from the usual form.** A path-following law would usually ask for travel along the tape,
+$\bar{v}_t\, \hat{\mathbf{x}}_e$. This law asks for travel along the body's own travel axis, $\bar{v}_t\, \hat{\mathbf{t}}$. The two
+differ by the heading error, so while the body is turned it also drifts across the tape at $\bar{v}_t \sin e_\theta$.
+[What the law does to the body](#what-the-law-does-to-the-body) works out the effect.
+
+### The same law, as the code computes it
+
+`calc_ctrl_decision` (`:1636-1765`) `[v]`. The code works in the body frame, with every velocity divided by $\bar{v}_t$
+until the last step.
 
 **Step 1: how fast the lateral error is changing** (`:1668-1673`). This is the input to the derivative term in
 step 2. $\Delta e_{y,k}$ is a scalar: the change in the lateral offset $e_y$ since the last tick, held within
@@ -633,42 +734,67 @@ r_\theta & \text{if } -c_{\theta,max} \le r_\theta \le c_{\theta,max} \\
 \end{cases}
 ```
 
-**Step 4: the velocity wanted at each wheel** (`:1720-1734`). $\mathbf{w}_f, \mathbf{w}_b \in \mathbb{R}^2$ are each
-the sum of three vectors in the body frame:
+**Step 4: the target velocity at each wheel** (`:1720-1734`). In the notation of @fig:wheel-vectors@, each wheel
+gets the body's target velocity, which is travel plus slide, and then its own turning part:
 
 ```math
-\mathbf{w}_f = \mathbf{d}(\beta) + c_y\, \mathbf{d}(\beta - e_\theta - 90^\circ) + c_\theta\, \hat{\mathbf{y}}
+\bar{\mathbf{v}}_f = \underbrace{\bar{v}_t \left(\hat{\mathbf{t}} - k_p e_y\, \hat{\mathbf{y}}_e\right)}_{\bar{\mathbf{v}}}
+\; \underbrace{-\; \bar{v}_t\, k_a e_\theta\, \hat{\mathbf{y}}}_{\bar{\omega}\, \hat{\mathbf{z}} \times \mathbf{r}_f}
 ```
 
 ```math
-\mathbf{w}_b = \mathbf{d}(\beta) + c_y\, \mathbf{d}(\beta - e_\theta - 90^\circ) - c_\theta\, \hat{\mathbf{y}}
+\bar{\mathbf{v}}_b = \underbrace{\bar{v}_t \left(\hat{\mathbf{t}} - k_p e_y\, \hat{\mathbf{y}}_e\right)}_{\bar{\mathbf{v}}}
+\; \underbrace{+\; \bar{v}_t\, k_a e_\theta\, \hat{\mathbf{y}}}_{\bar{\omega}\, \hat{\mathbf{z}} \times \mathbf{r}_b}
 ```
 
-| Term | What it is |
-|---|---|
-| $\mathbf{d}(\beta)$ | Travel: a unit vector along the travel direction, the same on both wheels |
-| $c_y \mathbf{d}(\beta - e_\theta - 90^\circ)$ | Slide: a push at right angles to the tape, the same on both wheels |
-| $\pm c_\theta \hat{\mathbf{y}}$ | Rotate: opposite sideways pushes on the two wheels, which turn the body about its centre |
+Both products are clamped. The code holds $k_p e_y$, with its small derivative term, within $\pm c_{y,max}$ and
+$k_a e_\theta$ within $\pm c_{\theta,max}$; steps 1 to 3 call the clamped values $c_y$ and $-c_\theta$, and the code's
+form below uses those names.
 
-Where the two directions come from:
-
-- **$\beta$ is the travel direction, measured from the body's $x$ axis:** 0° forward, 90° leftside, 180° backward,
-  −90° rightside. It is fixed for the whole edge. $\mathbf{d}(\beta)$ is the unit vector that points that way.
-- **$e_\theta$ is how far the body is turned from the tape.** Seen from the body, the tape therefore runs along
-  $\mathbf{d}(\beta - e_\theta)$: the travel direction turned back by the heading error.
-- **A further −90° gives the direction at right angles to the tape,** to the right of travel:
-  $\mathbf{d}(\beta - e_\theta - 90^\circ)$. The slide term pushes along it, so the body moves straight towards the
-  tape even while it is turned.
-
-<!-- widget: wheel-vectors -->
-
-The same thing as one product, with the mixing matrix $\mathbf{B} \in \mathbb{R}^{4 \times 3}$:
+**Applied in the code.** The code has no vectors, only their two components in the body frame. It writes each unit
+vector by its angle from the body's front, with $\mathbf{d}(\alpha) = [\cos\alpha, \sin\alpha]^\top$:
 
 ```math
-\begin{bmatrix} \mathbf{w}_f \\ \mathbf{w}_b \end{bmatrix}
-= \mathbf{B} \begin{bmatrix} 1 \\ c_y \\ c_\theta \end{bmatrix},
+\hat{\mathbf{t}} = \mathbf{d}(\beta), \qquad
+-\hat{\mathbf{y}}_e = \mathbf{d}(\beta - e_\theta - 90^\circ), \qquad
+\hat{\mathbf{y}} = \mathbf{d}(90^\circ) = \begin{bmatrix} 0 \\ 1 \end{bmatrix}
+```
+
+Putting these into the two equations above gives what the code evaluates:
+
+```math
+\bar{\mathbf{v}}_f = \bar{v}_t \left[\, \mathbf{d}(\beta) + c_y\, \mathbf{d}(\beta - e_\theta - 90^\circ) + c_\theta\, \hat{\mathbf{y}} \,\right]
+```
+
+```math
+\bar{\mathbf{v}}_b = \bar{v}_t \left[\, \mathbf{d}(\beta) + c_y\, \mathbf{d}(\beta - e_\theta - 90^\circ) - c_\theta\, \hat{\mathbf{y}} \,\right]
+```
+
+The code builds the sum in the brackets here, one component at a time, and multiplies by $\bar{v}_t$ in step 5; the result
+is the same.
+
+How the two forms match, term by term `[v]` for the code column:
+
+| In the notation of @fig:wheel-vectors@ | In the code's form | In the code | Why they are the same |
+|---|---|---|---|
+| Travel, $\hat{\mathbf{t}}$ | $\mathbf{d}(\beta)$ | `cos` and `sin` of `m_angle_base` | The travel axis is at the angle $\beta$ from the body's front |
+| Slide, $-k_p e_y\, \hat{\mathbf{y}}_e$ | $c_y\, \mathbf{d}(\beta - e_\theta - 90^\circ)$ | `dis_adj_v` times `cos` and `sin` of `dis_adj_angle`, which is `m_angle_base - m_angle_diff - 90` | Seen from the body, the tape runs along $\mathbf{d}(\beta - e_\theta)$: the travel axis turned back by the heading error. A further −90° is the right of the tape, which is $-\hat{\mathbf{y}}_e$. |
+| Turning part, $\bar{\omega}\, \hat{\mathbf{z}} \times \mathbf{r}_f$ and $\bar{\omega}\, \hat{\mathbf{z}} \times \mathbf{r}_b$ | $+c_\theta\, \hat{\mathbf{y}}$ and $-c_\theta\, \hat{\mathbf{y}}$ | `vf` and `vb` times `cos` and `sin` of `angle_adj_angle[0]` and `[1]`, which are the wheel's angle plus 90° | $\bar{\omega} = \bar{v}_t c_\theta / \rho$ and the wheels are at $\pm\rho\, \hat{\mathbf{x}}$, so the cross product is $\pm \bar{v}_t c_\theta\, \hat{\mathbf{y}}$ |
+| $\bar{\mathbf{v}}_f / \bar{v}_t$, $\bar{\mathbf{v}}_b / \bar{v}_t$ | The sums in the brackets | `vx_f`, `vy_f` and `vx_b`, `vy_b` | The code keeps the two components of each sum |
+| $k_p e_y$, $-k_a e_\theta$ | $c_y$, $c_\theta$ | `dis_adj_v`, and `vf`, `vb` | The same products after clamping, with the derivative term added to the first (steps 1 to 3) |
+
+The same thing as one product, with the mixing matrix $\mathbf{B} \in \mathbb{R}^{4 \times 3}$, in both forms:
+
+```math
+\begin{bmatrix} \bar{\mathbf{v}}_f \\ \bar{\mathbf{v}}_b \end{bmatrix}
+= \bar{v}_t\, \mathbf{B} \begin{bmatrix} 1 \\ c_y \\ c_\theta \end{bmatrix},
 \qquad
 \mathbf{B} =
+\begin{bmatrix}
+\hat{\mathbf{t}} & -\hat{\mathbf{y}}_e & \hat{\mathbf{y}} \\
+\hat{\mathbf{t}} & -\hat{\mathbf{y}}_e & -\hat{\mathbf{y}}
+\end{bmatrix}
+=
 \begin{bmatrix}
 \mathbf{d}(\beta) & \mathbf{d}(\beta - e_\theta - 90^\circ) & \hat{\mathbf{y}} \\
 \mathbf{d}(\beta) & \mathbf{d}(\beta - e_\theta - 90^\circ) & -\hat{\mathbf{y}}
@@ -676,25 +802,26 @@ The same thing as one product, with the mixing matrix $\mathbf{B} \in \mathbb{R}
 ```
 
 If the two wheels were at different distances from the centre, the nearer wheel's $c_\theta$ would be scaled by the
-ratio of the distances (`:1689-1712`). The sample config gives both the same $\rho$.
+ratio of the distances (`:1689-1712`). That is what $\bar{\omega}\, \hat{\mathbf{z}} \times \mathbf{r}$ requires: the
+turning part grows with the distance from the centre. The sample config gives both the same $\rho$.
 
-**Step 5: the input vector** (`:1736-1762`). $v$ is the travel speed of the body for this tick. It comes from the
-speed ramp in [Speed planning](#speed-planning) and does not depend on the tracking error. For each wheel
-$i \in \{f, b\}$:
+**Step 5: the input vector** (`:1736-1762`). $\bar{v}_t$ is the travel speed of the body for this tick. It comes from the
+speed ramp in [Speed planning](#speed-planning) and does not depend on the tracking error. The two commands for a
+wheel are its target velocity written as a length and an angle. For each wheel $i \in \{f, b\}$:
 
 ```math
-v_i = v\, \lVert \mathbf{w}_i \rVert, \qquad \delta_i = \operatorname{atan2}(w_{i,2},\ w_{i,1}),
+v_{cmd,i} = \lVert \bar{\mathbf{v}}_i \rVert, \qquad \delta_i = \operatorname{atan2}(\bar{v}_{i,2},\ \bar{v}_{i,1}),
 \qquad
-\mathbf{u} = \begin{bmatrix} v_f \\ \delta_f \\ v_b \\ \delta_b \end{bmatrix} \in \mathbb{R}^4
+\mathbf{u} = \begin{bmatrix} v_{cmd,f} \\ \delta_f \\ v_{cmd,b} \\ \delta_b \end{bmatrix} \in \mathbb{R}^4
 ```
 
-For backward and rightside travel the code then negates $v_i$ and adds 180° to $\delta_i$:
+For backward and rightside travel the code then negates $v_{cmd,i}$ and adds 180° to $\delta_i$:
 
 ```math
-(v_i,\ \delta_i) \leftarrow
+(v_{cmd,i},\ \delta_i) \leftarrow
 \begin{cases}
-(-v_i,\ \delta_i + 180^\circ) & \text{if the mode is backward or rightside} \\
-(v_i,\ \delta_i) & \text{if the mode is forward or leftside}
+(-v_{cmd,i},\ \delta_i + 180^\circ) & \text{if the mode is backward or rightside} \\
+(v_{cmd,i},\ \delta_i) & \text{if the mode is forward or leftside}
 \end{cases}
 ```
 
@@ -707,32 +834,56 @@ gives the direction.
 
 `[i]`, derived from step 4.
 
-**Why the wheel speed is $v \lVert \mathbf{w}_i \rVert$.** $\mathbf{w}_i$ is the velocity wanted at the wheel, in
-units of $v$. Its travel term has length 1, so with no correction the wheel rolls at exactly $v$. A correction adds
-a second component, and the wheel then has to move diagonally: its speed is the length of the sum of the components,
-which is the square root of the sum of their squares.
+**The two travel cases, read off the geometry.** Write each wheel's target velocity, in units of $\bar{v}_t$, as its part
+along the body's $x$ axis and its part along the body's $y$ axis. With $e_\theta$ small the tape lies along the travel
+axis, so the lateral term is square to travel, and the heading term is always along the body's $y$ axis:
 
-Writing step 4 out for the two cases, with $e_\theta$ small:
-
-| Case | $\mathbf{w}_f$ | $\mathbf{w}_b$ |
+| Case | Front wheel, $\bar{\mathbf{v}}_f / \bar{v}_t$ | Back wheel, $\bar{\mathbf{v}}_b / \bar{v}_t$ |
 |---|---|---|
-| Driving forward, $\beta = 0^\circ$ | $[1, c_\theta - c_y]^\top$ | $[1, -c_\theta - c_y]^\top$ |
-| Strafing left, $\beta = 90^\circ$ | $[c_y, 1 + c_\theta]^\top$ | $[c_y, 1 - c_\theta]^\top$ |
+| Driving forward: travel along the body's $x$ axis | $[1,\ -k_p e_y - k_a e_\theta]^\top$ | $[1,\ -k_p e_y + k_a e_\theta]^\top$ |
+| Strafing left: travel along the body's $y$ axis | $[k_p e_y,\ 1 - k_a e_\theta]^\top$ | $[k_p e_y,\ 1 + k_a e_\theta]^\top$ |
 
-- **Driving:** the 1 is along the travel direction, and both corrections are sideways. The front wheel's speed is
-  $v \sqrt{1 + (c_\theta - c_y)^2}$ and its steering angle is $\arctan(c_\theta - c_y)$.
-- **Strafing:** the travel direction is the body's $y$ axis, so the 1 is in the second entry. The rotation term
-  $c_\theta$ lies along the travel direction and changes the two wheels' speeds in opposite senses. The slide term
-  $c_y$ is at right angles to it. The front wheel's speed is $v \sqrt{c_y^2 + (1 + c_\theta)^2}$.
+Both products are clamped: the code holds $k_p e_y$, with its small derivative term, within $\pm c_{y,max}$ and
+$k_a e_\theta$ within $\pm c_{\theta,max}$ (steps 1 to 3). The expressions are for errors inside those limits.
 
-The largest values, when both corrections are at their limits with the signs that add:
+- **Driving: travel is along the body's $x$ axis and both terms push along its $y$ axis.** Each wheel's target
+  velocity is a right triangle: 1 forward and a sideways leg. The lateral term is the same sideways push on both
+  wheels, so both steer the same way and the body moves crabwise towards the tape. The heading term is an opposite
+  sideways push on the two wheels, so they steer opposite ways and the body turns. The front wheel's steering angle
+  is $-\arctan(k_p e_y + k_a e_\theta)$ and its speed is $\bar{v}_t \sqrt{1 + (k_p e_y + k_a e_\theta)^2}$.
+- **Strafing: travel is along the body's $y$ axis, so the 1 moves to the second entry.** The lateral term is now
+  along the body's $x$ axis, still square to travel, and steers both wheels the same way, away from 90°. The
+  heading term is still along the body's $y$ axis, which is now the travel direction, so it cannot steer anything:
+  it makes one wheel roll faster and the other slower, and that difference turns the body. The front wheel's speed
+  is $\bar{v}_t \sqrt{(k_p e_y)^2 + (1 - k_a e_\theta)^2}$.
+
+@fig:wheel-cases@ draws both cases, wheel by wheel.
+
+<!-- widget: wheel-cases -->
+
+**Why a wheel rolls faster than $\bar{v}_t$ while it corrects.** The law keeps the progress along the travel axis at $\bar{v}_t$
+and puts the corrections on top of it. When driving, a wheel's target velocity has a leg of $\bar{v}_t$ along travel and a
+sideways leg, and the wheel has to roll along the hypotenuse. By Pythagoras its speed is
+$\bar{v}_t \sqrt{1 + (\text{sideways leg})^2}$, which is $\bar{v}_t / \cos\delta$ for a wheel steered $\delta$ away from travel.
+Read the other way round, the wheel's speed projected back onto the travel axis is still $\bar{v}_t$. That is the point of
+the scaling: if the law held the wheel speed at $\bar{v}_t$ and only steered, the vehicle would slow to $\bar{v}_t \cos\delta$ along
+the edge every time it corrected.
+
+Two small departures from "exactly $\bar{v}_t$ along the edge":
+
+- **When strafing, the heading term lies along travel.** The two wheels then progress at $\bar{v}_t(1 - k_a e_\theta)$ and
+  $\bar{v}_t(1 + k_a e_\theta)$, which is what turns the body. Their average, the progress of the body centre, is still $\bar{v}_t$.
+- **The travel axis is turned from the tape by $e_\theta$.** Progress along the tape itself is $\bar{v}_t \cos e_\theta$,
+  within 0.5% of $\bar{v}_t$ for the heading errors the sensors can report.
+
+The largest values, when both products are at their limits with the signs that add:
 
 | | Driving forward or backward | Strafing | With the sample values |
 |---|---|---|---|
-| Wheel speed | $v \sqrt{1 + (c_{y,max} + c_{\theta,max})^2}$ | $v \sqrt{c_{y,max}^2 + (1 + c_{\theta,max})^2}$ | $1.22 v$ and $1.36 v$ |
+| Wheel speed | $\bar{v}_t \sqrt{1 + (c_{y,max} + c_{\theta,max})^2}$ | $\bar{v}_t \sqrt{c_{y,max}^2 + (1 + c_{\theta,max})^2}$ | $1.22 \bar{v}_t$ and $1.36 \bar{v}_t$ |
 | Steering angle away from its base | $\arctan(c_{y,max} + c_{\theta,max})$ | $\arctan\big(c_{y,max} / (1 - c_{\theta,max})\big)$ | 35.0° and 29.7° |
 
-- **The speed caps apply to $v$, not to the wheels.** A wheel can roll faster than $v_{max}$ by the factors above
+- **The speed caps apply to $\bar{v}_t$, not to the wheels.** A wheel can roll faster than $v_{max}$ by the factors above
   while a correction is active.
 - **The steering angle when strafing must stay inside the driver's limit:**
 
@@ -769,10 +920,10 @@ either side, so with $g = 0$:
 
 **The two travel cases look different at the wheels:**
 
-| | Lateral correction $c_y$ becomes | Heading correction $c_\theta$ becomes |
+| | The lateral term $k_p e_y$ becomes | The heading term $k_a e_\theta$ becomes |
 |---|---|---|
 | Forward / backward | The same steering angle on both wheels | Opposite steering angles |
-| Strafing | The same steering angle on both wheels, away from 90° | A speed difference, $v(1 + c_\theta)$ and $v(1 - c_\theta)$ |
+| Strafing | The same steering angle on both wheels, away from 90° | A speed difference, $\bar{v}_t(1 - k_a e_\theta)$ and $\bar{v}_t(1 + k_a e_\theta)$ |
 
 The block comment at `:1650-1652` describes the heading correction as a steering-angle change that must be kept
 small when strafing. For this wheel layout the code does the opposite: when strafing, the heading correction is a
@@ -780,7 +931,7 @@ speed difference, and it is the lateral correction that uses the steering range.
 
 ## What the law does to the body
 
-The body slides sideways at $v c_y$ and yaws at $v c_\theta / \rho$ (in rad/s), independently `[i]`.
+The body slides sideways at $\bar{v}_t c_y$ and yaws at $\bar{v}_t c_\theta / \rho$ (in rad/s), independently `[i]`.
 
 **Without correction**, per mm travelled, a heading error turns into lateral error, because the travel vector
 follows the body axis and not the tape. **With correction**, the slide reduces $e_y$ and the rotation reduces $e_\theta$.
@@ -811,17 +962,17 @@ $\mathbf{A} \in \mathbb{R}^{2 \times 2}$:
 | $a_{21} = 0$ | deg/mm per mm | Lateral error does not disturb heading | 0 |
 | $a_{22} = -180 k_a / (\pi \rho)$ | 1/mm | Heading error decays over $\pi \rho / (180 k_a)$ of travel | −0.0052; 191 mm |
 
-Because $\mathbf{c}$ is a fraction of $v$, the response is fixed per distance travelled, not per second. In time:
+Because $\mathbf{c}$ is a fraction of $\bar{v}_t$, the response is fixed per distance travelled, not per second. In time:
 
 ```math
-\frac{d\mathbf{e}}{dt} \approx v\, \mathbf{A}\, \mathbf{e},
+\frac{d\mathbf{e}}{dt} \approx \bar{v}_t\, \mathbf{A}\, \mathbf{e},
 \qquad
-\text{time constants } \frac{1}{k_p\, v} \ \text{ and } \ \frac{\pi \rho}{180\, k_a\, v}
+\text{time constants } \frac{1}{k_p\, \bar{v}_t} \ \text{ and } \ \frac{\pi \rho}{180\, k_a\, \bar{v}_t}
 ```
 
-With the sample values both are about $200 / v$ seconds:
+With the sample values both are about $200 / \bar{v}_t$ seconds:
 
-| Travel speed $v$ | Time constant |
+| Travel speed $\bar{v}_t$ | Time constant |
 |---|---|
 | 1000 mm/s | 0.2 s |
 | 400 mm/s | 0.5 s |
@@ -845,11 +996,11 @@ Other consequences `[i]`:
 **The ramp** (`:1593-1614`):
 
 ```math
-v_{k+1} =
+\bar{v}_{t,k+1} =
 \begin{cases}
-\min(v_k + a_{acc}\, t_s,\ v_{lim}) & \text{if } v_k < v_{lim} \\
-\max(v_k - a_{dec}\, t_s,\ v_{lim}) & \text{if } v_k > v_{lim} \\
-v_k & \text{if } v_k = v_{lim}
+\min(\bar{v}_{t,k} + a_{acc}\, t_s,\ v_{lim}) & \text{if } \bar{v}_{t,k} < v_{lim} \\
+\max(\bar{v}_{t,k} - a_{dec}\, t_s,\ v_{lim}) & \text{if } \bar{v}_{t,k} > v_{lim} \\
+\bar{v}_{t,k} & \text{if } \bar{v}_{t,k} = v_{lim}
 \end{cases}
 ```
 
@@ -879,7 +1030,7 @@ Loaded is one boolean, true when the lift is at the top (`GalaxyBattleShip/proje
 passing through. Braking starts when the remaining distance is below $d$ (`:1479`, `:1525`):
 
 ```math
-d = \frac{v}{a_{dec}} \cdot \frac{v + v_{end}}{2},
+d = \frac{\bar{v}_t}{a_{dec}} \cdot \frac{\bar{v}_t + v_{end}}{2},
 \qquad
 v_{lim} =
 \begin{cases}
@@ -889,7 +1040,7 @@ v_{cruise} & \text{otherwise}
 \end{cases}
 ```
 
-- **$d$ is longer than the exact distance** $(v^2 - v_{end}^2) / (2 a_{dec})$. With the sample values, from
+- **$d$ is longer than the exact distance** $(\bar{v}_t^2 - v_{end}^2) / (2 a_{dec})$. With the sample values, from
   1000 mm/s to $v_{min}$: 4458 mm against 4146 mm.
 - **Final approach:** the last $d_{stop}$ before a stop runs at $v_{min}$. Before a stop, $d$ is measured to the
   start of that approach.
@@ -926,7 +1077,7 @@ trailing wheel's speed is scaled so both wheels have the same speed along the bo
 ```math
 \delta_i = -(k_{p,arc}\, e_{y,i} + k_{d,arc}\, \Delta e_{y,i}) \quad \text{for } i \in \{l, t\},
 \qquad
-v_l = v, \qquad v_t = v \left\lvert \frac{\cos\delta_l}{\cos\delta_t} \right\rvert
+v_{cmd,l} = \bar{v}_t, \qquad v_{cmd,t} = \bar{v}_t \left\lvert \frac{\cos\delta_l}{\cos\delta_t} \right\rvert
 ```
 
 $e_{y,l} = e_{y,f}$ and $e_{y,t} = e_{y,b}$, and each $\Delta e_{y,i}$ is limited to $\pm\Delta e_{y,max}$ as in step 1. A wheel whose
@@ -983,6 +1134,9 @@ The first point is stated in the code. The rest are inferences `[i]`.
 - How fast do the steering axes respond? With the sample values the loop's time constant at 1000 mm/s is about
   0.2 s, which may be close to the steering lag.
 - What values does each vehicle's `iconfig.yaml` hold for the parameters above?
+- Where are the drive wheels? The sample config puts both on the body's $x$ axis, 876 mm from the centre. Hito's
+  wheel location drawing puts their centres at (905, 76.5) and (−905, −76.5) mm. If the drawing is right, the
+  turning part of each wheel command is about 5° off and 4% short.
 - Is $T_m$ 10 ms on every sensor of every vehicle? The filter's delay is a multiple of it. A CAN capture on the
   vehicle, or the sensor's configuration tool, would show it.
 - Which end of each sensor bar reads positive, and what does a sensor send at the edge of its range or over two

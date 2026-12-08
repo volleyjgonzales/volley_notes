@@ -139,6 +139,13 @@ figure { margin: 22px 0; }
 .static-fig { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 10px; }
 .static-fig img { display: block; width: 100%; height: auto; border-radius: 8px; background: #fff; }
 figcaption { color: var(--muted); font-size: 14px; margin-top: 8px; }
+.fig-cap { color: var(--ink); font-size: 14.5px; line-height: 1.5; margin: 10px 0 12px; }
+.fig-cap .fig-no { color: var(--strong); }
+h4 .fig-no { color: var(--muted); font-weight: 600; margin-right: 0.6em; }
+h4 .fig-no::after { content: "."; }
+.static-fig h4 { margin: 2px 4px 0; font-size: 16px; color: var(--strong); }
+.static-fig .fig-cap { margin: 10px 4px 4px; }
+a.figref { white-space: nowrap; }
 
 .widget { background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--primary);
           border-radius: 12px; padding: 16px 18px; }
@@ -229,6 +236,14 @@ figure.fs .fig-panel .controls { grid-template-columns: minmax(0, 1fr); }
 figure.fs .fig-panel .readout { font-size: 13px; }
 figure.fs .fig-panel .readout td { padding: 5px 8px; }
 figure.fs .fig-panel .readout td:first-child { white-space: normal; }
+/* a panel with nothing to operate goes under the picture; a side panel can be folded away */
+figure.fs.fig-slim, figure.fs.fig-nopanel { grid-template-columns: minmax(0, 1fr); }
+figure.fs.fig-slim { grid-template-rows: auto minmax(0, 1fr) auto; }
+figure.fs.fig-slim .fig-stage { grid-row: 2; }
+figure.fs.fig-slim .fig-panel { grid-column: 1; grid-row: 3; border-left: 0; border-top: 1px solid var(--border);
+                                max-height: 26vh; padding: 2px 16px 10px; }
+figure.fs.fig-nopanel .fig-pre, figure.fs.fig-nopanel .fig-panel { display: none; }
+figure.fs.fig-nopanel .fig-stage { grid-row: 2 / -1; }
 @media (max-width: 900px) {
   .fig-hint { display: none !important; }
   figure.fs .fig-head { flex-wrap: wrap; gap: 6px 12px; }
@@ -271,7 +286,20 @@ svg text.strong { fill: var(--ink); font-weight: 600; }
   body.nav-open #toc { transform: none; }
   main { padding: 18px 16px 100px; }
 }
+/* ---------- a figure built up in steps ---------- */
+.stepper { margin: 2px 0 12px; }
+.stepper .row .step-btn { min-width: 34px; padding: 4px 8px; text-align: center; }
+.btn:disabled { opacity: .45; cursor: default; }
+.key-hint { color: var(--muted); font-size: 13px; margin-left: 4px; }
+/* a three-dimensional view that is turned by dragging */
+svg.view3d { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+svg.view3d.turning { cursor: grabbing; }
+.btn:disabled:hover { border-color: var(--border); }
+.step-cap { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); padding: 9px 13px;
+            min-height: 8em; font-size: 14.5px; }
+.step-cap strong { display: block; margin-bottom: 3px; }
+.step-cap p { margin: 0; }
 @media print {
-  .topbar, #toc, #glossary, #pop, .chips, .fig-tools { display: none !important; }
+  .topbar, #toc, #glossary, #pop, .chips, .fig-tools, .stepper .row { display: none !important; }
   .layout { display: block; }
 }

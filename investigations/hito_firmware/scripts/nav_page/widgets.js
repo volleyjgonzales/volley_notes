@@ -32,7 +32,18 @@
   function deg(r) { return r * 180 / Math.PI; }
   function fmt(x, n) { var s = x.toFixed(n); return parseFloat(s) === 0 ? (0).toFixed(n) : s; }
   function hex2(n) { return ('0' + n.toString(16).toUpperCase()).slice(-2); }
+  // The caption under a figure: its number, then full sentences that say what the picture shows.
+  function figCaption(fig, html) {
+    fig.appendChild(H('figcaption', { class: 'fig-cap', html: '<b class="fig-no">Figure ' + fig.dataset.figNo + '.</b> ' + html }));
+  }
+  // "Figure N" for another figure on the page, as a link.
+  function figRef(name) {
+    var f = document.getElementById('fig-' + name);
+    return '<a class="figref" href="#fig-' + name + '">Figure ' + (f ? f.dataset.figNo : '?') + '</a>';
+  }
   function sy(base, sub) { return '<i>' + base + '</i>' + (sub ? '<sub>' + sub + '</sub>' : ''); }
+  // The target travel speed: v with a bar and the subscript t, for the travel axis.
+  var VT = '<i>v\u0304</i><sub>t</sub>';
 
   function slider(o) {
     var id = 'ctl' + (++uid);
@@ -68,7 +79,8 @@
   // Arrowheads shared by every figure.
   document.body.appendChild(S('svg', { width: 0, height: 0, style: 'position:absolute', 'aria-hidden': 'true' }, [
     S('defs', {}, [marker('ah-red', 'f-red'), marker('ah-green', 'f-green'), marker('ah-ink', 'f-ink'),
-                   marker('ah-accent', 'f-accent'), marker('ah-muted', 'f-muted'), marker('ah-primary', 'f-primary')])
+                   marker('ah-accent', 'f-accent'), marker('ah-muted', 'f-muted'), marker('ah-primary', 'f-primary'),
+                   marker('ah-strong', 'f-strong')])
   ]));
 
   // The AGV as the layout figure draws it (hito_mag_sensors/scripts/draw_layout.py and figkit.py): white
@@ -158,6 +170,10 @@
       flow.appendChild(H('div', { class: 'step' }, [H('b', {}, s[0]), H('span', {}, s[1])]));
     });
     fig.appendChild(flow);
+    figCaption(fig, 'The four phases the navigation goes through on every edge, from left to right. It first stops, rotates in place ' +
+      'to the new heading and sets the wheels. It then follows the tape under the tracking law and the speed ramp. ' +
+      'Near the end it brakes to a stop on the end tag, still tracking. Last it marks the edge complete and releases ' +
+      'it. The names in bold are the phase names in the code.');
   };
 
   // ------------------------------------------------------------------ sensor bar
@@ -166,8 +182,6 @@
     var st = { t: 12, w: 30 };
 
     fig.appendChild(H('h4', {}, 'One sensor bar: what it sends for a given tape position'));
-    fig.appendChild(H('p', { class: 'lede' }, 'Drag the tape or use the slider. The bar reports where the tape ' +
-      'centre is along its length, as a whole number of millimetres.'));
 
     var svg = S('svg', { viewBox: '0 0 900 236', role: 'img',
                          'aria-label': 'A sensor bar with 16 sensing points over a strip of magnetic tape' });
@@ -234,6 +248,10 @@
       select('Tape width', [['30', "30 mm (Hito's spec)"], ['50.8', '50.8 mm (2 in, Grid Tape Layout)']], '30',
         function (x) { st.w = parseFloat(x); draw(); })
     ]);
+    figCaption(fig, 'One sensor bar seen from above, with its 16 sensing points and the tape under it. Drag the tape or use the ' +
+      'slider to move it. The bar reports where the tape centre is along its length, as a whole number of ' +
+      'millimetres. The cards follow that reading on its way to the program: the position you set, the number the ' +
+      'sensor sends, the four bytes of the CAN frame, and the value the driver stores.');
     fig.appendChild(controls);
     fig.appendChild(H('div', { class: 'cards' }, [cT.el, cM.el, cF.el, cD.el]));
     fig.appendChild(H('p', { class: 'note', html: 'Inside ±75 mm the reading is the tape centre to the nearest ' +
@@ -307,8 +325,6 @@
     reset();
 
     fig.appendChild(H('h4', {}, "The driver's filter: five frames in, one value out"));
-    fig.appendChild(H('p', { class: 'lede' }, 'Each button adds one frame from the sensor; older frames move left. ' +
-      'Try one spike, then several "no tape" frames in a row.'));
     var next = H('input', { type: 'number', min: -75, max: 75, step: 1, value: 4, 'aria-label': 'Next reading in mm' });
     var gain = H('input', { type: 'number', min: -20, max: 20, step: 1, value: 0, 'aria-label': 'Offset g in mm' });
     gain.addEventListener('input', function () { g = parseFloat(gain.value) || 0; draw(); });
@@ -320,7 +336,7 @@
         'Add a spike (+40 mm)'),
       H('button', { type: 'button', class: 'btn', onclick: function () { push(0, false); } }, 'Add a "no tape" frame'),
       H('button', { type: 'button', class: 'btn', onclick: function () { push(NAV.sensor.m, NAV.sensor.seen); } },
-        'Take it from the sensor figure below'),
+        'Take it from Figure ' + document.getElementById('fig-sensor-bar').dataset.figNo),
       H('button', { type: 'button', class: 'btn', onclick: function () { reset(); draw(); } }, 'Reset')
     ]));
     fig.appendChild(H('div', { class: 'row' }, [H('span', { html: 'Offset ' + sy('g') + ' (config key <code>gain</code>)' }),
@@ -402,6 +418,11 @@
           '<span>The straight-edge law uses the value above anyway.</span>';
     }
     draw();
+    figCaption(fig, 'The driver\'s filter on a time line. The boxes are the last frames from one sensor, newest on the right, and the ' +
+      'marks under them are the navigation ticks. At each tick the driver sorts its window of five frames by size, ' +
+      'drops the smallest and the largest and averages the middle three; that average plus the offset is what the ' +
+      'navigation gets. Each button adds one frame and moves the older frames left. Try one spike, then several ' +
+      '"no tape" frames in a row.');
     fig.appendChild(H('p', { class: 'note' }, 'A frame marked ✕ saw no tape and is stored as 0. The spacing of the ' +
       'ticks is drawn for two frames per tick, which is what a 10 ms frame period gives with the 20 ms tick.'));
   };
@@ -415,8 +436,6 @@
     function byteX(k) { return xData + k * (8 * CW + BG); }
 
     fig.appendChild(H('h4', {}, 'One sensor frame, bit by bit'));
-    fig.appendChild(H('p', { class: 'lede' }, 'The boxes are the bits the program receives, in the order they arrive. ' +
-      'Thick lines separate the fields. Click a data bit to flip it, or use the controls, and read the decoding below.'));
 
     var svg = S('svg', { viewBox: '0 0 900 236', role: 'img',
                          'aria-label': 'A tape sensor CAN frame drawn as bit boxes: identifier, length and four data bytes' });
@@ -472,6 +491,9 @@
       ['R, M, L: the bits for the right, middle and left strip. Arrival order is left to right. The bits a CAN controller adds for ' +
        'arbitration and error checking are left out.']));
     fig.appendChild(svg);
+    figCaption(fig, 'One frame from a tape sensor, drawn as the bits the program receives, in the order they arrive. Thick lines ' +
+      'separate the fields. Click a data bit to flip it, or use the controls, and the table under them decodes the ' +
+      'frame the way the driver does.');
 
     // controls
     var sPos = slider({ label: 'Position in bytes 2 and 3', min: -75, max: 75, step: 1, value: 12, unit: 'mm',
@@ -585,9 +607,6 @@
     var st = { mode: 'forward', yc: 30, psi: 1.5, round: false };
 
     fig.appendChild(H('h4', {}, 'From two tape readings to the error: the geometry'));
-    fig.appendChild(H('p', { class: 'lede' }, 'Set where the vehicle really is over a straight tape. The figure ' +
-      'finds where the tape crosses each sensor bar, then applies the two formulas below and compares the result ' +
-      'with what you set.'));
 
     var svg = S('svg', { viewBox: '0 0 900 ' + HV, role: 'img',
                          'aria-label': 'Plan view of the vehicle over the tape, with the map, edge and AGV frames and two enlarged sensors' });
@@ -658,6 +677,10 @@
                       on: function (x) { st.yc = x; draw(); } });
     var sP = slider({ label: 'Body turned from the tape, ' + sy('e', 'θ'), min: -6, max: 6, step: 0.1, value: st.psi, digits: 1,
                       unit: '°', on: function (x) { st.psi = x; draw(); } });
+    figCaption(fig, 'The vehicle over a straight tape, seen from above. You set where the vehicle really is: how far its centre is ' +
+      'from the tape and how far it is turned. The figure finds where the tape crosses the leading and the trailing ' +
+      'sensor bar, which are the two readings the code gets. It then applies the two formulas below to those ' +
+      'readings and compares the errors they give with what you set.');
     fig.appendChild(H('div', { class: 'controls' }, [
       select('Travel mode', [['forward', 'Forward'], ['backward', 'Backward'], ['leftside', 'Leftside (strafe)'],
                              ['rightside', 'Rightside (strafe)']], st.mode, function (x) { st.mode = x; draw(); }),
@@ -677,8 +700,8 @@
     ]));
     var table = H('table', { class: 'readout' });
     fig.appendChild(H('div', { class: 'table-wrap' }, table));
-    fig.appendChild(H('p', { class: 'note', html: 'Drawn at the scale of the tracking-law figure, with the AGV as in ' +
-      'the layout figure. The two circles are enlarged five times. The edge frame has its origin at the start ' +
+    fig.appendChild(H('p', { class: 'note', html: 'Drawn at the scale of ' + figRef('tracking-law') + ', with the AGV as in ' +
+      figRef('agv-mag-sensor-layout') + '. The two circles are enlarged five times. The edge frame has its origin at the start ' +
       'node of the edge, which is outside the picture; its axes are drawn on the tape. The map frame is drawn ' +
       'turned to show that an edge can run at any heading in the map. Positive offsets are drawn to the left of ' +
       'travel, the convention this page assumes; it was not checked on a vehicle.' }));
@@ -773,45 +796,128 @@
   W['wheel-vectors'] = function (fig) {
     var P = { kp: 0.005, ka: 0.08, cymax: 0.4, ctmax: 0.3 };
     var BETA = { forward: 0, backward: 180, leftside: 90, rightside: -90 };
-    var st = { mode: 'forward', ey: 40, et: 10 };
-    // where the arrows start, chosen for each travel direction so that everything stays in the picture
-    var ORG = { forward: [395, 312], backward: [530, 312], leftside: [420, 468], rightside: [430, 262] };
-    var HV = 620, U = 235;
+    var st = { mode: 'forward', ey: 40, et: 10, step: 1 };
+    // The picture is built up in N steps; step ALL shows everything at full strength. STEP_OF says in which
+    // step each piece first appears, and FOCUS which pieces a step is about: the others are drawn faint.
+    var N = 8, ALL = 9;
+    var STEP_OF = { band: 1, edge: 1, bx: 1, by: 1, ey: 3, dir: 2, beta: 2, et: 3, travel: 4, slide: 5, body: 5, rot: 6, yaw: 6, sum: 7, delta: 8 };
+    var FOCUS = { 1: ['band', 'edge', 'bx', 'by'], 2: ['bx', 'dir', 'beta'], 3: ['band', 'edge', 'dir', 'et', 'ey'], 4: ['travel'],
+                  5: ['band', 'ey', 'edge', 'travel', 'slide', 'body'], 6: ['by', 'body', 'rot', 'yaw'], 7: ['body', 'rot', 'sum'], 8: ['bx', 'sum', 'delta'] };
+    // The picture is in the edge frame: the tape lies flat and travel is to the right, whatever the travel
+    // mode. It has two parts. Left: the AGV over the tape. Right, inside the frame ZM: the body centre
+    // enlarged, where the arrows are built, all starting at ORG.
+    var WV = 1040, HV = 560, U = 200;
+    var ZM = [436, 8, 1032, 552], ORG = [690, 288];
+    // the AGV: where the body centre is when it is on the tape, pixels per mm, pixels per unit of v, wheel
+    // distance in mm, how much the offset is enlarged, the radius of the lens, and a speed for the examples
+    var AC = [232, 270], KA = 0.113, UA = 64, RHO = 876, EX = 4, LENS = 34, VREF = 400;
+    // in the enlarged view: pixels per mm between the body centre and the tape
+    var SE = 1.4;
 
-    fig.appendChild(H('h4', {}, 'Step 4 as arrows: how the wheel velocities are built'));
-    fig.appendChild(H('p', { class: 'lede' }, 'The body frame, with every arrow drawn from one point. The thin ' +
-      'arrows are unit vectors, all as long as the travel arrow. The thick arrows are the terms of step 4, added ' +
-      'tip to tail: travel, then slide, then rotate, which has opposite signs on the two wheels.'));
+    fig.appendChild(H('h4', {}, 'The law as arrows: from the body\'s motion to the wheels'));
 
-    var svg = S('svg', { viewBox: '0 0 900 ' + HV, role: 'img',
-                         'aria-label': 'The unit vectors of step 4, the angles beta and e-theta, and the sums for the front and back wheels' });
-    function mk(tag, attrs) { var e = S(tag, attrs); svg.appendChild(e); return e; }
-    var wedgeB = mk('path', { class: 'f-ink', opacity: 0.09 }), wedgeE = mk('path', { class: 'f-ink', opacity: 0.09 });
+    var chips = [], capT = H('strong', {}), capP = H('p', {});
+    function go(k) { st.step = clamp(k, 1, ALL); draw(); }
+    var back = H('button', { type: 'button', class: 'btn', onclick: function () { go(st.step - 1); } }, '‹ Back');
+    var next = H('button', { type: 'button', class: 'btn', onclick: function () { go(st.step + 1); } }, 'Next ›');
+    for (var ci = 1; ci <= ALL; ci++) {
+      chips.push(H('button', { type: 'button', class: 'btn step-btn', 'data-step': ci, title: ci === ALL ? 'Show everything' : 'Step ' + ci,
+                               onclick: function () { go(parseInt(this.getAttribute('data-step'), 10)); } }, ci === ALL ? 'All' : String(ci)));
+    }
+    fig.appendChild(H('div', { class: 'stepper' }, [
+      H('div', { class: 'row' }, [H('span', {}, 'Build it up:'), back].concat(chips, [next, H('span', { class: 'key-hint' }, 'or the ← and → keys')])),
+      H('div', { class: 'step-cap', 'aria-live': 'polite' }, [capT, capP])
+    ]));
+
+    var svg = S('svg', { viewBox: '0 0 ' + WV + ' ' + HV, role: 'img',
+                         'aria-label': 'The AGV over the tape, and an enlarged view of its centre: the unit vectors of the edge and the body, the target velocity of the body, the part added by turning, and the target velocity at each wheel' });
+    function mk(tag, attrs, kids) { var e = S(tag, attrs, kids); svg.appendChild(e); return e; }
+
+    // ---- left: the AGV over the tape
+    mk('line', { class: 's-tape', 'stroke-width': 6, opacity: 0.75, x1: 6, y1: AC[1], x2: 426, y2: AC[1] });
+    var A = { agv: agvBody(KA, { chevronOpacity: 0.22 }) };
+    svg.appendChild(A.agv);
+    A.front = mk('text', { class: 'halo', 'text-anchor': 'middle', 'font-size': 12 }, ['front']);
+    A.off = mk('line', { class: 's-accent', 'stroke-width': 2 });
+    A.offDot = mk('circle', { r: 3, class: 'f-accent', cx: AC[0], cy: AC[1] });
+    A.x = mk('line', { class: 's-red', 'stroke-width': 1.5, 'marker-end': 'url(#ah-red)' });
+    A.y = mk('line', { class: 's-green', 'stroke-width': 1.5, 'marker-end': 'url(#ah-green)' });
+    A.dot = mk('circle', { r: 2.6, class: 'f-ink' });
+    A.xaxis = mk('line', { class: 's-red', 'stroke-width': 1.2, 'stroke-dasharray': '5 4', opacity: 0.7 });
+    ['f', 'b'].forEach(function (k) {
+      A['r' + k] = mk('line', { class: 's-ink', 'stroke-width': 2, 'marker-end': 'url(#ah-ink)' });
+      A['wheel' + k] = mk('g', {}, [S('rect', { x: -17, y: -6, width: 34, height: 12, rx: 3, class: 'f-ink', opacity: 0.85 })]);
+    });
+    ['f', 'b'].forEach(function (k) {
+      A['bv' + k] = mk('line', { class: 's-strong', 'stroke-width': 2.4, 'marker-end': 'url(#ah-strong)' });
+      A['wr' + k] = mk('line', { class: 's-accent', 'stroke-width': 2.6, 'marker-end': 'url(#ah-accent)' });
+      A['sum' + k] = mk('line', { class: 's-ink', 'stroke-width': 2.8, 'marker-end': 'url(#ah-ink)' });
+    });
+    A.yaw = mk('path', { class: 'f-none s-accent', 'stroke-width': 2.2, 'marker-end': 'url(#ah-accent)' });
+    // each wheel's steering angle: from a line along the body's front to the wheel's target velocity
+    ['f', 'b'].forEach(function (k) {
+      A['dx' + k] = mk('line', { class: 's-red', 'stroke-width': 1.4, 'stroke-dasharray': '4 3' });
+      A['da' + k] = mk('path', { class: 'f-none s-ink', 'stroke-width': 1.5 });
+    });
+    // the lens over the body centre, and the frame it is enlarged into
+    A.lead = [-1, 1].map(function () {
+      return mk('line', { class: 's-muted', 'stroke-width': 1, 'stroke-dasharray': '3 4', opacity: 0.8 });
+    });
+    A.lens = mk('circle', { r: LENS, class: 'f-none s-muted', 'stroke-width': 1.4, 'stroke-dasharray': '3 4' });
+    mk('rect', { x: ZM[0], y: ZM[1], width: ZM[2] - ZM[0], height: ZM[3] - ZM[1], rx: 10, class: 'f-none s-muted',
+                 'stroke-width': 1.2, 'stroke-dasharray': '3 4', opacity: 0.8 });
+    mk('text', { class: 'halo', x: 12, y: ZM[1] + 24, 'font-size': 13.5, 'font-weight': 600 }, ['The AGV over the tape']);
+    var zmTitle = mk('text', { x: ZM[0] + 14, y: ZM[1] + 24, 'font-size': 13.5, 'font-weight': 600 },
+                     ['Enlarged: the body centre, with every arrow drawn from it']);
+    // the edge frame, fixed to the tape
+    var EO = [20, AC[1]];
+    mk('line', { class: 's-ink', 'stroke-width': 1.8, 'marker-end': 'url(#ah-ink)', x1: EO[0], y1: EO[1], x2: EO[0] + 34, y2: EO[1] });
+    mk('line', { class: 's-ink', 'stroke-width': 1.8, 'marker-end': 'url(#ah-ink)', x1: EO[0], y1: EO[1], x2: EO[0], y2: EO[1] - 34 });
+    mk('circle', { cx: EO[0], cy: EO[1], r: 3, class: 'f-ink' });
+    var offNote = mk('text', { class: 'halo', x: 12, y: 530, 'font-size': 12 });
+    mk('text', { class: 'halo', x: 12, y: 547, 'font-size': 12 }, ['The heading error is drawn at its true angle.']);
+
+    // ---- right: the enlarged view
+    var band = mk('line', { class: 's-tape', 'stroke-width': 24, opacity: 0.5 });
+    var wedgeB = mk('path', { class: 'f-ink' }), wedgeE = mk('path', { class: 'f-ink' });
     var L = {
-      tape: mk('line', { class: 's-ink', 'stroke-width': 1.4, 'stroke-dasharray': '8 5' }),
-      x: mk('line', { class: 's-red', 'stroke-width': 1.6, 'marker-end': 'url(#ah-red)' }),
-      y: mk('line', { class: 's-green', 'stroke-width': 1.6, 'marker-end': 'url(#ah-green)' }),
-      perp: mk('line', { class: 's-primary', 'stroke-width': 1.5, 'stroke-dasharray': '2 4', 'marker-end': 'url(#ah-primary)' }),
-      sq: mk('path', { class: 'f-none s-ink', 'stroke-width': 1.2 }),
-      arcB: mk('path', { class: 'f-none s-ink', 'stroke-width': 1.5, 'marker-end': 'url(#ah-ink)' }),
-      arcE: mk('path', { class: 'f-none s-ink', 'stroke-width': 1.5, 'marker-end': 'url(#ah-ink)' }),
-      travel: mk('line', { class: 's-muted', 'stroke-width': 2.6, 'stroke-dasharray': '7 4', 'marker-end': 'url(#ah-muted)' }),
+      tape: mk('line', { class: 's-ink', 'stroke-width': 1.2, 'stroke-dasharray': '8 5' }),
+      ey: mk('line', { class: 's-accent', 'stroke-width': 2.2, 'marker-end': 'url(#ah-accent)' }),
+      xe: mk('line', { class: 's-ink', 'stroke-width': 1.8, 'marker-end': 'url(#ah-ink)' }),
+      ye: mk('line', { class: 's-ink', 'stroke-width': 1.8, 'marker-end': 'url(#ah-ink)' }),
+      x: mk('line', { class: 's-red', 'stroke-width': 1.8, 'marker-end': 'url(#ah-red)' }),
+      y: mk('line', { class: 's-green', 'stroke-width': 1.8, 'marker-end': 'url(#ah-green)' }),
+      dir: mk('line', { class: 's-muted', 'stroke-width': 2, 'marker-end': 'url(#ah-muted)' }),
+      arcB: mk('path', { class: 'f-none s-ink', 'stroke-width': 1.6 }),
+      arcE: mk('path', { class: 'f-none s-ink', 'stroke-width': 1.6 }),
+      arcDF: mk('path', { class: 'f-none s-ink', 'stroke-width': 1.6 }),
+      arcDB: mk('path', { class: 'f-none s-ink', 'stroke-width': 1.6 }),
+      travel: mk('line', { class: 's-muted', 'stroke-width': 2.8, 'stroke-dasharray': '7 4', 'marker-end': 'url(#ah-muted)' }),
       slide: mk('line', { class: 's-primary', 'stroke-width': 3, 'marker-end': 'url(#ah-primary)' }),
+      body: mk('line', { class: 's-strong', 'stroke-width': 3.4, 'marker-end': 'url(#ah-strong)' }),
       rotF: mk('line', { class: 's-accent', 'stroke-width': 3, 'marker-end': 'url(#ah-accent)' }),
       rotB: mk('line', { class: 's-accent', 'stroke-width': 3, 'marker-end': 'url(#ah-accent)' }),
       sumF: mk('line', { class: 's-ink', 'stroke-width': 3.4, 'marker-end': 'url(#ah-ink)' }),
       sumB: mk('line', { class: 's-ink', 'stroke-width': 3.4, 'marker-end': 'url(#ah-ink)' })
     };
-    var dot = mk('circle', { r: 4, class: 'f-ink' });
+    // a dot where each angle starts, and a circle where each arrow starts
+    var D = {
+      beta: mk('circle', { r: 3.2, class: 'f-ink' }), et: mk('circle', { r: 3.2, class: 'f-ink' }),
+      df: mk('circle', { r: 3.2, class: 'f-ink' }), db: mk('circle', { r: 3.2, class: 'f-ink' }),
+      ey: mk('circle', { r: 3.2, class: 'f-accent' }),
+      slide: mk('circle', { r: 5.5, class: 'f-none s-primary', 'stroke-width': 1.8 }),
+      rot: mk('circle', { r: 5.5, class: 'f-none s-accent', 'stroke-width': 1.8 })
+    };
+    var dot = mk('circle', { r: 5.5, class: 'f-card s-ink', 'stroke-width': 1.8 });
 
     // a label made of plain, bold, italic and subscript pieces
     function mtext(parts, cls, size) {
-      var tx = S('text', { class: cls + ' halo', 'font-size': size || 14, 'text-anchor': 'middle' }), low = false;
+      var tx = S('text', { class: cls + ' halo', 'font-size': size || 15, 'text-anchor': 'middle' }), low = false;
       parts.forEach(function (pc) {
         var a = {};
         if (pc[1] === 'b') a['font-weight'] = 700;
         if (pc[1] === 'i' || pc[1] === 's') a['font-style'] = 'italic';
-        if (pc[1] === 's') { a['font-size'] = (size || 14) * 0.74; if (!low) a.dy = 3.5; low = true; }
+        if (pc[1] === 's') { a['font-size'] = (size || 15) * 0.74; if (!low) a.dy = 3.5; low = true; }
         else if (low) { a.dy = -3.5; low = false; }
         tx.appendChild(S('tspan', a, [pc[0]]));
       });
@@ -819,35 +925,67 @@
       svg.appendChild(tx);
       return tx;
     }
+    var XH = 'x̂', YH = 'ŷ', TH = 't̂', ZH = 'ẑ', VB = 'v̄', WB = 'ω̄';
     var bVal = S('tspan', {}, ['']), eVal = S('tspan', {}, ['']), tVal = S('tspan', {}, ['']);
+    var dfVal = S('tspan', {}, ['']), dbVal = S('tspan', {}, ['']), eyVal = S('tspan', {}, ['']);
     var T = {
-      x: mtext([['x̂', 'b'], [', front', '']], 'f-red'),
-      y: mtext([['ŷ', 'b'], [', left', '']], 'f-green'),
-      tape: mtext([['d', 'b'], ['(', ''], ['β', 'i'], [' − ', ''], ['e', 'i'], ['θ', 's'], ['), along the tape', '']], 'f-ink'),
-      perp: mtext([['d', 'b'], ['(', ''], ['β', 'i'], [' − ', ''], ['e', 'i'], ['θ', 's'], [' − 90°)', '']], 'f-primary'),
-      travel: mtext([['d', 'b'], ['(', ''], ['β', 'i'], [')', '']], 'f-muted', 15),
-      slide: mtext([['c', 'i'], ['y', 's'], [' ', ''], ['d', 'b'], ['(', ''], ['β', 'i'], [' − ', ''], ['e', 'i'], ['θ', 's'], [' − 90°)', '']], 'f-primary'),
-      rotF: mtext([['+', ''], ['c', 'i'], ['θ', 's'], [' ', ''], ['ŷ', 'b']], 'f-accent'),
-      rotB: mtext([['−', ''], ['c', 'i'], ['θ', 's'], [' ', ''], ['ŷ', 'b']], 'f-accent'),
-      sumF: mtext([['w', 'b'], ['f', 's'], [', front wheel', '']], 'f-ink', 15),
-      sumB: mtext([['w', 'b'], ['b', 's'], [', back wheel', '']], 'f-ink', 15),
-      beta: mtext([['β', 'i']], 'f-ink', 15),
-      et: mtext([['e', 'i'], ['θ', 's']], 'f-ink', 15)
+      xe: mtext([[XH, 'b'], ['e', 's'], [', along the tape', '']], 'f-ink'),
+      ye: mtext([[YH, 'b'], ['e', 's'], [', left of the tape', '']], 'f-ink'),
+      x: mtext([[XH, 'b'], [', front', '']], 'f-red'),
+      y: mtext([[YH, 'b'], [', left side', '']], 'f-green'),
+      dir: mtext([[TH, 'b'], [', travel axis', '']], 'f-muted', 16),
+      travel: mtext([['travel, ', ''], [TH, 'b']], 'f-muted', 16),
+      slide: mtext([['slide, −', ''], ['k', 'i'], ['p', 's'], [' ', ''], ['e', 'i'], ['y', 's'], [' ', ''], [YH, 'b'], ['e', 's']], 'f-primary'),
+      body: mtext([[VB, 'b'], [', body centre', '']], 'f-strong', 16),
+      rotF: mtext([[WB + ' ', ''], [ZH, 'b'], [' × ', ''], ['r', 'b'], ['f', 's']], 'f-accent'),
+      rotB: mtext([[WB + ' ', ''], [ZH, 'b'], [' × ', ''], ['r', 'b'], ['b', 's']], 'f-accent'),
+      sumF: mtext([[VB, 'b'], ['f', 's'], [', front wheel', '']], 'f-ink', 16),
+      sumB: mtext([[VB, 'b'], ['b', 's'], [', back wheel', '']], 'f-ink', 16),
+      beta: mtext([['β', 'i']], 'f-ink', 16),
+      et: mtext([['e', 'i'], ['θ', 's']], 'f-ink', 16),
+      band: mtext([['the tape', '']], 'f-muted'),
+      eyZ: mtext([['e', 'i'], ['y', 's']], 'f-accent-text', 16),
+      axe: mtext([[XH, 'b'], ['e', 's']], 'f-ink', 14),
+      aye: mtext([[YH, 'b'], ['e', 's']], 'f-ink', 14),
+      df: mtext([['δ', 'i'], ['f', 's']], 'f-ink', 16),
+      db: mtext([['δ', 'i'], ['b', 's']], 'f-ink', 16),
+      adf: mtext([['δ', 'i'], ['f', 's']], 'f-ink', 14),
+      adb: mtext([['δ', 'i'], ['b', 's']], 'f-ink', 14),
+      // on the AGV
+      agvF: mtext([[VB, 'b'], ['f', 's']], 'f-ink', 15),
+      agvB: mtext([[VB, 'b'], ['b', 's']], 'f-ink', 15),
+      rf: mtext([['r', 'b'], ['f', 's']], 'f-ink', 14),
+      rb: mtext([['r', 'b'], ['b', 's']], 'f-ink', 14),
+      yaw: mtext([[WB, '']], 'f-accent', 16),
+      off: mtext([['e', 'i'], ['y', 's']], 'f-accent-text', 14)
     };
     T.beta.appendChild(bVal);
-    T.travel.appendChild(tVal);
+    T.dir.appendChild(tVal);
     T.et.appendChild(eVal);
-    T.sumF.setAttribute('font-weight', 600); T.sumB.setAttribute('font-weight', 600);
-    T.beta.setAttribute('font-weight', 600); T.et.setAttribute('font-weight', 600);
+    T.df.appendChild(dfVal); T.db.appendChild(dbVal); T.eyZ.appendChild(eyVal);
+    T.axe.setAttribute('x', EO[0] + 30); T.axe.setAttribute('y', EO[1] + 21);
+    T.aye.setAttribute('x', EO[0] + 17); T.aye.setAttribute('y', EO[1] - 36);
+    ['sumF', 'sumB', 'agvF', 'agvB', 'off', 'dir', 'travel', 'body', 'beta', 'et', 'yaw', 'df', 'db', 'adf', 'adb', 'eyZ', 'axe', 'aye'].forEach(function (k) { T[k].setAttribute('font-weight', 600); });
     fig.appendChild(svg);
     fig.appendChild(H('div', { class: 'legend', html:
-      '<span><span class="sw" style="border-top-style:dashed;color:var(--muted)"></span>travel, <b>d</b>(' + sy('β') + ')</span>' +
-      '<span><span class="sw" style="color:var(--primary)"></span>slide, ' + sy('c', 'y') + ' <b>d</b>(' + sy('β') + ' − ' + sy('e', 'θ') + ' − 90°)</span>' +
-      '<span><span class="sw" style="color:var(--accent)"></span>rotate, ±' + sy('c', 'θ') + ' <b>ŷ</b></span>' +
-      '<span><span class="sw" style="color:var(--ink)"></span>sums, <b>w</b><sub>f</sub> and <b>w</b><sub>b</sub></span>' +
-      '<span><span class="sw" style="border-top:2px dashed;color:var(--ink)"></span>the tape direction</span>' +
-      '<span><span class="sw" style="border-top:2px dotted;color:var(--primary)"></span>unit vector at right angles to the tape</span>' +
-      '<span><span class="sw" style="border-top-width:2px;color:var(--red)"></span><span class="sw" style="border-top-width:2px;color:var(--green)"></span>body axes</span>' }));
+      '<span><span class="sw" style="border-top-width:2px;color:var(--ink)"></span>edge axes, <b>' + XH + '</b><sub>e</sub> and <b>' + YH + '</b><sub>e</sub></span>' +
+      '<span><span class="sw" style="border-top-width:2px;color:var(--red)"></span><span class="sw" style="border-top-width:2px;color:var(--green)"></span>body axes, <b>' + XH + '</b> and <b>' + YH + '</b></span>' +
+      '<span><span class="sw" style="border-top-width:2px;color:var(--muted)"></span>travel axis, <b>' + TH + '</b></span>' +
+      '<span><span class="sw" style="border-top-style:dashed;color:var(--muted)"></span>travel</span>' +
+      '<span><span class="sw" style="color:var(--primary)"></span>slide</span>' +
+      '<span><span class="sw" style="color:var(--strong)"></span>target velocity of the body, <b>' + VB + '</b></span>' +
+      '<span><span class="sw" style="color:var(--accent)"></span>the part added by turning</span>' +
+      '<span><span class="sw" style="color:var(--ink)"></span>target velocity at each wheel, <b>' + VB + '</b><sub>f</sub> and <b>' + VB + '</b><sub>b</sub></span>' +
+      '<span><span class="sw" style="color:var(--tape);border-top-width:6px"></span>tape</span>' }));
+
+    figCaption(fig, 'The tracking law as kinematics, built up in steps. It is drawn in the edge frame: the tape ' +
+      'lies flat and travel is to the right in every travel mode, and it is the body that is offset and turned. ' +
+      'On the left is the AGV over the tape. On the right is its centre enlarged, where the target velocity of the ' +
+      'body is built from travel and slide, the part that turning adds at each wheel is put on top, and the result ' +
+      'is each wheel\'s target velocity and steering angle. Every arrow starts at a circle and ends at its ' +
+      'arrowhead. Every angle is an arc from a dot on the line it is measured from to an arrowhead on the line it ' +
+      'is measured to. Thin arrows are unit vectors; thick arrows are velocities divided by ' + VT +
+      ', so travel is as long as a unit vector.');
 
     var sY = slider({ label: 'Lateral error, ' + sy('e', 'y'), min: -75, max: 75, step: 1, value: st.ey, unit: 'mm',
                       on: function (x) { st.ey = x; draw(); } });
@@ -870,14 +1008,20 @@
     ]));
     var table = H('table', { class: 'readout' });
     fig.appendChild(H('div', { class: 'table-wrap' }, table));
-    fig.appendChild(H('p', { class: 'note', html: 'Travel and slide are the same on both wheels, so they are drawn once; ' +
-      'the two rotate arrows start where the slide arrow ends. The tracking-law figure below draws the same arrows ' +
-      'at each wheel on the vehicle. ' + sy('c', 'y') + ' and ' + sy('c', 'θ') + ' come from steps 2 and 3 with the ' +
-      'sample gains and Δ' + sy('e', 'y,k') + ' = 0. The sensors cannot report a heading error beyond about 3.5° when ' +
-      'driving and 5.7° when strafing; the slider goes to 15° so that the angle can be seen, and ' + sy('c', 'θ') +
-      ' is at its limit beyond 3.75°. Positive ' + sy('e', 'θ') + ' is drawn with the body turned counter-clockwise ' +
-      'from the tape, and positive ' + sy('e', 'y') + ' with the body to the left of it: the convention this page ' +
-      'assumes, not checked on a vehicle.' }));
+    fig.appendChild(H('p', { class: 'note', html: 'On the AGV, each wheel is turned to the direction of its target ' +
+      'velocity, and the tape offset is drawn ' + EX + '× larger so that it can be seen. In the enlarged view the ' +
+      'distance from the body centre to the tape is not to the same scale as the arrows. The gains are the sample values, ' +
+      sy('k', 'p') + ' = ' + P.kp + ' per mm and ' + sy('k', 'a') + ' = ' + P.ka + ' per degree, with no derivative term. The code holds ' +
+      sy('k', 'p') + ' ' + sy('e', 'y') + ' within ±' + P.cymax + ' and ' + sy('k', 'a') + ' ' + sy('e', 'θ') + ' within ±' + P.ctmax +
+      ', and the figure does the same and says when a limit is reached. The sensors cannot report a heading error ' +
+      'beyond about 3.5° when driving and 5.7° when strafing; the slider goes to 15° so that the angle can be seen, and the ' +
+      'heading term is at its limit beyond 3.75°. Steering angles are measured from the body\'s front; for backward ' +
+      'and rightside travel the code sends the same velocity as a negative speed with the angle turned by 180°. ' +
+      'Positive ' + sy('e', 'θ') + ' is drawn with the body turned counter-clockwise from the tape, and positive ' +
+      sy('e', 'y') + ' with the body to the left of it: the convention this page assumes, not checked on a vehicle. ' +
+      'The wheels are drawn where the code has them, on the body\'s ' + sy('x') + ' axis; ' + figRef('cross-product') +
+      ' shows the cross product in three dimensions and what changes with the positions in Hito\'s wheel drawing. ' +
+      figRef('tracking-law') + ' draws the same law as the code computes it, in the body frame.' }));
 
     function at(o, len, ang) { return [o[0] + len * Math.cos(ang), o[1] - len * Math.sin(ang)]; }
     function arc(o, r, a0, a1) {
@@ -885,33 +1029,47 @@
       return 'M' + fmt(p0[0], 1) + ',' + fmt(p0[1], 1) + ' A' + r + ',' + r + ' 0 ' + (Math.abs(a1 - a0) > Math.PI ? 1 : 0) +
         ' ' + (a1 > a0 ? 0 : 1) + ' ' + fmt(p1[0], 1) + ',' + fmt(p1[1], 1);
     }
-    function vec(v) { return '[' + fmt(v[0], 3) + ', ' + fmt(v[1], 3) + ']'; }
+    function num(x) { return fmt(x, 3); }
     function lim(on) { return on ? '<span class="badge warn">at its limit</span>' : ''; }
 
     function draw() {
       var bd = BETA[st.mode], beta = rad(bd), et = rad(st.et);
       var ry = P.kp * st.ey, rt = -P.ka * st.et;
       var cy = clamp(ry, -P.cymax, P.cymax), ct = clamp(rt, -P.ctmax, P.ctmax);
-      var aT = beta - et, aS = aT - Math.PI / 2;
-      var dB = [Math.cos(beta), Math.sin(beta)], dS = [Math.cos(aS), Math.sin(aS)];
-      var slide = [cy * dS[0], cy * dS[1]];
-      var wf = [dB[0] + slide[0], dB[1] + slide[1] + ct], wb = [dB[0] + slide[0], dB[1] + slide[1] - ct];
-      var o = ORG[st.mode];
-      function pt(v) { return [o[0] + U * v[0], o[1] - U * v[1]]; }
-      var t1 = pt(dB), t2 = pt([dB[0] + slide[0], dB[1] + slide[1]]), t3f = pt(wf), t3b = pt(wb);
+      // In body coordinates, in units of v. aT is the angle of the tape direction as the body sees it.
+      var aT = beta - et;
+      var tHat = [Math.cos(beta), Math.sin(beta)], yE = [Math.cos(aT + Math.PI / 2), Math.sin(aT + Math.PI / 2)];
+      var slide = [-cy * yE[0], -cy * yE[1]];
+      var vb = [tHat[0] + slide[0], tHat[1] + slide[1]];
+      var wf = [vb[0], vb[1] + ct], wb = [vb[0], vb[1] - ct];
+      // rot turns a body-frame angle into the angle drawn: the tape, at beta - e_theta in the body frame, lies flat
+      var o = ORG, rot = et - beta, cr = Math.cos(rot), sr = Math.sin(rot);
+      function pt(v) { return [o[0] + U * (v[0] * cr - v[1] * sr), o[1] - U * (v[0] * sr + v[1] * cr)]; }
+      function ab(len, a) { return at(o, len, a + rot); }
+      var t1 = pt(tHat), t2 = pt(vb), t3f = pt(wf), t3b = pt(wb);
 
       // segments already drawn and labels already placed: a new label avoids both
       var segs = [], boxes = [];
-      function line(el, a, b, min) {
-        var len = Math.hypot(b[0] - a[0], b[1] - a[1]), show = len >= (min || 0);
+      // a piece is shown from its step on, and drawn faint in the steps that are not about it
+      function shown(g) { return st.step === ALL || STEP_OF[g] <= st.step; }
+      function strong(g) { return st.step === ALL || FOCUS[st.step].indexOf(g) >= 0; }
+      function tone(el, g) { el.style.opacity = strong(g) ? '' : 0.2; }
+      function show(el, on, g) { el.style.display = on ? '' : 'none'; tone(el, g); }
+      Object.keys(T).forEach(function (k) { T[k].style.display = ''; });
+      function line(el, a, b, min, g) {
+        var len = Math.hypot(b[0] - a[0], b[1] - a[1]), on = len >= (min || 0) && shown(g);
         el.setAttribute('x1', a[0]); el.setAttribute('y1', a[1]); el.setAttribute('x2', b[0]); el.setAttribute('y2', b[1]);
-        el.style.display = show ? '' : 'none';
-        if (show) segs.push([a, b]);
-        return show;
+        show(el, on, g);
+        if (on && strong(g)) segs.push([a, b]);
+        return on;
+      }
+      function mark(el, pnt, on, g) {
+        el.setAttribute('cx', fmt(pnt[0], 1)); el.setAttribute('cy', fmt(pnt[1], 1));
+        show(el, on && shown(g), g);
       }
       function cost(bx) {
         var c = 0;
-        if (bx[0] < 6 || bx[1] < 6 || bx[2] > 894 || bx[3] > HV - 6) c += 5000;
+        if (bx[0] < ZM[0] + 8 || bx[1] < ZM[1] + 8 || bx[2] > ZM[2] - 8 || bx[3] > ZM[3] - 8) c += 5000;
         boxes.forEach(function (q) {
           var ox = Math.min(bx[2], q[2]) - Math.max(bx[0], q[0]), oy = Math.min(bx[3], q[3]) - Math.max(bx[1], q[1]);
           if (ox > -4 && oy > -2) c += 400 + (ox + 4) * (oy + 2);
@@ -926,20 +1084,17 @@
         return c;
       }
       // put a label at the first of its candidate centres that is clear, or at the least crowded one
-      function place(tx, cands, show) {
-        tx.style.display = show === false ? 'none' : '';
-        if (show === false) return;
-        var w = 0;
-        try { w = tx.getComputedTextLength(); } catch (e) { /* not laid out */ }
-        if (!w) w = tx.textContent.length * 7;
-        var h = 17, best = null, bc = Infinity;
+      function place(tx, cands, on, g) {
+        if (!shown(g) || !strong(g)) on = false;
+        tx.style.display = on === false ? 'none' : '';
+        if (on === false) return;
+        var w = width(tx), h = 19, best = null, bc = Infinity;
         cands.forEach(function (c, i) {
           var bx = [c[0] - w / 2, c[1] - h / 2, c[0] + w / 2, c[1] + h / 2], k = cost(bx) + i * 3;
           if (k < bc) { bc = k; best = { c: c, bx: bx }; }
         });
         tx.setAttribute('x', fmt(best.c[0], 1)); tx.setAttribute('y', fmt(best.c[1] + 4.5, 1));
         boxes.push(best.bx);
-        tx.w = w;
       }
       // candidate centres beside a segment a-b: at each fraction, on both sides, far enough to clear a w by h box
       function beside(a, b, w, fracs, gap) {
@@ -957,65 +1112,512 @@
         return [[b[0] + ux * d, b[1] + uy * d]];
       }
       function width(tx) { var w = 0; try { w = tx.getComputedTextLength(); } catch (e) { /* not laid out */ } return w || tx.textContent.length * 7; }
-
-      dot.setAttribute('cx', o[0]); dot.setAttribute('cy', o[1]);
-      bVal.textContent = ' = ' + bd + '°';
-      tVal.textContent = bd === 0 ? ' = x̂, front' : (bd === 90 ? ' = ŷ, left' : (bd === 180 ? ' = −x̂' : ' = −ŷ'));
-      eVal.textContent = ' = ' + fmt(st.et, 1) + '°';
-
-      // lines first, so that every label can avoid every line
-      var tA = at(o, -0.3 * U, aT), tB = at(o, 1.2 * U, aT), xT = at(o, U, 0), yT = at(o, U, Math.PI / 2), pT = at(o, U, aS);
-      line(L.tape, tA, tB);
-      line(L.x, o, xT); line(L.y, o, yT); line(L.perp, o, pT);
-      line(L.travel, o, t1);
-      var hasS = line(L.slide, t1, t2, 6), hasR = line(L.rotF, t2, t3f, 6);
-      line(L.rotB, t2, t3b, 6);
-      line(L.sumF, o, t3f); line(L.sumB, o, t3b);
-      var c1 = at(o, 15, aT), c3 = at(o, 15, aS);
-      L.sq.setAttribute('d', 'M' + c1 + ' L' + [c1[0] + c3[0] - o[0], c1[1] + c3[1] - o[1]] + ' L' + c3);
-
-      // the angles: beta from the body x axis to the travel direction, e_theta from the tape to the travel direction
-      var RB = 52, RE = U * 0.5, hasB = bd !== 0, hasE = Math.abs(st.et) >= 0.25;
-      L.arcB.setAttribute('d', hasB ? arc(o, RB, 0, beta) : '');
-      wedgeB.setAttribute('d', hasB ? arc(o, RB, 0, beta) + ' L' + o + ' z' : '');
-      L.arcE.setAttribute('d', hasE ? arc(o, RE, aT, beta) : '');
-      L.arcE.setAttribute('marker-end', Math.abs(et) * RE > 16 ? 'url(#ah-ink)' : '');
-      wedgeE.setAttribute('d', hasE ? arc(o, RE, aT, beta) + ' L' + o + ' z' : '');
-      for (var i = 0; i <= 8; i++) {
-        if (hasB && i < 8) segs.push([at(o, RB, beta * i / 8), at(o, RB, beta * (i + 1) / 8)]);
-        if (hasE && i < 8) segs.push([at(o, RE, aT + et * i / 8), at(o, RE, aT + et * (i + 1) / 8)]);
+      function put(el, a, b) {
+        el.setAttribute('x1', fmt(a[0], 1)); el.setAttribute('y1', fmt(a[1], 1)); el.setAttribute('x2', fmt(b[0], 1)); el.setAttribute('y2', fmt(b[1], 1));
+      }
+      function label(tx, pnt, on) {
+        tx.style.display = on ? '' : 'none';
+        tx.setAttribute('x', fmt(pnt[0], 1)); tx.setAttribute('y', fmt(pnt[1] + 4.5, 1));
       }
 
-      // labels, the ones with the least freedom first
-      var s = st.et >= 0 ? 1 : -1, w;
-      w = width(T.et);
-      place(T.et, (Math.abs(st.et) >= 7 ? [at(o, RE + 12 + w / 2, beta - et / 2)] : [])
-        .concat(beside(at(o, RE * 0.55, aT), at(o, RE * 1.5, aT), w, [0.5, 0.9, 0.1], 6),
-                beside(at(o, RE * 0.55, beta), at(o, RE * 1.5, beta), w, [0.5, 0.9], 6)));
-      w = width(T.beta);
-      place(T.beta, hasB ? [at(o, RB + 16 + w / 2 * Math.abs(Math.cos(beta / 2)), beta / 2), at(o, RB + 30, beta * 0.3), at(o, RB + 30, beta * 0.7)]
-                         : beside(o, t1, w, [0.2, 0.12], 9).concat(beyond(t1, o, w, 14)));
-      place(T.travel, beside(o, t1, width(T.travel), [0.5, 0.62, 0.38, 0.8]));
-      place(T.sumF, beyond(o, t3f, width(T.sumF)).concat(beside(o, t3f, width(T.sumF), [0.9, 0.75])));
-      place(T.sumB, beyond(o, t3b, width(T.sumB)).concat(beside(o, t3b, width(T.sumB), [0.9, 0.75])));
-      place(T.slide, hasS ? beside(t1, t2, width(T.slide), [0.5, 0.2, 0.8]).concat(beyond(t2, t1, width(T.slide))) : [], hasS);
-      place(T.rotF, hasR ? beside(t2, t3f, width(T.rotF), [0.5, 0.75, 0.3]) : [], hasR);
-      place(T.rotB, hasR ? beside(t2, t3b, width(T.rotB), [0.5, 0.75, 0.3]) : [], hasR);
-      place(T.perp, beside(o, pT, width(T.perp), [0.62, 0.8, 0.45]).concat(beyond(o, pT, width(T.perp))));
-      place(T.tape, beyond(o, tA, width(T.tape), 8).concat(beside(o, tA, width(T.tape), [0.85, 0.7]), beyond(o, tB, width(T.tape), 8)));
-      place(T.y, beyond(o, yT, width(T.y)).concat(beside(o, yT, width(T.y), [0.85, 0.7])), bd !== 90);
-      place(T.x, beyond(o, xT, width(T.x)).concat(beside(o, xT, width(T.x), [0.85, 0.7])), bd !== 0);
+      dot.setAttribute('cx', o[0]); dot.setAttribute('cy', o[1]);
+      boxes.push([ZM[0] + 10, ZM[1] + 8, ZM[0] + 24 + width(zmTitle), ZM[1] + 32]);
 
+      // ---- the AGV: e_y to the left of the tape and turned by e_theta, each wheel turned to its target velocity
+      var off = EX * st.ey * KA, c0 = [AC[0], AC[1] - off];
+      function body(x, y) { return [c0[0] + x * cr - y * sr, c0[1] - (x * sr + y * cr)]; }
+      A.agv.setAttribute('transform', 'translate(' + fmt(c0[0], 1) + ',' + fmt(c0[1], 1) + ') rotate(' + fmt(-deg(rot), 2) + ')');
+      put(A.x, c0, body(24, 0)); put(A.y, c0, body(0, 24));
+      put(A.xaxis, body(-RHO * KA - 40, 0), body(RHO * KA + 56, 0));
+      [A.dot, A.lens].forEach(function (el) { el.setAttribute('cx', fmt(c0[0], 1)); el.setAttribute('cy', fmt(c0[1], 1)); });
+      [[[ZM[0], ZM[1]], -1], [[ZM[0], ZM[3]], 1]].forEach(function (c, i) {
+        var a = Math.atan2(c[0][1] - c0[1], c[0][0] - c0[0]), b = Math.acos(LENS / Math.hypot(c[0][0] - c0[0], c[0][1] - c0[1]));
+        put(A.lead[i], [c0[0] + LENS * Math.cos(a + c[1] * b), c0[1] + LENS * Math.sin(a + c[1] * b)], c[0]);
+      });
+      put(A.off, AC, c0);
+      A.off.style.display = A.offDot.style.display = Math.abs(off) < 4 ? 'none' : '';
+      label(T.off, [AC[0] - 13, (AC[1] + c0[1]) / 2], Math.abs(off) >= 4);
+      // "front" goes beside the front end, on whichever side is higher in the picture
+      var hl = AGV.L * KA / 2, hw = AGV.W * KA / 2, f1 = body(hl - 26, hw + 13), f2 = body(hl - 26, -hw - 13), fp = f1[1] <= f2[1] ? f1 : f2;
+      A.front.setAttribute('x', fmt(clamp(fp[0], 24, 404), 1)); A.front.setAttribute('y', fmt(fp[1] + 4, 1));
+      offNote.textContent = 'Tape offset ' + st.ey + ' mm, drawn ' + EX + '× larger.';
+      var sumOn = shown('sum'), vbAng = Math.atan2(vb[1], vb[0]) + rot, vbLen = UA * Math.hypot(vb[0], vb[1]);
+      [['f', wf, 1], ['b', wb, -1]].forEach(function (q) {
+        var k = q[0], c = body(q[2] * RHO * KA, 0), an = Math.atan2(q[1][1], q[1][0]) + rot, len = UA * Math.hypot(q[1][0], q[1][1]);
+        A['wheel' + k].setAttribute('transform', 'translate(' + fmt(c[0], 1) + ',' + fmt(c[1], 1) + ') rotate(' + fmt(-deg(an), 1) + ')');
+        // where the wheel is, from the body centre
+        put(A['r' + k], c0, c);
+        show(A['r' + k], shown('yaw'), 'yaw');
+        label(k === 'f' ? T.rf : T.rb, body(q[2] * RHO * KA * 0.62, -13), shown('yaw') && strong('yaw'));
+        // the body's velocity copied to the wheel, then the part added by turning, then their sum
+        var tip = at(c, vbLen, vbAng), from = sumOn ? tip : c, wr = q[2] * ct;
+        put(A['bv' + k], c, tip);
+        show(A['bv' + k], sumOn, 'body');
+        put(A['wr' + k], from, at(from, UA * Math.abs(wr), rot + (wr >= 0 ? 1 : -1) * Math.PI / 2));
+        show(A['wr' + k], shown('rot') && UA * Math.abs(wr) >= 4, 'rot');
+        put(A['sum' + k], c, at(c, len, an));
+        show(A['sum' + k], sumOn, 'sum');
+        // beside the sum arrow, on the side away from the other wheel's arrow
+        var side = (k === 'f' ? 1 : -1) * (ct >= 0 ? 1 : -1), m = at(c, 0.8 * len, an);
+        label(k === 'f' ? T.agvF : T.agvB, [clamp(m[0] - 16 * Math.sin(an) * side, 22, 404), m[1] - 16 * Math.cos(an) * side], sumOn && strong('sum'));
+        // the steering angle: from a line along the body's front, through the wheel, round to the wheel's target velocity
+        var dAng = Math.atan2(q[1][1], q[1][0]), dOn = shown('delta'), RA = 30;
+        put(A['dx' + k], c, at(c, 46, rot));
+        show(A['dx' + k], dOn, 'delta');
+        A['da' + k].setAttribute('d', dOn && Math.abs(dAng) > 0.02 ? arc(c, RA, rot, rot + dAng) : '');
+        A['da' + k].setAttribute('marker-end', Math.abs(dAng) * RA > 14 ? 'url(#ah-ink)' : '');
+        tone(A['da' + k], 'delta');
+        label(k === 'f' ? T.adf : T.adb, at(c, RA + 15, rot + dAng / 2 + (Math.abs(dAng) < 0.5 ? (side * 0.6) : 0)), dOn && strong('delta'));
+      });
+      // the turn: an arc about the body centre, on the body's left side, in the direction of the target yaw rate
+      var RY = LENS + 14, yawOn = shown('yaw') && ct !== 0, sg = ct > 0 ? 1 : -1;
+      A.yaw.setAttribute('d', yawOn ? arc(c0, RY, rot + Math.PI / 2 - sg * 0.95, rot + Math.PI / 2 + sg * 0.95) : '');
+      tone(A.yaw, 'yaw');
+      label(T.yaw, at(c0, RY + 15, rot + Math.PI / 2), yawOn && strong('yaw'));
+
+      // ---- the enlarged view. Lines first, so that every label can avoid every line.
+      bVal.textContent = ' = ' + bd + '°';
+      tVal.textContent = bd === 0 ? ' = ' + XH : (bd === 90 ? ' = ' + YH : (bd === 180 ? ' = −' + XH : ' = −' + YH));
+      eVal.textContent = ' = ' + fmt(st.et, 1) + '°';
+      var tA = ab(-0.3 * U, aT), tB = ab(1.25 * U, aT), xeT = ab(U, aT), yeT = ab(U, aT + Math.PI / 2), xT = ab(U, 0), yT = ab(U, Math.PI / 2);
+      line(L.tape, tA, tB, 0, 'edge');
+      // The tape itself: below the body centre when the body is to its left, through it when the error is zero.
+      // e_y runs from the tape to the level of the body centre, drawn just beside the centre.
+      var yb = o[1] + SE * st.ey, exx = o[0] - 16, hasEy = Math.abs(SE * st.ey) >= 6;
+      line(band, [ZM[0] + 14, yb], [ZM[2] - 14, yb], 0, 'band');
+      band.style.opacity = strong('band') ? 0.5 : 0.22;
+      line(L.ey, [exx, yb], [exx, o[1]], 6, 'ey');
+      mark(D.ey, [exx, yb], hasEy, 'ey');
+      eyVal.textContent = ' = ' + st.ey + ' mm';
+      line(L.xe, o, xeT, 0, 'edge'); line(L.ye, o, yeT, 0, 'edge');
+      line(L.x, o, xT, 0, 'bx'); line(L.y, o, yT, 0, 'by');
+      line(L.dir, o, t1, 0, 'dir');
+      if (shown('travel')) L.dir.style.display = 'none';
+      line(L.travel, o, t1, 0, 'travel');
+      var hasS = line(L.slide, t1, t2, 6, 'slide');
+      line(L.body, o, t2, 0, 'body');
+      var hasR = line(L.rotF, t2, t3f, 6, 'rot');
+      line(L.rotB, t2, t3b, 6, 'rot');
+      line(L.sumF, o, t3f, 0, 'sum'); line(L.sumB, o, t3b, 0, 'sum');
+      mark(D.slide, t1, hasS, 'slide'); mark(D.rot, t2, hasR, 'rot');
+
+      // the angles, each from the line it is measured from (a dot) to the line it is measured to (an arrowhead):
+      // beta from the body's front to its travel axis, e_theta from the tape to the travel axis
+      function angle(arcEl, wedge, startDot, r, a0, a1, has, g) {
+        var on = has && shown(g), d = on ? arc(o, r, rot + a0, rot + a1) : '';
+        arcEl.setAttribute('d', d);
+        arcEl.setAttribute('marker-end', Math.abs(a1 - a0) * r > 16 ? 'url(#ah-ink)' : '');
+        tone(arcEl, g);
+        if (wedge) {
+          wedge.setAttribute('d', d ? d + ' L' + o + ' z' : '');
+          wedge.style.opacity = strong(g) ? 0.1 : 0.03;
+        }
+        mark(startDot, ab(r, a0), on, g);
+        if (on && strong(g)) for (var i = 0; i < 8; i++) segs.push([ab(r, a0 + (a1 - a0) * i / 8), ab(r, a0 + (a1 - a0) * (i + 1) / 8)]);
+      }
+      var RB = 58, RE = U * 0.62, hasB = bd !== 0, hasE = Math.abs(st.et) >= 0.25;
+      angle(L.arcB, wedgeB, D.beta, RB, 0, beta, hasB, 'beta');
+      angle(L.arcE, wedgeE, D.et, RE, aT, beta, hasE, 'et');
+      // the steering angles, from the body's front round to each wheel's target velocity
+      var dF = Math.atan2(wf[1], wf[0]), dB = Math.atan2(wb[1], wb[0]), RDF = U * 0.36, RDB = U * 0.47;
+      dfVal.textContent = ' = ' + fmt(deg(dF), 1) + '°';
+      dbVal.textContent = ' = ' + fmt(deg(dB), 1) + '°';
+      angle(L.arcDF, null, D.df, RDF, 0, dF, Math.abs(dF) > 0.004, 'delta');
+      angle(L.arcDB, null, D.db, RDB, 0, dB, Math.abs(dB) > 0.004, 'delta');
+
+      // labels, the ones with the least freedom first
+      var w;
+      w = width(T.et);
+      place(T.et, (Math.abs(st.et) >= 7 ? [ab(RE + 12 + w / 2, beta - et / 2)] : [])
+        .concat(beside(ab(RE * 0.7, aT), ab(RE * 1.4, aT), w, [0.5, 0.9, 0.1], 6),
+                beside(ab(RE * 0.7, beta), ab(RE * 1.4, beta), w, [0.5, 0.9], 6)), true, 'et');
+      w = width(T.beta);
+      place(T.beta, hasB ? [ab(RB + 16 + w / 2 * Math.abs(Math.cos(rot + beta / 2)), beta / 2), ab(RB + 30, beta * 0.3), ab(RB + 30, beta * 0.7)]
+                         : beside(o, t1, w, [0.2, 0.12], 9).concat(beyond(t1, o, w, 14)), true, 'beta');
+      w = width(T.df);
+      place(T.df, [ab(RDF + 14 + w / 2, dF / 2), ab(RDF + 14 + w / 2, dF * 0.8), ab(RDF + 14 + w / 2, dF * 0.25)]
+        .concat(beside(o, t3f, w, [0.45, 0.6, 0.3], 8)), true, 'delta');
+      w = width(T.db);
+      place(T.db, [ab(RDB + 14 + w / 2, dB / 2), ab(RDB + 14 + w / 2, dB * 0.8), ab(RDB + 14 + w / 2, dB * 0.25)]
+        .concat(beside(o, t3b, w, [0.6, 0.75, 0.45], 8)), true, 'delta');
+      place(T.dir, beyond(o, t1, width(T.dir)).concat(beside(o, t1, width(T.dir), [0.6, 0.75, 0.45, 0.88])), !shown('travel'), 'dir');
+      place(T.sumF, beyond(o, t3f, width(T.sumF)).concat(beside(o, t3f, width(T.sumF), [0.9, 0.75])), true, 'sum');
+      place(T.sumB, beyond(o, t3b, width(T.sumB)).concat(beside(o, t3b, width(T.sumB), [0.9, 0.75])), true, 'sum');
+      place(T.body, beside(o, t2, width(T.body), [0.55, 0.7, 0.4]).concat(beyond(o, t2, width(T.body))), true, 'body');
+      place(T.travel, beside(o, t1, width(T.travel), [0.5, 0.62, 0.38, 0.8]), true, 'travel');
+      place(T.slide, hasS ? beside(t1, t2, width(T.slide), [0.5, 0.2, 0.8]).concat(beyond(t2, t1, width(T.slide))) : [], hasS, 'slide');
+      place(T.rotF, hasR ? beside(t2, t3f, width(T.rotF), [0.5, 0.75, 0.3]).concat(beyond(t2, t3f, width(T.rotF))) : [], hasR, 'rot');
+      place(T.rotB, hasR ? beside(t2, t3b, width(T.rotB), [0.5, 0.75, 0.3]).concat(beyond(t2, t3b, width(T.rotB))) : [], hasR, 'rot');
+      w = width(T.eyZ);
+      place(T.eyZ, hasEy ? [[exx - 8 - w / 2, (yb + o[1]) / 2], [exx - 8 - w / 2, yb + (st.ey > 0 ? -14 : 14)]]
+                         : [[exx - 8 - w / 2, o[1] + 28], [exx - 8 - w / 2, o[1] - 28]], true, 'ey');
+      w = width(T.band);
+      place(T.band, [[ZM[0] + 30 + w / 2, yb], [ZM[2] - 30 - w / 2, yb], [ZM[0] + 30 + w / 2, yb + 22], [ZM[0] + 30 + w / 2, yb - 22]], true, 'band');
+      place(T.xe, beyond(o, xeT, width(T.xe)).concat(beside(o, xeT, width(T.xe), [0.6, 0.8]), beyond(o, tA, width(T.xe), 8)), true, 'edge');
+      place(T.ye, beyond(o, yeT, width(T.ye)).concat(beside(o, yeT, width(T.ye), [0.85, 0.7])), true, 'edge');
+      place(T.y, beyond(o, yT, width(T.y)).concat(beside(o, yT, width(T.y), [0.85, 0.7])), true, 'by');
+      place(T.x, beyond(o, xT, width(T.x)).concat(beside(o, xT, width(T.x), [0.85, 0.7])), true, 'bx');
+
+      // ---- the numbers
+      var E = sy('e', 'θ'), V = VT;
+      // the two gain-times-error products, as written and as numbers; each says when its limit holds it
+      var KPE = sy('k', 'p') + ' ' + sy('e', 'y'), KAE = sy('k', 'a') + ' ' + E;
+      var kpeNum = P.kp + ' × ' + st.ey + ' = ' + num(ry) + (cy !== ry ? ', held at its limit of ' + num(cy) : '');
+      var kaeNum = '−' + P.ka + ' × ' + fmt(st.et, 1) + ' = ' + num(rt) + (ct !== rt ? ', held at its limit of ' + num(ct) : '');
+      var om = VREF * ct / RHO, turn = ct === 0 ? '' : (ct > 0 ? ', counter-clockwise' : ', clockwise');
+      function wheelRow(name, sub, wv) {
+        return '<tr><td>' + name + ' wheel, <b>' + VB + '</b><sub>' + sub + '</sub></td><td>speed ' + sy('v', 'cmd,' + sub) + ' = ' + num(Math.hypot(wv[0], wv[1])) + ' ' + V +
+          '</td><td>steering angle ' + sy('δ', sub) + ' = ' + fmt(deg(Math.atan2(wv[1], wv[0])), 1) + '° from <b>' + XH + '</b></td></tr>';
+      }
       table.innerHTML =
-        '<tr><td>Set here</td><td>' + sy('e', 'y') + ' = ' + st.ey + ' mm</td><td>' + sy('e', 'θ') + ' = ' + fmt(st.et, 1) + '°</td></tr>' +
-        '<tr><td>Steps 2 and 3</td><td>' + sy('c', 'y') + ' = ' + fmt(cy, 3) + lim(cy !== ry) + '</td><td>' + sy('c', 'θ') + ' = ' + fmt(ct, 3) + lim(ct !== rt) + '</td></tr>' +
-        '<tr><td>Travel direction</td><td>' + sy('β') + ' = ' + bd + '°</td><td><b>d</b>(' + sy('β') + ') = ' + vec(dB) + '</td></tr>' +
-        '<tr><td>Along the tape</td><td>' + sy('β') + ' − ' + sy('e', 'θ') + ' = ' + fmt(bd - st.et, 1) + '°</td><td><b>d</b>(' + sy('β') + ' − ' + sy('e', 'θ') + ') = ' +
-          vec([Math.cos(aT), Math.sin(aT)]) + '</td></tr>' +
-        '<tr><td>At right angles to the tape</td><td>' + sy('β') + ' − ' + sy('e', 'θ') + ' − 90° = ' + fmt(bd - st.et - 90, 1) + '°</td><td><b>d</b>(' + sy('β') + ' − ' + sy('e', 'θ') + ' − 90°) = ' + vec(dS) + '</td></tr>' +
-        '<tr><td>Slide term, both wheels</td><td>' + sy('c', 'y') + ' <b>d</b>(' + sy('β') + ' − ' + sy('e', 'θ') + ' − 90°)</td><td>' + vec(slide) + '</td></tr>' +
-        '<tr><td>Rotate term</td><td>front: +' + sy('c', 'θ') + ' <b>ŷ</b> = ' + vec([0, ct]) + '</td><td>back: −' + sy('c', 'θ') + ' <b>ŷ</b> = ' + vec([0, -ct]) + '</td></tr>' +
-        '<tr><td>Sum</td><td><b>w</b><sub>f</sub> = ' + vec(wf) + '</td><td><b>w</b><sub>b</sub> = ' + vec(wb) + '</td></tr>';
+        '<tr><td>Errors, set here</td><td>' + sy('e', 'y') + ' = ' + st.ey + ' mm</td><td>' + E + ' = ' + fmt(st.et, 1) + '°</td></tr>' +
+        '<tr><td>Gain times error</td><td>' + KPE + ' = ' + num(cy) + lim(cy !== ry) + '</td><td>−' + KAE + ' = ' + num(ct) + lim(ct !== rt) + '</td></tr>' +
+        '<tr><td>Body target velocity <b>' + VB + '</b></td><td>along the tape: ' + num(Math.cos(et)) + ' ' + V + '</td><td>across it, left positive: ' + num(Math.sin(et) - cy) + ' ' + V + '</td></tr>' +
+        '<tr><td>Target yaw rate ' + WB + '</td><td>' + WB + sy('ρ') + ' = −' + KAE + ' ' + V + ' = ' + num(ct) + ' ' + V + '</td><td>at ' + V + ' = ' + VREF + ' mm/s: ' +
+          fmt(Math.abs(deg(om)), 1) + '°/s' + turn + '</td></tr>' +
+        wheelRow('Front', 'f', wf) + wheelRow('Back', 'b', wb);
+
+      // ---- the step buttons and the caption for this step
+      var B = sy('β'), TB = '<b>' + TH + '</b>', XE = '<b>' + XH + '</b><sub>e</sub>', YE = '<b>' + YH + '</b><sub>e</sub>';
+      var XB = '<b>' + XH + '</b>', YB = '<b>' + YH + '</b>', VBH = '<b>' + VB + '</b>';
+      var modeName = { forward: 'driving forward', backward: 'driving backward', leftside: 'strafing left', rightside: 'strafing right' }[st.mode];
+      var CAP = [
+        ['Two frames', 'Start at the body centre, the circle. The grey band is the tape. The black arrows belong to the edge: ' + XE +
+          ' along the tape, in the direction of travel, and ' + YE + ' to its left. They are fixed to the tape, as on the left, and ' +
+          'are drawn again from the body centre so that the body can be compared with them. The red and green arrows belong to the ' +
+          'body: ' + XB + ' out of its front and ' + YB + ' out of its left side. All four are unit vectors, of length 1.'],
+        ['The body\'s travel axis', TB + ' is the way the body moves when it applies no correction. It is fixed to the body, at the ' +
+          'angle ' + B + ' from its front ' + XB + ': ' + bd + '° when ' + modeName + '. ' +
+          (bd === 0 ? 'Here ' + B + ' = 0°, so ' + TB + ' is ' + XB + ' itself and there is no arc to draw.'
+                    : 'The arc starts at its dot on ' + XB + ' and ends on ' + TB + '.')],
+        ['The two errors', 'The heading error ' + E + ' is the angle from the tape direction ' + XE + ' round to the travel axis ' + TB +
+          ': ' + fmt(st.et, 1) + '° here. The law works to make it zero, with the travel axis along the tape. The lateral error ' +
+          sy('e', 'y') + ' = ' + st.ey + ' mm is how far the body centre is to the left of the tape, measured along ' + YE + ': ' +
+          (st.ey === 0 ? 'zero here, so the tape runs through the body centre.'
+                       : 'the orange arrow from the tape to the level of the body centre. It is ' + (st.ey > 0 ? 'positive' : 'negative') +
+                         ' because the body is ' + (st.ey > 0 ? 'to the left of the tape, above it in this picture.' : 'to the right of the tape, below it in this picture.'))],
+        ['The body\'s target velocity, part 1: travel', 'One unit along the travel axis ' + TB + '. One unit stands for the travel speed ' +
+          V + ', because every thick arrow is a velocity divided by ' + V + '. With no error this is the whole target.'],
+        ['The body\'s target velocity, part 2: slide', 'The slide is in proportion to the lateral error, and always points from the body ' +
+          'to the tape. It is −' + KPE + ' ' + YE + ', with ' + KPE + ' = ' + kpeNum + '. ' +
+          (cy === 0 ? 'Here the body is on the tape, so the slide is zero and there is no arrow. '
+            : 'Here the body is ' + Math.abs(st.ey) + ' mm ' + (st.ey > 0 ? 'above' : 'below') + ' the tape, so the arrow points ' +
+              (st.ey > 0 ? 'down' : 'up') + ', and it starts at the circle where travel ends. ') +
+          'Move the lateral error slider through zero to see it shrink, vanish and turn round. Travel plus slide is the target ' +
+          'velocity of the body centre, ' + VBH + ': the dark blue arrow.'],
+        ['The body\'s target yaw rate, and what turning does at each wheel', ct === 0 ? 'The law asks the body to turn at ' + WB + ' = −' + V + ' ' +
+          KAE + ' / ' + sy('ρ') + ', in proportion to the heading error. Here there is no heading error, so the body is not asked to turn.'
+          : 'The law also asks the body to turn, in proportion to the heading error: ' + WB + ' = −' + V + ' ' + KAE + ' / ' + sy('ρ') +
+            ', with −' + KAE + ' = ' + kaeNum + '. That is ' + (ct > 0 ? 'counter-clockwise' : 'clockwise') +
+            ' here, to bring the travel axis back onto the tape. A turning body moves each wheel at right angles to the line from the ' +
+            'centre to the wheel: ' + WB + ' <b>' + ZH + '</b> × <b>r</b>. The code has both wheels on the body\'s ' + sy('x') +
+            ' axis, the dashed red line, ' + RHO + ' mm from the centre, so <b>r</b><sub>f</sub> and <b>r</b><sub>b</sub> lie along it and ' +
+            'the turning part is along ' + YB + '. That is ' + num(ct) + ' ' + YB + ' at the front wheel and ' +
+            num(-ct) + ' ' + YB + ' at the back wheel, in units of ' + V + '. Both are drawn from the tip of ' + VBH + ', and on the AGV at the wheels.'],
+        ['The target velocity at each wheel', 'A wheel moves with the body centre plus its own turning part: ' + VBH + '<sub>f</sub> and ' + VBH +
+          '<sub>b</sub>, from the centre to the end of each chain. Their lengths are ' + num(Math.hypot(wf[0], wf[1])) + ' and ' +
+          num(Math.hypot(wb[0], wb[1])) + ' in units of ' + V + '. The AGV on the left shows the same sum at each wheel.'],
+        ['The wheel commands: a speed and a steering angle', 'Each wheel is sent two numbers. Its drive speed is the length of its target ' +
+          'velocity: ' + sy('v', 'cmd,f') + ' = ' + num(Math.hypot(wf[0], wf[1])) + ' ' + V + ' and ' + sy('v', 'cmd,b') + ' = ' +
+          num(Math.hypot(wb[0], wb[1])) + ' ' + V + '. Its steering angle is measured from the body\'s front ' + XB + ' round to its target ' +
+          'velocity: ' + sy('δ', 'f') + ' = ' + fmt(deg(dF), 1) + '° and ' + sy('δ', 'b') + ' = ' + fmt(deg(dB), 1) + '°. Each arc starts at its dot on ' +
+          XB + '. On the AGV the same angles are drawn at the wheels, from a dashed line along ' + XB + '.'],
+        ['Everything at once', 'All the pieces at full strength. Use the numbered steps to see them one at a time.']
+      ][st.step - 1];
+      capT.textContent = (st.step === ALL ? '' : 'Step ' + st.step + ' of ' + N + '. ') + CAP[0];
+      capP.innerHTML = CAP[1];
+      chips.forEach(function (c, i) { c.classList.toggle('btn-primary', i + 1 === st.step); });
+      back.disabled = st.step === 1; next.disabled = st.step === ALL;
+    }
+    draw();
+    // The left and right arrow keys step the figure while the pointer is over it, the focus is inside it, or
+    // it is full screen. A slider or a list that has the focus keeps its own use of the keys.
+    var over = false;
+    fig.addEventListener('pointerenter', function () { over = true; });
+    fig.addEventListener('pointerleave', function () { over = false; });
+    document.addEventListener('keydown', function (ev) {
+      if ((ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
+      if (/^(INPUT|SELECT|TEXTAREA)$/.test(ev.target.tagName)) return;
+      var full = document.querySelector('figure.fs');
+      if (full ? full !== fig : !(over || fig.contains(document.activeElement))) return;
+      ev.preventDefault();
+      go(st.step + (ev.key === 'ArrowRight' ? 1 : -1));
+    }, true);
+    // a printed page shows the whole picture
+    var kept = null;
+    window.addEventListener('beforeprint', function () { kept = st.step; st.step = ALL; draw(); });
+    window.addEventListener('afterprint', function () { if (kept) { st.step = kept; kept = null; draw(); } });
+  };
+
+  // ------------------------------------------------------------------ the cross product, in three dimensions
+  W['cross-product'] = function (fig) {
+    // wheel positions in mm, in the body frame: as the code has them, and as the wheel drawing has them
+    var POS = { code: { f: [876, 0], b: [-876, 0] }, drawing: { f: [905, 76.5], b: [-905, -76.5] } };
+    var RHO = 876, HOME = { az: 35, el: 30, zoom: 1, pan: [0, 0] };
+    var st = { om: -0.3, head: 15, pos: 'code', az: HOME.az, el: HOME.el, zoom: 1, pan: [0, 0], play: false };
+    // centre of the picture, pixels per mm at the centre, camera distance in mm, and the lengths in mm that
+    // one unit of the yaw-rate vector and one unit of v are drawn with
+    var WV = 900, HV = 560, C = [450, 305], K = 0.185, DIST = 9000, ZL = 2600, VL = 2150;
+
+    fig.appendChild(H('h4', {}, 'The cross product in three dimensions: what turning adds at each wheel'));
+    var svg = S('svg', { viewBox: '0 0 ' + WV + ' ' + HV, role: 'img', class: 'view3d', 'data-nopan': '1',
+                         'aria-label': 'The AGV on the floor in a view that can be turned, with the fixed edge frame and the tape, the yaw rate as a vector along the vertical axis, the position vector of each wheel, and their cross products at the wheels' });
+    function mk(tag, attrs, kids) { var e = S(tag, attrs, kids); svg.appendChild(e); return e; }
+    var floor = mk('path', { class: 'f-faint s-border', 'stroke-width': 1 }), grid = mk('path', { class: 'f-none s-border', 'stroke-width': 0.8, opacity: 0.8 });
+    var tape = mk('path', { class: 'f-tape', opacity: 0.7 });
+    // the edge frame, fixed to the floor
+    var E = {
+      x: mk('line', { class: 's-ink', 'stroke-width': 2, 'marker-end': 'url(#ah-ink)' }),
+      y: mk('line', { class: 's-ink', 'stroke-width': 2, 'marker-end': 'url(#ah-ink)' }),
+      z: mk('line', { class: 's-ink', 'stroke-width': 2, 'marker-end': 'url(#ah-ink)' }),
+      o: mk('circle', { r: 3.2, class: 'f-ink' })
+    };
+    var body = mk('path', { class: 'f-card s-strong', 'fill-opacity': 0.55, 'stroke-width': 2 }), bumper = mk('line', { class: 's-accent', 'stroke-width': 4 });
+    var xaxis = mk('line', { class: 's-red', 'stroke-width': 1.4, 'stroke-dasharray': '6 4', opacity: 0.8 });
+    var wheel = { f: mk('path', { class: 'f-ink', opacity: 0.85 }), b: mk('path', { class: 'f-ink', opacity: 0.85 }) };
+    var L = {
+      x: mk('line', { class: 's-red', 'stroke-width': 2, 'marker-end': 'url(#ah-red)' }),
+      y: mk('line', { class: 's-green', 'stroke-width': 2, 'marker-end': 'url(#ah-green)' }),
+      z: mk('line', { class: 's-muted', 'stroke-width': 2, 'marker-end': 'url(#ah-muted)' }),
+      head: mk('path', { class: 'f-none s-ink', 'stroke-width': 1.4, 'marker-end': 'url(#ah-ink)' }),
+      rf: mk('line', { class: 's-ink', 'stroke-width': 2.4, 'marker-end': 'url(#ah-ink)' }),
+      rb: mk('line', { class: 's-ink', 'stroke-width': 2.4, 'marker-end': 'url(#ah-ink)' }),
+      sqf: mk('path', { class: 'f-none s-ink', 'stroke-width': 1.2 }),
+      sqb: mk('path', { class: 'f-none s-ink', 'stroke-width': 1.2 }),
+      spin: mk('path', { class: 'f-none s-primary', 'stroke-width': 1.8, 'marker-end': 'url(#ah-primary)' }),
+      om: mk('line', { class: 's-primary', 'stroke-width': 3.4, 'marker-end': 'url(#ah-primary)' }),
+      cf: mk('line', { class: 's-accent', 'stroke-width': 3.2, 'marker-end': 'url(#ah-accent)' }),
+      cb: mk('line', { class: 's-accent', 'stroke-width': 3.2, 'marker-end': 'url(#ah-accent)' })
+    };
+    var dot = mk('circle', { r: 5, class: 'f-card s-ink', 'stroke-width': 1.8 });
+    var DF = mk('circle', { r: 5, class: 'f-none s-accent', 'stroke-width': 1.8 }), DB = mk('circle', { r: 5, class: 'f-none s-accent', 'stroke-width': 1.8 });
+    function lbl(parts, cls, size) {
+      var tx = S('text', { class: cls + ' halo', 'font-size': size || 15, 'text-anchor': 'middle', 'font-weight': 600 }), low = false;
+      parts.forEach(function (pc) {
+        var a = {};
+        if (pc[1] === 'b') a['font-weight'] = 700;
+        if (pc[1] === 's') { a['font-size'] = (size || 15) * 0.74; a['font-style'] = 'italic'; if (!low) a.dy = 3.5; low = true; }
+        else if (low) { a.dy = -3.5; low = false; }
+        tx.appendChild(S('tspan', a, [pc[0]]));
+      });
+      if (low) tx.appendChild(S('tspan', { dy: -3.5 }, ['']));
+      svg.appendChild(tx);
+      return tx;
+    }
+    var XH = 'x̂', YH = 'ŷ', ZH = 'ẑ', WB = 'ω̄';
+    var T = {
+      ex: lbl([[XH, 'b'], ['e', 's'], [', along the tape', '']], 'f-ink', 14), ey: lbl([[YH, 'b'], ['e', 's']], 'f-ink', 14),
+      ez: lbl([[ZH, 'b'], [', up', '']], 'f-ink', 14), eo: lbl([['edge frame, fixed', '']], 'f-muted', 12), tape: lbl([['the tape', '']], 'f-muted', 12),
+      x: lbl([[XH, 'b'], [', front', '']], 'f-red', 14), y: lbl([[YH, 'b'], [', left side', '']], 'f-green', 14),
+      rf: lbl([['r', 'b'], ['f', 's']], 'f-ink'), rb: lbl([['r', 'b'], ['b', 's']], 'f-ink'),
+      om: lbl([[WB + ' ', ''], [ZH, 'b']], 'f-primary', 16),
+      cf: lbl([[WB + ' ', ''], [ZH, 'b'], [' × ', ''], ['r', 'b'], ['f', 's']], 'f-accent'),
+      cb: lbl([[WB + ' ', ''], [ZH, 'b'], [' × ', ''], ['r', 'b'], ['b', 's']], 'f-accent'),
+      wf: lbl([['front wheel', '']], 'f-muted', 12), wb: lbl([['back wheel', '']], 'f-muted', 12)
+    };
+    mk('text', { class: 'halo', x: 12, y: 20, 'font-size': 12.5 }, ['Drag to turn the view. Shift-drag or right-drag to move it. Ctrl + scroll to zoom (scroll alone in full screen). Double-click to reset.']);
+    fig.appendChild(svg);
+    fig.appendChild(H('div', { class: 'legend', html:
+      '<span><span class="sw" style="color:var(--primary)"></span>yaw rate, ' + WB + ' <b>' + ZH + '</b>: up when the turn is counter-clockwise</span>' +
+      '<span><span class="sw" style="color:var(--ink)"></span>wheel positions, <b>r</b><sub>f</sub> and <b>r</b><sub>b</sub></span>' +
+      '<span><span class="sw" style="color:var(--accent)"></span>the part added by turning, ' + WB + ' <b>' + ZH + '</b> × <b>r</b></span>' +
+      '<span><span class="sw" style="border-top-width:2px;color:var(--ink)"></span>edge frame, fixed to the floor</span>' +
+      '<span><span class="sw" style="border-top-width:2px;color:var(--red)"></span><span class="sw" style="border-top-width:2px;color:var(--green)"></span>body axes</span>' +
+      '<span><span class="sw" style="border-top:2px dashed;color:var(--red)"></span>the body\'s ' + sy('x') + ' axis</span>' +
+      '<span><span class="sw" style="color:var(--tape);border-top-width:6px"></span>tape</span>' }));
+    figCaption(fig, 'The turn of the body and what it does at each wheel, in a view you can turn. The floor, the tape and the ' +
+      'black edge frame are fixed; the body is turned from the tape by the heading you set, and its red and green axes turn ' +
+      'with it. <b>' + ZH + '</b> points straight up out of the floor and is the same for both frames. The target yaw rate is a ' +
+      'vector along <b>' + ZH + '</b>: up when the body turns counter-clockwise, down when it turns clockwise. <b>r</b><sub>f</sub> ' +
+      'and <b>r</b><sub>b</sub> lie on the floor, from the body centre to each wheel. The cross product ' + WB + ' <b>' + ZH +
+      '</b> × <b>r</b> is the velocity that turning gives a wheel. It lies on the floor, at right angles to <b>r</b>: a quarter ' +
+      'turn counter-clockwise from <b>r</b>, seen from above, when ' + WB + ' is positive, and the other way when it is negative. ' +
+      'Its length is ' + WB + ' times the length of <b>r</b>. The two wheels are on opposite sides of the centre, so their ' +
+      'turning parts are opposite. Press Play to let the body turn at that rate: each wheel then moves along its orange arrow. ' +
+      'This is the orange arrow of step 6 in ' + figRef('wheel-vectors') + '.');
+
+    var sO = slider({ label: 'Turning term, ' + WB + sy('ρ') + ' / ' + VT, min: -0.3, max: 0.3, step: 0.01, value: st.om, digits: 2,
+                      on: function (x) { st.om = x; draw(); } });
+    var sH = slider({ label: 'Body turned from the tape', min: -180, max: 180, step: 1, value: st.head, unit: '°',
+                      on: function (x) { st.head = x; draw(); } });
+    fig.appendChild(H('div', { class: 'controls' }, [
+      sO.el, sH.el,
+      select('Where the wheels are', [['code', 'As the code has them: on the x axis, 876 mm out'],
+                                      ['drawing', 'As the wheel drawing has them: 905 mm out, 76.5 mm to the side']], st.pos,
+        function (x) { st.pos = x; draw(); })
+    ]));
+    function view(label, az, el) {
+      return H('button', { type: 'button', class: 'btn', onclick: function () { st.az = az; st.el = el; st.zoom = 1; st.pan = [0, 0]; draw(); } }, label);
+    }
+    function zoomBy(f) { st.zoom = clamp(st.zoom * f, 0.4, 8); draw(); }
+    var playBtn = H('button', { type: 'button', class: 'btn', onclick: function () { st.play = !st.play; turned = 0; last = 0; if (st.play) requestAnimationFrame(tick); draw(); } }, 'Play the turn');
+    fig.appendChild(H('div', { class: 'row' }, [
+      H('span', {}, 'View:'), view('At an angle', HOME.az, HOME.el), view('From above', 0, 90), view('From behind, low', -90, 14),
+      view('From the side', 0, 14),
+      H('button', { type: 'button', class: 'btn', title: 'Zoom out', 'aria-label': 'Zoom out', onclick: function () { zoomBy(1 / 1.3); } }, '−'),
+      H('button', { type: 'button', class: 'btn', title: 'Zoom in', 'aria-label': 'Zoom in', onclick: function () { zoomBy(1.3); } }, '+'),
+      playBtn
+    ]));
+    var table = H('table', { class: 'readout' });
+    fig.appendChild(H('div', { class: 'table-wrap' }, table));
+    fig.appendChild(H('p', { class: 'note', html: 'The config gives each wheel a distance and an angle from the body centre ' +
+      '(keys <code>auto_f_rho</code>, <code>auto_f_theta</code>, <code>auto_b_rho</code>, <code>auto_b_theta</code>). The sample ' +
+      'config has 876 mm at 0° and at 180°, which puts both wheels on the body\'s ' + sy('x') + ' axis, and the code takes the ' +
+      'turning part at right angles to that. Hito\'s wheel location drawing, which ' + figRef('agv-mag-sensor-layout') +
+      ' follows, has the wheel centres at (905, 76.5) and (−905, −76.5) mm. Which is right for the vehicle is not known. ' +
+      'The body centre is drawn on the tape; the lateral error plays no part in the cross product. ' +
+      'The lengths of the three kinds of arrow are not to one scale.' }));
+
+    // ---- the view: drag to turn, shift-drag or right-drag to move, ctrl + scroll to zoom
+    var drag = null;
+    function scale() { var r = svg.getBoundingClientRect(); return r.width ? WV / r.width : 1; }
+    svg.addEventListener('pointerdown', function (ev) {
+      if (ev.button > 2) return;
+      drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, move: ev.button !== 0 || ev.shiftKey, az: st.az, el: st.el, pan: st.pan.slice() };
+      try { svg.setPointerCapture(ev.pointerId); } catch (err) { /* the pointer is already gone */ }
+      svg.classList.add('turning');
+      ev.preventDefault();
+    });
+    svg.addEventListener('pointermove', function (ev) {
+      if (!drag || ev.pointerId !== drag.id) return;
+      var k = scale(), dx = (ev.clientX - drag.x) * k, dy = (ev.clientY - drag.y) * k;
+      if (drag.move) st.pan = [drag.pan[0] + dx, drag.pan[1] + dy];
+      else { st.az = drag.az - dx * 0.4; st.el = clamp(drag.el + dy * 0.4, -89, 89); }
+      draw();
+    });
+    function drop(ev) { if (drag && ev.pointerId === drag.id) { drag = null; svg.classList.remove('turning'); } }
+    svg.addEventListener('pointerup', drop);
+    svg.addEventListener('pointercancel', drop);
+    svg.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
+    svg.addEventListener('dblclick', function () { st.az = HOME.az; st.el = HOME.el; st.zoom = 1; st.pan = [0, 0]; draw(); });
+    svg.addEventListener('wheel', function (ev) {
+      // on the page a plain scroll must still scroll the page
+      if (!fig.classList.contains('fs') && !ev.ctrlKey && !ev.metaKey) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      var r = svg.getBoundingClientRect(), k = scale(), cx = (ev.clientX - r.left) * k - C[0], cy = (ev.clientY - r.top) * k - C[1];
+      // a pinch on a touchpad arrives as small ctrl + scroll steps; a mouse wheel as large ones
+      var d = ev.deltaY * (ev.deltaMode === 1 ? 32 : 1), rate = ev.ctrlKey && Math.abs(d) < 40 ? 0.01 : 0.0018;
+      var nz = clamp(st.zoom * Math.exp(-d * rate), 0.4, 8), f = nz / st.zoom;
+      // keep the point under the pointer where it is
+      st.pan = [cx - (cx - st.pan[0]) * f, cy - (cy - st.pan[1]) * f];
+      st.zoom = nz;
+      draw();
+    }, { passive: false });
+    // ---- play: the body turns at the yaw rate, a full turn at most
+    var last = 0, turned = 0;
+    function tick(now) {
+      if (!st.play) return;
+      var dt = last ? Math.min(0.05, (now - last) / 1000) : 0, step = st.om * 130 * dt;
+      last = now;
+      turned += Math.abs(step);
+      st.head = ((st.head + step + 540) % 360) - 180;
+      sH.set(Math.round(st.head));
+      if (turned >= 360 || st.om === 0) st.play = false;
+      draw();
+      if (st.play) requestAnimationFrame(tick);
+    }
+
+    function draw() {
+      var a = rad(st.az), e = rad(st.el), ca = Math.cos(a), sa = Math.sin(a), se = Math.sin(e), ce = Math.cos(e);
+      var h = rad(st.head), ch = Math.cos(h), sh = Math.sin(h);
+      playBtn.textContent = st.play ? 'Stop' : 'Play the turn';
+      // a point in mm in the fixed edge frame, z up, to the picture: turned by the view, then seen in perspective
+      function P(x, y, z) {
+        z = z || 0;
+        var xr = x * ca + y * sa, yr = -x * sa + y * ca, s = K * st.zoom * DIST / (DIST + yr * ce - z * se);
+        return [C[0] + st.pan[0] + s * xr, C[1] + st.pan[1] - s * (yr * se + z * ce)];
+      }
+      // the same for a point given in the body frame
+      function B(x, y, z) { return P(x * ch - y * sh, x * sh + y * ch, z); }
+      function path(pts, close) { return 'M' + pts.map(function (q) { return fmt(q[0], 1) + ',' + fmt(q[1], 1); }).join(' L') + (close ? ' z' : ''); }
+      function put(el, p0, p1, min) {
+        el.setAttribute('x1', fmt(p0[0], 1)); el.setAttribute('y1', fmt(p0[1], 1)); el.setAttribute('x2', fmt(p1[0], 1)); el.setAttribute('y2', fmt(p1[1], 1));
+        var on = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) >= (min || 0);
+        el.style.display = on ? '' : 'none';
+        return on;
+      }
+      function text(tx, q, dx, dy, on) {
+        tx.style.display = on === false ? 'none' : '';
+        tx.setAttribute('x', fmt(q[0] + (dx || 0), 1)); tx.setAttribute('y', fmt(q[1] + (dy || 0) + 4.5, 1));
+      }
+      // a label a little beyond the end of an arrow from p0 to p1
+      function beyond(tx, p0, p1, gap, on) {
+        var dx = p1[0] - p0[0], dy = p1[1] - p0[1], n = Math.hypot(dx, dy) || 1;
+        var w = 0; try { w = tx.getComputedTextLength(); } catch (err) { /* not laid out */ }
+        var d = (gap || 12) + (w / 2) * Math.abs(dx / n) + 8 * Math.abs(dy / n);
+        text(tx, [p1[0] + dx / n * d, p1[1] + dy / n * d], 0, 0, on && n > 14);
+      }
+      // ---- fixed to the floor: the floor, the tape along x_e, and the edge frame
+      var FX = 1950, FY = 1550, g = [], i;
+      floor.setAttribute('d', path([P(-FX, -FY), P(FX, -FY), P(FX, FY), P(-FX, FY)], true));
+      for (i = -1500; i <= 1500; i += 500) g.push(path([P(i, -FY), P(i, FY)]));
+      for (i = -1500; i <= 1500; i += 500) g.push(path([P(-FX, i), P(FX, i)]));
+      grid.setAttribute('d', g.join(' '));
+      tape.setAttribute('d', path([P(-FX, -15), P(FX, -15), P(FX, 15), P(-FX, 15)], true));
+      text(T.tape, P(FX - 330, -110), 0, 0);
+      var EX0 = -1700, EY0 = -1250, eo = P(EX0, EY0), ex = P(EX0 + 400, EY0), ey = P(EX0, EY0 + 400), ez = P(EX0, EY0, 400);
+      put(E.x, eo, ex, 6); put(E.y, eo, ey, 6); put(E.z, eo, ez, 6);
+      E.o.setAttribute('cx', fmt(eo[0], 1)); E.o.setAttribute('cy', fmt(eo[1], 1));
+      beyond(T.ex, eo, ex, 10, true); beyond(T.ey, eo, ey, 10, true); beyond(T.ez, eo, ez, 10, true);
+      text(T.eo, P(EX0 + 200, EY0 - 170), 0, 0);
+
+      // ---- fixed to the body, which is turned from the tape by the heading
+      var hl = AGV.L / 2, hw = AGV.W / 2;
+      body.setAttribute('d', path([B(-hl, -hw), B(hl, -hw), B(hl, hw), B(-hl, hw)], true));
+      put(bumper, B(hl, -hw), B(hl, hw));
+      put(xaxis, B(-1750, 0), B(1750, 0));
+      var o = P(0, 0, 0);
+      dot.setAttribute('cx', fmt(o[0], 1)); dot.setAttribute('cy', fmt(o[1], 1));
+      var ax = B(360, 0, 0), ay = B(0, 360, 0), az = P(0, 0, 360);
+      put(L.x, o, ax, 8); put(L.y, o, ay, 8); put(L.z, o, az, 8);
+      L.z.style.display = st.om === 0 ? L.z.style.display : 'none';
+      beyond(T.x, o, ax, 10, true); beyond(T.y, o, ay, 10, true);
+      // the heading: an arc on the floor from the tape direction to the body's x axis
+      var hp = [], n = 12;
+      for (i = 0; i <= n; i++) hp.push(P(560 * Math.cos(h * i / n), 560 * Math.sin(h * i / n)));
+      L.head.setAttribute('d', Math.abs(st.head) >= 3 ? path(hp) : '');
+
+      // the yaw-rate vector along z, and an arc about it in the direction of the turn
+      var top = P(0, 0, st.om * ZL), hasO = st.om !== 0 && put(L.om, o, top, 6);
+      if (st.om === 0) L.om.style.display = 'none';
+      beyond(T.om, o, top, 12, hasO);
+      var arc = [], sgn = st.om > 0 ? 1 : -1;
+      n = 14;
+      for (i = 0; i <= n; i++) { var t = sgn * (0.5 + 4.4 * i / n); arc.push(B(250 * Math.cos(t), 250 * Math.sin(t), 0)); }
+      L.spin.setAttribute('d', st.om === 0 ? '' : path(arc));
+
+      // each wheel: where it is, and omega z-hat cross r, which is omega times (-r_y, r_x, 0)
+      var rows = '';
+      ['f', 'b'].forEach(function (k) {
+        var r = POS[st.pos][k], w = B(r[0], r[1], 0), D = k === 'f' ? DF : DB;
+        wheel[k].setAttribute('d', path([B(r[0] - 100, r[1] - 40), B(r[0] + 100, r[1] - 40), B(r[0] + 100, r[1] + 40), B(r[0] - 100, r[1] + 40)], true));
+        put(L['r' + k], o, w);
+        text(T['r' + k], B(r[0] * 0.55, r[1] * 0.55, 0), 0, -13);
+        text(T['w' + k], B(r[0] + (k === 'f' ? 80 : -80), r[1] - 330, 0), 0, 0);
+        // in units of v: the yaw rate is om * v / RHO, so the cross product is om / RHO * (-r_y, r_x)
+        var c = [-st.om * r[1] / RHO, st.om * r[0] / RHO], tip = B(r[0] + c[0] * VL, r[1] + c[1] * VL, 0);
+        var on = put(L['c' + k], w, tip, 5);
+        D.setAttribute('cx', fmt(w[0], 1)); D.setAttribute('cy', fmt(w[1], 1));
+        D.style.display = on ? '' : 'none';
+        beyond(T['c' + k], w, tip, 12, on);
+        // the right angle between r and the cross product, drawn on the floor
+        var rl = Math.hypot(r[0], r[1]), u = [-r[0] / rl * 70, -r[1] / rl * 70], cl = Math.hypot(c[0], c[1]) || 1, m = [c[0] / cl * 70, c[1] / cl * 70];
+        L['sq' + k].setAttribute('d', on ? path([B(r[0] + u[0], r[1] + u[1]), B(r[0] + u[0] + m[0], r[1] + u[1] + m[1]), B(r[0] + m[0], r[1] + m[1])]) : '');
+        var off = deg(Math.atan2(c[1], c[0])) - (c[1] >= 0 ? 90 : -90);
+        function vec3(v, digits) { return '[' + fmt(v[0], digits) + ', ' + fmt(v[1], digits) + ', 0]'; }
+        function inEdge(v) { return [v[0] * ch - v[1] * sh, v[0] * sh + v[1] * ch]; }
+        rows += '<tr><td>' + (k === 'f' ? 'Front' : 'Back') + ' wheel, in the body frame</td><td><b>r</b><sub>' + k + '</sub> = ' + vec3(r, 1) + ' mm</td><td>' +
+          WB + ' <b>' + ZH + '</b> × <b>r</b><sub>' + k + '</sub> = ' + vec3(c, 3) + ' ' + VT +
+          (st.om === 0 ? '' : ': ' + (Math.abs(off) < 0.05 ? 'along <b>' + YH + '</b> exactly' : fmt(Math.abs(off), 1) + '° off <b>' + YH + '</b>') +
+            ', length ' + fmt(Math.hypot(c[0], c[1]), 3) + ' ' + VT) + '</td></tr>' +
+          '<tr><td>The same, in the edge frame</td><td>' + vec3(inEdge(r), 1) + ' mm</td><td>' + vec3(inEdge(c), 3) + ' ' + VT + '</td></tr>';
+      });
+      table.innerHTML =
+        '<tr><td>Yaw rate</td><td>' + WB + ' <b>' + ZH + '</b> = [0, 0, ' + WB + '], in either frame</td><td>' + WB + ' = ' + fmt(st.om, 2) + ' ' + VT + ' / ' + sy('ρ') +
+          (st.om === 0 ? ': no turn' : (st.om > 0 ? ': counter-clockwise, so the vector points up' : ': clockwise, so the vector points down')) + '</td></tr>' + rows +
+        '<tr><td>The rule</td><td>[0, 0, ' + WB + '] × [' + sy('r', 'x') + ', ' + sy('r', 'y') + ', 0]</td><td>= ' + WB + ' [−' + sy('r', 'y') + ', ' + sy('r', 'x') +
+          ', 0]: <b>r</b> turned a quarter turn, times ' + WB + '</td></tr>';
     }
     draw();
   };
@@ -1036,12 +1638,9 @@
     function Y(y) { return CY - y * K; }
 
     fig.appendChild(H('h4', {}, 'The tracking law, one tick'));
-    fig.appendChild(H('p', { class: 'lede' }, 'Set the two tape offsets and the travel mode. The figure is in the ' +
-      'body frame: the vehicle stays put and the tape moves under it. The arrows are the three terms of step 4 ' +
-      'and their sum at each wheel.'));
 
     var svg = S('svg', { viewBox: '0 0 900 470', role: 'img',
-                         'aria-label': 'Plan view of the vehicle with the tape and the velocity wanted at each wheel' });
+                         'aria-label': 'Plan view of the vehicle with the tape and the target velocity at each wheel' });
     svg.appendChild(S('defs', {}, [
       marker('tl-ink', 'f-ink'), marker('tl-primary', 'f-primary'), marker('tl-accent', 'f-accent'),
       marker('tl-muted', 'f-muted'),
@@ -1094,16 +1693,21 @@
       '<span><span class="sw" style="border-top-style:dashed;color:var(--muted)"></span>travel, <b>d</b>(' + sy('β') + ')</span>' +
       '<span><span class="sw" style="color:var(--primary)"></span>slide, ' + sy('c', 'y') + ' <b>d</b>(' + sy('β') + ' − ' + sy('e', 'θ') + ' − 90°)</span>' +
       '<span><span class="sw" style="color:var(--accent)"></span>rotate, ±' + sy('c', 'θ') + ' <b>ŷ</b></span>' +
-      '<span><span class="sw" style="color:var(--ink)"></span>sum, <b>w</b><sub>f</sub> and <b>w</b><sub>b</sub></span>' +
+      '<span><span class="sw" style="color:var(--ink)"></span>sum: the target velocities <b>v\u0304</b><sub>f</sub> and <b>v\u0304</b><sub>b</sub>, ÷ ' + VT + '</span>' +
       '<span><span class="sw" style="color:var(--tape);border-top-width:6px"></span>tape</span>' }));
 
+    figCaption(fig, 'One tick of the tracking law as the code computes it, drawn in the body frame: the vehicle stays put and the ' +
+      'tape moves under it. You set the two tape offsets and the travel mode. At each wheel the arrows are the three ' +
+      'terms of step 4, travel, slide and rotate, and their sum, which is the wheel\'s target velocity. The table ' +
+      'lists every step from the two readings to the wheel commands. ' + figRef('wheel-vectors') +
+      ' draws the same law as kinematics, in the edge frame.');
     var sEf = slider({ label: 'Offset at the leading sensor, ' + sy('e', 'y,f'), min: -75, max: 75, step: 1, value: st.ef,
                        unit: 'mm', on: function (x) { st.ef = x; draw(); } });
     var sEb = slider({ label: 'Offset at the trailing sensor, ' + sy('e', 'y,b'), min: -75, max: 75, step: 1, value: st.eb,
                        unit: 'mm', on: function (x) { st.eb = x; draw(); } });
     var sDe = slider({ label: 'Change in ' + sy('e', 'y') + ' since the last tick, before its limit', min: -20, max: 20,
                        step: 0.5, value: st.de, digits: 1, unit: 'mm', on: function (x) { st.de = x; draw(); } });
-    var sV = slider({ label: 'Travel speed, ' + sy('v'), min: 0, max: 1000, step: 10, value: st.v, unit: 'mm/s',
+    var sV = slider({ label: 'Travel speed, ' + VT, min: 0, max: 1000, step: 10, value: st.v, unit: 'mm/s',
                       on: function (x) { st.v = x; draw(); } });
     fig.appendChild(H('div', { class: 'controls' }, [
       select('Travel mode', [['forward', 'Forward'], ['backward', 'Backward'], ['leftside', 'Leftside (strafe)'],
@@ -1147,8 +1751,8 @@
     fig.appendChild(det);
     fig.appendChild(H('p', { class: 'note', html: 'Drawn on the assumption stated at the top of the page: every ' +
       'correction acts to reduce its error, so a positive offset means the body is to the left of the tape, ' +
-      'looking along the travel direction. The signs were not checked on a vehicle. The AGV is drawn as in the ' +
-      'layout figure, with its frame at the body centre (red ' + sy('x') + ' forward, green ' + sy('y') + ' left). The ' +
+      'looking along the travel direction. The signs were not checked on a vehicle. The AGV is drawn as in ' +
+      figRef('agv-mag-sensor-layout') + ', with its frame at the body centre (red ' + sy('x') + ' forward, green ' + sy('y') + ' left). The ' +
       'two drive wheels are drawn on the centre line at ±' + sy('ρ') + ', as the code models them. Angles are shown wrapped to ±180°. Before ' +
       'sending, each speed is also multiplied by its wheel\'s direction constant, which is not shown.' }));
 
@@ -1208,9 +1812,167 @@
         '<tr><td>Step 1</td><td>Δ' + sy('e', 'y,k') + ' = ' + fmt(de, 1) + ' mm' + lim(de !== st.de) + '</td><td></td></tr>' +
         '<tr><td>Step 2, before limits <b>r</b></td><td>' + sy('r', 'y') + ' = ' + fmt(rd, 3) + '</td><td>' + sy('r', 'θ') + ' = ' + fmt(rp, 3) + '</td></tr>' +
         '<tr><td>Step 3, after limits <b>c</b></td><td>' + sy('c', 'y') + ' = ' + fmt(cd, 3) + lim(cd !== rd) + '</td><td>' + sy('c', 'θ') + ' = ' + fmt(cp, 3) + lim(cp !== rp) + '</td></tr>' +
-        '<tr><td>Step 4, wheel velocity ÷ ' + sy('v') + '</td><td><b>w</b><sub>f</sub> = [' + fmt(w.f[0], 3) + ', ' + fmt(w.f[1], 3) + ']</td><td><b>w</b><sub>b</sub> = [' + fmt(w.b[0], 3) + ', ' + fmt(w.b[1], 3) + ']</td></tr>' +
-        '<tr><td>Step 5, front wheel</td><td>' + sy('v', 'f') + ' = ' + fmt(u.f.v, 0) + ' mm/s</td><td>' + sy('δ', 'f') + ' = ' + fmt(u.f.d, 1) + '°' + clampNote(u.f.d) + '</td></tr>' +
-        '<tr><td>Step 5, back wheel</td><td>' + sy('v', 'b') + ' = ' + fmt(u.b.v, 0) + ' mm/s</td><td>' + sy('δ', 'b') + ' = ' + fmt(u.b.d, 1) + '°' + clampNote(u.b.d) + '</td></tr>';
+        '<tr><td>Step 4, target velocity ÷ ' + VT + '</td><td><b>v\u0304</b><sub>f</sub> / ' + VT + ' = [' + fmt(w.f[0], 3) + ', ' + fmt(w.f[1], 3) + ']</td><td><b>v\u0304</b><sub>b</sub> / ' + VT + ' = [' + fmt(w.b[0], 3) + ', ' + fmt(w.b[1], 3) + ']</td></tr>' +
+        '<tr><td>Step 5, front wheel</td><td>' + sy('v', 'cmd,f') + ' = ' + fmt(u.f.v, 0) + ' mm/s</td><td>' + sy('δ', 'f') + ' = ' + fmt(u.f.d, 1) + '°' + clampNote(u.f.d) + '</td></tr>' +
+        '<tr><td>Step 5, back wheel</td><td>' + sy('v', 'cmd,b') + ' = ' + fmt(u.b.v, 0) + ' mm/s</td><td>' + sy('δ', 'b') + ' = ' + fmt(u.b.d, 1) + '°' + clampNote(u.b.d) + '</td></tr>';
+    }
+    draw();
+  };
+
+  // ------------------------------------------------------------------ driving and strafing, wheel by wheel
+  W['wheel-cases'] = function (fig) {
+    var P = { kp: 0.005, ka: 0.08, cymax: 0.4, ctmax: 0.3, rho: 876 };
+    var st = { ey: 40, et: 2 };
+    var WV = 940, HV = 606, PW = 470, CW = 235, K = 0.085, UA = 46, U = 150, EX = 5;
+    var CASES = [{ beta: 0, title: 'Driving forward: travel is along the body\'s x axis' },
+                 { beta: 90, title: 'Strafing left: travel is along the body\'s y axis' }];
+    var XH = 'x̂', YH = 'ŷ', VB = 'v̄';
+
+    fig.appendChild(H('h4', {}, 'Driving and strafing: the same three terms, laid out differently'));
+    var svg = S('svg', { viewBox: '0 0 ' + WV + ' ' + HV, role: 'img',
+                         'aria-label': 'The AGV driving forward and strafing left, each with the target velocity of its two wheels drawn as a travel part, a lateral part and a heading part' });
+    svg.appendChild(S('line', { class: 's-border', 'stroke-width': 1.2, x1: PW, y1: 10, x2: PW, y2: HV - 10 }));
+    var dyn = S('g');
+    svg.appendChild(dyn);
+    fig.appendChild(svg);
+    fig.appendChild(H('div', { class: 'legend', html:
+      '<span><span class="sw" style="border-top-style:dashed;color:var(--muted)"></span>travel, length 1</span>' +
+      '<span><span class="sw" style="color:var(--primary)"></span>lateral term, ' + sy('k', 'p') + ' ' + sy('e', 'y') + '</span>' +
+      '<span><span class="sw" style="color:var(--accent)"></span>heading term, ' + sy('k', 'a') + ' ' + sy('e', 'θ') + '</span>' +
+      '<span><span class="sw" style="color:var(--ink)"></span>the wheel\'s target velocity, divided by ' + VT + '</span>' +
+      '<span><span class="sw" style="border-top:2px dashed;color:var(--red)"></span>the body\'s ' + sy('x') + ' axis, where steering angles start</span>' +
+      '<span><span class="sw" style="color:var(--tape);border-top-width:6px"></span>tape</span>' }));
+    figCaption(fig, 'Why the driving and strafing expressions look different. Both halves are in the body frame, with the ' +
+      'body\'s front to the right. At the top of each is the AGV over the tape with its two wheels steered. Under it, each ' +
+      'wheel\'s target velocity is built from the same three pieces: one unit of travel, the lateral term and the heading ' +
+      'term. When driving, travel is along the body\'s ' + sy('x') + ' axis and both terms push sideways, so both only steer ' +
+      'the wheel: the lateral term the same way on both wheels, the heading term opposite ways. When strafing, travel is along ' +
+      'the body\'s ' + sy('y') + ' axis. The lateral term is still square to travel and steers both wheels the same way, but the ' +
+      'heading term now lies along travel, so it cannot steer: it makes one wheel roll faster and the other slower.');
+
+    var sY = slider({ label: 'Lateral error, ' + sy('e', 'y'), min: -75, max: 75, step: 1, value: st.ey, unit: 'mm',
+                      on: function (x) { st.ey = x; draw(); } });
+    var sT = slider({ label: 'Heading error, ' + sy('e', 'θ'), min: -5.7, max: 5.7, step: 0.1, value: st.et, digits: 1, unit: '°',
+                      on: function (x) { st.et = x; draw(); } });
+    fig.appendChild(H('div', { class: 'controls' }, [sY.el, sT.el]));
+    function preset(label, ey, et) {
+      return H('button', { type: 'button', class: 'btn', onclick: function () { st.ey = ey; st.et = et; sY.set(ey); sT.set(et); draw(); } }, label);
+    }
+    fig.appendChild(H('div', { class: 'row' }, [H('span', {}, 'Try:'), preset('Offset only', 60, 0), preset('Turned only', 0, 2),
+      preset('Both', 40, 2), preset('Turned the other way', 40, -2), preset('On the tape', 0, 0)]));
+    var table = H('table', { class: 'readout' });
+    fig.appendChild(H('div', { class: 'table-wrap' }, table));
+    fig.appendChild(H('p', { class: 'note', html: 'The gains are the sample values, ' + sy('k', 'p') + ' = ' + P.kp + ' per mm and ' +
+      sy('k', 'a') + ' = ' + P.ka + ' per degree. The code clamps ' + sy('k', 'p') + ' ' + sy('e', 'y') + ' to ±' + P.cymax + ' and ' +
+      sy('k', 'a') + ' ' + sy('e', 'θ') + ' to ±' + P.ctmax + ', and the figure does the same. The lateral term is square to the ' +
+      'tape, which is turned from the travel axis by ' + sy('e', 'θ') + '; the labels give its size and treat it as square to ' +
+      'travel, which is right to within a few thousandths for the heading errors the sensors can report. On the AGV the tape ' +
+      'offset is drawn ' + EX + '× larger. Positive ' + sy('e', 'y') + ' is the body to the left of the tape, looking along travel.' }));
+
+    function draw() {
+      while (dyn.firstChild) dyn.removeChild(dyn.firstChild);
+      function add(tag, attrs, kids) { var e = S(tag, attrs, kids); dyn.appendChild(e); return e; }
+      function arrow(a, b, cls, w, head, dash) {
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 2.5) return;
+        var o = { class: cls, 'stroke-width': w, x1: fmt(a[0], 1), y1: fmt(a[1], 1), x2: fmt(b[0], 1), y2: fmt(b[1], 1), 'marker-end': 'url(#ah-' + head + ')' };
+        if (dash) o['stroke-dasharray'] = dash;
+        add('line', o);
+      }
+      // a label of plain, bold, italic and subscript pieces
+      function label(x, y, parts, cls, anchor, size) {
+        var tx = add('text', { class: cls + ' halo', x: fmt(x, 1), y: fmt(y + 4.5, 1), 'font-size': size || 13, 'text-anchor': anchor || 'start' }), low = false;
+        parts.forEach(function (pc) {
+          var a = {};
+          if (pc[1] === 'b') a['font-weight'] = 700;
+          if (pc[1] === 'i' || pc[1] === 's') a['font-style'] = 'italic';
+          if (pc[1] === 's') { a['font-size'] = (size || 13) * 0.76; if (!low) a.dy = 3; low = true; }
+          else if (low) { a.dy = -3; low = false; }
+          tx.appendChild(S('tspan', a, [pc[0]]));
+        });
+        if (low) tx.appendChild(S('tspan', { dy: -3 }, ['']));
+        return tx;
+      }
+      function sgn(x, d) { return (x < 0 ? '−' : '') + fmt(Math.abs(x), d === undefined ? 2 : d); }
+      var ry = P.kp * st.ey, rt = -P.ka * st.et, cy = clamp(ry, -P.cymax, P.cymax), ct = clamp(rt, -P.ctmax, P.ctmax);
+      var limY = cy !== ry ? ', limited' : '', limT = ct !== rt ? ', limited' : '', et = rad(st.et), rows = '';
+
+      CASES.forEach(function (cs, ci) {
+        var px = ci * PW, beta = rad(cs.beta), strafe = ci === 1, aT = beta - et;
+        var tHat = [Math.cos(beta), Math.sin(beta)], slide = [cy * Math.cos(aT - Math.PI / 2), cy * Math.sin(aT - Math.PI / 2)];
+        label(px + 14, 22, [[cs.title, '']], 'f-ink', 'start', 14).setAttribute('font-weight', 600);
+
+        // ---- the AGV over the tape
+        var c = [px + PW / 2, 122], nR = [Math.cos(beta - Math.PI / 2), Math.sin(beta - Math.PI / 2)], off = EX * st.ey * K;
+        var tc = [c[0] + off * nR[0], c[1] - off * nR[1]], td = [Math.cos(aT), -Math.sin(aT)], ext = strafe ? 96 : 205;
+        add('line', { class: 's-tape', 'stroke-width': 5, opacity: 0.75, x1: tc[0] - ext * td[0], y1: tc[1] - ext * td[1], x2: tc[0] + ext * td[0], y2: tc[1] + ext * td[1] });
+        var b = agvBody(K, { chevronOpacity: 0.22 });
+        b.setAttribute('transform', 'translate(' + c[0] + ',' + c[1] + ')');
+        dyn.appendChild(b);
+        add('line', { class: 's-red', 'stroke-width': 1.2, 'stroke-dasharray': '5 4', opacity: 0.7, x1: c[0] - 118, y1: c[1], x2: c[0] + 150, y2: c[1] });
+        label(c[0] + AGV.L * K / 2 - 4, c[1] - AGV.W * K / 2 - 9, [['front', '']], 'f-muted', 'end', 11.5);
+        label(c[0] + 154, c[1], [[XH, 'b']], 'f-red', 'start', 13);
+
+        [['b', -1, 'Back'], ['f', 1, 'Front']].forEach(function (wq, j) {
+          var k = wq[0], s = wq[1], turn = [0, s * ct], w = [tHat[0] + slide[0] + turn[0], tHat[1] + slide[1] + turn[1]];
+          var speed = Math.hypot(w[0], w[1]), dl = Math.atan2(w[1], w[0]);
+          // on the AGV: the wheel steered, and its target velocity
+          var wc = [c[0] + s * P.rho * K, c[1]];
+          add('rect', { x: -14, y: -5, width: 28, height: 10, rx: 3, class: 'f-ink', opacity: 0.85,
+                        transform: 'translate(' + fmt(wc[0], 1) + ',' + fmt(wc[1], 1) + ') rotate(' + fmt(-deg(dl), 1) + ')' });
+          arrow(wc, [wc[0] + UA * w[0], wc[1] - UA * w[1]], 's-ink', 2.6, 'ink');
+
+          // ---- the wheel's target velocity, built up
+          var cx = px + j * CW;
+          label(cx + 14, 232, [[wq[2] + ' wheel', '']], 'f-ink', 'start', 13.5).setAttribute('font-weight', 600);
+          label(cx + 14, 250, [['speed ' + fmt(speed, 2) + ' ', ''], ['v\u0304', 'i'], ['t', 's'], [', ', ''], ['δ', 'i'], [k, 's'], [' = ' + sgn(deg(dl), 1) + '°', '']], 'f-muted', 'start', 12.5);
+          // the pieces, named and with their sizes, in the colours of their arrows
+          var KP = [['k', 'i'], ['p', 's'], [' ', ''], ['e', 'i'], ['y', 's']], KA = [['k', 'i'], ['a', 's'], [' ', ''], ['e', 'i'], ['θ', 's']];
+          var hSign = s > 0 ? '−' : '+', hVal = s * ct, bx = cx + 14;
+          if (!strafe) {
+            label(bx, 274, [['lateral: −', '']].concat(KP, [[' = ' + sgn(-cy) + limY, '']]), 'f-primary', 'start', 12.5);
+            label(bx, 291, [['heading: ' + hSign, '']].concat(KA, [[' = ' + sgn(hVal) + limT, '']]), 'f-accent', 'start', 12.5);
+            label(bx, 308, [['forward 1, sideways ' + sgn(-cy + hVal), '']], 'f-ink', 'start', 12.5).setAttribute('font-weight', 600);
+          } else {
+            label(bx, 274, [['heading: ' + hSign, '']].concat(KA, [[' = ' + sgn(hVal) + limT, '']]), 'f-accent', 'start', 12.5);
+            label(bx, 291, [['lateral: ', '']].concat(KP, [[' = ' + sgn(cy) + limY, '']]), 'f-primary', 'start', 12.5);
+            label(bx, 308, [['along travel ' + sgn(1 + hVal) + ', sideways ' + sgn(cy), '']], 'f-ink', 'start', 12.5).setAttribute('font-weight', 600);
+          }
+          var o = strafe ? [cx + CW / 2, 582] : [cx + 34, 462];
+          function pt(v) { return [o[0] + U * v[0], o[1] - U * v[1]]; }
+          // travel first, then the term that lies along the same line, then the one square to it
+          var t1 = pt(tHat), mid = strafe ? [tHat[0] + turn[0], tHat[1] + turn[1]] : [tHat[0] + slide[0], tHat[1] + slide[1]];
+          var t2 = pt(mid), t3 = pt(w);
+          // the body's x axis through the wheel, where the steering angle starts
+          add('line', { class: 's-red', 'stroke-width': 1.2, 'stroke-dasharray': '5 4', opacity: 0.7, x1: o[0], y1: o[1], x2: o[0] + (strafe ? 84 : U + 14), y2: o[1] });
+          arrow(o, t1, 's-muted', 2.6, 'muted', '7 4');
+          // where two pieces lie on one line, the heading term is drawn a little to one side so that both show
+          var side = strafe ? (cy >= 0 ? -9 : 9) : 9;
+          if (strafe) {
+            arrow([t1[0] + side, t1[1]], [t2[0] + side, t2[1]], 's-accent', 3, 'accent');
+            arrow(t2, t3, 's-primary', 3, 'primary');
+          } else {
+            arrow(t1, t2, 's-primary', 3, 'primary');
+            arrow([t2[0] + side, t2[1]], [t3[0] + side, t3[1]], 's-accent', 3, 'accent');
+          }
+          arrow(o, t3, 's-ink', 3.2, 'ink');
+          add('circle', { cx: o[0], cy: o[1], r: 4.5, class: 'f-card s-ink', 'stroke-width': 1.6 });
+          label(strafe ? o[0] + (cy >= 0 ? -13 : 13) : (o[0] + t1[0]) / 2, strafe ? (o[1] + t1[1]) / 2 : o[1] + (w[1] <= 0 ? -12 : 14), [['1', '']], 'f-muted', 'middle', 13);
+          // the steering angle, from the body's x axis round to the target velocity
+          if (Math.abs(dl) > 0.02) {
+            var RA = strafe ? 34 : 70, p0 = [o[0] + RA, o[1]], p1 = [o[0] + RA * Math.cos(dl), o[1] - RA * Math.sin(dl)];
+            add('path', { class: 'f-none s-ink', 'stroke-width': 1.4, d: 'M' + fmt(p0[0], 1) + ',' + fmt(p0[1], 1) + ' A' + RA + ',' + RA + ' 0 0 ' + (dl > 0 ? 0 : 1) + ' ' + fmt(p1[0], 1) + ',' + fmt(p1[1], 1),
+                          'marker-end': Math.abs(dl) * RA > 14 ? 'url(#ah-ink)' : '' });
+            add('circle', { cx: p0[0], cy: p0[1], r: 2.8, class: 'f-ink' });
+            label(o[0] + (RA + 14) * Math.cos(dl / 2), o[1] - (RA + 14) * Math.sin(dl / 2), [['δ', 'i'], [k, 's']], 'f-ink', 'middle', 13.5);
+          }
+          rows += '<tr><td>' + (strafe ? 'Strafing left' : 'Driving forward') + ', ' + wq[2].toLowerCase() + ' wheel</td><td><b>' + VB + '</b><sub>' + k + '</sub> / ' + VT +
+            ' = [' + fmt(w[0], 3) + ', ' + fmt(w[1], 3) + ']</td><td>speed ' + fmt(speed, 3) + ' ' + VT + ', steering angle ' + sy('δ', k) + ' = ' + fmt(deg(dl), 1) + '°</td></tr>';
+        });
+      });
+      table.innerHTML =
+        '<tr><td>Set here</td><td>' + sy('e', 'y') + ' = ' + st.ey + ' mm, ' + sy('e', 'θ') + ' = ' + fmt(st.et, 1) + '°</td><td>' + sy('k', 'p') + ' ' + sy('e', 'y') + ' = ' +
+          fmt(cy, 3) + (limY ? ' <span class="badge warn">at its limit</span>' : '') + ', ' + sy('k', 'a') + ' ' + sy('e', 'θ') + ' = ' + fmt(-ct, 3) +
+          (limT ? ' <span class="badge warn">at its limit</span>' : '') + '</td></tr>' + rows;
     }
     draw();
   };
@@ -1223,13 +1985,16 @@
     var X0 = 64, X1 = 876, Y0 = 268, Y1 = 26;
 
     fig.appendChild(H('h4', {}, 'The speed plan along one edge'));
-    fig.appendChild(H('p', { class: 'lede' }, 'Travel speed against distance along the edge, from the rules in ' +
-      'this section and the sample config values.'));
     var svg = S('svg', { viewBox: '0 0 900 316', role: 'img', 'aria-label': 'Travel speed against distance along one edge' });
     var g = S('g');
     svg.appendChild(g);
     fig.appendChild(svg);
 
+    figCaption(fig, 'The travel speed planned along one edge, plotted against the distance travelled, from the rules in this section ' +
+      'and the sample config values. The vehicle speeds up to its cruise speed, holds it, and brakes before the end ' +
+      'of the edge, either to a stop or to the speed of the next edge. The controls set the edge length, the speed ' +
+      'the edge asks for, the travel mode and what happens at the end node; the cards give the resulting cruise ' +
+      'speed, where braking starts and the times.');
     var sNext = slider({ label: "Next edge's speed", min: 70, max: 1000, step: 10, value: st.vnext, unit: 'mm/s',
                          on: function (x) { st.vnext = x; draw(); } });
     var loaded = H('input', { type: 'checkbox', id: 'sr-loaded' });
@@ -1302,7 +2067,7 @@
       }
       g.appendChild(S('text', { x: (X0 + X1) / 2, y: Y0 + 40, 'text-anchor': 'middle' }, ['distance along the edge, s (mm)']));
       g.appendChild(S('text', { x: 16, y: (Y0 + Y1) / 2, 'text-anchor': 'middle', transform: 'rotate(-90 16 ' + (Y0 + Y1) / 2 + ')' },
-        ['travel speed v (mm/s)']));
+        ['target travel speed (mm/s)']));
       if (r.brakeS !== null) {
         g.appendChild(S('line', { x1: PX(r.brakeS), y1: Y0, x2: PX(r.brakeS), y2: Y1, class: 's-primary', 'stroke-width': 1.4,
                                   'stroke-dasharray': '5 4' }));
@@ -1342,7 +2107,8 @@
       else if (c.tagName === 'H4' || c.classList.contains('lede')) titles.appendChild(c);
       else pre.appendChild(c);
     });
-    Array.prototype.forEach.call(canvas.querySelectorAll('img'), function (im) { im.draggable = false; });
+    // A picture that is a link would be dragged away by the browser when the pointer goes down on it.
+    Array.prototype.forEach.call(canvas.querySelectorAll('img, a'), function (el) { el.draggable = false; });
     var stage = H('div', { class: 'fig-stage' }, canvas);
     var z = 1, x = 0, y = 0, W1 = 0, drag = null, quiet = false, fitW = 0, fitH = 0;
     var zl = H('output', { class: 'fig-zoom' }, '100%');
@@ -1352,13 +2118,25 @@
     var tools = H('div', { class: 'fig-tools' }, [
       H('span', { class: 'fig-hint' }, 'Scroll to zoom, drag to move'),
       tool('−', 'Zoom out', function () { zoomAt(1 / 1.5); }), zl, tool('+', 'Zoom in', function () { zoomAt(1.5); }),
-      tool('Fit', 'Fit the figure to the screen', fit), toggle
+      tool('Fit', 'Fit the figure to the screen', fit)
     ]);
+    // Full screen gives the side of the window to the controls only when there are some. A panel that holds
+    // only a caption, a legend or a note goes under the picture, which then has the whole width. Where there
+    // is a side panel, a button folds it away.
+    var side = pre.children.length > 0 || !!panel.querySelector('input, select, button, table, details, .cards');
+    if (!pre.children.length && !panel.children.length) fig.classList.add('fig-solo');
+    else if (!side) fig.classList.add('fig-slim');
+    if (side) {
+      var fold = tool('Hide panel', 'Hide or show the panel beside the figure', function () {
+        fold.textContent = fig.classList.toggle('fig-nopanel') ? 'Show panel' : 'Hide panel';
+      });
+      tools.appendChild(fold);
+    }
+    tools.appendChild(toggle);
     fig.appendChild(H('div', { class: 'fig-head' }, [titles, tools]));
     if (pre.children.length) fig.appendChild(pre);
     fig.appendChild(stage);
     if (panel.children.length) fig.appendChild(panel);
-    if (!pre.children.length && !panel.children.length) fig.classList.add('fig-solo');
 
     function apply() {
       if (flow) flow.style.zoom = z; else canvas.style.width = (W1 * z) + 'px';
@@ -1452,6 +2230,11 @@
       }
       drag = null;
     }
+    // The browser must not start a drag of its own (of a link, a picture or selected text) in place of the pan.
+    stage.addEventListener('dragstart', function (ev) { if (FS && FS.fig === fig) ev.preventDefault(); });
+    stage.addEventListener('mousedown', function (ev) {
+      if (FS && FS.fig === fig && ev.button === 0 && !ev.target.closest('[data-nopan], input, select, button, textarea')) ev.preventDefault();
+    });
     stage.addEventListener('pointerup', drop);
     stage.addEventListener('pointercancel', drop);
     stage.addEventListener('click', function (ev) {
@@ -1495,12 +2278,22 @@
   }, true);
 
   // ------------------------------------------------------------------ start
+  // The title over a figure carries the same number as the caption under it.
+  function numbered(fig) {
+    var h = fig.querySelector('h4');
+    if (h && fig.dataset.figNo) h.insertBefore(H('span', { class: 'fig-no' }, 'Figure ' + fig.dataset.figNo), h.firstChild);
+  }
   Array.prototype.forEach.call(document.querySelectorAll('figure.widget'), function (fig) {
     var fn = W[fig.dataset.widget];
     fig.innerHTML = '';
     if (!fn) { fig.textContent = 'Unknown figure: ' + fig.dataset.widget; return; }
     try { fn(fig); } catch (err) { fig.textContent = 'This figure failed to draw: ' + err.message; return; }
+    numbered(fig);
     zoomable(fig);
   });
-  Array.prototype.forEach.call(document.querySelectorAll('figure.static-fig'), zoomable);
+  Array.prototype.forEach.call(document.querySelectorAll('figure.static-fig'), function (fig) {
+    fig.insertBefore(H('h4', {}, fig.dataset.title || ''), fig.firstChild);
+    numbered(fig);
+    zoomable(fig);
+  });
 })();

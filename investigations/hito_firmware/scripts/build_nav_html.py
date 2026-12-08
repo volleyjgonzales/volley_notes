@@ -28,9 +28,13 @@ MATHJAX = "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"
 
 # Symbols written with a running index in the text, mapped to their table row.
 ALIASES = {
-    r"v_i": r"v_f",
+    r"v_{cmd,i}": r"v_{cmd,f}",
+    r"v_{cmd,l}": r"v_{cmd,f}",
+    r"v_{cmd,t}": r"v_{cmd,f}",
+    r"\bar{v}_{t,k}": r"\bar{v}_t",
+    r"\bar{v}_{t,k+1}": r"\bar{v}_t",
     r"\delta_i": r"\delta_f",
-    r"\mathbf{w}_i": r"\mathbf{w}_f",
+    r"\bar{\mathbf{v}}_i": r"\bar{\mathbf{v}}_f",
     r"e_{y,k}": r"e_y",
     r"e_{y,k-1}": r"e_y",
     r"e_{y,i}": r"e_y",
@@ -228,13 +232,33 @@ def build():
     body = body.replace("<code>[i]</code>", '<span class="mark mark-i" title="Inferred: a conclusion drawn from '
                         'the code; it needs a test">inferred</span>')
     body = body.replace("<table>", '<div class="table-wrap"><table>').replace("</table>", "</table></div>")
-    body = re.sub(r"<!--\s*widget:\s*([\w-]+)\s*-->",
-                  r'<figure class="widget" data-widget="\1"><noscript>This figure needs JavaScript.</noscript></figure>',
-                  body)
-    body = re.sub(r'<p>(<img [^>]*>)</p>', r'<figure class="static-fig">\1</figure>', body)
-    body = re.sub(r'<img src="([^"]+)" alt="([^"]*)"\s*/?>',
-                  r'<a href="\1" target="_blank" rel="noopener"><img src="\1" alt="\2" loading="lazy"></a>'
-                  r'<figcaption>\2. Click to open at full size.</figcaption>', body)
+    # Figures are numbered in the order they appear. A widget is named by its marker; a picture by its file
+    # name. `@fig:name@` in the text becomes a link that reads "Figure N".
+    fig_no = {}
+
+    def figure(m):
+        if m.group(1):
+            name = m.group(1)
+            fig_no[name] = n = len(fig_no) + 1
+            return (f'<figure class="widget" id="fig-{name}" data-widget="{name}" data-fig-no="{n}">'
+                    '<noscript>This figure needs JavaScript.</noscript></figure>')
+        src, alt, title = m.group(2), m.group(3), m.group(4) or m.group(3)
+        name = Path(src).stem.replace("_", "-")
+        fig_no[name] = n = len(fig_no) + 1
+        return (f'<figure class="static-fig" id="fig-{name}" data-fig-no="{n}" data-title="{alt}">'
+                f'<a href="{src}" target="_blank" rel="noopener"><img src="{src}" alt="{alt}" loading="lazy"></a>'
+                f'<figcaption class="fig-cap"><b class="fig-no">Figure {n}.</b> {title} '
+                'Click the picture to open it at full size.</figcaption></figure>')
+
+    body = re.sub(r'<!--\s*widget:\s*([\w-]+)\s*-->'
+                  r'|<p><img src="([^"]+)" alt="([^"]*)"(?: title="([^"]*)")?\s*/?></p>', figure, body)
+
+    def figref(m):
+        if m.group(1) not in fig_no:
+            raise SystemExit(f"@fig:{m.group(1)}@ names no figure; the figures are {', '.join(fig_no)}")
+        return f'<a class="figref" href="#fig-{m.group(1)}">Figure {fig_no[m.group(1)]}</a>'
+
+    body = re.sub(r"@fig:([\w-]+)@", figref, body)
 
     # section list
     nav = "".join(f'<a class="toc-l{lvl}" href="#{slug}">{text}</a>' for lvl, slug, text in toc)
