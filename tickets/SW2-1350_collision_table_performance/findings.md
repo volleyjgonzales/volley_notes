@@ -941,3 +941,41 @@ Proposed split (not decided):
 - Jira: SW2-1350 description replaced from `ticket.md`; new comment on SW2-1222 from `comment_SW2-1222.md`;
   SW2-1351 unchanged.
 - PR body: headline results first, timing tables in collapsible sections, five-commit note.
+
+- 2026-12-07, Justin's review (volleyjabel), three threads on head 50b17e7ad (CI green, Paula approved):
+  - `--size-only` (action.yml:37): run 47885614059 jobs common_ros and AGV simple tests each downloaded
+    53 `.bin` and uploaded 0 (upload step about 0.2 s), so no re-upload today. File names carry the identity,
+    so restoring `--size-only` is safe and makes "no re-upload" independent of s5cmd's mtime handling.
+    S3 also holds 20+ stale `.bin` in this PR's earlier `<md5>_<identity>` naming; CI downloads them each run.
+  - Prune ignores legacy `<layout>_collision_table_<md5>.json` (and the stale-format `.bin`), so they stay in
+    `~/.cache/volley` forever. Proposed: Prune also removes this layout's legacy files; S3 cleanup after merge.
+  - system_tests commits out of scope: they are here because the binary table removes the ~0.9 s that hid
+    the start-up race (lift_up_startup_race.md); Justin is fine either way.
+  - CORRECTION (same day): the "53 down, 0 up" above read the skipped upload step of the download-mode
+    composite run. Across all 30 jobs of run 47885614059, 7 of 21 cache jobs re-uploaded all 53 files
+    (371 redundant uploads); the other 14 uploaded none only because those re-uploads had already made the
+    S3 copies newer than their downloads. s5cmd v2.3.0 source agrees: `doDownload` never sets the file
+    mtime (CreateTemp + Rename), and `SizeAndModificationStrategy` copies when the source is newer.
+    Justin's point holds; restore `--size-only` (safe: the name carries the identity).
+- 2026-12-07, pushed 7e10de99f (was 50b17e7ad): `--size-only` restored (perf commit); `Prune(file_in_use,
+  layout_name)` keeps only the table in use per layout, deletes every `*_collision_table_*.json`, keeps temp
+  files under 1 h, runs after load and save (feat/perf); `kMaxCacheSizePerLayout` gone; test
+  `KeepsOnlyTheTableInUse`; cache header comments removed (Jon). Per-commit builds/tests and tidy clean.
+  Still to do: PR description (legacy cleanup, `--size-only`, S3 commands) and replies to Justin.
+- 2026-12-07, PR description updated (size-only, one file per layout). Replies posted on Justin's three threads
+  (r4831876717, r4831877011, r4831877402). After merge and branch rebases: Jon runs
+  `aws s3 rm s3://volley-cache-628548651667-us-west-2-an/collision-table/ --recursive` (verified he can delete).
+- 2026-12-07, all 17 local branches rebased onto main 926e6d38d (range-diff: every commit identical). Pushed
+  with leases: #1098 7e10de99f -> 3df84d38f, #1130 504777648 -> 150c14777 (neither approved). Others local only.
+
+## 2026-12-07: merged
+- #1098 merged as `735506e60`; SW2-1350 Done.
+- Jon emptied `s3://volley-cache-628548651667-us-west-2-an/collision-table/` (`aws s3 rm --recursive`) while the main run for `735506e60` was in progress; that run refills it. Check: one `.bin` per layout, no `.json`.
+- Local main at `735506e60`; the other 16 branches rebased onto it, range-diff unchanged. #1130 local `714d05a86` is not pushed (remote still `150c14777`).
+- Merged branch deleted locally (GitHub had already removed it). #1130 pushed as `714d05a86`.
+- CI speed, #1130 before (run 47921039965, JSON cache, 65 files downloaded) vs after (47934398611, binary cache, 18 `.bin` downloaded):
+  scheduler unit job 9.1 -> 3.4 min (`colcon test` step 6.4 -> 0.7 min); total job-minutes 142 -> 131;
+  wall clock 22 -> 24 min because build/workspace (3.8 -> 6.3) and runtime-images (5.5 -> 7.9) were slower, which this change does not touch.
+- Correction: push runs (main, release) skip the cache entirely (`cache_collision_table: github.event_name != 'push'` in ci.yml), so main's run does not refill S3; PR runs do. #1130 run 47934398611 uploaded nothing and most jobs downloaded 18 `.bin`, so other PR runs had refilled the bucket by then.
+- Logging: collision_table.cpp logs one INFO per load (or Building + Saved per build) and WARN only on failure; 241 such lines across 30 jobs of main's run. The noisy "collision" lines are motion_planner `Deconflict motion` INFO (event_trajectory_planner.cpp:885), 934 of 65k lines in #1130's run; not the table.
+- S3 after refill (Jon, ~22:26-22:28 UTC, uploaded by a PR run): 18 `.bin`, one per system-test layout, names match main's build (175_e82nd aa37afeb4a021309 identical to before the delete); no JSON, no *test* tables, no extra tiny_lot variants (dfc8776e/f372a20f come from unit tests, which only download).
