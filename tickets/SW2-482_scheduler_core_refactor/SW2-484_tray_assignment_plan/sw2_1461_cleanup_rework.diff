@@ -1,0 +1,824 @@
+diff --git a/src/planner/scheduler/CMakeLists.txt b/src/planner/scheduler/CMakeLists.txt
+index b13f1d816..bb90b19c5 100644
+--- a/src/planner/scheduler/CMakeLists.txt
++++ b/src/planner/scheduler/CMakeLists.txt
+@@ -14,6 +14,7 @@ volley_add_library(
+   src/move_events.cpp
+   src/travel_duration.cpp
+   src/utils.cpp
++  src/validation.cpp
+ )
+ set_target_properties(
+   ${PROJECT_NAME}_utils
+@@ -83,7 +84,6 @@ volley_add_library(
+   src/action_graph.cpp
+   src/motion_planning.cpp
+   src/scheduler.cpp
+-  src/validation.cpp
+   LINK_LIBRARIES
+     ${PROJECT_NAME}_agv_assignment
+     ${PROJECT_NAME}_job_expansion
+diff --git a/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp
+index ce4d60952..718dc81a1 100644
+--- a/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp
++++ b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp
+@@ -52,7 +52,25 @@ struct BottleneckAssignmentInput {
+ };
+ 
+ // Matches every tray move, or every AGV with a cost when those are fewer. AGVs without a cost are left out.
+-[[nodiscard]] stdx::Expected<TrayMoveIndexByAgv> SolveBottleneckAssignment(
++// Empty when no such matching exists; an error means the input or the search is broken.
++[[nodiscard]] stdx::Expected<std::optional<TrayMoveIndexByAgv>> SolveBottleneckAssignment(
+     const BottleneckAssignmentInput& input);
+ 
++struct BottleneckAssignmentCheck {
++  const BottleneckAssignmentInput& input;
++  const std::vector<uint16_t>& pinned_agv_ids;
++  size_t tray_move_count = 0;
++
++  BottleneckAssignmentCheck& operator=(const BottleneckAssignmentCheck&) = delete;
++  BottleneckAssignmentCheck& operator=(BottleneckAssignmentCheck&&) = delete;
++};
++
++[[nodiscard]] stdx::Result ValidateBottleneckAssignment(
++    const BottleneckAssignmentCheck& check, const TrayMoveIndexByAgv& tray_move_index_by_agv);
++
++// Without pins, a missing matching is an error; with pins, it matches no further AGV.
++[[nodiscard]] stdx::Expected<TrayMoveIndexByAgv> AcceptBottleneckAssignment(
++    const BottleneckAssignmentCheck& check,
++    const stdx::Expected<std::optional<TrayMoveIndexByAgv>>& matching_or);
++
+ }  // namespace volley::scheduler::task_planning::agv_assignment
+diff --git a/src/planner/scheduler/include/scheduler/validation.hpp b/src/planner/scheduler/include/scheduler/validation.hpp
+index f1aa4e007..e12f5f752 100644
+--- a/src/planner/scheduler/include/scheduler/validation.hpp
++++ b/src/planner/scheduler/include/scheduler/validation.hpp
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <common_ros/discrete_garage_state.hpp>
++#include <planner_core/event_dag.hpp>
+ #include <stdx/expected.hpp>
+ 
+ #include "scheduler/garage_services.hpp"
+@@ -9,4 +11,7 @@ namespace volley::scheduler {
+ 
+ [[nodiscard]] stdx::Result ValidateEventSequence(const GarageServices& services, const PlanContext& ctx);
+ 
++[[nodiscard]] stdx::Result ValidatePlanEvents(
++    const EventDag& event_dag, const DiscreteGarageState& initial_state);
++
+ }  // namespace volley::scheduler
+diff --git a/src/planner/scheduler/src/action_graph.cpp b/src/planner/scheduler/src/action_graph.cpp
+index 990a8784d..3bbdd3b5d 100644
+--- a/src/planner/scheduler/src/action_graph.cpp
++++ b/src/planner/scheduler/src/action_graph.cpp
+@@ -458,6 +458,9 @@ stdx::Result BuildActionDagFromMotions(const ScheduledMotions& all_motions, Plan
+     const auto& motion = scheduled.motion;
+     const auto event_vertex = static_cast<EventDag::Vertex>(motion.GetEventId());
+     const auto event = ctx->event_dag.GetEvent(event_vertex);
++    if(event->GetJobIndex() >= ctx->scheduled_jobs.size()) {
++      return stdx::Unexpected("{} names a job that is not scheduled", event->ToString());
++    }
+     auto action_node_or = ToActionNode(motion, ctx->scheduled_jobs[event->GetJobIndex()].job.guid, *event);
+     if(!action_node_or.has_value()) {
+       return stdx::Unexpected(action_node_or.error());
+diff --git a/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp b/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp
+index 00c711cba..58205cb78 100644
+--- a/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp
++++ b/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp
+@@ -39,6 +39,7 @@
+ #include "scheduler/task_planning/agv_assignment/matching.hpp"
+ #include "scheduler/task_planning/agv_assignment/move_ordering.hpp"
+ #include "scheduler/utils.hpp"
++#include "scheduler/validation.hpp"
+ 
+ namespace volley::scheduler::task_planning::agv_assignment {
+ 
+@@ -616,6 +617,34 @@ struct LiftChange {
+   return plan;
+ }
+ 
++[[nodiscard]] stdx::Result ValidateAssignedPlan(const AssignedPlan& assigned_plan, const PlanContext& ctx) {
++  if(const auto validated = ValidatePlanEvents(assigned_plan.event_dag, ctx.initial_state);
++      !validated.has_value()) {
++    return validated;
++  }
++  const auto [first_input_vertex, end_input_vertex] = ctx.event_dag.GetVertices();
++  for(auto vertex = first_input_vertex; vertex != end_input_vertex; ++vertex) {
++    const auto event = ctx.event_dag.GetEvent(*vertex);
++    if(!assigned_plan.event_dag.Has(assigned_plan.ResolveEvent(event))) {
++      return stdx::Unexpected("Assigned plan is missing an input event: {}", event->ToString());
++    }
++  }
++  for(const auto& [entity, event] : ctx.last_event_by_entity) {
++    if(ctx.event_dag.Has(event) && !assigned_plan.event_dag.Has(assigned_plan.ResolveEvent(event))) {
++      return stdx::Unexpected("Assigned plan is missing an entity's last event: {}", event->ToString());
++    }
++  }
++  const auto [first_vertex, end_vertex] = assigned_plan.event_dag.GetVertices();
++  for(auto vertex = first_vertex; vertex != end_vertex; ++vertex) {
++    const auto event = assigned_plan.event_dag.GetEvent(*vertex);
++    const auto* tray_move = dynamic_cast<const TrayMove*>(event.get());
++    if(tray_move != nullptr && !tray_move->GetAgvId().has_value()) {
++      return stdx::Unexpected("Assigned plan has a tray move without an AGV: {}", event->ToString());
++    }
++  }
++  return {};
++}
++
+ }  // namespace
+ 
+ stdx::Expected<AssignedPlan> AssignAgvs(
+@@ -660,10 +689,8 @@ Input MakeInput(const PlanContext& ctx) {
+ }
+ 
+ stdx::Result StoreAssignedPlan(AssignedPlan&& assigned_plan, PlanContext& ctx) {
+-  for(const auto& [entity, event] : ctx.last_event_by_entity) {
+-    if(ctx.event_dag.Has(event) && !assigned_plan.event_dag.Has(assigned_plan.ResolveEvent(event))) {
+-      return stdx::Unexpected("Assigned plan is missing an entity's last event: {}", event->ToString());
+-    }
++  if(const auto validated = ValidateAssignedPlan(assigned_plan, ctx); !validated.has_value()) {
++    return validated;
+   }
+   for(auto& [entity, event] : ctx.last_event_by_entity) {
+     event = assigned_plan.ResolveEvent(event);
+diff --git a/src/planner/scheduler/src/task_planning/agv_assignment/bottleneck_assignment.cpp b/src/planner/scheduler/src/task_planning/agv_assignment/bottleneck_assignment.cpp
+index 37ade0312..2e9548791 100644
+--- a/src/planner/scheduler/src/task_planning/agv_assignment/bottleneck_assignment.cpp
++++ b/src/planner/scheduler/src/task_planning/agv_assignment/bottleneck_assignment.cpp
+@@ -1,10 +1,12 @@
+ #include "scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp"
+ 
+ #include <algorithm>
++#include <cstddef>
+ #include <cstdint>
+ #include <motion_planner/interval.hpp>
+ #include <optional>
+ #include <stdx/expected.hpp>
++#include <string>
+ #include <unordered_map>
+ #include <unordered_set>
+ #include <utility>
+@@ -182,7 +184,7 @@ struct SearchState {
+ 
+ // Based on Algorithm 3.1 (p. 38) in R. Burkard, M. Dell'Amico, S. Martello, "Assignment Problems",
+ // SIAM, 2009. https://doi.org/10.1137/1.9780898717754
+-[[nodiscard]] stdx::Expected<TrayMoveIndexByAgv> FindMaximumCardinalityMatching(
++[[nodiscard]] stdx::Expected<std::optional<TrayMoveIndexByAgv>> FindMaximumCardinalityMatching(
+     const BottleneckAssignmentInput& graph) {
+   auto state = MakeInitialSearchState(graph);
+   while(!state.agv_ids_to_search.empty() || !state.tray_moves_to_search.empty()) {
+@@ -201,14 +203,23 @@ struct SearchState {
+   }
+ 
+   if(!IsSmallerSideMatched(graph, state.tray_move_index_by_agv)) {
+-    return stdx::Unexpected("no complete assignment");
++    return std::nullopt;
+   }
+   return std::move(state.tray_move_index_by_agv);
+ }
+ 
++[[nodiscard]] size_t CountAgvsWithEdges(const BottleneckAssignmentInput& input) {
++  return static_cast<size_t>(std::ranges::count_if(input.agv_ids, [&input](const uint16_t agv_id) {
++    return std::ranges::any_of(input.tray_move_indices, [&input, agv_id](const TrayMoveIndex& tray_move) {
++      return input.edge_costs.contains(std::make_pair(agv_id, tray_move));
++    });
++  }));
++}
++
+ }  // namespace
+ 
+-stdx::Expected<TrayMoveIndexByAgv> SolveBottleneckAssignment(const BottleneckAssignmentInput& input) {
++stdx::Expected<std::optional<TrayMoveIndexByAgv>> SolveBottleneckAssignment(
++    const BottleneckAssignmentInput& input) {
+   if(!IsEveryEdgeBetweenGraphVertices(input)) {
+     return stdx::Unexpected("an edge names an AGV or tray move that is not in the input");
+   }
+@@ -223,14 +234,80 @@ stdx::Expected<TrayMoveIndexByAgv> SolveBottleneckAssignment(const BottleneckAss
+     });
+   };
+   const auto candidate_costs = CollectSortedDistinctCosts(input.edge_costs);
++  std::optional<std::string> search_error;
+   const auto is_cost_feasible_fn = [&](const motion_planner::Interval::Duration cost) {
+-    return match_at_or_below_cost_fn(cost).has_value();
++    if(search_error.has_value()) {
++      return true;
++    }
++    const auto matching_or = match_at_or_below_cost_fn(cost);
++    if(!matching_or.has_value()) {
++      search_error = matching_or.error();
++      return true;
++    }
++    return matching_or.value().has_value();
+   };
+   const auto bottleneck_cost_it = std::ranges::lower_bound(candidate_costs, true, {}, is_cost_feasible_fn);
++  if(search_error.has_value()) {
++    return stdx::Unexpected(search_error.value());
++  }
+   if(bottleneck_cost_it == candidate_costs.end()) {
+-    return stdx::Unexpected("no complete assignment at any cost");
++    return std::nullopt;
+   }
+   return match_at_or_below_cost_fn(*bottleneck_cost_it);
+ }
+ 
++stdx::Result ValidateBottleneckAssignment(
++    const BottleneckAssignmentCheck& check, const TrayMoveIndexByAgv& tray_move_index_by_agv) {
++  const auto& input = check.input;
++  std::unordered_set<TrayMoveIndex> matched_tray_moves;
++  for(const auto& [agv_id, tray_move_opt] : tray_move_index_by_agv) {
++    if(std::ranges::find(check.pinned_agv_ids, agv_id) != check.pinned_agv_ids.end()) {
++      return stdx::Unexpected("the matching reassigns pinned AGV {}", agv_id);
++    }
++    if(std::ranges::find(input.agv_ids, agv_id) == input.agv_ids.end()) {
++      return stdx::Unexpected("the matching names AGV {}, which is not in the input", agv_id);
++    }
++    if(!tray_move_opt.has_value()) {
++      continue;
++    }
++    const auto tray_move = tray_move_opt.value();
++    if(tray_move.value >= check.tray_move_count) {
++      return stdx::Unexpected("the matching gives AGV {} tray move {} of {}", agv_id, tray_move.value,
++          check.tray_move_count);
++    }
++    if(!input.edge_costs.contains(std::make_pair(agv_id, tray_move))) {
++      return stdx::Unexpected(
++          "the matching gives AGV {} tray move {} without an edge", agv_id, tray_move.value);
++    }
++    if(!matched_tray_moves.insert(tray_move).second) {
++      return stdx::Unexpected("the matching gives tray move {} to more than one AGV", tray_move.value);
++    }
++  }
++  const auto expected_match_count = std::min(CountAgvsWithEdges(input), input.tray_move_indices.size());
++  if(matched_tray_moves.size() != expected_match_count) {
++    return stdx::Unexpected(
++        "the matching matches {} tray moves instead of {}", matched_tray_moves.size(), expected_match_count);
++  }
++  return {};
++}
++
++stdx::Expected<TrayMoveIndexByAgv> AcceptBottleneckAssignment(const BottleneckAssignmentCheck& check,
++    const stdx::Expected<std::optional<TrayMoveIndexByAgv>>& matching_or) {
++  if(!matching_or.has_value()) {
++    return stdx::Unexpected(matching_or.error());
++  }
++  const auto& matching_opt = matching_or.value();
++  if(!matching_opt.has_value()) {
++    if(check.pinned_agv_ids.empty()) {
++      return stdx::Unexpected("no complete assignment at any cost");
++    }
++    return TrayMoveIndexByAgv {};
++  }
++  const auto& matching = matching_opt.value();
++  if(const auto validated = ValidateBottleneckAssignment(check, matching); !validated.has_value()) {
++    return stdx::Unexpected(validated.error());
++  }
++  return matching;
++}
++
+ }  // namespace volley::scheduler::task_planning::agv_assignment
+diff --git a/src/planner/scheduler/src/task_planning/agv_assignment/matching.cpp b/src/planner/scheduler/src/task_planning/agv_assignment/matching.cpp
+index 38c6321ee..0140af70d 100644
+--- a/src/planner/scheduler/src/task_planning/agv_assignment/matching.cpp
++++ b/src/planner/scheduler/src/task_planning/agv_assignment/matching.cpp
+@@ -168,20 +168,28 @@ stdx::Expected<TrayMoveByAgv> MatchReadyTrayMoves(const AssignmentContext& conte
+     }
+   }
+   if(!remaining_edge_costs.empty()) {
+-    const auto matching_or = SolveBottleneckAssignment({
++    const BottleneckAssignmentInput residual_input {
+         .agv_ids = remaining_agv_ids,
+         .tray_move_indices = remaining_tray_move_indices,
+         .edge_costs = remaining_edge_costs,
+-    });
+-    if(matching_or.has_value()) {
+-      for(const auto& [agv_id, index_opt] : matching_or.value()) {
+-        tray_move_by_agv.emplace(
+-            agv_id, index_opt.has_value() ? ready_tray_moves[index_opt.value().value] : nullptr);
+-      }
+-    }
+-    else if(tray_move_by_agv.empty()) {
++    };
++    std::vector<uint16_t> pinned_agv_ids;
++    std::ranges::copy_if(context.assignable_agv_ids, std::back_inserter(pinned_agv_ids),
++        [&](uint16_t agv_id) { return tray_move_by_agv.contains(agv_id); });
++    const auto matching_or = AcceptBottleneckAssignment(
++        {
++            .input = residual_input,
++            .pinned_agv_ids = pinned_agv_ids,
++            .tray_move_count = ready_tray_moves.size(),
++        },
++        SolveBottleneckAssignment(residual_input));
++    if(!matching_or.has_value()) {
+       return stdx::Unexpected("Failed to assign AGVs: {}", matching_or.error());
+     }
++    for(const auto& [agv_id, index_opt] : matching_or.value()) {
++      tray_move_by_agv.emplace(
++          agv_id, index_opt.has_value() ? ready_tray_moves[index_opt.value().value] : nullptr);
++    }
+   }
+   if(tray_move_by_agv.empty()) {
+     return stdx::Unexpected("Failed to assign AGVs: no AGV is assigned to any event");
+diff --git a/src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp b/src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp
+index fd95609ac..66112c056 100644
+--- a/src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp
++++ b/src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp
+@@ -41,6 +41,7 @@
+ #include "scheduler/task_planning/tray_assignment/masks.hpp"
+ #include "scheduler/task_planning/tray_assignment/root_path.hpp"
+ #include "scheduler/utils.hpp"
++#include "scheduler/validation.hpp"
+ 
+ namespace volley::scheduler::task_planning::tray_assignment {
+ 
+@@ -372,8 +373,12 @@ struct TrayDagWriter {
+          std::holds_alternative<interfaces::msg::AgvPoseChanged>(agv_move->GetStateChange());
+ }
+ 
+-[[nodiscard]] stdx::Result ValidateAssignedPlan(
+-    const AssignedPlan& assigned_plan, const EventDag& input_event_dag) {
++[[nodiscard]] stdx::Result ValidateAssignedPlan(const AssignedPlan& assigned_plan,
++    const EventDag& input_event_dag, const DiscreteGarageState& initial_state) {
++  if(const auto validated = ValidatePlanEvents(assigned_plan.event_dag, initial_state);
++      !validated.has_value()) {
++    return validated;
++  }
+   const auto [first_vertex, end_vertex] = input_event_dag.GetVertices();
+   std::unordered_set<ScheduleEventSPtr> resolved_events;
+   for(auto vertex = first_vertex; vertex != end_vertex; ++vertex) {
+@@ -558,7 +563,8 @@ Input MakeInput(const PlanContext& ctx) {
+ }
+ 
+ stdx::Result StoreAssignedPlan(AssignedPlan&& assigned_plan, PlanContext& ctx) {
+-  if(const auto validated = ValidateAssignedPlan(assigned_plan, ctx.event_dag); !validated.has_value()) {
++  if(const auto validated = ValidateAssignedPlan(assigned_plan, ctx.event_dag, ctx.initial_state);
++      !validated.has_value()) {
+     return validated;
+   }
+   auto&& [event_dag, first_event_by_tray, agv_evictions, last_event_by_entity, cloned_event_by_input_event] =
+diff --git a/src/planner/scheduler/src/validation.cpp b/src/planner/scheduler/src/validation.cpp
+index 5fa8a7e5f..16c3001a0 100644
+--- a/src/planner/scheduler/src/validation.cpp
++++ b/src/planner/scheduler/src/validation.cpp
+@@ -6,6 +6,7 @@
+ #include <motion_planner/static_path_planning.hpp>
+ #include <motion_planner/traversability_mask.hpp>
+ #include <optional>
++#include <planner_core/event_dag.hpp>
+ #include <planner_core/schedule_events.hpp>
+ #include <unordered_set>
+ #include <vector>
+@@ -62,6 +63,34 @@ struct CandidateMove {
+ 
+ }  // namespace
+ 
++stdx::Result ValidatePlanEvents(const EventDag& event_dag, const DiscreteGarageState& initial_state) {
++  const auto [first_vertex, end_vertex] = event_dag.GetVertices();
++  for(auto vertex = first_vertex; vertex != end_vertex; ++vertex) {
++    const auto event = event_dag.GetEvent(*vertex);
++    if(event == nullptr) {
++      return stdx::Unexpected("Plan has a null event at vertex {}", *vertex);
++    }
++    if(const auto* tray_move = dynamic_cast<const TrayMove*>(event.get())) {
++      const auto tray_id = tray_move->GetTrayId();
++      if(!tray_id.has_value()) {
++        return stdx::Unexpected("Plan has a tray move without a tray: {}", event->ToString());
++      }
++      if(!initial_state.GetTray(tray_id.value()).has_value()) {
++        return stdx::Unexpected("Plan moves an unknown tray: {}", event->ToString());
++      }
++      if(!tray_move->GetDestination().has_value()) {
++        return stdx::Unexpected("Plan has a tray move without a destination: {}", event->ToString());
++      }
++    }
++    else if(const auto* agv_move = dynamic_cast<const AgvMove*>(event.get())) {
++      if(!initial_state.GetAgv(agv_move->GetAgvId()).has_value()) {
++        return stdx::Unexpected("Plan moves an unknown AGV: {}", event->ToString());
++      }
++    }
++  }
++  return {};
++}
++
+ stdx::Result ValidateEventSequence(const GarageServices& services, const PlanContext& ctx) {
+   const auto events = ctx.event_dag.GetEventsInTopologicalOrder();
+   if(!events.has_value()) {
+diff --git a/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_assignment_plan_tests.cpp b/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_assignment_plan_tests.cpp
+index 64f64b6aa..132cdadd4 100644
+--- a/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_assignment_plan_tests.cpp
++++ b/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_assignment_plan_tests.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <common_ros/pose_utils.hpp>
+ #include <cstdint>
++#include <format>
+ #include <interfaces/msg/agv_disabledness_changed.hpp>
+ #include <interfaces/msg/agv_lift_changed.hpp>
+ #include <interfaces/msg/guid.hpp>
+@@ -148,7 +149,7 @@ TEST(AgvAssignmentPlan, CopiesFirstTrayEvents) {
+   EXPECT_EQ(first_move->GetAgvId().value(), kAgv1);
+ }
+ 
+-TEST(AgvAssignmentPlan, RebindsLastEventAfterVertexRemoval) {
++TEST(AgvAssignmentPlan, RejectsRemovedInputEvent) {
+   auto ctx = LoadContext("275_sunrise_b/disabled_agv_in_bay");
+   interfaces::msg::AgvLiftChanged lift_changed;
+   lift_changed.agv_id = kAgv2;
+@@ -158,22 +159,19 @@ TEST(AgvAssignmentPlan, RebindsLastEventAfterVertexRemoval) {
+   const auto tray_move = MakeTrayMove(0, kTray1, ConstructGaragePose(2067, 90));
+   ctx.AddChainedEvent(tray_move);
+   ctx.first_event_by_tray[kTray1] = tray_move;
++  const auto dag_before = SnapshotEventDag(ctx.event_dag);
+ 
+   auto plan_or = Assign(ctx);
+   ASSERT_TRUE(plan_or.has_value()) << plan_or.error();
+   auto& assigned_plan = plan_or.value();
+-  const auto assigned_move = assigned_plan.first_event_by_tray.at(kTray1);
+-  ASSERT_NE(assigned_move, tray_move);
+-  ASSERT_EQ(assigned_plan.event_dag.GetEvent(1), assigned_move);
+   assigned_plan.event_dag.Remove(unrelated_lift);
+-  ASSERT_EQ(assigned_plan.event_dag.GetEvent(0), assigned_move);
+ 
+   const auto stored = agv_assignment::StoreAssignedPlan(std::move(assigned_plan), ctx);
+ 
+-  ASSERT_TRUE(stored.has_value()) << stored.error();
+-  const auto next_move = MakeTrayMove(1, kTray1, ConstructGaragePose(2075, 90));
+-  ctx.AddChainedEvent(next_move);
+-  EXPECT_TRUE(ctx.event_dag.HasDependency(assigned_move, next_move));
++  ASSERT_FALSE(stored.has_value());
++  EXPECT_EQ(
++      stored.error(), std::format("Assigned plan is missing an input event: {}", unrelated_lift->ToString()));
++  EXPECT_TRUE(SnapshotEventDag(ctx.event_dag) == dag_before);
+ }
+ 
+ TEST(AgvAssignmentPlan, FailsToStoreWhenLastEventWasRemoved) {
+@@ -194,6 +192,54 @@ TEST(AgvAssignmentPlan, FailsToStoreWhenLastEventWasRemoved) {
+   EXPECT_TRUE(ctx.event_dag.Has(tray_move));
+ }
+ 
++TEST(AgvAssignmentPlan, RejectsMoveWithoutAgv) {
++  auto ctx = LoadContext("275_sunrise_b/disabled_agv_in_bay");
++  const auto tray_move = MakeTrayMove(0, kTray1, ConstructGaragePose(2067, 90));
++  ctx.AddChainedEvent(tray_move);
++  ctx.first_event_by_tray[kTray1] = tray_move;
++  const auto dag_before = SnapshotEventDag(ctx.event_dag);
++  const auto first_event_by_tray_before = ctx.first_event_by_tray;
++  const auto agv_evictions_before = ctx.agv_evictions;
++  const auto last_event_by_entity_before = ctx.last_event_by_entity;
++
++  auto plan_or = Assign(ctx);
++  ASSERT_TRUE(plan_or.has_value()) << plan_or.error();
++  auto& assigned_plan = plan_or.value();
++  const auto unassigned_move = MakeTrayMove(0, kTray2, ConstructGaragePose(2075, 90));
++  ASSERT_TRUE(assigned_plan.event_dag.AddEvent(unassigned_move));
++
++  const auto stored = agv_assignment::StoreAssignedPlan(std::move(assigned_plan), ctx);
++
++  ASSERT_FALSE(stored.has_value());
++  EXPECT_EQ(stored.error(),
++      std::format("Assigned plan has a tray move without an AGV: {}", unassigned_move->ToString()));
++  EXPECT_TRUE(SnapshotEventDag(ctx.event_dag) == dag_before);
++  EXPECT_EQ(ctx.first_event_by_tray, first_event_by_tray_before);
++  EXPECT_EQ(ctx.agv_evictions, agv_evictions_before);
++  EXPECT_TRUE(ctx.last_event_by_entity == last_event_by_entity_before);
++  EXPECT_FALSE(tray_move->GetAgvId().has_value());
++}
++
++TEST(AgvAssignmentPlan, RejectsTrayMoveWithoutTray) {
++  auto ctx = LoadContext("275_sunrise_b/disabled_agv_in_bay");
++  ctx.AddChainedEvent(MakeTrayMove(0, kTray1, ConstructGaragePose(2067, 90)));
++  const auto dag_before = SnapshotEventDag(ctx.event_dag);
++
++  auto plan_or = Assign(ctx);
++  ASSERT_TRUE(plan_or.has_value()) << plan_or.error();
++  auto& assigned_plan = plan_or.value();
++  const auto trayless_move = std::make_shared<TrayMove>(0);
++  trayless_move->SetDestination(ConstructGaragePose(2075, 90));
++  ASSERT_TRUE(assigned_plan.event_dag.AddEvent(trayless_move));
++
++  const auto stored = agv_assignment::StoreAssignedPlan(std::move(assigned_plan), ctx);
++
++  ASSERT_FALSE(stored.has_value());
++  EXPECT_EQ(
++      stored.error(), std::format("Plan has a tray move without a tray: {}", trayless_move->ToString()));
++  EXPECT_TRUE(SnapshotEventDag(ctx.event_dag) == dag_before);
++}
++
+ TEST(AgvAssignmentPlan, RejectsMissingTrayDestination) {
+   auto ctx = LoadContext("275_sunrise_b/disabled_agv_in_bay");
+   const auto tray_move = std::make_shared<TrayMove>(0);
+diff --git a/src/planner/scheduler/test/src/task_planning/agv_assignment/bottleneck_assignment_tests.cpp b/src/planner/scheduler/test/src/task_planning/agv_assignment/bottleneck_assignment_tests.cpp
+index 8a938c8f8..bb6cb7ac4 100644
+--- a/src/planner/scheduler/test/src/task_planning/agv_assignment/bottleneck_assignment_tests.cpp
++++ b/src/planner/scheduler/test/src/task_planning/agv_assignment/bottleneck_assignment_tests.cpp
+@@ -5,6 +5,8 @@
+ #include <cstddef>
+ #include <cstdint>
+ #include <motion_planner/interval.hpp>
++#include <optional>
++#include <stdx/expected.hpp>
+ #include <unordered_set>
+ #include <utility>
+ #include <vector>
+@@ -17,6 +19,7 @@ namespace {
+ namespace agv_assignment = task_planning::agv_assignment;
+ 
+ using agv_assignment::AgvTrayMoveCosts;
++using agv_assignment::BottleneckAssignmentInput;
+ using agv_assignment::SolveBottleneckAssignment;
+ using agv_assignment::TrayMoveIndex;
+ using agv_assignment::TrayMoveIndexByAgv;
+@@ -31,6 +34,7 @@ constexpr TrayMoveIndex kMoveB {1};
+ constexpr TrayMoveIndex kMoveC {2};
+ constexpr TrayMoveIndex kMoveD {3};
+ constexpr TrayMoveIndex kMoveE {4};
++constexpr size_t kReadyTrayMoveCount = 3;
+ 
+ struct EdgeCost {
+   uint16_t agv_id;
+@@ -46,6 +50,18 @@ struct EdgeCost {
+   return edge_costs;
+ }
+ 
++[[nodiscard]] stdx::Expected<TrayMoveIndexByAgv> SolveCompleteAssignment(
++    const BottleneckAssignmentInput& input) {
++  auto matching_or = SolveBottleneckAssignment(input);
++  if(!matching_or.has_value()) {
++    return stdx::Unexpected(matching_or.error());
++  }
++  if(!matching_or.value().has_value()) {
++    return stdx::Unexpected("no complete assignment");
++  }
++  return std::move(matching_or.value().value());
++}
++
+ [[nodiscard]] motion_planner::Interval::Duration LargestMatchedCost(
+     const AgvTrayMoveCosts& edge_costs, const TrayMoveIndexByAgv& tray_move_index_by_agv) {
+   auto largest_cost = motion_planner::Interval::Duration::zero();
+@@ -73,6 +89,44 @@ struct EdgeCost {
+       [](const auto& agv_and_tray_move) { return agv_and_tray_move.second.has_value(); }));
+ }
+ 
++[[nodiscard]] const BottleneckAssignmentInput& GetResidualInput() {
++  static const std::vector<uint16_t> kAgvIds = {kAgv1, kAgv2};
++  static const std::vector<TrayMoveIndex> kTrayMoveIndices = {kMoveA, kMoveB};
++  static const auto kEdgeCosts = MakeEdgeCosts({
++      {kAgv1, kMoveA, std::chrono::milliseconds {1}},
++      {kAgv1, kMoveB, std::chrono::milliseconds {1}},
++      {kAgv2, kMoveB, std::chrono::milliseconds {1}},
++  });
++  static const BottleneckAssignmentInput kInput {
++      .agv_ids = kAgvIds,
++      .tray_move_indices = kTrayMoveIndices,
++      .edge_costs = kEdgeCosts,
++  };
++  return kInput;
++}
++
++[[nodiscard]] stdx::Expected<TrayMoveIndexByAgv> AcceptResidual(const std::vector<uint16_t>& pinned_agv_ids,
++    const stdx::Expected<std::optional<TrayMoveIndexByAgv>>& matching_or) {
++  return agv_assignment::AcceptBottleneckAssignment(
++      {
++          .input = GetResidualInput(),
++          .pinned_agv_ids = pinned_agv_ids,
++          .tray_move_count = kReadyTrayMoveCount,
++      },
++      matching_or);
++}
++
++[[nodiscard]] stdx::Result ValidateResidual(const TrayMoveIndexByAgv& matching) {
++  const std::vector<uint16_t> pinned_agv_ids = {kAgv3};
++  return agv_assignment::ValidateBottleneckAssignment(
++      {
++          .input = GetResidualInput(),
++          .pinned_agv_ids = pinned_agv_ids,
++          .tray_move_count = kReadyTrayMoveCount,
++      },
++      matching);
++}
++
+ }  // namespace
+ 
+ TEST(BottleneckAssignment, PicksSmallestLargestCost) {
+@@ -84,7 +138,7 @@ TEST(BottleneckAssignment, PicksSmallestLargestCost) {
+       {kAgv2, kMoveA, std::chrono::milliseconds {1}},
+       {kAgv2, kMoveB, std::chrono::milliseconds {4}},
+   });
+-  const auto matching_or = SolveBottleneckAssignment({
++  const auto matching_or = SolveCompleteAssignment({
+       .agv_ids = agv_ids,
+       .tray_move_indices = tray_move_indices,
+       .edge_costs = edge_costs,
+@@ -121,7 +175,7 @@ TEST(BottleneckAssignment, TextbookExample) {
+       {kAgv4, kMoveC, std::chrono::milliseconds {6}},
+       {kAgv4, kMoveD, std::chrono::milliseconds {3}},
+   });
+-  const auto matching_or = SolveBottleneckAssignment({
++  const auto matching_or = SolveCompleteAssignment({
+       .agv_ids = agv_ids,
+       .tray_move_indices = tray_move_indices,
+       .edge_costs = edge_costs,
+@@ -144,7 +198,7 @@ TEST(BottleneckAssignment, RequiresHighestEdgeCost) {
+       {kAgv2, kMoveA, std::chrono::milliseconds {29240}},
+       {kAgv2, kMoveB, std::chrono::milliseconds {6000}},
+   });
+-  const auto matching_or = SolveBottleneckAssignment({
++  const auto matching_or = SolveCompleteAssignment({
+       .agv_ids = agv_ids,
+       .tray_move_indices = tray_move_indices,
+       .edge_costs = edge_costs,
+@@ -163,7 +217,7 @@ TEST(BottleneckAssignment, MatchesUniformCostsCompletely) {
+     const std::vector<uint16_t> agv_ids = {kAgv1};
+     const std::vector<TrayMoveIndex> tray_move_indices = {kMoveA};
+     const auto edge_costs = MakeEdgeCosts({{kAgv1, kMoveA, std::chrono::milliseconds {1}}});
+-    const auto matching_or = SolveBottleneckAssignment({
++    const auto matching_or = SolveCompleteAssignment({
+         .agv_ids = agv_ids,
+         .tray_move_indices = tray_move_indices,
+         .edge_costs = edge_costs,
+@@ -181,7 +235,7 @@ TEST(BottleneckAssignment, MatchesUniformCostsCompletely) {
+         {kAgv1, kMoveA, std::chrono::milliseconds {1}},
+         {kAgv2, kMoveB, std::chrono::milliseconds {1}},
+     });
+-    const auto matching_or = SolveBottleneckAssignment({
++    const auto matching_or = SolveCompleteAssignment({
+         .agv_ids = agv_ids,
+         .tray_move_indices = tray_move_indices,
+         .edge_costs = edge_costs,
+@@ -210,7 +264,7 @@ TEST(BottleneckAssignment, MatchesUniformCostsCompletely) {
+         {kAgv4, kMoveE, std::chrono::milliseconds {2}},
+         {kAgv5, kMoveB, std::chrono::milliseconds {2}},
+     });
+-    const auto matching_or = SolveBottleneckAssignment({
++    const auto matching_or = SolveCompleteAssignment({
+         .agv_ids = agv_ids,
+         .tray_move_indices = tray_move_indices,
+         .edge_costs = edge_costs,
+@@ -232,7 +286,7 @@ TEST(BottleneckAssignment, MatchesSmallerSideWithUniformCosts) {
+         {kAgv1, kMoveA, std::chrono::milliseconds {1}},
+         {kAgv1, kMoveB, std::chrono::milliseconds {1}},
+     });
+-    const auto matching_or = SolveBottleneckAssignment({
++    const auto matching_or = SolveCompleteAssignment({
+         .agv_ids = agv_ids,
+         .tray_move_indices = tray_move_indices,
+         .edge_costs = edge_costs,
+@@ -252,7 +306,7 @@ TEST(BottleneckAssignment, MatchesSmallerSideWithUniformCosts) {
+         {kAgv1, kMoveA, std::chrono::milliseconds {1}},
+         {kAgv2, kMoveA, std::chrono::milliseconds {1}},
+     });
+-    const auto matching_or = SolveBottleneckAssignment({
++    const auto matching_or = SolveCompleteAssignment({
+         .agv_ids = agv_ids,
+         .tray_move_indices = tray_move_indices,
+         .edge_costs = edge_costs,
+@@ -277,7 +331,8 @@ TEST(BottleneckAssignment, WithoutEdgesFails) {
+       .tray_move_indices = tray_move_indices,
+       .edge_costs = edge_costs,
+   });
+-  EXPECT_FALSE(matching_or.has_value());
++  ASSERT_TRUE(matching_or.has_value()) << matching_or.error();
++  EXPECT_FALSE(matching_or.value().has_value());
+ }
+ 
+ TEST(BottleneckAssignment, WithEdgeOutsideInputFails) {
+@@ -316,7 +371,8 @@ TEST(BottleneckAssignment, WithoutCompleteMatchingFails) {
+         .tray_move_indices = tray_move_indices,
+         .edge_costs = edge_costs,
+     });
+-    EXPECT_FALSE(matching_or.has_value());
++    ASSERT_TRUE(matching_or.has_value()) << matching_or.error();
++    EXPECT_FALSE(matching_or.value().has_value());
+   }
+   {
+     const std::vector<uint16_t> agv_ids = {kAgv1, kAgv2};
+@@ -330,7 +386,8 @@ TEST(BottleneckAssignment, WithoutCompleteMatchingFails) {
+         .tray_move_indices = tray_move_indices,
+         .edge_costs = edge_costs,
+     });
+-    EXPECT_FALSE(matching_or.has_value());
++    ASSERT_TRUE(matching_or.has_value()) << matching_or.error();
++    EXPECT_FALSE(matching_or.value().has_value());
+   }
+ }
+ 
+@@ -338,7 +395,7 @@ TEST(BottleneckAssignment, OmitsAgvsWithoutCosts) {
+   const std::vector<uint16_t> agv_ids = {kAgv1, kAgv2, kAgv3};
+   const std::vector<TrayMoveIndex> tray_move_indices = {kMoveA, kMoveB};
+   const auto edge_costs = MakeEdgeCosts({{kAgv1, kMoveA, std::chrono::milliseconds {1}}});
+-  const auto matching_or = SolveBottleneckAssignment({
++  const auto matching_or = SolveCompleteAssignment({
+       .agv_ids = agv_ids,
+       .tray_move_indices = tray_move_indices,
+       .edge_costs = edge_costs,
+@@ -350,4 +407,80 @@ TEST(BottleneckAssignment, OmitsAgvsWithoutCosts) {
+   EXPECT_EQ(matching_or.value(), (TrayMoveIndexByAgv {{kAgv1, kMoveA}}));
+ }
+ 
++TEST(BottleneckAssignment, ValidatesCompleteMatching) {
++  const auto validated = ValidateResidual({{kAgv1, kMoveA}, {kAgv2, kMoveB}});
++
++  EXPECT_TRUE(validated.has_value()) << validated.error();
++}
++
++TEST(BottleneckAssignment, RejectsPinnedAgv) {
++  const auto validated = ValidateResidual({{kAgv1, kMoveA}, {kAgv2, kMoveB}, {kAgv3, kMoveC}});
++
++  ASSERT_FALSE(validated.has_value());
++  EXPECT_EQ(validated.error(), "the matching reassigns pinned AGV 3");
++}
++
++TEST(BottleneckAssignment, RejectsAgvOutsideInput) {
++  const auto validated = ValidateResidual({{kAgv1, kMoveA}, {kAgv4, kMoveB}});
++
++  ASSERT_FALSE(validated.has_value());
++  EXPECT_EQ(validated.error(), "the matching names AGV 4, which is not in the input");
++}
++
++TEST(BottleneckAssignment, RejectsMoveOutOfRange) {
++  const auto validated = ValidateResidual({{kAgv1, kMoveA}, {kAgv2, kMoveE}});
++
++  ASSERT_FALSE(validated.has_value());
++  EXPECT_EQ(validated.error(), "the matching gives AGV 2 tray move 4 of 3");
++}
++
++TEST(BottleneckAssignment, RejectsMoveWithoutEdge) {
++  const auto validated = ValidateResidual({{kAgv1, kMoveB}, {kAgv2, kMoveA}});
++
++  ASSERT_FALSE(validated.has_value());
++  EXPECT_EQ(validated.error(), "the matching gives AGV 2 tray move 0 without an edge");
++}
++
++TEST(BottleneckAssignment, RejectsRepeatedMove) {
++  const auto validated = ValidateResidual({{kAgv1, kMoveB}, {kAgv2, kMoveB}});
++
++  ASSERT_FALSE(validated.has_value());
++  EXPECT_EQ(validated.error(), "the matching gives tray move 1 to more than one AGV");
++}
++
++TEST(BottleneckAssignment, RejectsIncompleteMatching) {
++  const auto validated = ValidateResidual({{kAgv1, kMoveA}, {kAgv2, std::nullopt}});
++
++  ASSERT_FALSE(validated.has_value());
++  EXPECT_EQ(validated.error(), "the matching matches 1 tray moves instead of 2");
++}
++
++TEST(BottleneckAssignment, PropagatesErrorWithPins) {
++  const auto accepted = AcceptResidual({kAgv3}, stdx::Unexpected("search broke"));
++
++  ASSERT_FALSE(accepted.has_value());
++  EXPECT_EQ(accepted.error(), "search broke");
++}
++
++TEST(BottleneckAssignment, KeepsPinsWithoutMatching) {
++  const auto accepted = AcceptResidual({kAgv3}, std::optional<TrayMoveIndexByAgv> {});
++
++  ASSERT_TRUE(accepted.has_value()) << accepted.error();
++  EXPECT_TRUE(accepted.value().empty());
++}
++
++TEST(BottleneckAssignment, FailsWithoutMatchingOrPins) {
++  const auto accepted = AcceptResidual({}, std::optional<TrayMoveIndexByAgv> {});
++
++  ASSERT_FALSE(accepted.has_value());
++  EXPECT_EQ(accepted.error(), "no complete assignment at any cost");
++}
++
++TEST(BottleneckAssignment, RejectsInvalidMatchingWithPins) {
++  const auto accepted = AcceptResidual({kAgv3}, TrayMoveIndexByAgv {{kAgv1, kMoveA}, {kAgv3, kMoveB}});
++
++  ASSERT_FALSE(accepted.has_value());
++  EXPECT_EQ(accepted.error(), "the matching reassigns pinned AGV 3");
++}
++
+ }  // namespace volley::scheduler::test
+diff --git a/src/planner/scheduler/test/src/task_planning/tray_assignment/tray_assignment_plan_tests.cpp b/src/planner/scheduler/test/src/task_planning/tray_assignment/tray_assignment_plan_tests.cpp
+index d6a5092df..ad578a65e 100644
+--- a/src/planner/scheduler/test/src/task_planning/tray_assignment/tray_assignment_plan_tests.cpp
++++ b/src/planner/scheduler/test/src/task_planning/tray_assignment/tray_assignment_plan_tests.cpp
+@@ -363,6 +363,24 @@ TEST(TrayAssignmentPlan, FailsToStoreWhenInputEventWasRemoved) {
+   ExpectContextUnchanged(ctx, ctx_before);
+ }
+ 
++TEST(TrayAssignmentPlan, FailsToStoreMoveWithoutDestination) {
++  auto [initial, ctx, tray_move] = MakeClearMove();
++  const auto ctx_before = SnapshotContext(ctx);
++
++  auto plan_or = Assign(initial, tray_assignment::MakeInput(ctx));
++  ASSERT_TRUE(plan_or.has_value()) << plan_or.error();
++  auto& assigned_plan = plan_or.value();
++  const auto blank_move = MakeMove({.tray_id = kTray1});
++  ASSERT_TRUE(assigned_plan.event_dag.AddEvent(blank_move));
++
++  const auto stored = tray_assignment::StoreAssignedPlan(std::move(assigned_plan), ctx);
++
++  ASSERT_FALSE(stored.has_value());
++  EXPECT_EQ(
++      stored.error(), std::format("Plan has a tray move without a destination: {}", blank_move->ToString()));
++  ExpectContextUnchanged(ctx, ctx_before);
++}
++
+ TEST(TrayAssignmentPlan, FailsToStoreNullLastEvent) {
+   auto [initial, ctx, tray_move] = MakeClearMove();
+   const auto ctx_before = SnapshotContext(ctx);

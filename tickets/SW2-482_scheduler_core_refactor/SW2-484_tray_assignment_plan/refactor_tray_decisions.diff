@@ -1,0 +1,363 @@
+diff --git a/src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp b/src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp
+index 66112c056..47cf61441 100644
+--- a/src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp
++++ b/src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp
+@@ -135,6 +135,54 @@ void ChainTrayEvent(TrayAssignmentState& state, uint16_t tray_id, const Schedule
+   return agv_ids;
+ }
+ 
++[[nodiscard]] stdx::Expected<ParkingRequest> MakeParkingRequest(
++    const Input& input, const TrayAssignmentState& state, const TrayMove& move) {
++  const auto tray_id = move.GetTrayId().value();
++  const auto tray_opt = state.working_state.GetTray(tray_id);
++  if(!tray_opt.has_value()) {
++    return stdx::Unexpected("TrayMove with TrayId={} does not exist in working_state", tray_id);
++  }
++  const auto payload_opt = state.working_state.GetPayload(tray_opt.value().payload_id);
++  auto unevictable_agvs = CollectAgvsWithPendingMoves(state);
++  unevictable_agvs.insert(input.unevictable_agvs.begin(), input.unevictable_agvs.end());
++  return ParkingRequest {
++      .tray_id = tray_id,
++      .unevictable_agvs = std::move(unevictable_agvs),
++      .is_retrieval_heading_enforced = payload_opt.has_value(),
++  };
++}
++
++struct PrescribedMovePlan {
++  interfaces::msg::GaragePose destination;
++  CollisionEntityId_t collision_id = 0;
++  motion_planner::tray_path_search::Path steps = {};
++  RootPathClearing clearing = {};
++};
++
++[[nodiscard]] stdx::Expected<PrescribedMovePlan> PlanPrescribedMove(const GarageServices& services,
++    const DiscreteGarageState& working_state, uint16_t tray_id,
++    const interfaces::msg::GaragePose& destination, const rclcpp::Logger& logger) {
++  auto root_tray_path_or = PlanRootMove(services, working_state, tray_id, destination);
++  if(!root_tray_path_or.has_value()) {
++    return stdx::Unexpected(root_tray_path_or.error());
++  }
++  auto& root_tray_path = root_tray_path_or.value();
++  auto clearing_or = PlanRootPathClearing(services, working_state, root_tray_path);
++  if(!clearing_or.has_value()) {
++    const auto& failure = clearing_or.error();
++    if(!failure.cause.empty()) {
++      LOG_ERROR(logger, "{}: {}", failure.message, failure.cause);
++    }
++    return stdx::Unexpected(failure.message);
++  }
++  return PrescribedMovePlan {
++      .destination = root_tray_path.destination,
++      .collision_id = root_tray_path.tray.collision_id,
++      .steps = std::move(root_tray_path.steps),
++      .clearing = std::move(clearing_or.value()),
++  };
++}
++
+ [[nodiscard]] stdx::Result ApplyToWorkingState(
+     const ScheduleEvent& event, DiscreteGarageState& working_state) {
+   return event.ApplyTo(working_state).map_error([&event](const std::string& error) {
+@@ -263,6 +311,72 @@ struct TrayDagWriter {
+     return {};
+   }
+ 
++  [[nodiscard]] stdx::Result EmitParkingPlan(const std::shared_ptr<TrayMove>& move,
++      const TrayParkingPlan& plan, std::span<const ScheduleEventSPtr> earlier_tray_events) {
++    const ScheduleEventSPtr event = move;
++    const auto tray_id = move->GetTrayId().value();
++    const size_t job_index = move->GetJobIndex();
++    const auto source = state.working_state.GetTray(tray_id).value().pose;
++    std::vector<ScheduleEventSPtr> agv_moves;
++    for(const auto& planned_agv_move : plan.agv_moves) {
++      agv_moves.push_back(MakeAgvPoseMove(
++          job_index, planned_agv_move.agv_id, planned_agv_move.source, planned_agv_move.destination));
++    }
++
++    for(const auto& agv_move : agv_moves) {
++      if(const auto applied = ApplyToWorkingState(*agv_move, state.working_state); !applied) {
++        return applied;
++      }
++      AddChainedEvent(state.plan, agv_move);
++      state.plan.agv_evictions.insert(agv_move);
++      for(const auto& earlier : earlier_tray_events) {
++        state.plan.event_dag.AddDependency(earlier, agv_move);
++      }
++    }
++
++    move->SetDestination(plan.destination);
++
++    const auto last_move_or = EmitMoveChain(plan.tray_moves, job_index, agv_moves, ChainKind::PARKING_PLAN);
++    if(!last_move_or.has_value()) {
++      return stdx::Unexpected(last_move_or.error());
++    }
++    std::vector<ScheduleEventSPtr> predecessors = agv_moves;
++    if(last_move_or.value()) {
++      predecessors.push_back(last_move_or.value());
++    }
++    const RootOccupancy root_occupancy {
++        .source = source,
++        .destination = plan.destination,
++        .remaining_path = plan.route,
++        .collision_id = GetTrayCollisionId(services, state.working_state, tray_id),
++    };
++    return CommitRootMove(event, tray_id, root_occupancy, predecessors);
++  }
++
++  [[nodiscard]] stdx::Result EmitPrescribedMove(
++      const std::shared_ptr<TrayMove>& move, const PrescribedMovePlan& plan) {
++    const ScheduleEventSPtr event = move;
++    const auto tray_id = move->GetTrayId().value();
++    move->SetDestination(plan.destination);
++    for(const auto& round : plan.clearing.rounds) {
++      const auto last_move_or =
++          EmitMoveChain(round, move->GetJobIndex(), {}, ChainKind::ROOT_PATH_CLEARING);
++      if(!last_move_or.has_value()) {
++        return stdx::Unexpected(last_move_or.error());
++      }
++      state.plan.event_dag.AddDependency(last_move_or.value(), event);
++    }
++
++    // Read after the clearing rounds, which can advance the root tray.
++    const RootOccupancy root_occupancy {
++        .source = state.working_state.GetTray(tray_id).value().pose,
++        .destination = plan.destination,
++        .remaining_path = std::span(plan.steps).subspan(plan.clearing.advanced_step_count),
++        .collision_id = plan.collision_id,
++    };
++    return CommitRootMove(event, tray_id, root_occupancy, {});
++  }
++
+   const GarageServices& services;
+   const rclcpp::Logger& logger;
+   TrayAssignmentState& state;
+@@ -293,80 +407,6 @@ struct TrayDagWriter {
+       transition_pose.value(), common::EnumInteger(CollisionEntityId::TRAY), event);
+ }
+ 
+-[[nodiscard]] stdx::Result AssignDestinationAndUnblockingMoves(const GarageServices& services,
+-    const Input& input, TrayAssignmentState& state, const std::shared_ptr<TrayMove>& move,
+-    const rclcpp::Logger& logger) {
+-  const ScheduleEventSPtr event = move;
+-  const auto tray_id = move->GetTrayId().value();
+-  const auto tray_opt = state.working_state.GetTray(tray_id);
+-  if(!tray_opt.has_value()) {
+-    return stdx::Unexpected("TrayMove with TrayId={} does not exist in working_state", tray_id);
+-  }
+-  const auto payload_opt = state.working_state.GetPayload(tray_opt.value().payload_id);
+-  const size_t job_index = move->GetJobIndex();
+-  auto unevictable_agvs = CollectAgvsWithPendingMoves(state);
+-  unevictable_agvs.insert(input.unevictable_agvs.begin(), input.unevictable_agvs.end());
+-  const ParkingRequest request {
+-      .tray_id = tray_id,
+-      .unevictable_agvs = std::move(unevictable_agvs),
+-      .is_retrieval_heading_enforced = payload_opt.has_value(),
+-  };
+-  const auto earlier_tray_events = CollectLastTrayEvents(state);
+-  const ParkingHooks hooks {
+-      .free_chargers_fn =
+-          [&services, &input, &logger](
+-              const ChargerQuery& query) { return FindUnoccupiedChargers(services, input, query, logger); },
+-      .eviction_order_check_fn =
+-          [&] {
+-            return std::ranges::none_of(earlier_tray_events, [&](const ScheduleEventSPtr& earlier) {
+-              return state.plan.event_dag.WouldCreateCycle(earlier, event);
+-            });
+-          },
+-      .logger = logger,
+-  };
+-  const auto parking_plan_or = ChooseTrayParkingPlan(services, state.working_state, request, hooks);
+-  if(!parking_plan_or.has_value()) {
+-    return stdx::Unexpected(parking_plan_or.error());
+-  }
+-  const auto& parking_plan = parking_plan_or.value();
+-  std::vector<ScheduleEventSPtr> agv_moves;
+-  for(const auto& planned_agv_move : parking_plan.agv_moves) {
+-    agv_moves.push_back(MakeAgvPoseMove(
+-        job_index, planned_agv_move.agv_id, planned_agv_move.source, planned_agv_move.destination));
+-  }
+-
+-  for(const auto& agv_move : agv_moves) {
+-    if(const auto applied = ApplyToWorkingState(*agv_move, state.working_state); !applied) {
+-      return applied;
+-    }
+-    AddChainedEvent(state.plan, agv_move);
+-    state.plan.agv_evictions.insert(agv_move);
+-    for(const auto& earlier : earlier_tray_events) {
+-      state.plan.event_dag.AddDependency(earlier, agv_move);
+-    }
+-  }
+-
+-  move->SetDestination(parking_plan.destination);
+-
+-  TrayDagWriter writer {.services = services, .logger = logger, .state = state};
+-  const auto last_move_or =
+-      writer.EmitMoveChain(parking_plan.tray_moves, job_index, agv_moves, ChainKind::PARKING_PLAN);
+-  if(!last_move_or.has_value()) {
+-    return stdx::Unexpected(last_move_or.error());
+-  }
+-  std::vector<ScheduleEventSPtr> predecessors = agv_moves;
+-  if(last_move_or.value()) {
+-    predecessors.push_back(last_move_or.value());
+-  }
+-  const RootOccupancy root_occupancy {
+-      .source = tray_opt.value().pose,
+-      .destination = parking_plan.destination,
+-      .remaining_path = parking_plan.route,
+-      .collision_id = GetTrayCollisionId(services, state.working_state, tray_id),
+-  };
+-  return writer.CommitRootMove(event, tray_id, root_occupancy, predecessors);
+-}
+-
+ [[nodiscard]] bool IsAgvPoseMove(const ScheduleEventSPtr& event) {
+   const auto* agv_move = dynamic_cast<const AgvMove*>(event.get());
+   return agv_move != nullptr &&
+@@ -450,6 +490,7 @@ stdx::Expected<AssignedPlan> AssignTrays(
+     }
+   }
+ 
++  TrayDagWriter writer {.services = services, .logger = logger, .state = state};
+   for(const auto& event : events.value()) {
+     switch(event->GetType()) {
+     case ScheduleEventType::AGV_MOVE: {
+@@ -494,50 +535,43 @@ stdx::Expected<AssignedPlan> AssignTrays(
+     }
+ 
+     if(!move->GetDestination().has_value()) {
+-      const auto dest_assignment = AssignDestinationAndUnblockingMoves(services, input, state, move, logger);
+-      if(!dest_assignment) {
+-        return stdx::Unexpected(dest_assignment.error());
++      const auto request_or = MakeParkingRequest(input, state, *move);
++      if(!request_or.has_value()) {
++        return stdx::Unexpected(request_or.error());
+       }
+-      continue;
+-    }
+-
+-    const uint16_t tray_id = move->GetTrayId().value();
+-    const auto root_tray_path_or =
+-        PlanRootMove(services, state.working_state, tray_id, move->GetDestination().value());
+-    if(!root_tray_path_or.has_value()) {
+-      return stdx::Unexpected(root_tray_path_or.error());
+-    }
+-    const auto& root_tray_path = root_tray_path_or.value();
+-    move->SetDestination(root_tray_path.destination);
+-
+-    const auto clearing_or = PlanRootPathClearing(services, state.working_state, root_tray_path);
+-    if(!clearing_or.has_value()) {
+-      const auto& failure = clearing_or.error();
+-      if(!failure.cause.empty()) {
+-        LOG_ERROR(logger, "{}: {}", failure.message, failure.cause);
++      const auto earlier_tray_events = CollectLastTrayEvents(state);
++      const ParkingHooks hooks {
++          .free_chargers_fn =
++              [&services, &input, &logger](const ChargerQuery& query) {
++                return FindUnoccupiedChargers(services, input, query, logger);
++              },
++          .eviction_order_check_fn =
++              [&] {
++                return std::ranges::none_of(earlier_tray_events, [&](const ScheduleEventSPtr& earlier) {
++                  return state.plan.event_dag.WouldCreateCycle(earlier, event);
++                });
++              },
++          .logger = logger,
++      };
++      const auto parking_plan_or =
++          ChooseTrayParkingPlan(services, state.working_state, request_or.value(), hooks);
++      if(!parking_plan_or.has_value()) {
++        return stdx::Unexpected(parking_plan_or.error());
+       }
+-      return stdx::Unexpected(failure.message);
+-    }
+-    TrayDagWriter writer {.services = services, .logger = logger, .state = state};
+-    for(const auto& round : clearing_or.value().rounds) {
+-      const auto last_move_or =
+-          writer.EmitMoveChain(round, move->GetJobIndex(), {}, ChainKind::ROOT_PATH_CLEARING);
+-      if(!last_move_or.has_value()) {
+-        return stdx::Unexpected(last_move_or.error());
++      if(const auto emitted = writer.EmitParkingPlan(move, parking_plan_or.value(), earlier_tray_events);
++          !emitted) {
++        return stdx::Unexpected(emitted.error());
+       }
+-      state.plan.event_dag.AddDependency(last_move_or.value(), event);
++      continue;
+     }
+ 
+-    const auto remaining_path =
+-        std::span(root_tray_path.steps).subspan(clearing_or.value().advanced_step_count);
+-    const RootOccupancy root_occupancy {
+-        .source = state.working_state.GetTray(tray_id).value().pose,
+-        .destination = move->GetDestination().value(),
+-        .remaining_path = remaining_path,
+-        .collision_id = root_tray_path.tray.collision_id,
+-    };
+-    if(const auto committed = writer.CommitRootMove(event, tray_id, root_occupancy, {}); !committed) {
+-      return stdx::Unexpected(committed.error());
++    const auto prescribed_plan_or = PlanPrescribedMove(
++        services, state.working_state, move->GetTrayId().value(), move->GetDestination().value(), logger);
++    if(!prescribed_plan_or.has_value()) {
++      return stdx::Unexpected(prescribed_plan_or.error());
++    }
++    if(const auto emitted = writer.EmitPrescribedMove(move, prescribed_plan_or.value()); !emitted) {
++      return stdx::Unexpected(emitted.error());
+     }
+   }
+ 
+diff --git a/src/planner/scheduler/test/src/task_planning/tray_assignment/tray_assignment_plan_tests.cpp b/src/planner/scheduler/test/src/task_planning/tray_assignment/tray_assignment_plan_tests.cpp
+index ad578a65e..47a836ada 100644
+--- a/src/planner/scheduler/test/src/task_planning/tray_assignment/tray_assignment_plan_tests.cpp
++++ b/src/planner/scheduler/test/src/task_planning/tray_assignment/tray_assignment_plan_tests.cpp
+@@ -42,6 +42,7 @@
+ #include "scheduler/test/task_planning/event_dag_snapshot.hpp"
+ #include "scheduler/test/task_planning/garage.hpp"
+ #include "scheduler/test/task_planning/tray_assignment.hpp"
++#include "scheduler/utils.hpp"
+ 
+ namespace volley::scheduler::test {
+ namespace {
+@@ -56,11 +57,14 @@ constexpr uint16_t kTray13 = 13;
+ constexpr uint16_t kBay2068 = 2068;
+ constexpr uint16_t kUnknownBay = 9999;
+ constexpr uint16_t kPecosEmptyTray = 4;
++constexpr uint16_t kTinyLotBay = 1;
++constexpr uint32_t kTinyLotP6 = 6;
+ constexpr std::string_view kFreeP2066State = "275_sunrise_b/empty_trays_at_p2067_p2075_p2077";
+ constexpr std::string_view kTrayAtP2066State = "275_sunrise_b/empty_trays_at_p2066_p2067_p2077";
+ constexpr std::string_view kBayReadyToInsertState = "275_sunrise_b/car_at_p2066_bay_ready_to_insert";
+ constexpr std::string_view kAgvOnStallState =
+     "5675_pecos_combined/busy_garage_car_in_bay_7_agv_on_charger_14";
++constexpr std::string_view kBlockerOnW3State = "tiny_lot/full_lot_blocker_on_w3";
+ 
+ [[nodiscard]] interfaces::msg::GaragePose MakeP2066Pose() {
+   return ConstructGaragePose(2066, 90);
+@@ -756,4 +760,31 @@ TEST(TrayAssignmentPlan, EvictsAgvFromChosenStall) {
+   EXPECT_TRUE(plan.event_dag.HasDependency(eviction, plan.ResolveEvent(tray_move)));
+ }
+ 
++TEST(TrayAssignmentPlan, AdvancesRootBeforeRootMove) {
++  const auto initial = initial_states::Load(kBlockerOnW3State);
++  const auto& services = GetGarage(initial.layout_path).GetServices();
++  auto ctx = MakeContext(initial);
++  const auto bay_pose = MakeInboundPose(services.layout.GetNodeById(kTinyLotBay).value());
++  const auto tray_move = MakeMove({.tray_id = kTray1, .destination = bay_pose});
++  ctx.AddChainedEvent(tray_move);
++  const auto input = tray_assignment::MakeInput(ctx);
++
++  const auto plan_or = Assign(initial, input);
++
++  ASSERT_TRUE(plan_or.has_value()) << plan_or.error();
++  const auto& plan = plan_or.value();
++  ExpectValidAssignedPlan(input, plan);
++  const auto root_move = plan.ResolveEvent(tray_move);
++  const auto added_moves = CollectAddedTrayMoves(plan, input);
++  const auto advance_it = std::ranges::find_if(added_moves, [](const auto& added_move) {
++    return added_move->GetTrayId().has_value() && added_move->GetTrayId().value() == kTray1;
++  });
++  ASSERT_NE(advance_it, added_moves.end());
++  ASSERT_TRUE((*advance_it)->GetDestination().has_value()) << (*advance_it)->ToString();
++  EXPECT_EQ((*advance_it)->GetDestination().value().node_id, kTinyLotP6) << (*advance_it)->ToString();
++  EXPECT_TRUE(HasDependencyPath(plan.event_dag, *advance_it, root_move)) << (*advance_it)->ToString();
++  ASSERT_TRUE(plan.first_event_by_tray.contains(kTray1));
++  EXPECT_EQ(plan.first_event_by_tray.at(kTray1), *advance_it);
++}
++
+ }  // namespace volley::scheduler::test

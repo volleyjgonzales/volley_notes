@@ -1,0 +1,1310 @@
+diff --git a/src/planner/scheduler/CMakeLists.txt b/src/planner/scheduler/CMakeLists.txt
+index 93b87a167..c1e277c56 100644
+--- a/src/planner/scheduler/CMakeLists.txt
++++ b/src/planner/scheduler/CMakeLists.txt
+@@ -68,6 +68,7 @@ volley_add_library(
+   src/task_planning/agv_assignment/bottleneck_assignment.cpp
+   src/task_planning/agv_assignment/costs.cpp
+   src/task_planning/agv_assignment/matching.cpp
++  src/task_planning/agv_assignment/minimum_sum_assignment.cpp
+   src/task_planning/agv_assignment/move_ordering.cpp
+   src/task_planning/agv_assignment/solver_factory.cpp
+   LINK_LIBRARIES
+@@ -226,6 +227,7 @@ if(BUILD_TESTING)
+     agv_move_ordering
+     agv_solver_factory
+     bottleneck_assignment
++    minimum_sum_assignment
+   )
+   foreach(test ${agv_assignment_tests})
+     volley_add_gtest(
+diff --git a/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/agv_assignment.hpp b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/agv_assignment.hpp
+index 52cb09a0e..472d45c0f 100644
+--- a/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/agv_assignment.hpp
++++ b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/agv_assignment.hpp
+@@ -15,6 +15,7 @@
+ 
+ #include "scheduler/garage_services.hpp"
+ #include "scheduler/plan_context.hpp"
++#include "scheduler/task_planning/agv_assignment/assignment_problem.hpp"
+ 
+ namespace volley::scheduler::task_planning::agv_assignment {
+ 
+@@ -43,8 +44,12 @@ struct AssignedPlan {
+   }
+ };
+ 
+-[[nodiscard]] stdx::Expected<AssignedPlan> AssignAgvs(
+-    const GarageServices& services, const Input& input, const rclcpp::Logger& logger);
++// SPIKE ONLY: the minimum-sum solver when SCHEDULER_SPIKE_MATCHER=minimum_sum, else the bottleneck solver.
++[[nodiscard]] SolveAssignmentFn SelectDefaultSolveAssignmentFn();
++
++[[nodiscard]] stdx::Expected<AssignedPlan> AssignAgvs(const GarageServices& services, const Input& input,
++    const rclcpp::Logger& logger,
++    const SolveAssignmentFn& solve_assignment_fn = SelectDefaultSolveAssignmentFn());
+ 
+ [[nodiscard]] Input MakeInput(const PlanContext& ctx);
+ Input MakeInput(const PlanContext&&) = delete;
+diff --git a/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/assignment_state.hpp b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/assignment_state.hpp
+index b735302ae..b826b75f3 100644
+--- a/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/assignment_state.hpp
++++ b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/assignment_state.hpp
+@@ -12,6 +12,7 @@
+ 
+ #include "scheduler/garage_services.hpp"
+ #include "scheduler/task_planning/agv_assignment/agv_assignment.hpp"
++#include "scheduler/task_planning/agv_assignment/assignment_problem.hpp"
+ 
+ namespace volley::scheduler::task_planning::agv_assignment {
+ 
+@@ -20,6 +21,7 @@ struct AssignmentContext {
+   const Input& input;
+   const std::vector<uint16_t>& assignable_agv_ids;
+   const rclcpp::Logger& logger;
++  const SolveAssignmentFn& solve_assignment_fn;
+ 
+   AssignmentContext& operator=(const AssignmentContext&) = delete;
+   AssignmentContext& operator=(AssignmentContext&&) = delete;
+diff --git a/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp
+index ce4d60952..33637f7f5 100644
+--- a/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp
++++ b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp
+@@ -1,58 +1,10 @@
+ #pragma once
+ 
+-#include <common/utils.hpp>
+-#include <cstddef>
+-#include <cstdint>
+-#include <functional>
+-#include <motion_planner/interval.hpp>
+-#include <optional>
+-#include <stdx/expected.hpp>
+-#include <unordered_map>
+-#include <utility>
+-#include <vector>
++#include "scheduler/task_planning/agv_assignment/assignment_problem.hpp"
+ 
+ namespace volley::scheduler::task_planning::agv_assignment {
+ 
+-// Position in the caller's list of ready tray moves. Unlike a pointer, it is the same on every run.
+-struct TrayMoveIndex {
+-  size_t value = 0;
+-  bool operator==(const TrayMoveIndex&) const = default;
+-};
+-
+-}  // namespace volley::scheduler::task_planning::agv_assignment
+-
+-template <>
+-struct std::hash<volley::scheduler::task_planning::agv_assignment::TrayMoveIndex> {
+-  std::size_t operator()(const volley::scheduler::task_planning::agv_assignment::TrayMoveIndex& index) const {
+-    return std::hash<size_t> {}(index.value);
+-  }
+-};
+-
+-template <>
+-struct std::hash<std::pair<uint16_t, volley::scheduler::task_planning::agv_assignment::TrayMoveIndex>> {
+-  std::size_t operator()(
+-      const std::pair<uint16_t, volley::scheduler::task_planning::agv_assignment::TrayMoveIndex>& key) const {
+-    return volley::HashCombine(key.first, key.second.value);
+-  }
+-};
+-
+-namespace volley::scheduler::task_planning::agv_assignment {
+-
+-using AgvTrayMoveCosts =
+-    std::unordered_map<std::pair<uint16_t, TrayMoveIndex>, motion_planner::Interval::Duration>;
+-using TrayMoveIndexByAgv = std::unordered_map<uint16_t, std::optional<TrayMoveIndex>>;
+-
+-struct BottleneckAssignmentInput {
+-  const std::vector<uint16_t>& agv_ids;
+-  const std::vector<TrayMoveIndex>& tray_move_indices;
+-  const AgvTrayMoveCosts& edge_costs;
+-
+-  BottleneckAssignmentInput& operator=(const BottleneckAssignmentInput&) = delete;
+-  BottleneckAssignmentInput& operator=(BottleneckAssignmentInput&&) = delete;
+-};
+-
+-// Matches every tray move, or every AGV with a cost when those are fewer. AGVs without a cost are left out.
+-[[nodiscard]] stdx::Expected<TrayMoveIndexByAgv> SolveBottleneckAssignment(
+-    const BottleneckAssignmentInput& input);
++// Minimises the largest matched cost. Supports only the count from CountRequiredMatches.
++[[nodiscard]] AssignmentResult SolveBottleneckAssignment(const AssignmentProblem& problem);
+ 
+ }  // namespace volley::scheduler::task_planning::agv_assignment
+diff --git a/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp b/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp
+index 58205cb78..d2d8ff220 100644
+--- a/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp
++++ b/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp
+@@ -6,6 +6,7 @@
+ #include <common_ros/discrete_garage_state.hpp>
+ #include <common_ros/pose_utils.hpp>
+ #include <cstdint>
++#include <cstdlib>
+ #include <format>
+ #include <interfaces/msg/agv_lift_changed.hpp>
+ #include <interfaces/msg/agv_pose_changed.hpp>
+@@ -24,6 +25,7 @@
+ #include <rclcppx/logging.hpp>
+ #include <stdx/expected.hpp>
+ #include <string>
++#include <string_view>
+ #include <unordered_map>
+ #include <unordered_set>
+ #include <utility>
+@@ -34,9 +36,12 @@
+ #include "scheduler/garage_services.hpp"
+ #include "scheduler/move_events.hpp"
+ #include "scheduler/plan_context.hpp"
++#include "scheduler/task_planning/agv_assignment/assignment_problem.hpp"
+ #include "scheduler/task_planning/agv_assignment/assignment_state.hpp"
++#include "scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp"
+ #include "scheduler/task_planning/agv_assignment/costs.hpp"
+ #include "scheduler/task_planning/agv_assignment/matching.hpp"
++#include "scheduler/task_planning/agv_assignment/minimum_sum_assignment.hpp"
+ #include "scheduler/task_planning/agv_assignment/move_ordering.hpp"
+ #include "scheduler/utils.hpp"
+ #include "scheduler/validation.hpp"
+@@ -647,8 +652,17 @@ struct LiftChange {
+ 
+ }  // namespace
+ 
+-stdx::Expected<AssignedPlan> AssignAgvs(
+-    const GarageServices& services, const Input& input, const rclcpp::Logger& logger) {
++// SPIKE ONLY
++SolveAssignmentFn SelectDefaultSolveAssignmentFn() {
++  const char* matcher_name = std::getenv("SCHEDULER_SPIKE_MATCHER");  // NOLINT(concurrency-mt-unsafe)
++  if(matcher_name != nullptr && std::string_view {matcher_name} == "minimum_sum") {
++    return SolveMinimumSumAssignment;
++  }
++  return SolveBottleneckAssignment;
++}
++
++stdx::Expected<AssignedPlan> AssignAgvs(const GarageServices& services, const Input& input,
++    const rclcpp::Logger& logger, const SolveAssignmentFn& solve_assignment_fn) {
+   const auto agv_ids = ClassifyAgvs(input);
+   const bool is_tray_move_planned = IsAnyTrayMovePlanned(input.event_dag);
+   const bool is_standby_possible = !agv_ids.assignable.empty() && IsAnyBayOpenedByRebalance(input);
+@@ -664,6 +678,7 @@ stdx::Expected<AssignedPlan> AssignAgvs(
+       .input = input,
+       .assignable_agv_ids = agv_ids.assignable,
+       .logger = logger,
++      .solve_assignment_fn = solve_assignment_fn,
+   };
+   auto state = MakeAgvAssignmentState(context);
+   while(!state.pending_events.GetRootEvents().empty()) {
+diff --git a/src/planner/scheduler/src/task_planning/agv_assignment/bottleneck_assignment.cpp b/src/planner/scheduler/src/task_planning/agv_assignment/bottleneck_assignment.cpp
+index 37ade0312..87a20de50 100644
+--- a/src/planner/scheduler/src/task_planning/agv_assignment/bottleneck_assignment.cpp
++++ b/src/planner/scheduler/src/task_planning/agv_assignment/bottleneck_assignment.cpp
+@@ -10,10 +10,21 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "scheduler/task_planning/agv_assignment/assignment_problem.hpp"
++
+ namespace volley::scheduler::task_planning::agv_assignment {
+ 
+ namespace {
+ 
++struct BottleneckAssignmentInput {
++  const std::vector<uint16_t>& agv_ids;
++  const std::vector<TrayMoveIndex>& tray_move_indices;
++  const AgvTrayMoveCosts& edge_costs;
++
++  BottleneckAssignmentInput& operator=(const BottleneckAssignmentInput&) = delete;
++  BottleneckAssignmentInput& operator=(BottleneckAssignmentInput&&) = delete;
++};
++
+ struct SearchState {
+   TrayMoveIndexByAgv tray_move_index_by_agv;
+   std::unordered_map<TrayMoveIndex, std::optional<uint16_t>> predecessor_agv_by_tray_move;
+@@ -208,10 +219,19 @@ struct SearchState {
+ 
+ }  // namespace
+ 
+-stdx::Expected<TrayMoveIndexByAgv> SolveBottleneckAssignment(const BottleneckAssignmentInput& input) {
++AssignmentResult SolveBottleneckAssignment(const AssignmentProblem& problem) {
++  const BottleneckAssignmentInput input {
++      .agv_ids = problem.agv_ids,
++      .tray_move_indices = problem.tray_move_indices,
++      .edge_costs = problem.edge_costs,
++  };
+   if(!IsEveryEdgeBetweenGraphVertices(input)) {
+     return stdx::Unexpected("an edge names an AGV or tray move that is not in the input");
+   }
++  if(problem.required_match_count !=
++      CountRequiredMatches(problem.agv_ids, problem.tray_move_indices, problem.edge_costs)) {
++    return stdx::Unexpected("the bottleneck solver supports only the CountRequiredMatches count");
++  }
+ 
+   const auto agv_ids_with_costs = CollectAgvIdsWithTrayMoveCosts(input.edge_costs);
+   const auto match_at_or_below_cost_fn = [&](const motion_planner::Interval::Duration cost) {
+@@ -228,9 +248,13 @@ stdx::Expected<TrayMoveIndexByAgv> SolveBottleneckAssignment(const BottleneckAss
+   };
+   const auto bottleneck_cost_it = std::ranges::lower_bound(candidate_costs, true, {}, is_cost_feasible_fn);
+   if(bottleneck_cost_it == candidate_costs.end()) {
+-    return stdx::Unexpected("no complete assignment at any cost");
++    return std::nullopt;
++  }
++  auto matching_or = match_at_or_below_cost_fn(*bottleneck_cost_it);
++  if(!matching_or.has_value()) {
++    return stdx::Unexpected(matching_or.error());
+   }
+-  return match_at_or_below_cost_fn(*bottleneck_cost_it);
++  return std::optional<TrayMoveIndexByAgv> {std::move(matching_or).value()};
+ }
+ 
+ }  // namespace volley::scheduler::task_planning::agv_assignment
+diff --git a/src/planner/scheduler/src/task_planning/agv_assignment/matching.cpp b/src/planner/scheduler/src/task_planning/agv_assignment/matching.cpp
+index 38c6321ee..df4e3f473 100644
+--- a/src/planner/scheduler/src/task_planning/agv_assignment/matching.cpp
++++ b/src/planner/scheduler/src/task_planning/agv_assignment/matching.cpp
+@@ -1,3 +1,7 @@
++#include <cstdlib>
++#include <fstream>
++#include "scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp"
++#include "scheduler/task_planning/agv_assignment/minimum_sum_assignment.hpp"
+ #include "scheduler/task_planning/agv_assignment/matching.hpp"
+ 
+ #include <algorithm>
+@@ -17,14 +21,15 @@
+ #include <planner_core/event_dag.hpp>
+ #include <planner_core/schedule_events.hpp>
+ #include <stdx/expected.hpp>
++#include <string>
+ #include <unordered_map>
+ #include <unordered_set>
+ #include <utility>
+ #include <vector>
+ 
+ #include "scheduler/garage_services.hpp"
++#include "scheduler/task_planning/agv_assignment/assignment_problem.hpp"
+ #include "scheduler/task_planning/agv_assignment/assignment_state.hpp"
+-#include "scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp"
+ #include "scheduler/task_planning/agv_assignment/costs.hpp"
+ #include "scheduler/utils.hpp"
+ 
+@@ -168,19 +173,40 @@ stdx::Expected<TrayMoveByAgv> MatchReadyTrayMoves(const AssignmentContext& conte
+     }
+   }
+   if(!remaining_edge_costs.empty()) {
+-    const auto matching_or = SolveBottleneckAssignment({
++    // SPIKE ONLY
++    if(std::getenv("SCHEDULER_SPIKE_COMPARE") != nullptr) {  // NOLINT(concurrency-mt-unsafe)
++      const AssignmentProblem spike_problem {
++          .agv_ids = remaining_agv_ids,
++          .tray_move_indices = remaining_tray_move_indices,
++          .edge_costs = remaining_edge_costs,
++          .required_match_count =
++              CountRequiredMatches(remaining_agv_ids, remaining_tray_move_indices, remaining_edge_costs),
++      };
++      const auto bottleneck_or = SolveBottleneckAssignment(spike_problem);
++      const auto minimum_sum_or = SolveMinimumSumAssignment(spike_problem);
++      const bool is_both_solved = bottleneck_or.has_value() && bottleneck_or.value().has_value() &&
++                                  minimum_sum_or.has_value() && minimum_sum_or.value().has_value();
++      const bool is_same = is_both_solved && bottleneck_or.value().value() == minimum_sum_or.value().value();
++      std::ofstream("/tmp/spike_matcher_stats.log", std::ios::app)
++          << remaining_agv_ids.size() << ' ' << remaining_tray_move_indices.size() << ' '
++          << remaining_edge_costs.size() << ' ' << (is_both_solved ? 1 : 0) << ' ' << (is_same ? 1 : 0) << '\n';
++    }
++    const auto matching_or = context.solve_assignment_fn({
+         .agv_ids = remaining_agv_ids,
+         .tray_move_indices = remaining_tray_move_indices,
+         .edge_costs = remaining_edge_costs,
++        .required_match_count =
++            CountRequiredMatches(remaining_agv_ids, remaining_tray_move_indices, remaining_edge_costs),
+     });
+-    if(matching_or.has_value()) {
+-      for(const auto& [agv_id, index_opt] : matching_or.value()) {
++    if(matching_or.has_value() && matching_or.value().has_value()) {
++      for(const auto& [agv_id, index_opt] : matching_or.value().value()) {
+         tray_move_by_agv.emplace(
+             agv_id, index_opt.has_value() ? ready_tray_moves[index_opt.value().value] : nullptr);
+       }
+     }
+     else if(tray_move_by_agv.empty()) {
+-      return stdx::Unexpected("Failed to assign AGVs: {}", matching_or.error());
++      return stdx::Unexpected("Failed to assign AGVs: {}",
++          matching_or.has_value() ? std::string {"no complete assignment at any cost"} : matching_or.error());
+     }
+   }
+   if(tray_move_by_agv.empty()) {
+diff --git a/src/planner/scheduler/test/src/task_planning/agv_assignment/bottleneck_assignment_tests.cpp b/src/planner/scheduler/test/src/task_planning/agv_assignment/bottleneck_assignment_tests.cpp
+index 8a938c8f8..149630a48 100644
+--- a/src/planner/scheduler/test/src/task_planning/agv_assignment/bottleneck_assignment_tests.cpp
++++ b/src/planner/scheduler/test/src/task_planning/agv_assignment/bottleneck_assignment_tests.cpp
+@@ -5,6 +5,7 @@
+ #include <cstddef>
+ #include <cstdint>
+ #include <motion_planner/interval.hpp>
++#include <string>
+ #include <unordered_set>
+ #include <utility>
+ #include <vector>
+@@ -46,6 +47,20 @@ struct EdgeCost {
+   return edge_costs;
+ }
+ 
++[[nodiscard]] agv_assignment::AssignmentResult SolveBottleneck(const std::vector<uint16_t>& agv_ids,
++    const std::vector<TrayMoveIndex>& tray_move_indices, const AgvTrayMoveCosts& edge_costs) {
++  return SolveBottleneckAssignment({
++      .agv_ids = agv_ids,
++      .tray_move_indices = tray_move_indices,
++      .edge_costs = edge_costs,
++      .required_match_count = agv_assignment::CountRequiredMatches(agv_ids, tray_move_indices, edge_costs),
++  });
++}
++
++[[nodiscard]] std::string DescribeFailure(const agv_assignment::AssignmentResult& matching_or) {
++  return matching_or.has_value() ? std::string {"no matching"} : matching_or.error();
++}
++
+ [[nodiscard]] motion_planner::Interval::Duration LargestMatchedCost(
+     const AgvTrayMoveCosts& edge_costs, const TrayMoveIndexByAgv& tray_move_index_by_agv) {
+   auto largest_cost = motion_planner::Interval::Duration::zero();
+@@ -84,16 +99,12 @@ TEST(BottleneckAssignment, PicksSmallestLargestCost) {
+       {kAgv2, kMoveA, std::chrono::milliseconds {1}},
+       {kAgv2, kMoveB, std::chrono::milliseconds {4}},
+   });
+-  const auto matching_or = SolveBottleneckAssignment({
+-      .agv_ids = agv_ids,
+-      .tray_move_indices = tray_move_indices,
+-      .edge_costs = edge_costs,
+-  });
+-  if(!matching_or.has_value()) {
+-    FAIL() << matching_or.error();
++  const auto matching_or = SolveBottleneck(agv_ids, tray_move_indices, edge_costs);
++  if(!matching_or.has_value() || !matching_or.value().has_value()) {
++    FAIL() << DescribeFailure(matching_or);
+     return;
+   }
+-  const auto& matching = matching_or.value();
++  const auto& matching = matching_or.value().value();
+   EXPECT_EQ(matching, (TrayMoveIndexByAgv {{kAgv1, kMoveB}, {kAgv2, kMoveA}}));
+   EXPECT_EQ(LargestMatchedCost(edge_costs, matching), std::chrono::milliseconds {3});
+ }
+@@ -121,16 +132,12 @@ TEST(BottleneckAssignment, TextbookExample) {
+       {kAgv4, kMoveC, std::chrono::milliseconds {6}},
+       {kAgv4, kMoveD, std::chrono::milliseconds {3}},
+   });
+-  const auto matching_or = SolveBottleneckAssignment({
+-      .agv_ids = agv_ids,
+-      .tray_move_indices = tray_move_indices,
+-      .edge_costs = edge_costs,
+-  });
+-  if(!matching_or.has_value()) {
+-    FAIL() << matching_or.error();
++  const auto matching_or = SolveBottleneck(agv_ids, tray_move_indices, edge_costs);
++  if(!matching_or.has_value() || !matching_or.value().has_value()) {
++    FAIL() << DescribeFailure(matching_or);
+     return;
+   }
+-  const auto& matching = matching_or.value();
++  const auto& matching = matching_or.value().value();
+   EXPECT_EQ(MatchedAgvCount(matching), agv_ids.size());
+   EXPECT_TRUE(IsEachTrayMoveMatchedOnce(matching));
+   EXPECT_EQ(LargestMatchedCost(edge_costs, matching), std::chrono::milliseconds {5});
+@@ -144,16 +151,12 @@ TEST(BottleneckAssignment, RequiresHighestEdgeCost) {
+       {kAgv2, kMoveA, std::chrono::milliseconds {29240}},
+       {kAgv2, kMoveB, std::chrono::milliseconds {6000}},
+   });
+-  const auto matching_or = SolveBottleneckAssignment({
+-      .agv_ids = agv_ids,
+-      .tray_move_indices = tray_move_indices,
+-      .edge_costs = edge_costs,
+-  });
+-  if(!matching_or.has_value()) {
+-    FAIL() << matching_or.error();
++  const auto matching_or = SolveBottleneck(agv_ids, tray_move_indices, edge_costs);
++  if(!matching_or.has_value() || !matching_or.value().has_value()) {
++    FAIL() << DescribeFailure(matching_or);
+     return;
+   }
+-  const auto& matching = matching_or.value();
++  const auto& matching = matching_or.value().value();
+   EXPECT_EQ(matching, (TrayMoveIndexByAgv {{kAgv1, kMoveA}, {kAgv2, kMoveB}}));
+   EXPECT_EQ(LargestMatchedCost(edge_costs, matching), std::chrono::milliseconds {40400});
+ }
+@@ -163,16 +166,12 @@ TEST(BottleneckAssignment, MatchesUniformCostsCompletely) {
+     const std::vector<uint16_t> agv_ids = {kAgv1};
+     const std::vector<TrayMoveIndex> tray_move_indices = {kMoveA};
+     const auto edge_costs = MakeEdgeCosts({{kAgv1, kMoveA, std::chrono::milliseconds {1}}});
+-    const auto matching_or = SolveBottleneckAssignment({
+-        .agv_ids = agv_ids,
+-        .tray_move_indices = tray_move_indices,
+-        .edge_costs = edge_costs,
+-    });
+-    if(!matching_or.has_value()) {
+-      FAIL() << matching_or.error();
++    const auto matching_or = SolveBottleneck(agv_ids, tray_move_indices, edge_costs);
++    if(!matching_or.has_value() || !matching_or.value().has_value()) {
++      FAIL() << DescribeFailure(matching_or);
+       return;
+     }
+-    EXPECT_EQ(matching_or.value(), (TrayMoveIndexByAgv {{kAgv1, kMoveA}}));
++    EXPECT_EQ(matching_or.value().value(), (TrayMoveIndexByAgv {{kAgv1, kMoveA}}));
+   }
+   {
+     const std::vector<uint16_t> agv_ids = {kAgv1, kAgv2};
+@@ -181,16 +180,12 @@ TEST(BottleneckAssignment, MatchesUniformCostsCompletely) {
+         {kAgv1, kMoveA, std::chrono::milliseconds {1}},
+         {kAgv2, kMoveB, std::chrono::milliseconds {1}},
+     });
+-    const auto matching_or = SolveBottleneckAssignment({
+-        .agv_ids = agv_ids,
+-        .tray_move_indices = tray_move_indices,
+-        .edge_costs = edge_costs,
+-    });
+-    if(!matching_or.has_value()) {
+-      FAIL() << matching_or.error();
++    const auto matching_or = SolveBottleneck(agv_ids, tray_move_indices, edge_costs);
++    if(!matching_or.has_value() || !matching_or.value().has_value()) {
++      FAIL() << DescribeFailure(matching_or);
+       return;
+     }
+-    EXPECT_EQ(matching_or.value(), (TrayMoveIndexByAgv {{kAgv1, kMoveA}, {kAgv2, kMoveB}}));
++    EXPECT_EQ(matching_or.value().value(), (TrayMoveIndexByAgv {{kAgv1, kMoveA}, {kAgv2, kMoveB}}));
+   }
+   {
+     // Example on p. 39 of the same book: the only complete matching.
+@@ -210,17 +205,13 @@ TEST(BottleneckAssignment, MatchesUniformCostsCompletely) {
+         {kAgv4, kMoveE, std::chrono::milliseconds {2}},
+         {kAgv5, kMoveB, std::chrono::milliseconds {2}},
+     });
+-    const auto matching_or = SolveBottleneckAssignment({
+-        .agv_ids = agv_ids,
+-        .tray_move_indices = tray_move_indices,
+-        .edge_costs = edge_costs,
+-    });
+-    if(!matching_or.has_value()) {
+-      FAIL() << matching_or.error();
++    const auto matching_or = SolveBottleneck(agv_ids, tray_move_indices, edge_costs);
++    if(!matching_or.has_value() || !matching_or.value().has_value()) {
++      FAIL() << DescribeFailure(matching_or);
+       return;
+     }
+-    EXPECT_EQ(matching_or.value(), (TrayMoveIndexByAgv {{kAgv1, kMoveA}, {kAgv2, kMoveD}, {kAgv3, kMoveC},
+-                                       {kAgv4, kMoveE}, {kAgv5, kMoveB}}));
++    EXPECT_EQ(matching_or.value().value(), (TrayMoveIndexByAgv {{kAgv1, kMoveA}, {kAgv2, kMoveD},
++                                               {kAgv3, kMoveC}, {kAgv4, kMoveE}, {kAgv5, kMoveB}}));
+   }
+ }
+ 
+@@ -232,16 +223,12 @@ TEST(BottleneckAssignment, MatchesSmallerSideWithUniformCosts) {
+         {kAgv1, kMoveA, std::chrono::milliseconds {1}},
+         {kAgv1, kMoveB, std::chrono::milliseconds {1}},
+     });
+-    const auto matching_or = SolveBottleneckAssignment({
+-        .agv_ids = agv_ids,
+-        .tray_move_indices = tray_move_indices,
+-        .edge_costs = edge_costs,
+-    });
+-    if(!matching_or.has_value()) {
+-      FAIL() << matching_or.error();
++    const auto matching_or = SolveBottleneck(agv_ids, tray_move_indices, edge_costs);
++    if(!matching_or.has_value() || !matching_or.value().has_value()) {
++      FAIL() << DescribeFailure(matching_or);
+       return;
+     }
+-    const auto& matching = matching_or.value();
++    const auto& matching = matching_or.value().value();
+     EXPECT_EQ(matching.size(), 1U);
+     EXPECT_EQ(MatchedAgvCount(matching), 1U);
+   }
+@@ -252,16 +239,12 @@ TEST(BottleneckAssignment, MatchesSmallerSideWithUniformCosts) {
+         {kAgv1, kMoveA, std::chrono::milliseconds {1}},
+         {kAgv2, kMoveA, std::chrono::milliseconds {1}},
+     });
+-    const auto matching_or = SolveBottleneckAssignment({
+-        .agv_ids = agv_ids,
+-        .tray_move_indices = tray_move_indices,
+-        .edge_costs = edge_costs,
+-    });
+-    if(!matching_or.has_value()) {
+-      FAIL() << matching_or.error();
++    const auto matching_or = SolveBottleneck(agv_ids, tray_move_indices, edge_costs);
++    if(!matching_or.has_value() || !matching_or.value().has_value()) {
++      FAIL() << DescribeFailure(matching_or);
+       return;
+     }
+-    const auto& matching = matching_or.value();
++    const auto& matching = matching_or.value().value();
+     EXPECT_EQ(matching.size(), 2U);
+     EXPECT_EQ(MatchedAgvCount(matching), 1U);
+     EXPECT_TRUE(IsEachTrayMoveMatchedOnce(matching));
+@@ -272,12 +255,9 @@ TEST(BottleneckAssignment, WithoutEdgesFails) {
+   const std::vector<uint16_t> agv_ids = {kAgv1};
+   const std::vector<TrayMoveIndex> tray_move_indices = {kMoveA};
+   const AgvTrayMoveCosts edge_costs;
+-  const auto matching_or = SolveBottleneckAssignment({
+-      .agv_ids = agv_ids,
+-      .tray_move_indices = tray_move_indices,
+-      .edge_costs = edge_costs,
+-  });
+-  EXPECT_FALSE(matching_or.has_value());
++  const auto matching_or = SolveBottleneck(agv_ids, tray_move_indices, edge_costs);
++  ASSERT_TRUE(matching_or.has_value());
++  EXPECT_FALSE(matching_or.value().has_value());
+ }
+ 
+ TEST(BottleneckAssignment, WithEdgeOutsideInputFails) {
+@@ -285,20 +265,12 @@ TEST(BottleneckAssignment, WithEdgeOutsideInputFails) {
+   const std::vector<TrayMoveIndex> tray_move_indices = {kMoveA};
+   {
+     const auto edge_costs = MakeEdgeCosts({{kAgv2, kMoveA, std::chrono::milliseconds {1}}});
+-    const auto matching_or = SolveBottleneckAssignment({
+-        .agv_ids = agv_ids,
+-        .tray_move_indices = tray_move_indices,
+-        .edge_costs = edge_costs,
+-    });
++    const auto matching_or = SolveBottleneck(agv_ids, tray_move_indices, edge_costs);
+     EXPECT_FALSE(matching_or.has_value());
+   }
+   {
+     const auto edge_costs = MakeEdgeCosts({{kAgv1, kMoveB, std::chrono::milliseconds {1}}});
+-    const auto matching_or = SolveBottleneckAssignment({
+-        .agv_ids = agv_ids,
+-        .tray_move_indices = tray_move_indices,
+-        .edge_costs = edge_costs,
+-    });
++    const auto matching_or = SolveBottleneck(agv_ids, tray_move_indices, edge_costs);
+     EXPECT_FALSE(matching_or.has_value());
+   }
+ }
+@@ -311,12 +283,9 @@ TEST(BottleneckAssignment, WithoutCompleteMatchingFails) {
+         {kAgv1, kMoveA, std::chrono::milliseconds {1}},
+         {kAgv2, kMoveA, std::chrono::milliseconds {2}},
+     });
+-    const auto matching_or = SolveBottleneckAssignment({
+-        .agv_ids = agv_ids,
+-        .tray_move_indices = tray_move_indices,
+-        .edge_costs = edge_costs,
+-    });
+-    EXPECT_FALSE(matching_or.has_value());
++    const auto matching_or = SolveBottleneck(agv_ids, tray_move_indices, edge_costs);
++    ASSERT_TRUE(matching_or.has_value());
++    EXPECT_FALSE(matching_or.value().has_value());
+   }
+   {
+     const std::vector<uint16_t> agv_ids = {kAgv1, kAgv2};
+@@ -325,12 +294,9 @@ TEST(BottleneckAssignment, WithoutCompleteMatchingFails) {
+         {kAgv1, kMoveA, std::chrono::milliseconds {5}},
+         {kAgv2, kMoveA, std::chrono::milliseconds {2}},
+     });
+-    const auto matching_or = SolveBottleneckAssignment({
+-        .agv_ids = agv_ids,
+-        .tray_move_indices = tray_move_indices,
+-        .edge_costs = edge_costs,
+-    });
+-    EXPECT_FALSE(matching_or.has_value());
++    const auto matching_or = SolveBottleneck(agv_ids, tray_move_indices, edge_costs);
++    ASSERT_TRUE(matching_or.has_value());
++    EXPECT_FALSE(matching_or.value().has_value());
+   }
+ }
+ 
+@@ -338,16 +304,28 @@ TEST(BottleneckAssignment, OmitsAgvsWithoutCosts) {
+   const std::vector<uint16_t> agv_ids = {kAgv1, kAgv2, kAgv3};
+   const std::vector<TrayMoveIndex> tray_move_indices = {kMoveA, kMoveB};
+   const auto edge_costs = MakeEdgeCosts({{kAgv1, kMoveA, std::chrono::milliseconds {1}}});
++  const auto matching_or = SolveBottleneck(agv_ids, tray_move_indices, edge_costs);
++  if(!matching_or.has_value() || !matching_or.value().has_value()) {
++    FAIL() << DescribeFailure(matching_or);
++    return;
++  }
++  EXPECT_EQ(matching_or.value().value(), (TrayMoveIndexByAgv {{kAgv1, kMoveA}}));
++}
++
++TEST(BottleneckAssignment, WithOtherRequiredMatchCountFails) {
++  const std::vector<uint16_t> agv_ids = {kAgv1, kAgv2};
++  const std::vector<TrayMoveIndex> tray_move_indices = {kMoveA, kMoveB};
++  const auto edge_costs = MakeEdgeCosts({
++      {kAgv1, kMoveA, std::chrono::milliseconds {1}},
++      {kAgv2, kMoveB, std::chrono::milliseconds {1}},
++  });
+   const auto matching_or = SolveBottleneckAssignment({
+       .agv_ids = agv_ids,
+       .tray_move_indices = tray_move_indices,
+       .edge_costs = edge_costs,
++      .required_match_count = 1,
+   });
+-  if(!matching_or.has_value()) {
+-    FAIL() << matching_or.error();
+-    return;
+-  }
+-  EXPECT_EQ(matching_or.value(), (TrayMoveIndexByAgv {{kAgv1, kMoveA}}));
++  EXPECT_FALSE(matching_or.has_value());
+ }
+ 
+ }  // namespace volley::scheduler::test
+diff --git a/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/assignment_problem.hpp b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/assignment_problem.hpp
+new file mode 100644
+index 000000000..ce16f2361
+--- /dev/null
++++ b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/assignment_problem.hpp
+@@ -0,0 +1,76 @@
++#pragma once
++
++#include <algorithm>
++#include <common/utils.hpp>
++#include <cstddef>
++#include <cstdint>
++#include <functional>
++#include <motion_planner/interval.hpp>
++#include <optional>
++#include <stdx/expected.hpp>
++#include <unordered_map>
++#include <utility>
++#include <vector>
++
++namespace volley::scheduler::task_planning::agv_assignment {
++
++// Position in the caller's list of ready tray moves. Unlike a pointer, it is the same on every run.
++struct TrayMoveIndex {
++  size_t value = 0;
++  bool operator==(const TrayMoveIndex&) const = default;
++};
++
++}  // namespace volley::scheduler::task_planning::agv_assignment
++
++template <>
++struct std::hash<volley::scheduler::task_planning::agv_assignment::TrayMoveIndex> {
++  std::size_t operator()(const volley::scheduler::task_planning::agv_assignment::TrayMoveIndex& index) const {
++    return std::hash<size_t> {}(index.value);
++  }
++};
++
++template <>
++struct std::hash<std::pair<uint16_t, volley::scheduler::task_planning::agv_assignment::TrayMoveIndex>> {
++  std::size_t operator()(
++      const std::pair<uint16_t, volley::scheduler::task_planning::agv_assignment::TrayMoveIndex>& key) const {
++    return volley::HashCombine(key.first, key.second.value);
++  }
++};
++
++namespace volley::scheduler::task_planning::agv_assignment {
++
++using AgvTrayMoveCosts =
++    std::unordered_map<std::pair<uint16_t, TrayMoveIndex>, motion_planner::Interval::Duration>;
++using TrayMoveIndexByAgv = std::unordered_map<uint16_t, std::optional<TrayMoveIndex>>;
++
++// An absent edge is forbidden. The result has a key for every AGV with an edge and none for the others.
++struct AssignmentProblem {
++  const std::vector<uint16_t>& agv_ids;
++  const std::vector<TrayMoveIndex>& tray_move_indices;
++  const AgvTrayMoveCosts& edge_costs;
++  std::size_t required_match_count;
++
++  AssignmentProblem& operator=(const AssignmentProblem&) = delete;
++  AssignmentProblem& operator=(AssignmentProblem&&) = delete;
++};
++
++// nullopt: no matching of the required size.
++using AssignmentResult = stdx::Expected<std::optional<TrayMoveIndexByAgv>>;
++using SolveAssignmentFn = std::function<AssignmentResult(const AssignmentProblem&)>;
++
++// Every tray move, or every AGV with an edge when those are fewer. Isolated tray moves count.
++[[nodiscard]] inline std::size_t CountRequiredMatches(const std::vector<uint16_t>& agv_ids,
++    const std::vector<TrayMoveIndex>& tray_move_indices, const AgvTrayMoveCosts& edge_costs) {
++  std::size_t agv_with_edge_count = 0;
++  for(const auto agv_id : agv_ids) {
++    for(const auto& tray_move : tray_move_indices) {
++      if(edge_costs.contains(std::make_pair(agv_id, tray_move))) {
++        ++agv_with_edge_count;
++        break;
++      }
++    }
++  }
++  return std::min(agv_with_edge_count, tray_move_indices.size());
++}
++
++}  // namespace volley::scheduler::task_planning::agv_assignment
+diff --git a/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/minimum_sum_assignment.hpp b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/minimum_sum_assignment.hpp
+new file mode 100644
+index 000000000..85b817e27
+--- /dev/null
++++ b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/minimum_sum_assignment.hpp
+@@ -0,0 +1,10 @@
++#pragma once
++
++#include "scheduler/task_planning/agv_assignment/assignment_problem.hpp"
++
++namespace volley::scheduler::task_planning::agv_assignment {
++
++// Among matchings of the required count, minimises the total cost. Ties fall to the input vector order.
++[[nodiscard]] AssignmentResult SolveMinimumSumAssignment(const AssignmentProblem& problem);
++
++}  // namespace volley::scheduler::task_planning::agv_assignment
+diff --git a/src/planner/scheduler/src/task_planning/agv_assignment/minimum_sum_assignment.cpp b/src/planner/scheduler/src/task_planning/agv_assignment/minimum_sum_assignment.cpp
+new file mode 100644
+index 000000000..0281a57ba
+--- /dev/null
++++ b/src/planner/scheduler/src/task_planning/agv_assignment/minimum_sum_assignment.cpp
+@@ -0,0 +1,193 @@
++#include "scheduler/task_planning/agv_assignment/minimum_sum_assignment.hpp"
++
++#include <algorithm>
++#include <cstddef>
++#include <cstdint>
++#include <motion_planner/interval.hpp>
++#include <optional>
++#include <stdx/expected.hpp>
++#include <utility>
++#include <vector>
++
++#include "scheduler/task_planning/agv_assignment/assignment_problem.hpp"
++
++namespace volley::scheduler::task_planning::agv_assignment {
++
++namespace {
++
++using Duration = motion_planner::Interval::Duration;
++
++// Rows follow the AGVs with an edge, columns follow tray_move_indices; nullopt marks a forbidden pair.
++struct CostMatrix {
++  std::vector<uint16_t> agv_ids;
++  std::vector<std::vector<std::optional<Duration>>> costs;
++};
++
++struct Matching {
++  std::vector<std::optional<size_t>> column_by_row;
++  std::vector<std::optional<size_t>> row_by_column;
++};
++
++struct ShortestPaths {
++  std::vector<std::optional<Duration>> distance_by_column;
++  std::vector<std::optional<size_t>> predecessor_row_by_column;
++};
++
++[[nodiscard]] bool IsEveryEdgeInProblem(const AssignmentProblem& problem) {
++  return std::ranges::all_of(problem.edge_costs, [&problem](const auto& edge_and_cost) {
++    const auto& [agv_id, tray_move] = edge_and_cost.first;
++    return std::ranges::find(problem.agv_ids, agv_id) != problem.agv_ids.end() &&
++           std::ranges::find(problem.tray_move_indices, tray_move) != problem.tray_move_indices.end();
++  });
++}
++
++[[nodiscard]] CostMatrix BuildCostMatrix(const AssignmentProblem& problem) {
++  CostMatrix matrix;
++  for(const auto agv_id : problem.agv_ids) {
++    std::vector<std::optional<Duration>> row;
++    row.reserve(problem.tray_move_indices.size());
++    for(const auto& tray_move : problem.tray_move_indices) {
++      const auto edge_it = problem.edge_costs.find(std::make_pair(agv_id, tray_move));
++      row.push_back(edge_it == problem.edge_costs.end() ? std::nullopt : std::optional {edge_it->second});
++    }
++    if(std::ranges::any_of(row, [](const auto& cost_opt) { return cost_opt.has_value(); })) {
++      matrix.agv_ids.push_back(agv_id);
++      matrix.costs.push_back(std::move(row));
++    }
++  }
++  return matrix;
++}
++
++[[nodiscard]] bool IsShorter(const Duration candidate, const std::optional<Duration>& current) {
++  return !current.has_value() || candidate < current.value();
++}
++
++// Bellman-Ford on the residual graph: free rows start at zero, a matched row is reached backwards from its
++// column. Successive shortest augmentations keep the residual graph free of negative cycles.
++[[nodiscard]] stdx::Expected<ShortestPaths> FindShortestPaths(
++    const CostMatrix& matrix, const Matching& matching) {
++  const size_t row_count = matrix.costs.size();
++  const size_t column_count = matching.row_by_column.size();
++  std::vector<std::optional<Duration>> distance_by_row(row_count);
++  for(size_t row = 0; row < row_count; ++row) {
++    if(!matching.column_by_row[row].has_value()) {
++      distance_by_row[row] = Duration::zero();
++    }
++  }
++  ShortestPaths paths {
++      .distance_by_column = std::vector<std::optional<Duration>>(column_count),
++      .predecessor_row_by_column = std::vector<std::optional<size_t>>(column_count),
++  };
++  const size_t max_pass_count = row_count + column_count + 1;
++  for(size_t pass = 0; pass < max_pass_count; ++pass) {
++    bool is_changed = false;
++    for(size_t row = 0; row < row_count; ++row) {
++      if(!distance_by_row[row].has_value()) {
++        continue;
++      }
++      for(size_t column = 0; column < column_count; ++column) {
++        const auto& cost_opt = matrix.costs[row][column];
++        if(!cost_opt.has_value() || matching.column_by_row[row] == column) {
++          continue;
++        }
++        const Duration candidate = distance_by_row[row].value() + cost_opt.value();
++        if(IsShorter(candidate, paths.distance_by_column[column])) {
++          paths.distance_by_column[column] = candidate;
++          paths.predecessor_row_by_column[column] = row;
++          is_changed = true;
++        }
++      }
++    }
++    for(size_t column = 0; column < column_count; ++column) {
++      const auto& row_opt = matching.row_by_column[column];
++      if(!row_opt.has_value() || !paths.distance_by_column[column].has_value()) {
++        continue;
++      }
++      const size_t row = row_opt.value();
++      const Duration candidate = paths.distance_by_column[column].value() - matrix.costs[row][column].value();
++      if(IsShorter(candidate, distance_by_row[row])) {
++        distance_by_row[row] = candidate;
++        is_changed = true;
++      }
++    }
++    if(!is_changed) {
++      return paths;
++    }
++  }
++  return stdx::Unexpected("the residual graph has a negative cycle");
++}
++
++[[nodiscard]] std::optional<size_t> FindNearestFreeColumn(
++    const ShortestPaths& paths, const Matching& matching) {
++  std::optional<size_t> nearest_column_opt;
++  for(size_t column = 0; column < matching.row_by_column.size(); ++column) {
++    const auto& distance_opt = paths.distance_by_column[column];
++    if(matching.row_by_column[column].has_value() || !distance_opt.has_value()) {
++      continue;
++    }
++    if(!nearest_column_opt.has_value() ||
++        distance_opt.value() < paths.distance_by_column[nearest_column_opt.value()].value()) {
++      nearest_column_opt = column;
++    }
++  }
++  return nearest_column_opt;
++}
++
++[[nodiscard]] stdx::Result Augment(const ShortestPaths& paths, const size_t free_column, Matching& matching) {
++  size_t column = free_column;
++  for(size_t step = 0; step <= matching.column_by_row.size(); ++step) {
++    const auto& row_opt = paths.predecessor_row_by_column[column];
++    if(!row_opt.has_value()) {
++      return stdx::Unexpected("the augmenting path is incomplete");
++    }
++    const size_t row = row_opt.value();
++    const auto previous_column_opt = std::exchange(matching.column_by_row[row], column);
++    matching.row_by_column[column] = row;
++    if(!previous_column_opt.has_value()) {
++      return {};
++    }
++    column = previous_column_opt.value();
++  }
++  return stdx::Unexpected("the augmenting path has a cycle");
++}
++
++}  // namespace
++
++AssignmentResult SolveMinimumSumAssignment(const AssignmentProblem& problem) {
++  if(!IsEveryEdgeInProblem(problem)) {
++    return stdx::Unexpected("an edge names an AGV or tray move that is not in the input");
++  }
++  const auto matrix = BuildCostMatrix(problem);
++  if(matrix.agv_ids.empty()) {
++    return std::nullopt;
++  }
++
++  Matching matching {
++      .column_by_row = std::vector<std::optional<size_t>>(matrix.agv_ids.size()),
++      .row_by_column = std::vector<std::optional<size_t>>(problem.tray_move_indices.size()),
++  };
++  for(size_t match_count = 0; match_count < problem.required_match_count; ++match_count) {
++    const auto paths_or = FindShortestPaths(matrix, matching);
++    if(!paths_or.has_value()) {
++      return stdx::Unexpected(paths_or.error());
++    }
++    const auto free_column_opt = FindNearestFreeColumn(paths_or.value(), matching);
++    if(!free_column_opt.has_value()) {
++      return std::nullopt;
++    }
++    if(const auto augmented = Augment(paths_or.value(), free_column_opt.value(), matching); !augmented) {
++      return stdx::Unexpected(augmented.error());
++    }
++  }
++
++  TrayMoveIndexByAgv tray_move_index_by_agv;
++  for(size_t row = 0; row < matrix.agv_ids.size(); ++row) {
++    const auto& column_opt = matching.column_by_row[row];
++    tray_move_index_by_agv.emplace(matrix.agv_ids[row],
++        column_opt.has_value() ? std::optional {problem.tray_move_indices[column_opt.value()]}
++                               : std::nullopt);
++  }
++  return std::optional {std::move(tray_move_index_by_agv)};
++}
++
++}  // namespace volley::scheduler::task_planning::agv_assignment
+diff --git a/src/planner/scheduler/test/src/task_planning/agv_assignment/minimum_sum_assignment_tests.cpp b/src/planner/scheduler/test/src/task_planning/agv_assignment/minimum_sum_assignment_tests.cpp
+new file mode 100644
+index 000000000..0bc798d10
+--- /dev/null
++++ b/src/planner/scheduler/test/src/task_planning/agv_assignment/minimum_sum_assignment_tests.cpp
+@@ -0,0 +1,368 @@
++#include <gtest/gtest.h>
++
++#include <algorithm>
++#include <array>
++#include <chrono>
++#include <cstddef>
++#include <cstdint>
++#include <motion_planner/interval.hpp>
++#include <optional>
++#include <random>
++#include <string>
++#include <unordered_set>
++#include <utility>
++#include <vector>
++
++#include "scheduler/task_planning/agv_assignment/assignment_problem.hpp"
++#include "scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp"
++#include "scheduler/task_planning/agv_assignment/minimum_sum_assignment.hpp"
++
++namespace volley::scheduler::test {
++namespace {
++
++namespace agv_assignment = task_planning::agv_assignment;
++
++using agv_assignment::AgvTrayMoveCosts;
++using agv_assignment::AssignmentResult;
++using agv_assignment::SolveAssignmentFn;
++using agv_assignment::SolveBottleneckAssignment;
++using agv_assignment::SolveMinimumSumAssignment;
++using agv_assignment::TrayMoveIndex;
++using agv_assignment::TrayMoveIndexByAgv;
++using Duration = motion_planner::Interval::Duration;
++
++constexpr uint16_t kAgv1 = 1;
++constexpr uint16_t kAgv2 = 2;
++constexpr uint16_t kAgv3 = 3;
++constexpr TrayMoveIndex kMoveA {0};
++constexpr TrayMoveIndex kMoveB {1};
++constexpr TrayMoveIndex kMoveC {2};
++
++struct EdgeCost {
++  uint16_t agv_id;
++  TrayMoveIndex tray_move;
++  std::chrono::milliseconds cost;
++};
++
++[[nodiscard]] AgvTrayMoveCosts MakeEdgeCosts(const std::vector<EdgeCost>& edges) {
++  AgvTrayMoveCosts edge_costs;
++  for(const auto& edge : edges) {
++    edge_costs.emplace(std::pair {edge.agv_id, edge.tray_move}, edge.cost);
++  }
++  return edge_costs;
++}
++
++[[nodiscard]] AssignmentResult Solve(const SolveAssignmentFn& solve_assignment_fn,
++    const std::vector<uint16_t>& agv_ids, const std::vector<TrayMoveIndex>& tray_move_indices,
++    const AgvTrayMoveCosts& edge_costs) {
++  return solve_assignment_fn({
++      .agv_ids = agv_ids,
++      .tray_move_indices = tray_move_indices,
++      .edge_costs = edge_costs,
++      .required_match_count = agv_assignment::CountRequiredMatches(agv_ids, tray_move_indices, edge_costs),
++  });
++}
++
++[[nodiscard]] std::string DescribeFailure(const AssignmentResult& matching_or) {
++  return matching_or.has_value() ? std::string {"no matching"} : matching_or.error();
++}
++
++[[nodiscard]] Duration SumMatchedCosts(
++    const AgvTrayMoveCosts& edge_costs, const TrayMoveIndexByAgv& matching) {
++  auto total_cost = Duration::zero();
++  for(const auto& [agv_id, tray_move_opt] : matching) {
++    if(tray_move_opt.has_value()) {
++      total_cost += edge_costs.at(std::pair {agv_id, tray_move_opt.value()});
++    }
++  }
++  return total_cost;
++}
++
++[[nodiscard]] Duration FindLargestMatchedCost(
++    const AgvTrayMoveCosts& edge_costs, const TrayMoveIndexByAgv& matching) {
++  auto largest_cost = Duration::zero();
++  for(const auto& [agv_id, tray_move_opt] : matching) {
++    if(tray_move_opt.has_value()) {
++      largest_cost = std::max(largest_cost, edge_costs.at(std::pair {agv_id, tray_move_opt.value()}));
++    }
++  }
++  return largest_cost;
++}
++
++[[nodiscard]] size_t CountMatchedAgvs(const TrayMoveIndexByAgv& matching) {
++  return static_cast<size_t>(std::ranges::count_if(
++      matching, [](const auto& agv_and_tray_move) { return agv_and_tray_move.second.has_value(); }));
++}
++
++[[nodiscard]] bool IsEachTrayMoveMatchedOnce(const TrayMoveIndexByAgv& matching) {
++  std::unordered_set<TrayMoveIndex> matched_tray_moves;
++  return std::ranges::all_of(matching, [&matched_tray_moves](const auto& agv_and_tray_move) {
++    const auto& tray_move_opt = agv_and_tray_move.second;
++    return !tray_move_opt.has_value() || matched_tray_moves.insert(tray_move_opt.value()).second;
++  });
++}
++
++struct BruteForceSearch {
++  const std::vector<uint16_t>& agv_ids;
++  const std::vector<TrayMoveIndex>& tray_move_indices;
++  const AgvTrayMoveCosts& edge_costs;
++  size_t required_match_count;
++  std::vector<bool> is_tray_move_used;
++  std::optional<Duration> smallest_total_cost;
++
++  BruteForceSearch& operator=(const BruteForceSearch&) = delete;
++  BruteForceSearch& operator=(BruteForceSearch&&) = delete;
++};
++
++void SearchMatchings(BruteForceSearch& search, const size_t agv_position, const size_t match_count,
++    const Duration total_cost) {
++  if(agv_position == search.agv_ids.size()) {
++    if(match_count == search.required_match_count &&
++        (!search.smallest_total_cost.has_value() || total_cost < search.smallest_total_cost.value())) {
++      search.smallest_total_cost = total_cost;
++    }
++    return;
++  }
++  SearchMatchings(search, agv_position + 1, match_count, total_cost);
++  for(size_t column = 0; column < search.tray_move_indices.size(); ++column) {
++    const auto edge_it =
++        search.edge_costs.find(std::pair {search.agv_ids[agv_position], search.tray_move_indices[column]});
++    if(search.is_tray_move_used[column] || edge_it == search.edge_costs.end()) {
++      continue;
++    }
++    search.is_tray_move_used[column] = true;
++    SearchMatchings(search, agv_position + 1, match_count + 1, total_cost + edge_it->second);
++    search.is_tray_move_used[column] = false;
++  }
++}
++
++[[nodiscard]] std::optional<Duration> FindSmallestTotalCostByBruteForce(const std::vector<uint16_t>& agv_ids,
++    const std::vector<TrayMoveIndex>& tray_move_indices, const AgvTrayMoveCosts& edge_costs) {
++  BruteForceSearch search {
++      .agv_ids = agv_ids,
++      .tray_move_indices = tray_move_indices,
++      .edge_costs = edge_costs,
++      .required_match_count = agv_assignment::CountRequiredMatches(agv_ids, tray_move_indices, edge_costs),
++      .is_tray_move_used = std::vector<bool>(tray_move_indices.size(), false),
++      .smallest_total_cost = std::nullopt,
++  };
++  SearchMatchings(search, 0, 0, Duration::zero());
++  return search.smallest_total_cost;
++}
++
++}  // namespace
++
++TEST(MinimumSumAssignment, PicksSmallestTotalWhereBottleneckPicksSmallestLargest) {
++  const std::vector<uint16_t> agv_ids = {kAgv1, kAgv2};
++  const std::vector<TrayMoveIndex> tray_move_indices = {kMoveA, kMoveB};
++  const auto edge_costs = MakeEdgeCosts({
++      {kAgv1, kMoveA, std::chrono::milliseconds {6}},
++      {kAgv1, kMoveB, std::chrono::milliseconds {9}},
++      {kAgv2, kMoveA, std::chrono::milliseconds {0}},
++      {kAgv2, kMoveB, std::chrono::milliseconds {6}},
++  });
++  const auto minimum_sum_or = Solve(SolveMinimumSumAssignment, agv_ids, tray_move_indices, edge_costs);
++  const auto bottleneck_or = Solve(SolveBottleneckAssignment, agv_ids, tray_move_indices, edge_costs);
++  if(!minimum_sum_or.has_value() || !minimum_sum_or.value().has_value()) {
++    FAIL() << DescribeFailure(minimum_sum_or);
++    return;
++  }
++  if(!bottleneck_or.has_value() || !bottleneck_or.value().has_value()) {
++    FAIL() << DescribeFailure(bottleneck_or);
++    return;
++  }
++  EXPECT_EQ(minimum_sum_or.value().value(), (TrayMoveIndexByAgv {{kAgv1, kMoveB}, {kAgv2, kMoveA}}));
++  EXPECT_EQ(bottleneck_or.value().value(), (TrayMoveIndexByAgv {{kAgv1, kMoveA}, {kAgv2, kMoveB}}));
++}
++
++TEST(MinimumSumAssignment, AvoidsForbiddenEdges) {
++  const std::vector<uint16_t> agv_ids = {kAgv1, kAgv2};
++  const std::vector<TrayMoveIndex> tray_move_indices = {kMoveA, kMoveB};
++  {
++    const auto edge_costs = MakeEdgeCosts({
++        {kAgv1, kMoveA, std::chrono::milliseconds {1}},
++        {kAgv2, kMoveA, std::chrono::milliseconds {2}},
++        {kAgv2, kMoveB, std::chrono::milliseconds {100}},
++    });
++    const auto matching_or = Solve(SolveMinimumSumAssignment, agv_ids, tray_move_indices, edge_costs);
++    if(!matching_or.has_value() || !matching_or.value().has_value()) {
++      FAIL() << DescribeFailure(matching_or);
++      return;
++    }
++    EXPECT_EQ(matching_or.value().value(), (TrayMoveIndexByAgv {{kAgv1, kMoveA}, {kAgv2, kMoveB}}));
++  }
++  {
++    const auto edge_costs = MakeEdgeCosts({
++        {kAgv1, kMoveA, std::chrono::milliseconds {1}},
++        {kAgv2, kMoveA, std::chrono::milliseconds {2}},
++    });
++    const auto matching_or = Solve(SolveMinimumSumAssignment, agv_ids, tray_move_indices, edge_costs);
++    ASSERT_TRUE(matching_or.has_value());
++    EXPECT_FALSE(matching_or.value().has_value());
++  }
++}
++
++TEST(MinimumSumAssignment, WithoutEdgesFindsNoMatching) {
++  const std::vector<uint16_t> agv_ids = {kAgv1};
++  const std::vector<TrayMoveIndex> tray_move_indices = {kMoveA};
++  const AgvTrayMoveCosts edge_costs;
++  const auto matching_or = Solve(SolveMinimumSumAssignment, agv_ids, tray_move_indices, edge_costs);
++  ASSERT_TRUE(matching_or.has_value());
++  EXPECT_FALSE(matching_or.value().has_value());
++}
++
++TEST(MinimumSumAssignment, WithEdgeOutsideInputFails) {
++  const std::vector<uint16_t> agv_ids = {kAgv1};
++  const std::vector<TrayMoveIndex> tray_move_indices = {kMoveA};
++  const auto edge_costs = MakeEdgeCosts({{kAgv2, kMoveA, std::chrono::milliseconds {1}}});
++  EXPECT_FALSE(Solve(SolveMinimumSumAssignment, agv_ids, tray_move_indices, edge_costs).has_value());
++}
++
++TEST(MinimumSumAssignment, WithMoreAgvsThanTrayMovesLeavesAgvsUnmatched) {
++  const std::vector<uint16_t> agv_ids = {kAgv1, kAgv2, kAgv3};
++  const std::vector<TrayMoveIndex> tray_move_indices = {kMoveA, kMoveB};
++  const auto edge_costs = MakeEdgeCosts({
++      {kAgv1, kMoveA, std::chrono::milliseconds {1}},
++      {kAgv1, kMoveB, std::chrono::milliseconds {10}},
++      {kAgv2, kMoveA, std::chrono::milliseconds {2}},
++      {kAgv2, kMoveB, std::chrono::milliseconds {3}},
++      {kAgv3, kMoveA, std::chrono::milliseconds {4}},
++      {kAgv3, kMoveB, std::chrono::milliseconds {1}},
++  });
++  const auto matching_or = Solve(SolveMinimumSumAssignment, agv_ids, tray_move_indices, edge_costs);
++  if(!matching_or.has_value() || !matching_or.value().has_value()) {
++    FAIL() << DescribeFailure(matching_or);
++    return;
++  }
++  EXPECT_EQ(matching_or.value().value(),
++      (TrayMoveIndexByAgv {{kAgv1, kMoveA}, {kAgv2, std::nullopt}, {kAgv3, kMoveB}}));
++}
++
++TEST(MinimumSumAssignment, WithMoreTrayMovesThanAgvsMatchesEveryAgvWithAnEdge) {
++  const std::vector<uint16_t> agv_ids = {kAgv1, kAgv2};
++  const std::vector<TrayMoveIndex> tray_move_indices = {kMoveA, kMoveB, kMoveC};
++  const auto edge_costs = MakeEdgeCosts({
++      {kAgv1, kMoveA, std::chrono::milliseconds {5}},
++      {kAgv1, kMoveB, std::chrono::milliseconds {2}},
++      {kAgv1, kMoveC, std::chrono::milliseconds {7}},
++  });
++  const auto matching_or = Solve(SolveMinimumSumAssignment, agv_ids, tray_move_indices, edge_costs);
++  if(!matching_or.has_value() || !matching_or.value().has_value()) {
++    FAIL() << DescribeFailure(matching_or);
++    return;
++  }
++  EXPECT_EQ(matching_or.value().value(), (TrayMoveIndexByAgv {{kAgv1, kMoveB}}));
++}
++
++TEST(MinimumSumAssignment, HonoursASmallerRequiredMatchCount) {
++  const std::vector<uint16_t> agv_ids = {kAgv1, kAgv2};
++  const std::vector<TrayMoveIndex> tray_move_indices = {kMoveA, kMoveB};
++  const auto edge_costs = MakeEdgeCosts({
++      {kAgv1, kMoveA, std::chrono::milliseconds {4}},
++      {kAgv2, kMoveB, std::chrono::milliseconds {3}},
++  });
++  const auto matching_or = SolveMinimumSumAssignment({
++      .agv_ids = agv_ids,
++      .tray_move_indices = tray_move_indices,
++      .edge_costs = edge_costs,
++      .required_match_count = 1,
++  });
++  if(!matching_or.has_value() || !matching_or.value().has_value()) {
++    FAIL() << DescribeFailure(matching_or);
++    return;
++  }
++  EXPECT_EQ(matching_or.value().value(), (TrayMoveIndexByAgv {{kAgv1, std::nullopt}, {kAgv2, kMoveB}}));
++}
++
++TEST(MinimumSumAssignment, IgnoresEdgeInsertionOrder) {
++  const std::vector<uint16_t> agv_ids = {kAgv1, kAgv2, kAgv3};
++  const std::vector<TrayMoveIndex> tray_move_indices = {kMoveA, kMoveB, kMoveC};
++  std::vector<EdgeCost> edges;
++  for(const auto agv_id : agv_ids) {
++    for(const auto& tray_move : tray_move_indices) {
++      edges.push_back({agv_id, tray_move, std::chrono::milliseconds {1}});
++    }
++  }
++  const auto forward_costs = MakeEdgeCosts(edges);
++  std::ranges::reverse(edges);
++  const auto reverse_costs = MakeEdgeCosts(edges);
++  AgvTrayMoveCosts rehashed_costs;
++  rehashed_costs.reserve(64);
++  std::ranges::rotate(edges, edges.begin() + 4);
++  for(const auto& edge : edges) {
++    rehashed_costs.emplace(std::pair {edge.agv_id, edge.tray_move}, edge.cost);
++  }
++
++  const TrayMoveIndexByAgv expected_matching {{kAgv1, kMoveA}, {kAgv2, kMoveB}, {kAgv3, kMoveC}};
++  const std::array<const AgvTrayMoveCosts*, 3> edge_cost_maps {
++      &forward_costs, &reverse_costs, &rehashed_costs};
++  for(const auto* edge_costs : edge_cost_maps) {
++    const auto matching_or = Solve(SolveMinimumSumAssignment, agv_ids, tray_move_indices, *edge_costs);
++    if(!matching_or.has_value() || !matching_or.value().has_value()) {
++      FAIL() << DescribeFailure(matching_or);
++      return;
++    }
++    EXPECT_EQ(matching_or.value().value(), expected_matching);
++  }
++}
++
++TEST(MinimumSumAssignment, AgreesWithBottleneckOnCountAndBoundsOnRandomInstances) {
++  constexpr int kInstanceCount = 200;
++  std::mt19937 random_engine(20261212U);
++  std::uniform_int_distribution<int> agv_count_distribution(1, 4);
++  std::uniform_int_distribution<int> tray_move_count_distribution(1, 5);
++  std::uniform_int_distribution<int> cost_distribution(0, 20);
++  std::bernoulli_distribution is_edge_distribution(0.7);
++
++  int matched_instance_count = 0;
++  for(int instance = 0; instance < kInstanceCount; ++instance) {
++    const int agv_count = agv_count_distribution(random_engine);
++    const int tray_move_count = tray_move_count_distribution(random_engine);
++    std::vector<uint16_t> agv_ids;
++    for(int agv = 0; agv < agv_count; ++agv) {
++      agv_ids.push_back(static_cast<uint16_t>(agv + 1));
++    }
++    std::vector<TrayMoveIndex> tray_move_indices;
++    for(int tray_move = 0; tray_move < tray_move_count; ++tray_move) {
++      tray_move_indices.push_back({static_cast<size_t>(tray_move)});
++    }
++    AgvTrayMoveCosts edge_costs;
++    for(const auto agv_id : agv_ids) {
++      for(const auto& tray_move : tray_move_indices) {
++        if(is_edge_distribution(random_engine)) {
++          edge_costs.emplace(
++              std::pair {agv_id, tray_move}, std::chrono::milliseconds {cost_distribution(random_engine)});
++        }
++      }
++    }
++
++    const auto minimum_sum_or = Solve(SolveMinimumSumAssignment, agv_ids, tray_move_indices, edge_costs);
++    const auto bottleneck_or = Solve(SolveBottleneckAssignment, agv_ids, tray_move_indices, edge_costs);
++    ASSERT_TRUE(minimum_sum_or.has_value()) << "instance " << instance << ": " << minimum_sum_or.error();
++    ASSERT_TRUE(bottleneck_or.has_value()) << "instance " << instance << ": " << bottleneck_or.error();
++    ASSERT_EQ(minimum_sum_or.value().has_value(), bottleneck_or.value().has_value())
++        << "instance " << instance;
++    const auto smallest_total_cost_opt =
++        FindSmallestTotalCostByBruteForce(agv_ids, tray_move_indices, edge_costs);
++    if(!minimum_sum_or.value().has_value()) {
++      EXPECT_TRUE(edge_costs.empty() || !smallest_total_cost_opt.has_value()) << "instance " << instance;
++      continue;
++    }
++    ++matched_instance_count;
++    const auto& minimum_sum = minimum_sum_or.value().value();
++    const auto& bottleneck = bottleneck_or.value().value();
++    EXPECT_EQ(CountMatchedAgvs(minimum_sum), CountMatchedAgvs(bottleneck)) << "instance " << instance;
++    EXPECT_EQ(minimum_sum.size(), bottleneck.size()) << "instance " << instance;
++    EXPECT_TRUE(IsEachTrayMoveMatchedOnce(minimum_sum)) << "instance " << instance;
++    EXPECT_LE(SumMatchedCosts(edge_costs, minimum_sum), SumMatchedCosts(edge_costs, bottleneck))
++        << "instance " << instance;
++    EXPECT_LE(FindLargestMatchedCost(edge_costs, bottleneck), FindLargestMatchedCost(edge_costs, minimum_sum))
++        << "instance " << instance;
++    ASSERT_TRUE(smallest_total_cost_opt.has_value()) << "instance " << instance;
++    EXPECT_EQ(SumMatchedCosts(edge_costs, minimum_sum), smallest_total_cost_opt.value())
++        << "instance " << instance;
++  }
++  EXPECT_GT(matched_instance_count, kInstanceCount / 4);
++}
++
++}  // namespace volley::scheduler::test

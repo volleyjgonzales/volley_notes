@@ -1,0 +1,545 @@
+diff --git a/src/planner/scheduler/CMakeLists.txt b/src/planner/scheduler/CMakeLists.txt
+index bb90b19c5..36b2b0069 100644
+--- a/src/planner/scheduler/CMakeLists.txt
++++ b/src/planner/scheduler/CMakeLists.txt
+@@ -64,6 +64,7 @@ volley_add_library(
+   ${PROJECT_NAME}_agv_assignment
+   STATIC
+   src/task_planning/agv_assignment/agv_assignment.cpp
++  src/task_planning/agv_assignment/agv_round.cpp
+   src/task_planning/agv_assignment/bottleneck_assignment.cpp
+   src/task_planning/agv_assignment/costs.cpp
+   src/task_planning/agv_assignment/matching.cpp
+@@ -219,6 +220,7 @@ if(BUILD_TESTING)
+     agv_assignment_plan
+     agv_costs
+     agv_move_ordering
++    agv_round
+     bottleneck_assignment
+   )
+   foreach(test ${agv_assignment_tests})
+diff --git a/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/agv_round.hpp b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/agv_round.hpp
+new file mode 100644
+index 000000000..f93c980d1
+--- /dev/null
++++ b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/agv_round.hpp
+@@ -0,0 +1,42 @@
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <optional>
++#include <stdx/expected.hpp>
++#include <vector>
++
++#include "scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp"
++
++namespace volley::scheduler::task_planning::agv_assignment {
++
++struct AgvRoundPin {
++  uint16_t agv_id = 0;
++  TrayMoveIndex tray_move_index;
++
++  bool operator==(const AgvRoundPin&) const = default;
++};
++
++struct AgvRoundProblem {
++  std::vector<uint16_t> agv_ids;
++  size_t tray_move_count = 0;
++  AgvTrayMoveCosts edge_costs;
++  std::vector<AgvRoundPin> pins;
++};
++
++struct AgvRoundEntry {
++  uint16_t agv_id = 0;
++  std::optional<TrayMoveIndex> tray_move_index;
++
++  bool operator==(const AgvRoundEntry&) const = default;
++};
++
++// Pins in pin order, then the accepted residual assignment's entries.
++struct AgvRoundMatching {
++  std::vector<AgvRoundEntry> entries;
++};
++
++// A residual without edges returns the pins, possibly none; an infeasible one fails only without pins.
++[[nodiscard]] stdx::Expected<AgvRoundMatching> SolveAgvRound(const AgvRoundProblem& problem);
++
++}  // namespace volley::scheduler::task_planning::agv_assignment
+diff --git a/src/planner/scheduler/src/task_planning/agv_assignment/agv_round.cpp b/src/planner/scheduler/src/task_planning/agv_assignment/agv_round.cpp
+new file mode 100644
+index 000000000..d9bf7e057
+--- /dev/null
++++ b/src/planner/scheduler/src/task_planning/agv_assignment/agv_round.cpp
+@@ -0,0 +1,72 @@
++#include "scheduler/task_planning/agv_assignment/agv_round.hpp"
++
++#include <algorithm>
++#include <cstddef>
++#include <cstdint>
++#include <iterator>
++#include <stdx/expected.hpp>
++#include <unordered_set>
++#include <utility>
++#include <vector>
++
++#include "scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp"
++
++namespace volley::scheduler::task_planning::agv_assignment {
++
++stdx::Expected<AgvRoundMatching> SolveAgvRound(const AgvRoundProblem& problem) {
++  AgvRoundMatching matching;
++  std::unordered_set<uint16_t> pinned_agv_id_set;
++  std::unordered_set<TrayMoveIndex> pinned_tray_move_indices;
++  for(const auto& pin : problem.pins) {
++    matching.entries.push_back({.agv_id = pin.agv_id, .tray_move_index = pin.tray_move_index});
++    pinned_agv_id_set.insert(pin.agv_id);
++    pinned_tray_move_indices.insert(pin.tray_move_index);
++  }
++
++  std::vector<uint16_t> remaining_agv_ids;
++  std::ranges::copy_if(problem.agv_ids, std::back_inserter(remaining_agv_ids),
++      [&](uint16_t agv_id) { return !pinned_agv_id_set.contains(agv_id); });
++  std::vector<TrayMoveIndex> remaining_tray_move_indices;
++  AgvTrayMoveCosts remaining_edge_costs;
++  for(size_t index = 0; index < problem.tray_move_count; ++index) {
++    const TrayMoveIndex tray_move_index {index};
++    if(pinned_tray_move_indices.contains(tray_move_index)) {
++      continue;
++    }
++    remaining_tray_move_indices.push_back(tray_move_index);
++    for(const auto agv_id : remaining_agv_ids) {
++      if(const auto edge_it = problem.edge_costs.find(std::pair {agv_id, tray_move_index});
++          edge_it != problem.edge_costs.end()) {
++        remaining_edge_costs.emplace(std::pair {agv_id, tray_move_index}, edge_it->second);
++      }
++    }
++  }
++  if(remaining_edge_costs.empty()) {
++    return matching;
++  }
++
++  const BottleneckAssignmentInput residual_input {
++      .agv_ids = remaining_agv_ids,
++      .tray_move_indices = remaining_tray_move_indices,
++      .edge_costs = remaining_edge_costs,
++  };
++  std::vector<uint16_t> pinned_agv_ids;
++  std::ranges::copy_if(problem.agv_ids, std::back_inserter(pinned_agv_ids),
++      [&](uint16_t agv_id) { return pinned_agv_id_set.contains(agv_id); });
++  const auto residual_or = AcceptBottleneckAssignment(
++      {
++          .input = residual_input,
++          .pinned_agv_ids = pinned_agv_ids,
++          .tray_move_count = problem.tray_move_count,
++      },
++      SolveBottleneckAssignment(residual_input));
++  if(!residual_or.has_value()) {
++    return stdx::Unexpected(residual_or.error());
++  }
++  for(const auto& [agv_id, tray_move_index_opt] : residual_or.value()) {
++    matching.entries.push_back({.agv_id = agv_id, .tray_move_index = tray_move_index_opt});
++  }
++  return matching;
++}
++
++}  // namespace volley::scheduler::task_planning::agv_assignment
+diff --git a/src/planner/scheduler/src/task_planning/agv_assignment/matching.cpp b/src/planner/scheduler/src/task_planning/agv_assignment/matching.cpp
+index 0140af70d..73fff7e52 100644
+--- a/src/planner/scheduler/src/task_planning/agv_assignment/matching.cpp
++++ b/src/planner/scheduler/src/task_planning/agv_assignment/matching.cpp
+@@ -2,13 +2,11 @@
+ 
+ #include <algorithm>
+ #include <common/enum.hpp>
+-#include <common/utils.hpp>
+ #include <common_ros/collision_geometry.hpp>
+ #include <common_ros/discrete_garage_state.hpp>
+ #include <common_ros/discrete_garage_state_utils.hpp>
+ #include <cstddef>
+ #include <cstdint>
+-#include <functional>
+ #include <interfaces/msg/bay_report.hpp>
+ #include <iterator>
+ #include <memory>
+@@ -23,6 +21,7 @@
+ #include <vector>
+ 
+ #include "scheduler/garage_services.hpp"
++#include "scheduler/task_planning/agv_assignment/agv_round.hpp"
+ #include "scheduler/task_planning/agv_assignment/assignment_state.hpp"
+ #include "scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp"
+ #include "scheduler/task_planning/agv_assignment/costs.hpp"
+@@ -32,22 +31,6 @@ namespace volley::scheduler::task_planning::agv_assignment {
+ 
+ namespace {
+ 
+-struct AgvTrayMoveEdge {
+-  uint16_t agv_id;
+-  const TrayMove* tray_move;
+-
+-  bool operator==(const AgvTrayMoveEdge&) const = default;
+-};
+-
+-struct AgvTrayMoveEdgeHash {
+-  [[nodiscard]] size_t operator()(const AgvTrayMoveEdge& edge) const {
+-    return HashCombine(edge.agv_id, std::hash<const TrayMove*> {}(edge.tray_move));
+-  }
+-};
+-
+-using AssignmentEdgeCosts =
+-    std::unordered_map<AgvTrayMoveEdge, motion_planner::Interval::Duration, AgvTrayMoveEdgeHash>;
+-
+ [[nodiscard]] std::vector<uint16_t> FindAgvsNotHeldByBays(
+     const DiscreteGarageState& working_state, const std::vector<uint16_t>& agv_ids) {
+   std::vector<uint16_t> free_agv_ids;
+@@ -58,7 +41,7 @@ using AssignmentEdgeCosts =
+   return free_agv_ids;
+ }
+ 
+-[[nodiscard]] AssignmentEdgeCosts ComputeAssignmentEdgeCosts(const GarageServices& services,
++[[nodiscard]] AgvTrayMoveCosts ComputeAssignmentEdgeCosts(const GarageServices& services,
+     const AgvAssignmentState& state, const std::vector<uint16_t>& assignable_agv_ids,
+     const std::vector<std::shared_ptr<TrayMove>>& ready_tray_moves) {
+   const auto& working_state = state.working_state;
+@@ -66,8 +49,9 @@ using AssignmentEdgeCosts =
+       motion_planner::BuildTraversabilityMask(common::EnumInteger(CollisionEntityId::AGV), working_state,
+           services.collision_table, {.agvs = state.assignable_agv_ids});
+   const auto free_agv_ids = FindAgvsNotHeldByBays(working_state, assignable_agv_ids);
+-  AssignmentEdgeCosts edge_costs;
+-  for(const auto& tray_move : ready_tray_moves) {
++  AgvTrayMoveCosts edge_costs;
++  for(size_t index = 0; index < ready_tray_moves.size(); ++index) {
++    const auto& tray_move = ready_tray_moves[index];
+     const auto earliest_start_it = state.earliest_start_by_event.find(tray_move);
+     const auto earliest_start = earliest_start_it == state.earliest_start_by_event.end()
+                                     ? motion_planner::Interval::Duration::zero()
+@@ -78,7 +62,7 @@ using AssignmentEdgeCosts =
+       if(const auto assignment_cost = ComputeAgvAssignmentCost(
+              services, agv_id, *tray_move, working_state, wait_for_agv_duration, &traversability_mask);
+           assignment_cost.has_value()) {
+-        edge_costs.emplace(AgvTrayMoveEdge {agv_id, tray_move.get()}, assignment_cost.value());
++        edge_costs.emplace(std::pair {agv_id, TrayMoveIndex {index}}, assignment_cost.value());
+       }
+     }
+   }
+@@ -86,11 +70,13 @@ using AssignmentEdgeCosts =
+ }
+ 
+ // An AGV on a tray's node moves that tray: no other AGV can arrive there while it stays.
+-[[nodiscard]] TrayMoveByAgv MatchAgvsOnTrayNodes(const DiscreteGarageState& working_state,
++[[nodiscard]] std::vector<AgvRoundPin> PinAgvsOnTrayNodes(const DiscreteGarageState& working_state,
+     const std::vector<uint16_t>& agv_ids, const std::vector<std::shared_ptr<TrayMove>>& tray_moves,
+-    const AssignmentEdgeCosts& edge_costs) {
+-  TrayMoveByAgv tray_move_by_agv;
+-  for(const auto& tray_move : tray_moves) {
++    const AgvTrayMoveCosts& edge_costs) {
++  std::vector<AgvRoundPin> pins;
++  std::unordered_set<uint16_t> pinned_agv_ids;
++  for(size_t index = 0; index < tray_moves.size(); ++index) {
++    const auto& tray_move = tray_moves[index];
+     const auto tray_id_opt = tray_move->GetTrayId();
+     if(!tray_id_opt.has_value()) {
+       continue;
+@@ -100,15 +86,33 @@ using AssignmentEdgeCosts =
+       continue;
+     }
+     const auto& tray = tray_opt.value();
++    const TrayMoveIndex tray_move_index {index};
+     const auto agv_on_tray_node_it = std::ranges::find_if(agv_ids, [&](uint16_t agv_id) {
+-      return !tray_move_by_agv.contains(agv_id) && edge_costs.contains({agv_id, tray_move.get()}) &&
++      return !pinned_agv_ids.contains(agv_id) && edge_costs.contains(std::pair {agv_id, tray_move_index}) &&
+              working_state.GetAgv(agv_id).value().pose.node_id == tray.pose.node_id;
+     });
+     if(agv_on_tray_node_it != agv_ids.end()) {
+-      tray_move_by_agv.emplace(*agv_on_tray_node_it, tray_move);
++      pinned_agv_ids.insert(*agv_on_tray_node_it);
++      pins.push_back({.agv_id = *agv_on_tray_node_it, .tray_move_index = tray_move_index});
+     }
+   }
+-  return tray_move_by_agv;
++  return pins;
++}
++
++[[nodiscard]] stdx::Expected<AgvRoundProblem> MakeAgvRoundProblem(const AssignmentContext& context,
++    const AgvAssignmentState& state, const std::vector<std::shared_ptr<TrayMove>>& ready_tray_moves) {
++  auto edge_costs =
++      ComputeAssignmentEdgeCosts(context.services, state, context.assignable_agv_ids, ready_tray_moves);
++  if(edge_costs.empty()) {
++    return stdx::Unexpected("Failed to assign AGVs: no AGV has a cost for any tray move");
++  }
++  auto pins = PinAgvsOnTrayNodes(state.working_state, context.assignable_agv_ids, ready_tray_moves, edge_costs);
++  return AgvRoundProblem {
++      .agv_ids = context.assignable_agv_ids,
++      .tray_move_count = ready_tray_moves.size(),
++      .edge_costs = std::move(edge_costs),
++      .pins = std::move(pins),
++  };
+ }
+ 
+ [[nodiscard]] std::vector<uint16_t> FindAgvsBlockingPickup(const GarageServices& services,
+@@ -138,58 +142,18 @@ using AssignmentEdgeCosts =
+ 
+ stdx::Expected<TrayMoveByAgv> MatchReadyTrayMoves(const AssignmentContext& context,
+     const AgvAssignmentState& state, const std::vector<std::shared_ptr<TrayMove>>& ready_tray_moves) {
+-  const auto edge_costs =
+-      ComputeAssignmentEdgeCosts(context.services, state, context.assignable_agv_ids, ready_tray_moves);
+-  if(edge_costs.empty()) {
+-    return stdx::Unexpected("Failed to assign AGVs: no AGV has a cost for any tray move");
++  const auto problem_or = MakeAgvRoundProblem(context, state, ready_tray_moves);
++  if(!problem_or.has_value()) {
++    return stdx::Unexpected(problem_or.error());
+   }
+-  auto tray_move_by_agv =
+-      MatchAgvsOnTrayNodes(state.working_state, context.assignable_agv_ids, ready_tray_moves, edge_costs);
+-
+-  std::unordered_set<const TrayMove*> matched_tray_moves;
+-  for(const auto& [agv_id, tray_move] : tray_move_by_agv) {
+-    matched_tray_moves.insert(tray_move.get());
+-  }
+-  std::vector<uint16_t> remaining_agv_ids;
+-  std::ranges::copy_if(context.assignable_agv_ids, std::back_inserter(remaining_agv_ids),
+-      [&](uint16_t agv_id) { return !tray_move_by_agv.contains(agv_id); });
+-  std::vector<TrayMoveIndex> remaining_tray_move_indices;
+-  AgvTrayMoveCosts remaining_edge_costs;
+-  for(size_t index = 0; index < ready_tray_moves.size(); ++index) {
+-    const auto* tray_move = ready_tray_moves[index].get();
+-    if(matched_tray_moves.contains(tray_move)) {
+-      continue;
+-    }
+-    remaining_tray_move_indices.push_back({index});
+-    for(const auto agv_id : remaining_agv_ids) {
+-      if(const auto edge_it = edge_costs.find({agv_id, tray_move}); edge_it != edge_costs.end()) {
+-        remaining_edge_costs.emplace(std::pair {agv_id, TrayMoveIndex {index}}, edge_it->second);
+-      }
+-    }
++  const auto matching_or = SolveAgvRound(problem_or.value());
++  if(!matching_or.has_value()) {
++    return stdx::Unexpected("Failed to assign AGVs: {}", matching_or.error());
+   }
+-  if(!remaining_edge_costs.empty()) {
+-    const BottleneckAssignmentInput residual_input {
+-        .agv_ids = remaining_agv_ids,
+-        .tray_move_indices = remaining_tray_move_indices,
+-        .edge_costs = remaining_edge_costs,
+-    };
+-    std::vector<uint16_t> pinned_agv_ids;
+-    std::ranges::copy_if(context.assignable_agv_ids, std::back_inserter(pinned_agv_ids),
+-        [&](uint16_t agv_id) { return tray_move_by_agv.contains(agv_id); });
+-    const auto matching_or = AcceptBottleneckAssignment(
+-        {
+-            .input = residual_input,
+-            .pinned_agv_ids = pinned_agv_ids,
+-            .tray_move_count = ready_tray_moves.size(),
+-        },
+-        SolveBottleneckAssignment(residual_input));
+-    if(!matching_or.has_value()) {
+-      return stdx::Unexpected("Failed to assign AGVs: {}", matching_or.error());
+-    }
+-    for(const auto& [agv_id, index_opt] : matching_or.value()) {
+-      tray_move_by_agv.emplace(
+-          agv_id, index_opt.has_value() ? ready_tray_moves[index_opt.value().value] : nullptr);
+-    }
++  TrayMoveByAgv tray_move_by_agv;
++  for(const auto& entry : matching_or.value().entries) {
++    tray_move_by_agv.emplace(entry.agv_id,
++        entry.tray_move_index.has_value() ? ready_tray_moves[entry.tray_move_index.value().value] : nullptr);
+   }
+   if(tray_move_by_agv.empty()) {
+     return stdx::Unexpected("Failed to assign AGVs: no AGV is assigned to any event");
+diff --git a/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_round_tests.cpp b/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_round_tests.cpp
+new file mode 100644
+index 000000000..4d379fe70
+--- /dev/null
++++ b/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_round_tests.cpp
+@@ -0,0 +1,190 @@
++#include <gtest/gtest.h>
++
++#include <algorithm>
++#include <chrono>
++#include <cstdint>
++#include <optional>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "scheduler/task_planning/agv_assignment/agv_round.hpp"
++#include "scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp"
++
++namespace volley::scheduler::test {
++namespace {
++
++namespace agv_assignment = task_planning::agv_assignment;
++
++using agv_assignment::AgvRoundEntry;
++using agv_assignment::AgvRoundPin;
++using agv_assignment::AgvRoundProblem;
++using agv_assignment::AgvTrayMoveCosts;
++using agv_assignment::SolveAgvRound;
++using agv_assignment::TrayMoveIndex;
++
++constexpr uint16_t kAgv1 = 1;
++constexpr uint16_t kAgv2 = 2;
++constexpr uint16_t kAgv3 = 3;
++constexpr uint16_t kAgv4 = 4;
++constexpr TrayMoveIndex kMoveA {0};
++constexpr TrayMoveIndex kMoveB {1};
++constexpr TrayMoveIndex kMoveC {2};
++constexpr TrayMoveIndex kMoveD {3};
++
++struct EdgeCost {
++  uint16_t agv_id;
++  TrayMoveIndex tray_move;
++  std::chrono::milliseconds cost;
++};
++
++[[nodiscard]] AgvTrayMoveCosts MakeEdgeCosts(const std::vector<EdgeCost>& edges) {
++  AgvTrayMoveCosts edge_costs;
++  for(const auto& edge : edges) {
++    edge_costs.emplace(std::pair {edge.agv_id, edge.tray_move}, edge.cost);
++  }
++  return edge_costs;
++}
++
++struct RoundCase {
++  std::string name;
++  AgvRoundProblem problem;
++  std::vector<AgvRoundEntry> expected_entries;
++};
++
++[[nodiscard]] std::vector<RoundCase> MakeRoundCases() {
++  return {
++      {
++          .name = "pins only",
++          .problem =
++              {
++                  .agv_ids = {kAgv1, kAgv2},
++                  .tray_move_count = 2,
++                  .edge_costs = MakeEdgeCosts({
++                      {kAgv1, kMoveA, std::chrono::milliseconds {1}},
++                      {kAgv2, kMoveB, std::chrono::milliseconds {1}},
++                  }),
++                  .pins = {{.agv_id = kAgv2, .tray_move_index = kMoveB}, {.agv_id = kAgv1, .tray_move_index = kMoveA}},
++              },
++          .expected_entries = {{kAgv2, kMoveB}, {kAgv1, kMoveA}},
++      },
++      {
++          .name = "pins and residual",
++          .problem =
++              {
++                  .agv_ids = {kAgv1, kAgv2},
++                  .tray_move_count = 2,
++                  .edge_costs = MakeEdgeCosts({
++                      {kAgv1, kMoveA, std::chrono::milliseconds {1}},
++                      {kAgv1, kMoveB, std::chrono::milliseconds {2}},
++                      {kAgv2, kMoveB, std::chrono::milliseconds {5}},
++                  }),
++                  .pins = {{.agv_id = kAgv1, .tray_move_index = kMoveA}},
++              },
++          .expected_entries = {{kAgv1, kMoveA}, {kAgv2, kMoveB}},
++      },
++      {
++          .name = "empty residual",
++          .problem =
++              {
++                  .agv_ids = {kAgv1, kAgv2},
++                  .tray_move_count = 2,
++                  .edge_costs = MakeEdgeCosts({
++                      {kAgv1, kMoveA, std::chrono::milliseconds {1}},
++                      {kAgv1, kMoveB, std::chrono::milliseconds {1}},
++                  }),
++                  .pins = {{.agv_id = kAgv1, .tray_move_index = kMoveA}},
++              },
++          .expected_entries = {{kAgv1, kMoveA}},
++      },
++      {
++          .name = "infeasible residual with pins",
++          .problem =
++              {
++                  .agv_ids = {kAgv1, kAgv2, kAgv3},
++                  .tray_move_count = 3,
++                  .edge_costs = MakeEdgeCosts({
++                      {kAgv1, kMoveA, std::chrono::milliseconds {1}},
++                      {kAgv2, kMoveB, std::chrono::milliseconds {1}},
++                      {kAgv3, kMoveB, std::chrono::milliseconds {1}},
++                  }),
++                  .pins = {{.agv_id = kAgv1, .tray_move_index = kMoveA}},
++              },
++          .expected_entries = {{kAgv1, kMoveA}},
++      },
++  };
++}
++
++}  // namespace
++
++TEST(AgvRound, SolvesHandBuiltProblems) {
++  for(const auto& round_case : MakeRoundCases()) {
++    SCOPED_TRACE(round_case.name);
++    const auto matching_or = SolveAgvRound(round_case.problem);
++    ASSERT_TRUE(matching_or.has_value()) << matching_or.error();
++    EXPECT_EQ(matching_or.value().entries, round_case.expected_entries);
++  }
++}
++
++TEST(AgvRound, InfeasibleWithoutPinsFails) {
++  const auto matching_or = SolveAgvRound({
++      .agv_ids = {kAgv1, kAgv2},
++      .tray_move_count = 2,
++      .edge_costs = MakeEdgeCosts({
++          {kAgv1, kMoveA, std::chrono::milliseconds {1}},
++          {kAgv2, kMoveA, std::chrono::milliseconds {2}},
++      }),
++      .pins = {},
++  });
++
++  ASSERT_FALSE(matching_or.has_value());
++  EXPECT_EQ(matching_or.error(), "no complete assignment at any cost");
++}
++
++TEST(AgvRound, KeepsUnmatchedAgvsExplicit) {
++  const auto matching_or = SolveAgvRound({
++      .agv_ids = {kAgv1, kAgv2, kAgv3},
++      .tray_move_count = 1,
++      .edge_costs = MakeEdgeCosts({
++          {kAgv1, kMoveA, std::chrono::milliseconds {1}},
++          {kAgv2, kMoveA, std::chrono::milliseconds {3}},
++      }),
++      .pins = {},
++  });
++
++  ASSERT_TRUE(matching_or.has_value()) << matching_or.error();
++  const auto& entries = matching_or.value().entries;
++  ASSERT_EQ(entries.size(), 2U);
++  EXPECT_TRUE(std::ranges::find(entries, AgvRoundEntry {kAgv1, kMoveA}) != entries.end());
++  EXPECT_TRUE(std::ranges::find(entries, AgvRoundEntry {kAgv2, std::nullopt}) != entries.end());
++  EXPECT_TRUE(std::ranges::none_of(entries, [](const AgvRoundEntry& entry) { return entry.agv_id == kAgv3; }));
++}
++
++// Every residual edge ties; AGV 2 reaches only move C, so a complete matching gives AGV 1 move B.
++TEST(AgvRound, PairsTiedResidualAfterPins) {
++  const auto matching_or = SolveAgvRound({
++      .agv_ids = {kAgv1, kAgv2, kAgv3, kAgv4},
++      .tray_move_count = 4,
++      .edge_costs = MakeEdgeCosts({
++          {kAgv1, kMoveA, std::chrono::milliseconds {1}},
++          {kAgv1, kMoveB, std::chrono::milliseconds {2}},
++          {kAgv1, kMoveC, std::chrono::milliseconds {2}},
++          {kAgv2, kMoveC, std::chrono::milliseconds {2}},
++          {kAgv3, kMoveA, std::chrono::milliseconds {1}},
++          {kAgv3, kMoveB, std::chrono::milliseconds {1}},
++          {kAgv4, kMoveD, std::chrono::milliseconds {1}},
++      }),
++      .pins = {{.agv_id = kAgv4, .tray_move_index = kMoveD}, {.agv_id = kAgv3, .tray_move_index = kMoveA}},
++  });
++
++  ASSERT_TRUE(matching_or.has_value()) << matching_or.error();
++  const auto& entries = matching_or.value().entries;
++  ASSERT_EQ(entries.size(), 4U);
++  EXPECT_EQ(entries[0], (AgvRoundEntry {kAgv4, kMoveD}));
++  EXPECT_EQ(entries[1], (AgvRoundEntry {kAgv3, kMoveA}));
++  std::vector<AgvRoundEntry> residual_entries(entries.begin() + 2, entries.end());
++  std::ranges::sort(residual_entries, {}, &AgvRoundEntry::agv_id);
++  EXPECT_EQ(residual_entries, (std::vector<AgvRoundEntry> {{kAgv1, kMoveB}, {kAgv2, kMoveC}}));
++}
++
++}  // namespace volley::scheduler::test
