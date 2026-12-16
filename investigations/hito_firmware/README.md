@@ -36,18 +36,25 @@ File references such as `iPlat/src/api_dispatcher.cpp:733` are relative to that 
 5. [05-exhibit-a-mapping.md](05-exhibit-a-mapping.md): the Exhibit A requirements mapped to the code.
 6. [06-on-robot-runtime.md](06-on-robot-runtime.md): what runs on the vehicle, where, and how to check it.
 7. [07-build.md](07-build.md): building from the vendor image, and the CMake defect that breaks a first build.
-8. [08-navigation-control.html](08-navigation-control.html): the tape-following control law, the speed plan, and
-   the likely reasons for the design. Read at `6bba6ff` (V2.2.6). It is an HTML page with interactive figures and a
+8. [08-navigation-control.html](08-navigation-control.html): an HTML page with two tabs, interactive figures and a
    symbol lookup; open it in a browser.
+   - **Motion control:** the tape-following control law, the speed plan, rotation in place, stopping, and the likely
+     reasons for the design. Read at `6bba6ff` (V2.2.6), except the sections on rotation and stopping, read at
+     `63f9c37` (v2.3.0) on 2026-12-14.
+   - **State estimation:** what pose the firmware stores, what it measures, what it assumes from the map, and what
+     it reports. Read at `63f9c37` on 2026-12-14.
 
-Document 08 is generated. Its text is `scripts/nav_page/content.md`; edit that file, then rebuild the page:
+Document 08 is generated. Each tab has its own source file in `scripts/nav_page/`: `content.md` for Motion control
+(with `rotation_stopping.md` pulled in by an include line) and `state_estimation.md` for State estimation. Edit
+those files, then rebuild the page:
 
 ```bash
 python3 investigations/hito_firmware/scripts/build_nav_html.py
 ```
 
 The script needs `markdown-it-py`. The page's style, behaviour and figures are also in `scripts/nav_page/`. A line
-`<!-- widget: name -->` in the text marks where a figure goes.
+`<!-- widget: name -->` in the text marks where a figure goes. The tabs are listed in `TABS` at the top of the
+script.
 
 ## How this was produced, and how far to trust it
 

@@ -1,11 +1,14 @@
-# 08. Navigation control
+# Motion control
 
-How the vehicle follows the tape: what it measures, the control law, the speed plan, and the likely reasons for the
-design. Markers (`[v]`, `[i]`, unmarked) are explained in [README.md](README.md).
+How the vehicle moves: what it measures, the control law that follows the tape, the speed plan, how it rotates in
+place, how it stops, and the likely reasons for the design. How it knows where it is and which way it faces is the
+other tab, [State estimation](#tab-state). Markers (`[v]`, `[i]`, unmarked) are explained in [README.md](README.md).
 
 <!-- md-only -->
-> This file is the source text of [08-navigation-control.html](../../08-navigation-control.html), which is the
-> document to read. Links and image paths here are relative to that page, not to this folder. After editing,
+> This file is the source text of the Motion control tab of
+> [08-navigation-control.html](../../08-navigation-control.html), which is the document to read. The sections on
+> rotation and stopping are in [rotation_stopping.md](rotation_stopping.md), pulled in by an include line, and the
+> State estimation tab is [state_estimation.md](state_estimation.md). Links and image paths here are relative to that page, not to this folder. After editing,
 > rebuild the page with `python3 investigations/hito_firmware/scripts/build_nav_html.py`.
 <!-- /md-only -->
 
@@ -26,6 +29,12 @@ The vehicle follows magnetic tape with a proportional-derivative law on lateral 
 heading. Both corrections are fractions of the travel speed. Wheel odometry and floor tags give progress along the
 edge, and a trapezoidal ramp sets the speed. All of it is one class, `INavMagDS`, on a 20 ms timer.
 
+The same class rotates the body in place, at a node or before an edge: both wheels turn tangent to a circle about
+the body centre and roll in opposite directions, at a rate that drops to a fixed minimum near the target, until the
+tape sensors find the tape ([Rotation in place](#rotation-in-place)). A stop is one of several different things: the
+planned stop on the end tag, a ramp to zero, a jump to zero on a serious warning, or the removal of the path
+([Stopping](#stopping)).
+
 ## Where the code lives
 
 | Layer | Path | Role |
@@ -36,7 +45,8 @@ edge, and a trapezoidal ramp sets the speed. All of it is one class, `INavMagDS`
 | Platform | `iPlat/` | Config loading, shared pose / speed / bias values, the API |
 
 The timer (`NAV_TIME_SETP 20`, `:99`) calls `onTimer` (`:2555`) → `onTimerPath` (`:3247`) → `onTimerPathRun`
-(`:3269`), which dispatches on the segment phase `[v]`:
+(`:3269`), which dispatches on the segment phase `[v]`: The full call tree of a tick, and the threads behind
+it, are in [When the wheel travel is computed](#se-when-the-wheel-travel-is-computed) on the State estimation tab.
 
 | Phase | Function | What happens |
 |---|---|---|
@@ -58,6 +68,95 @@ Each tick in `Step_Run` `[v]`:
 7. `calc_run_speed` (`:1424`): the ramped travel speed.
 8. `calc_ctrl_decision` (`:1636`): a speed and a steering angle for each wheel.
 9. `updateAimSpeedAngle` on both wheels (`:3291-3292`).
+
+## Classes and where variables live
+
+`[v]`, read from the class declarations. @fig:class-diagram@ is a UML class diagram of the navigation code and the
+devices it uses. Click a class to list its members with the symbol each one has in these notes.
+
+<!-- widget: class-diagram -->
+
+**Reading the diagram:**
+
+| Line | UML name | Meaning here |
+|---|---|---|
+| Solid line, hollow triangle | Generalization | The class at the tail inherits from the class at the triangle |
+| Solid line, filled diamond | Composition | The class at the diamond creates the other object and holds it as a member |
+| Solid line, open arrow | Association | The class at the tail holds a pointer to the other. The label is the member's name and the number is how many it holds. |
+| Dashed line, open arrow | Dependency | The class at the tail calls the other but holds no member of that type |
+
+**The hierarchy, class by class:**
+
+| Class | Declared at | Inherits from | Role |
+|---|---|---|---|
+| `INavMagDS` | `iNavMagDSII/inav_mag_ds.cpp:133` | `IHsm`, `iNavFrame` | Navigation: state machine, speed ramp, tracking law, rotation. One object, created by `iplat::GetNavObj()` (`:3416-3421`). |
+| `iNavFrame` | `iPlat/plat/inav.h:48` | None | What the application can ask of any navigation module, and the pose, work mode and work state every one of them has |
+| `IHsm` | `iPlat/plat/ihsm.h:22` | None | State machine base: holds the current state and delivers events to it |
+| `SteerWheel` | `iPlat/device/motor_driver.h:115` | None | Interface to one steered drive wheel, whatever its maker |
+| `TongYiSteerWheelII` | `iElement/motor_driver/tongyi_steer_wheel.h:28` | `SteerWheel`, `CanDev` | Driver for one wheel: a traction drive and a steering drive on the CAN bus |
+| `MagSensor` | `iPlat/device/magsensor.h:23` | None | Interface to one tape sensor. `MagTapeSensor` is a second name for the same type (`:32`). |
+| `HinsonMagTapeSensor` | `iElement/magsensors/hinson_mgs.h:18` | `MagSensor`, `CanDev` | Driver for one tape sensor |
+| `RfidIface` | `iPlat/device/rfid.h:28` | None | Interface to the floor tag reader |
+| `HinsonRfidReader` | `GalaxyBattleShip/hinson_rfid.h:14` | `RfidIface` | Driver for the tag reader, on a serial port |
+| `CanDev` | `iPlat/io_service/ican_dev.h:16` | None | Anything that receives CAN frames: it registers identifiers and gets `dealCanFrame` called for each frame |
+| `HardwarePtr` | `GalaxyBattleShip/hardware_ptr.h:71` | None | One object that creates and holds every device driver (`hardware_ptr.cpp:64-75`) |
+| `Project` | `GalaxyBattleShip/project.h:54` | `IHsm`, `IPrj` | The application: turns orders into edges and calls navigation |
+
+Navigation never names a device class. It holds pointers of the interface types and gets them at start-up from
+three functions, `iplat::GetSteerModule`, `GetMagSensorModule` and `GetRfidModule` (`:2520-2524`), which the
+application implements by returning the objects in `HardwarePtr` (`project.cpp:3651-3668`). So a call such as
+`m_steers[0]->getRtPosition()` in navigation runs the code in `TongYiSteerWheelII`.
+
+**Following one variable across classes.** A quantity changes name each time it crosses a class. The three chains
+below are the ones the rest of these notes rely on.
+
+Encoder count to heading:
+
+| Step | Class | Variable | Symbol | Where |
+|---|---|---|---|---|
+| 1 | `TongYiSteerWheelII` | Member `m_position_r` | $N_f$, $N_b$ | Set from the drive's frame (`tongyi_steer_wheel.cpp:206-215`) |
+| 2 | `SteerWheel` | Return value of `getRtPosition()` | $N$ and $q_s$ | Called through `m_steers[]` (`:1909-1910`) |
+| 3 | `INavMagDS` | Locals `cur_pos[]`, `last_pos[]`, then member `steer_rt_pos_dev[]` | $\Delta s_f$, $\Delta s_b$ | `calc_driver_data` (`:1903-1936`) |
+| 4 | `INavMagDS` | Local `real_angle` | $\Delta\theta$ | `runToAimAngle` (`:3038-3046`) |
+| 5 | `iNavFrame` | Member `m_pose.angle`, inherited by `INavMagDS` | $p_\theta$ | `:3048` |
+| 6 | `INavMagDS` | Member `l_pre_turn_ontime_angle_abs` | $\varphi$ | `:3049` |
+| 7 | `Global_<IPose>` | The shared copy of the pose | $p_\theta$ | `Set` at `:3054`; read by `iplat::GetPose()` (`iPlat/src/inav.cpp:18-23`) |
+
+Tape position to tracking error:
+
+| Step | Class | Variable | Symbol | Where |
+|---|---|---|---|---|
+| 1 | `HinsonMagTapeSensor` | Members `data_cache[]`, `lost_tap_cache[]` | $\tilde{m}$, $z$ | Set from the sensor's frame (`hinson_mgs.cpp:143-149`) |
+| 2 | `MagSensor` | Outputs and return value of `getCenterData()` | $\bar{m}$, $\bar{z}$ | Called through `front_mgs` and `back_mgs` (`:1245-1246`) |
+| 3 | `INavMagDS` | Members `center_f[]`, `center_b[]`, `on_tap_f`, `on_tap_b` | $\bar{m}$, $\bar{z}$ | The same two lines |
+| 4 | `INavMagDS` | Members `m_dis_diff[]`, `m_angle_diff` | $e_{y,f}$, $e_{y,b}$, $e_\theta$ | `calc_diff` (`:2006-2089`) |
+| 5 | None: a file-level variable | `rt_bs.normal` | $e_y$ | `:2085` |
+| 6 | `Global_<IBias>` | The shared copy of the tape error | $e_y$ | `Set` at `:2087` |
+
+Wheel command to the drive:
+
+| Step | Class | Variable | Symbol | Where |
+|---|---|---|---|---|
+| 1 | `INavMagDS` | Members `ctrl_decision_f[]`, `ctrl_decision_b[]` | $v_{cmd,f}$, $\delta_f$, $v_{cmd,b}$, $\delta_b$ | `calc_ctrl_decision` (`:1636-1765`) |
+| 2 | `SteerWheel` | Arguments of `updateAimSpeedAngle()` | The same, with the speed times `Steer_F_Run_Dir` or `Steer_B_Run_Dir` | Called through `m_steers[]` (`:3290-3291`) |
+| 3 | `TongYiSteerWheelII` | Members `m_aim_speed`, `m_aim_angle` | The same, times the driver's own `Run_Dir` and `Turn_Dir`, the angle clamped to $\pm\delta_{max}$ | `tongyi_steer_wheel.cpp:30-43` |
+| 4 | `TongYiSteerWheelII` | CAN frames to the two drives | | `flushCtrlData` (`:320`), called by the application's timer (`project.cpp:565-566`) |
+
+**Names that are easy to confuse:**
+
+- **Two pose copies.** `m_pose` is a member that `INavMagDS` inherits from `iNavFrame`. `Global_<IPose>` is a
+  separate, process-wide copy. See [The pose and its two copies](#se-the-pose-and-its-two-copies).
+- **Two direction signs on the wheel speed.** Navigation has `Steer_F_Run_Dir` and `Steer_B_Run_Dir` (both −1 on
+  AGV 16). The wheel driver has its own `Run_Dir` key, stored as `m_Run_Dir` (1 on AGV 16). Both are applied, one
+  after the other.
+- **Two members named `m_last_time`.** `CanDev` has one, which both CAN drivers inherit and use for the traction
+  drive or the sensor. `HinsonRfidReader` declares its own.
+- **`front_mgs` is not always the front sensor.** `m_msgs[0]` to `[3]` are the front, back, left and right sensors.
+  `front_mgs` and `back_mgs` point to the leading and trailing one for the current travel mode (`:605-631`).
+- **File-level variables.** `rt_bs`, `rt_speed` and `rotate_action` are not members of any class. They are
+  variables in `inav_mag_ds.cpp` (`:44-45`, `:74`) that only that file can see.
+- **Local variables.** `real_angle`, `cur_pos`, `delta_dis_diff` and `current_speed_limit` exist only inside one
+  function, so they do not appear in the diagram.
 
 ## Notation and variables
 
@@ -115,6 +214,13 @@ All config keys are under `INavMagDS` in `iconfig.yaml` unless noted, and are lo
 | $\ell$ | mm | Distance between the two sensors in use | Key `mgs_distance_fb` driving, `mgs_distance_lr` strafing | 2454, 1494 |
 | $\rho$ | mm | Distance of each wheel from the body centre | Keys `auto_f_rho`, `auto_b_rho` | 876 |
 | $\delta_{max}$ | deg | Steering limit applied in the wheel driver | Keys `min_angle`, `max_angle` under each `TongYiSteerWheelII` wheel | 120 |
+| $t_c$ | s | Period at which the wheel commands are sent to the drives | Hardcoded, `AGV_TIMER_LOOP` (`GalaxyBattleShip/hardware_ptr.h:51`), in ms | 0.05 |
+| $n_r$ | none | Traction reduction: motor turns per turn of the drive wheel | Key `gear_ratio_r` under each `TongYiSteerWheelII` wheel | 32 |
+| $n_t$ | none | Steering reduction: motor turns per turn of the steering axis | Key `gear_ratio_t`, same place | 315 |
+| $D_w$ | mm | Diameter of the drive wheel | Key `diameter`, same place | 200 |
+| $N_{rev}$ | counts | Position counts per motor revolution, as the drive reports them | Keys `cycle_pulse_r` and `cycle_pulse_t`, same place | 65536 |
+| $\omega_{t,max}$ | rpm | Speed limit of the steering motor during a move | Key `max_turn_motor_speed`, same place | 3000 |
+| $\dot{\delta}_{max}$ | deg/s | Fastest steering rate, $6\, \omega_{t,max} / n_t$ | Derived | 57 |
 | $v_{min}$ | mm/s | Lowest travel speed while moving | Key `run_min_speed` | 70 |
 | $v_{max}$ | mm/s | Cap on travel speed, by travel mode and load | Four keys, see [Speed planning](#speed-planning) | 200 to 1000 |
 | $a_{acc}$ | mm/s² | Acceleration of the ramp | Key `run_speed_acc`, in mm/s per ms | 200 |
@@ -988,6 +1094,192 @@ Other consequences `[i]`:
 | Lead added by the derivative term | $k_d t_s / k_p$ | 24 ms, so it does little |
 | Standing lateral error per degree of steering zero offset (there is no integral term) | $\pi / (180 k_p)$ | 3.5 mm |
 
+## Wheel motors and drives
+
+The tracking law ends in a speed and a steering angle for each wheel. This section covers what turns those two
+numbers into motion: which motors are on the vehicle, how the firmware configures them, and how quickly they can
+follow a command.
+
+The motor data comes from the notes in [../agv_servo_motors/](../agv_servo_motors/README.md), which hold the
+nameplate photos, Tongyi's drawings and the selection manual ([specs.md](../agv_servo_motors/specs.md)). The code
+references are to `iElement/src/tongyi_steer_wheel.cpp` unless another file is named, at the same commit as the rest
+of this page. Added 2026-12-08.
+
+### Which motors, and how we know
+
+Each of the two wheel modules has two motors `[v]`: a "run" motor that rolls the wheel and a "turn" motor that
+steers it (`iElement/motor_driver/tongyi_steer_wheel.h:115-116`). The two modules are the objects "front" and "back"
+(`GalaxyBattleShip/hardware_ptr.cpp:74-75`). The code never names a motor model, so the identification rests on
+five pieces of evidence.
+
+![Nameplates of the two motor types on the vehicle](figures/motor_nameplates.jpg "The nameplates of the two motor types, cropped from the photos Brandon took on an AGV on 2026-12-08. Panel A is the small motor: 0.4 kW, 48 V, 10.5 A, 1.27 N·m, 3000 rpm. Panel B is the large motor: 3.0 kW, 48 V, 72 A, 9.55 N·m, 3000 rpm. The photos do not show which axis each motor is mounted on.")
+
+| Evidence | What it shows | What it leaves open |
+|---|---|---|
+| **Nameplates** (@fig:motor-nameplates@) | Two motor types are on the vehicle: Tongyi TY60SV-04030BB and TY130SV-30030BA | Which axis each one drives, and which vehicle was photographed |
+| **Rated currents in the config** | `m_Rated_Current_r: 72` and `m_Rated_Current_t: 11` (`config/iconfig.yaml:320-321`). The large motor's plate says 72 A. Tongyi's drawing of the small motor says 11 A ±10%, and its plate says 10.5 A. | The firmware loads these two values and never uses them, so they are a label, not a setting |
+| **Encoder type** | The firmware never homes the steering (`resetAngle` is empty, `:63-66`), and the steering range is $\pm\, \delta_{max}\, n_t / 360$ motor turns. That needs an encoder that keeps a multi-turn angle through power-off. The small motor's model code ends in the letter for a multi-turn absolute encoder; the large motor's ends in the letter for an incremental one. | |
+| **Hito's manual** | Section 4.2.2 describes two steering-wheel units, each with a drive motor and a steering motor (cited in [the sensor notes](../hito_mag_sensors/README.md)) | It gives no motor model |
+| **Power and speed** | The large motor at rated speed, through $n_r$ and a wheel of diameter $D_w$, gives 0.98 m/s, which matches the top travel speed in the config. Swapped, the small motor would give only about 0.4 kN of thrust per wheel. | |
+
+With the sample values the steering range is ±105 motor turns.
+
+**Conclusion** `[i]`: the large motor is traction and the small one is steering, two of each. Nobody has confirmed it
+by looking at a wheel module or tracing a cable. The lift and the turntable use different motors, driven by
+`MixLiftUnit`, and are not covered here.
+
+Motor data, from Tongyi's drawings and manual:
+
+| | Steering: TY60SV-04030BB | Traction: TY130SV-30030BA |
+|---|---|---|
+| Rated power | 0.4 kW | 3.0 kW |
+| Rated torque | 1.27 N·m | 9.55 N·m |
+| Peak torque | 2.54 N·m | 19.1 N·m |
+| Rated speed | 3000 rpm | 3000 rpm |
+| Rated current | 10.5 A | 72 A |
+| Rotor inertia | 0.34 × 10⁻⁴ kg·m² | 17.3 × 10⁻⁴ kg·m² |
+| Electrical time constant | 3.0 ms | 4.6 ms |
+| Encoder | Absolute: 17 bits per turn, 16 bits of turns, kept by a backup battery | Incremental, 2500 lines, with hall sensors |
+| Holding brake | None | None |
+
+### How they are configured
+
+Configuration lives in three places. The firmware controls the first two.
+
+**1. The wheel's block in `iconfig.yaml`.** There is one block per wheel under `TongYiSteerWheelII`, loaded in
+`loadParams` (`:569`) `[v]`:
+
+| Key | Sample value | What the firmware does with it |
+|---|---|---|
+| `port_index` | 1 | CAN port: index 1 is `can1` |
+| `node_id_run`, `node_id_turn` | Front 3 and 4, back 5 and 6 | CANopen node of the traction drive and of the steering drive |
+| `offline_time` | 3000 ms | A drive that sends nothing for this long is reported offline |
+| `auto_refresh` | 0 | With 0, commands wait for the command timer of period $t_c$. With 1, each new command is sent at once (`:41-42`). |
+| `gear_ratio_r`, `diameter`, `cycle_pulse_r` | 32, 200 mm, 65536 | $n_r$, $D_w$ and $N_{rev}$: convert speed and odometry |
+| `gear_ratio_t`, `cycle_pulse_t` | 315, 65536 | $n_t$ and $N_{rev}$: convert the steering angle |
+| `angle_correct` | 0 | Offset added to every steering angle, in degrees: the steering zero |
+| `min_angle`, `max_angle` | −120, 120 | Clamp on the steering command (`:34-37`) |
+| `max_turn_motor_speed` | 3000 rpm | $\omega_{t,max}$, sent once as the speed limit for steering moves |
+| `Run_Dir`, `Turn_Dir` | 1, −1 | Sign of the speed and of the angle |
+| `max_speed` | 500 | **Loaded and never used** (`:612`). The driver does not clamp wheel speed. |
+| `m_Rated_Current_r`, `m_Rated_Current_t` | 72, 11 | **Loaded and never used.** Both lines also store into the same variable (`:624-625`). |
+
+**2. What the firmware sends over CANopen** `[v]`:
+
+| | Traction | Steering |
+|---|---|---|
+| Mode | 3, profile velocity (`:390`) | 1, profile position (`:413`) |
+| Sent once at start-up | Enable sequence | Enable sequence, then the profile velocity $\omega_{t,max}$ (`:466-467`) |
+| Sent every $t_c$ | Target velocity (`:322`) | Target position (`:333`), then a control word that tells the drive to take the new target immediately (`:335`) |
+| Unit of the command | 0.1 rpm of the motor | Counts of the motor encoder |
+| Conversion | $\dfrac{600\, n_r}{\pi D_w}$ per mm/s (`:715`) | $\dfrac{n_t N_{rev}}{360}$ per degree (`:719`) |
+| With the sample values | 30.56 per mm/s, so 1000 mm/s is 3056 rpm | 57,344 counts per degree |
+
+The top travel speed in the sample config, 1000 mm/s, is 2% above the traction motor's rated 3000 rpm, and a wheel
+that is correcting is commanded faster than the travel speed (see
+[How large the wheel commands get](#how-large-the-wheel-commands-get)).
+
+The check that the drive accepted the profile velocity uses `=` where `==` was meant (`:468`), so it passes on any
+non-zero reply.
+
+**3. The drive's own stored parameters.** The firmware never writes these, and nobody on our side has read them
+`[i]`:
+
+- The profile acceleration and deceleration (objects 0x6083 and 0x6084), which set how hard a steering move starts
+  and stops.
+- The position-loop and speed-loop gains, and the current limit.
+- The scaling of position to $N_{rev}$ counts per turn. The encoders give 131,072 and 10,000 counts per turn, so the
+  drives must rescale.
+- The content and period of the frames each drive sends back.
+- The drive model itself. The code only says "TongYi", and the speed unit it uses, 0.1 rpm, is described in a
+  comment as Tongyi's (`:714`). Hito's bill of materials lists four servo drives, FD124S ×2 and FD164S ×2, and
+  [the sensor notes](../hito_mag_sensors/README.md) record their current readings as "F/B-Dev-R-C" and "T-C", which
+  reads as the run and turn current of the front and back unit. Two and two fits the four wheel motors, but those
+  part names have not been matched to a maker or a manual.
+
+### How fast the wheels follow
+
+**A steering command passes through these delays** before the wheel has moved:
+
+| Stage | Delay | With the sample values |
+|---|---|---|
+| Median filter on the tape sensor, [described above](#how-e_yf-and-e_yb-are-obtained) | $2 T_m$, plus up to $T_m$ of waiting for the tick | 20 to 30 ms |
+| Waiting for the command timer. The tracking law runs every $t_s$, but `updateAimSpeedAngle` only stores its result. A separate timer sends the stored values every $t_c$ (`GalaxyBattleShip/project.cpp:565-566`) `[v]`. | 0 to $t_c$, on average $t_c / 2$ | 25 ms |
+| The command is then held until the next one | Equivalent to $t_c / 2$ | 25 ms |
+| Drive and motor | Not known. At best about 10 to 30 ms for a correction of 1° or less (below). | 10 to 30 ms |
+| **Total** `[i]` | | **About 80 to 110 ms** |
+
+With the sample values the law computes five results in every 100 ms and the drives receive two of them. This
+command period is the largest delay we can see in the code, and it is larger than the motor's own best-case
+response.
+
+**The steering motor itself, in the best case** `[i]`:
+
+- **Top rate.** $\dot{\delta}_{max} = 6\, \omega_{t,max} / n_t$, which is 57°/s with the sample values.
+- **Time to reach the top rate.** The rotor alone, at rated torque, reaches 3000 rpm in 0.34 × 10⁻⁴ × 314 / 1.27 =
+  8 ms. The wheel module's inertia is divided by $n_t^2$, about 99,000, before the motor feels it, so it adds
+  little. The friction of turning a loaded wheel on the floor is not known.
+- **Time for a move** is therefore about the angle divided by $\dot{\delta}_{max}$, plus 8 ms:
+
+| Steering change | Time, best case |
+|---|---|
+| 0.3° | 13 ms |
+| 1° | 26 ms |
+| 5° | 0.10 s |
+| 30° | 0.53 s |
+| 90°, driving to strafing | 1.6 s |
+
+This is a best case because the drive's own acceleration setting applies on top, and it is unknown. A cautious
+setting would make every row slower, the small moves most of all.
+
+**What tracking asks of the steering** `[i]`. While an error decays, the steering angle unwinds at:
+
+```math
+\dot{\delta} \approx \frac{180}{\pi}\, k_p^2\, \bar{v}_t\, e_y
+\qquad \text{and} \qquad
+\dot{\delta} \approx \left(\frac{180}{\pi}\right)^2 \frac{k_a^2}{\rho}\, \bar{v}_t\, e_\theta
+```
+
+| Travel speed $\bar{v}_t$ | Rate per mm of $e_y$ | Rate per degree of $e_\theta$ | Errors that need $\dot{\delta}_{max}$ |
+|---|---|---|---|
+| 1000 mm/s | 1.4°/s | 24°/s | 40 mm or 2.4° |
+| 400 mm/s | 0.6°/s | 10°/s | 100 mm or 6° |
+
+Errors of a few millimetres and a few tenths of a degree need a few degrees per second, far below the top rate. The
+rate limit only matters after a large disturbance at full speed.
+
+**Effect on stability** `[i]`. Each of the two error loops in
+[What the law does to the body](#what-the-law-does-to-the-body) behaves like an integrator with gain $k_p \bar{v}_t$
+per second. A pure delay $T_d$ in such a loop removes $k_p \bar{v}_t T_d$ radians from a phase margin of 90°, and the
+loop becomes unstable at $T_d = \pi / (2 k_p \bar{v}_t)$.
+
+| Travel speed $\bar{v}_t$ | Loop gain | Margin left after 100 ms of delay | Delay at which the loop is unstable |
+|---|---|---|---|
+| 1000 mm/s | 5 /s | About 60° | 0.31 s |
+| 400 mm/s | 2 /s | About 80° | 0.79 s |
+
+So with the sample gains the steering looks fast enough, provided the drive's acceleration setting is not far slower
+than the motor allows. The margin shrinks in proportion to gain times speed. At 1000 mm/s, an extra lag of 0.1 s in
+the drive would leave about 35°, and 0.2 s would leave about 15°.
+
+**Large steering changes do not enter the tracking loop**, because the firmware waits for them `[v]`. Before an edge
+starts and around a rotation in place, it holds the travel speed at zero until both measured steering angles are
+within 1.5° of their targets (`:996-997`, `:1234-1235`, `:2895-2896`; 1.0° at `:3004-3005`). A change between driving
+and strafing therefore costs about 1.6 s of standing time. These are the only places the measured steering angle is
+used. While tracking, the law assumes each wheel is where it was told to be.
+
+**Traction** `[i]`. The speed ramp asks for $a_{acc}$, which is 0.2 m/s² with the sample values. The two traction
+motors at rated torque give $2 \times 2\, n_r \times 9.55 / D_w$ = 6.1 kN at the floor (with $D_w$ in metres, before
+gearbox losses), enough
+to accelerate 30 t at that rate. The vehicle's mass is not known to us, but it is far below that, so traction
+follows the ramp easily. The tight spot is top speed, as noted above: at 3056 rpm the motor is past its rating.
+Read off Tongyi's torque curve at 48 V, the torque available there is roughly 70% of rated, and the curve ends near
+3100 rpm. The firmware applies no clamp.
+
+**How to measure it.** Each drive already reports its position. A passive capture of `can1` during one change from
+driving to strafing and during normal tracking would give the steering command (frame 0x300 + node) and the position
+(frame 0x180 + node) side by side: the rate, the acceleration, the lag and the frame period. This has not been done.
+
 ## Speed planning
 
 `auto_run_running(bool first)` (`:1307`) sets the limits once per edge; `calc_run_speed` (`:1424`) ramps every tick
@@ -1047,13 +1339,16 @@ v_{cruise} & \text{otherwise}
 - **Stop:** when the end tag has been seen and less than $d_{pre}$ remains, the phase changes to `Step_Over` and the
   speed ramps to zero at $a_{stop}$ (`calc_stop_speed`, `:1618`).
 - **External limit:** `dynamic_aim_speed`, set through `resetSpeed` (`:2465`), lowers $v_{lim}$ further (`:1590`).
-  Its callers were not traced here.
+  Its caller is the scanner-zone logic; see [Obstacle zones](#obstacle-zones).
 - **Stop or brake state:** the deceleration is multiplied by `stop_level`; a negative level sets the speed to zero
-  at once (`:1434-1438`, `:1607`).
+  at once (`:1434-1438`, `:1607`). [Stopping](#stopping) lists who sets which level.
 
 <!-- widget: speed-ramp -->
 
 ## Progress along the edge
+
+This is the short version. The State estimation tab has the full account, including what the stored heading is in
+each situation ([Position along a segment](#se-position-along-a-segment), [Heading](#se-heading)).
 
 - **Distance:** each tick adds $\tfrac{1}{2}\lvert \Delta s_f + \Delta s_b \rvert$ to $s$ (`:1242`, `:2294`). An
   increment above 100 mm in one tick is discarded; the 100 is hardcoded (`:1922-1925`).
@@ -1084,19 +1379,7 @@ $e_{y,l} = e_{y,f}$ and $e_{y,t} = e_{y,b}$, and each $\Delta e_{y,i}$ is limite
 sensor is off the tape holds its last angle. There is no limit on $\delta_i$ other than the driver's
 $\pm\delta_{max}$.
 
-## Rotation in place
-
-`preprocess_preTurnCtrl` (`:1001`) `[v]`:
-
-1. Stop and wait for both encoders to be still.
-2. Turn both wheels tangent to the circle about the body centre.
-3. Drive them in opposite directions at a rolling speed of $\rho \omega \pi / 180$, where $\omega$ follows its own
-   ramp (`calc_turn_speed`, `:823`): accelerate, decelerate, then hold a minimum rate near the target.
-4. The angle turned is integrated from the encoders:
-   $\Delta\theta = \tfrac{1}{2}(\Delta s_b / \rho - \Delta s_f / \rho)$.
-5. Within key `pre_stop_angle` of the target (sample 2°), each wheel stops when its sensor finds the new tape near
-   its centre. If the tape is not found, the turn stops key `allow_turn_incream` past the target (sample 25°).
-6. Turn the wheels back to the base angle for the next edge.
+<!-- include: rotation_stopping.md -->
 
 ## What does not vary
 
@@ -1131,8 +1414,16 @@ The first point is stated in the code. The rest are inferences `[i]`.
 
 - Do the signs in `calc_diff` and the limits $c_{y,max}$ and $c_{\theta,max}$ behave as described on the vehicle? A
   log of $\mathbf{e}$ and $\mathbf{u}$ on a straight edge would settle it.
-- How fast do the steering axes respond? With the sample values the loop's time constant at 1000 mm/s is about
-  0.2 s, which may be close to the steering lag.
+- How fast do the steering axes respond on the vehicle? [Wheel motors and drives](#wheel-motors-and-drives)
+  estimates 80 to 110 ms of delay in the best case, against a limit of 0.31 s at 1000 mm/s. The unknown part is the
+  drive: its acceleration setting, its loop gains and its model. A CAN capture would measure it.
+- Which motor is on which axis? The match of the large motor to traction and the small one to steering rests on the
+  rated currents in the config and on the encoder types, not on anyone looking at a wheel module.
+- Do the drives rescale position to 65,536 counts per turn? The encoders give 131,072 and 10,000. Odometry and the
+  steering angle both depend on it.
+- Where is the backup battery of the steering encoder, and what happens when it runs flat? The firmware never homes
+  the steering, so a lost turn count would be a wrong steering angle at power-up.
+- Should the wheel commands be sent every tick? They are computed every 20 ms and sent every 50 ms.
 - What values does each vehicle's `iconfig.yaml` hold for the parameters above?
 - Where are the drive wheels? The sample config puts both on the body's $x$ axis, 876 mm from the centre. Hito's
   wheel location drawing puts their centres at (905, 76.5) and (−905, −76.5) mm. If the drawing is right, the

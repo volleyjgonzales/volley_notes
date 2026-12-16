@@ -14,10 +14,69 @@
     try { localStorage.setItem('nav-theme', root.dataset.theme); } catch (e) { /* no storage */ }
   });
 
+  // ---------- tabs ----------
+  // Each tab is a <section class="tab-panel" data-tab="..."> with its own group of links in the section list.
+  // The address keeps the reader's place: "#tab-<id>" for a tab, or the id of a heading inside one.
+  var panels = $$('.tab-panel'), tabButtons = $$('.tabs .tab'), current = null, scrollAt = {};
+  var links = [], heads = [];
+  function tabOf(el) { var p = el && el.closest && el.closest('.tab-panel'); return p ? p.dataset.tab : null; }
+  function showTab(tab, keepScroll) {
+    if (!tab || tab === current) return false;
+    if (current) scrollAt[current] = window.scrollY;
+    current = tab;
+    panels.forEach(function (p) { p.classList.toggle('is-active', p.dataset.tab === tab); });
+    $$('.toc-group').forEach(function (g) { g.classList.toggle('is-active', g.dataset.tab === tab); });
+    tabButtons.forEach(function (b) {
+      var on = b.dataset.tab === tab;
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+      b.tabIndex = on ? 0 : -1;
+      // on a narrow screen the tab bar scrolls sideways: keep the chosen tab in view
+      if (on && b.parentNode.scrollWidth > b.parentNode.clientWidth) {
+        b.parentNode.scrollLeft = b.offsetLeft - b.parentNode.offsetLeft - 8;
+      }
+    });
+    links = $$('#toc .toc-group.is-active a');
+    heads = links.map(function (a) { return document.getElementById(a.getAttribute('href').slice(1)); });
+    try { localStorage.setItem('nav-tab', tab); } catch (e) { /* no storage */ }
+    if (!keepScroll) {
+      root.style.scrollBehavior = 'auto';
+      window.scrollTo(0, scrollAt[tab] || 0);
+      root.style.scrollBehavior = '';
+    }
+    // the figures size themselves to their column; tell them it is on screen now
+    window.dispatchEvent(new Event('resize'));
+    spy();
+    return true;
+  }
+  function tabForHash() {
+    var id = decodeURIComponent(location.hash.slice(1));
+    if (!id) return null;
+    if (id.indexOf('tab-') === 0 && document.getElementById(id)) return { tab: id.slice(4), el: null };
+    var el = document.getElementById(id), tab = tabOf(el);
+    return tab ? { tab: tab, el: el } : null;
+  }
+  tabButtons.forEach(function (b, i) {
+    b.addEventListener('click', function () {
+      if (showTab(b.dataset.tab)) history.replaceState(null, '', '#tab-' + b.dataset.tab);
+    });
+    b.addEventListener('keydown', function (ev) {
+      var step = ev.key === 'ArrowRight' ? 1 : ev.key === 'ArrowLeft' ? -1 : 0;
+      if (!step) return;
+      var next = tabButtons[(i + step + tabButtons.length) % tabButtons.length];
+      next.focus();
+      next.click();
+    });
+  });
+
   // ---------- section list ----------
-  var links = $$('#toc a');
-  var heads = links.map(function (a) { return document.getElementById(a.getAttribute('href').slice(1)); });
-  var ticking = false;
+  var ticking = false, toc = $('#toc');
+  // Keep the active entry visible by moving the list itself. scrollIntoView here would also act on the page and
+  // stop a smooth scroll that is still on its way to a section.
+  function showInToc(a) {
+    var r = a.getBoundingClientRect(), box = toc.getBoundingClientRect();
+    if (r.top < box.top + 8) toc.scrollTop -= box.top + 8 - r.top;
+    else if (r.bottom > box.bottom - 8) toc.scrollTop += r.bottom - box.bottom + 8;
+  }
   function spy() {
     ticking = false;
     var active = 0;
@@ -26,16 +85,85 @@
     }
     links.forEach(function (a, i) {
       var on = i === active;
-      if (on && !a.classList.contains('active')) a.scrollIntoView({ block: 'nearest' });
+      if (on && !a.classList.contains('active')) showInToc(a);
       a.classList.toggle('active', on);
     });
   }
   window.addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(spy); } },
     { passive: true });
-  spy();
+  // The tabs are switched on only once the figures have been drawn, so that every figure is laid out at its
+  // real width. This script and the figures' script have both run by the time DOMContentLoaded fires.
+  function startTabs() {
+    var want = tabForHash(), saved = null;
+    try { saved = localStorage.getItem('nav-tab'); } catch (e) { /* no storage */ }
+    var first = (want && want.tab) || (panels.some(function (p) { return p.dataset.tab === saved; }) && saved)
+      || (panels[0] && panels[0].dataset.tab);
+    root.classList.add('tabs-on');
+    showTab(first, true);
+    if (want && want.el) { root.style.scrollBehavior = 'auto'; want.el.scrollIntoView(); root.style.scrollBehavior = ''; }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startTabs);
+  else startTabs();
+  window.addEventListener('hashchange', function () {
+    var want = tabForHash();
+    if (!want) return;
+    showTab(want.tab, !!want.el);
+    if (want.el) { root.style.scrollBehavior = 'auto'; want.el.scrollIntoView(); root.style.scrollBehavior = ''; }
+  });
   $('#nav-toggle').addEventListener('click', function () { document.body.classList.toggle('nav-open'); });
   $('#toc').addEventListener('click', function (ev) {
     if (ev.target.closest('a')) document.body.classList.remove('nav-open');
+  });
+
+  // ---------- links inside the page ----------
+  // A smooth scroll can stop short of its target if the page changes height on the way. Once the page has stopped
+  // moving, check where the target ended up and correct it. Any input from the reader cancels the check.
+  var settle = null;
+  function alignTo(el) {
+    var pad = parseFloat(getComputedStyle(root).scrollPaddingTop) || 0;
+    var off = el.getBoundingClientRect().top - pad;
+    var atEnd = window.innerHeight + window.scrollY >= root.scrollHeight - 2;
+    if (Math.abs(off) < 4 || (off > 0 && atEnd)) return;
+    root.style.scrollBehavior = 'auto';
+    window.scrollBy(0, off);
+    root.style.scrollBehavior = '';
+  }
+  function settleOn(el) {
+    var mine = settle = {}, last = window.scrollY, still = 0;
+    (function watch() {
+      if (settle !== mine) return;
+      if (window.scrollY === last) still++; else { still = 0; last = window.scrollY; }
+      if (still < 6) { setTimeout(watch, 50); return; }
+      settle = null;
+      alignTo(el);
+    })();
+  }
+  ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach(function (type) {
+    window.addEventListener(type, function () { settle = null; }, { passive: true, capture: true });
+  });
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest && ev.target.closest('a[href^="#"]');
+    var id = a && decodeURIComponent(a.getAttribute('href').slice(1));
+    var el = id && document.getElementById(id);
+    if (!el) return;
+    // A link into another tab: show that tab and jump there at once. A smooth scroll across a page that has
+    // just changed height starts late, and the correction below would then add to it.
+    var tab = id.indexOf('tab-') === 0 ? id.slice(4) : tabOf(el);
+    if (tab && tab !== current) {
+      ev.preventDefault();
+      showTab(tab, true);
+      root.style.scrollBehavior = 'auto';
+      el.scrollIntoView();
+      root.style.scrollBehavior = '';
+      history.pushState(null, '', '#' + id);
+    }
+    settleOn(el);
+  }, true);
+  // a link that opens the page at a section: the figures are drawn after the browser has jumped there
+  window.addEventListener('load', function () {
+    var nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+    var el = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (el && (!nav || nav.type === 'navigate')) settleOn(el);
   });
 
   // ---------- symbol lookup ----------

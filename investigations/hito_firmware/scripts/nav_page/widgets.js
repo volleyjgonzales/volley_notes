@@ -42,6 +42,64 @@
     return '<a class="figref" href="#fig-' + name + '">Figure ' + (f ? f.dataset.figNo : '?') + '</a>';
   }
   function sy(base, sub) { return '<i>' + base + '</i>' + (sub ? '<sub>' + sub + '</sub>' : ''); }
+  // The parts of a figure are laid out and labelled the same way everywhere: what the picture shows (legend),
+  // what you set (controls), the formulas that take the inputs to the outputs (formulas), and what comes out
+  // (cards or a readout table). labelParts, at the end of this file, puts the headings on.
+  // items: [[css for the swatch, html of the text], ...]
+  function legend(fig, items) {
+    fig.appendChild(H('div', { class: 'legend', html: items.map(function (i) {
+      return '<span><span class="sw" style="' + i[0] + '"></span>' + i[1] + '</span>';
+    }).join('') }));
+  }
+  // rows: [[what the formula gives, in words (html), the formula in TeX], ...]. MathJax draws them with the page.
+  function formulas(fig, rows) {
+    fig.appendChild(H('div', { class: 'formulas' }, rows.map(function (r) {
+      return H('div', { class: 'formula' }, [H('span', { class: 'what', html: r[0] }),
+                                             H('span', { class: 'tex' }, '\\(' + r[1] + '\\)')]);
+    })));
+  }
+  // A label typeset by MathJax, for use inside a drawing: the same glyphs as the equations in the text.
+  // MathJax loads after this script, so until it is ready a label is plain text; a figure calls afterMath(draw)
+  // to be drawn again once it is.
+  var mathCache = {}, mathWaiting = [];
+  function mathOn() {
+    return document.documentElement.classList.contains('math-ready') && window.MathJax && typeof MathJax.tex2svg === 'function';
+  }
+  document.addEventListener('math-ready', function () {
+    mathWaiting.splice(0).forEach(function (fn) { try { fn(); } catch (e) { /* that figure keeps its plain labels */ } });
+  });
+  function afterMath(fn) { if (!mathOn()) mathWaiting.push(fn); }
+  // (x, y) is the point on the baseline that the label is anchored to. o: size (the height of one em, in the
+  // drawing's units), anchor ('start', 'middle' or 'end'), color (a CSS colour), plain (the text shown until
+  // MathJax is ready), bg (false for no backing).
+  function mathLabel(tex, x, y, o) {
+    o = o || {};
+    var size = o.size || 18, at = o.anchor || 'middle', color = o.color || 'var(--ink)';
+    if (!mathOn()) {
+      return S('text', { x: fmt(x, 1), y: fmt(y, 1), 'text-anchor': at, 'font-size': fmt(size * 0.85, 1), style: 'fill:' + color },
+        [o.plain === undefined ? '' : o.plain]);
+    }
+    var c = mathCache[tex];
+    if (!c) {
+      var node = MathJax.tex2svg(tex, { display: false }).querySelector('svg'),
+          vb = node.getAttribute('viewBox').split(/\s+/).map(parseFloat);
+      c = mathCache[tex] = { g: node.querySelector('g'), y0: vb[1], w: vb[2], h: vb[3] };
+    }
+    var k = size / 1000, wd = c.w * k, x0 = at === 'middle' ? x - wd / 2 : at === 'end' ? x - wd : x;
+    var out = S('g', { class: 'math-label', style: 'color:' + color });
+    if (o.bg !== false) {
+      out.appendChild(S('rect', { x: fmt(x0 - 3, 1), y: fmt(y + c.y0 * k - 2, 1), width: fmt(wd + 6, 1), height: fmt(c.h * k + 4, 1),
+                                  rx: 3, class: 'f-card', opacity: 0.85 }));
+    }
+    var inner = S('g', { transform: 'translate(' + fmt(x0, 2) + ' ' + fmt(y, 2) + ') scale(' + k + ')' });
+    inner.appendChild(c.g.cloneNode(true));
+    out.appendChild(inner);
+    return out;
+  }
+  // An input that is not adjustable here: shown with the controls so that every number in the formulas has a source.
+  function fixed(label, value) {
+    return H('div', { class: 'ctl fixed' }, [H('span', { class: 'lbl', html: label }), H('output', { html: value })]);
+  }
   // The target travel speed: v with a bar and the subscript t, for the travel axis.
   var VT = '<i>v\u0304</i><sub>t</sub>';
 
@@ -176,6 +234,579 @@
       'it. The names in bold are the phase names in the code.');
   };
 
+  // ------------------------------------------------------------------ UML class diagram
+  W['class-diagram'] = function (fig) {
+    // Each class: where its box goes, what the box shows, and the member list for the card under the drawing.
+    // attrs and ops are the lines in the box: [name, TeX of the symbol in these notes, plain-text fallback].
+    // members: ['#', group title] or [member, TeX, meaning, where it comes from or goes]. {id} links to a class.
+    var C = {
+      hsm: { name: 'IHsm', x: 16, y: 14, w: 84, attrs: [['m_state']],
+        at: 'iPlat/plat/ihsm.h:22', parents: 'none',
+        role: 'Base class of a state machine. It holds the current state and delivers events to it.',
+        members: [['m_state', '', 'The current state: a pointer to its handler function', ''],
+                  ['m_temp', '', 'Scratch value used while changing state', '']],
+        methods: [['init()', 'Enters the first state'], ['dispatch()', 'Delivers one event to the current state'],
+                  ['subscribeEvent()', 'Asks to receive an event, such as the navigation timer']] },
+      navframe: { name: 'iNavFrame', stereo: 'abstract', x: 116, y: 14, w: 110,
+        attrs: [['m_pose'], ['m_work_mode']],
+        at: 'iPlat/plat/inav.h:48', parents: 'none',
+        role: 'What the application can ask of any navigation module, and the data every one of them has.',
+        members: [['m_pose', 'p_x,\\ p_y,\\ p_\\theta', 'Stored pose, of type {pose}', 'Only navigation writes it'],
+                  ['m_work_mode', '', 'Path, manual command or node action', 'Set by setWorkMode()'],
+                  ['m_work_state', '', 'Start, run, brake or stop', ''],
+                  ['m_move_mode', '', 'Travel type and base angle, as reported outward', 'Copied to {glob}'],
+                  ['is_loading', '', 'Whether the vehicle carries a load', 'Set by {project}']],
+        methods: [['run_path()', 'Hands over the current and the next edge'], ['start(), stop()', 'Starts or stops motion; the argument of stop() is the stop level'],
+                  ['run_cmd()', 'Takes a manual command'], ['reLocation()', 'Replaces the whole pose'],
+                  ['getPose()', 'Returns m_pose']] },
+      pose: { name: 'IPose', stereo: 'struct', x: 326, y: 14, w: 154, attrs: [['x, y, angle', 'p_x, p_y, p_\\theta', '']],
+        at: 'iPlat/plat/ibase_struct.h:67', parents: 'none',
+        role: 'The pose: three numbers and nothing else.',
+        members: [['x, y', 'p_x,\\ p_y', 'Position of the body centre in the map frame, in mm', ''],
+                  ['angle', 'p_\\theta', 'Direction of the body\'s front in the map frame, counter-clockwise, in [0, 360)', '']],
+        methods: [] },
+      canbus: { name: 'CanBus', x: 524, y: 14, w: 110, ops: ['sendCanFrm()'],
+        at: 'iPlat/io_service/ican_bus.h:20', parents: 'none',
+        role: 'The CAN bus. It passes each received frame to the object that registered the frame\'s identifier, and sends frames for the drivers.',
+        members: [['canfrm_usr[2]', '', 'Per bus: which object handles which identifier', 'Filled by subscribeCobID() of {candev}']],
+        methods: [['sendCanFrm()', 'Sends one frame'], ['dealCanBusData()', 'Reads a frame and passes it on']] },
+      candev: { name: 'CanDev', x: 696, y: 14, w: 120, attrs: [['m_last_time']], ops: ['dealCanFrame()'],
+        at: 'iPlat/io_service/ican_dev.h:16', parents: 'none',
+        role: 'Anything that receives CAN frames.',
+        members: [['m_last_time', '', 'When the last frame arrived. A driver sets it itself.', 'Read by isAlive()']],
+        methods: [['subscribeCobID()', 'Registers an identifier with {canbus}'], ['dealCanFrame()', 'Called for each frame with a registered identifier. Each driver supplies its own.'],
+                  ['isAlive()', 'Whether frames still arrive']] },
+      nav: { name: 'INavMagDS', x: 16, y: 110, w: 214,
+        attrs: [['m_pose', 'p_x, p_y, p_\\theta', ''], ['m_steers[2], m_msgs[4]'], ['m_cur_path, m_next_path'],
+                ['steer_rt_pos_dev[2]', '\\Delta s_f, \\Delta s_b', ''], ['center_f[2], center_b[2]', '\\bar{m}', ''],
+                ['m_dis_diff[2]', 'e_{y,f}, e_{y,b}', ''], ['m_angle_diff', 'e_\\theta', ''], ['m_segment_mileage', 's', 's'],
+                ['m_last_run_ctrl_speed', '\\bar{v}_t', ''], ['m_last_turn_ctrl_speed', '\\omega', ''],
+                ['l_pre_turn_ontime_angle_abs', '\\varphi', ''], ['ctrl_decision_f[], _b[]', 'v_{cmd}, \\delta', ''],
+                ['kp, kd, ka', 'k_p, k_d, k_a', '']],
+        ops: ['onTimer()', 'calc_driver_data()', 'calc_diff()', 'calc_ctrl_decision()', 'runToAimAngle()'],
+        at: 'iNavMagDSII/inav_mag_ds.cpp:133', parents: '{hsm}, {navframe}',
+        role: 'Navigation: the state machine, the speed ramp, the tracking law and rotation in place. There is one object of this class.',
+        members: [
+          ['#', 'Inherited from iNavFrame'],
+          ['m_pose', 'p_x,\\ p_y,\\ p_\\theta', 'Stored pose', 'Copied to and from {glob}'],
+          ['m_work_mode, m_work_state', '', 'Path, manual command or node action; start, run, brake or stop', ''],
+          ['#', 'Devices'],
+          ['m_steers[2]', '', 'Front wheel [0] and back wheel [1]', 'Pointers of type {steer}, set at :2520-2521'],
+          ['m_msgs[4]', '', 'Front, back, left and right tape sensor', 'Pointers of type {mag}, set at :2522-2523'],
+          ['front_mgs, back_mgs', '', 'Leading and trailing sensor for the current travel mode', 'Point into m_msgs[], :605-631'],
+          ['stop_mgs', '', 'Sensor at right angles to travel, read near the end of an edge', ':662-664'],
+          ['m_rfid_reader', '', 'Floor tag reader', 'Pointer of type {rfid}, set at :2524'],
+          ['#', 'Edge in progress'],
+          ['m_cur_path, m_next_path', 'L,\\ \\psi,\\ v_{edge}', 'Current and next edge', 'Shared pointers to {path}, from run_path()'],
+          ['m_cur_process', '', 'Segment phase: Step_Pre, Step_Run, Step_Over or Step_End', ''],
+          ['m_inner_move_mode', '', 'Travel mode: forward, backward, left or right', ''],
+          ['m_angle_base', '\\beta', 'Angle from the body\'s front to its travel axis', ''],
+          ['m_segment_mileage', 's', 'Distance travelled along the edge', 'calc_position()'],
+          ['#', 'Measured each tick'],
+          ['steer_rt_pos_dev[2]', '\\Delta s_f,\\ \\Delta s_b', 'Distance each wheel rolled in the tick', 'From m_position_r of {tongyi}, through getRtPosition()'],
+          ['steer_rt_speed[2], steer_rt_angle[2]', '', 'Measured wheel speed and steering angle', 'getRtSpeedAngle()'],
+          ['center_f[2], center_b[2]', '\\bar{m}', 'Filtered reading of the leading and trailing sensor', 'From data_cache[] of {hmag}, through getCenterData()'],
+          ['on_tap_f, on_tap_b', '\\bar{z}', 'Whether each of the two sensors is on the tape', 'Return value of getCenterData()'],
+          ['m_dis_diff[2]', 'e_{y,f},\\ e_{y,b}', 'Tape offset at the leading and trailing sensor', 'calc_diff()'],
+          ['m_angle_diff', 'e_\\theta', 'Heading error', 'calc_diff()'],
+          ['#', 'Speed along the edge'],
+          ['m_last_run_ctrl_speed', '\\bar{v}_t', 'Target travel speed', 'calc_run_speed()'],
+          ['m_run_speed_limit', 'v_{cruise}', 'Cruise speed for the edge, after the caps', ''],
+          ['m_end_part_speed_limit', 'v_{end}', 'Speed wanted at the end of the edge', ''],
+          ['m_decelerate_distance', 'd', 'Remaining distance at which braking starts', ''],
+          ['m_min_runspeed_limit', 'v_{min}', 'Lowest travel speed while moving', 'Key run_min_speed'],
+          ['m_run_accelerate_rate', 'a_{acc}', 'Rate at which the travel speed rises', 'Key run_speed_acc'],
+          ['m_run_decelerate_rate', 'a_{dec}', 'Rate at which it falls', 'Key run_speed_dec'],
+          ['m_run_decelerate_rate_over', 'a_{stop}', 'Second deceleration rate', 'Key run_speed_dec_over'],
+          ['m_final_stop_distance', 'd_{stop}', 'Final stop distance', 'Key run_stop_region'],
+          ['m_pre_stop_distance', 'd_{pre}', 'Pre-stop distance', 'Key pre_stop_distance'],
+          ['tag_pre_detect_dis', 'd_{tag}', 'Tag pre-detect distance', 'Key tag_pre_detect_dis'],
+          ['m_blind_dis', 'd_{blind}', 'Travel allowed with a tape sensor off the tape', 'Key blind_dis'],
+          ['stop_level', '\\kappa', 'Stop level: the argument of the last stop() call', ''],
+          ['#', 'Tracking law'],
+          ['kp, kd, ka', 'k_p,\\ k_d,\\ k_a', 'Gains on the lateral error, its change and the heading error', 'Keys kp, kd, ka'],
+          ['m_max_delta_diff', '\\Delta e_{y,max}', 'Limit on the change of the lateral error in one tick', 'Key max_delta_diff'],
+          ['dis_influence_factor', 'c_{y,max}', 'Limit on the lateral correction', 'Hardcoded'],
+          ['angle_influence_factor', 'c_{\\theta,max}', 'Limit on the heading correction', 'Hardcoded'],
+          ['#', 'Rotation in place'],
+          ['l_pre_turn_dir', '\\sigma', 'Direction of the turn', ''],
+          ['l_pre_turn_aim_angle_abs', '\\Theta', 'Angle to turn, fixed when the rotation starts', ''],
+          ['l_pre_turn_ontime_angle_abs', '\\varphi', 'Angle turned so far', 'Sum of the absolute heading increments'],
+          ['m_aim_head_angle', '\\theta_{tgt}', 'Target heading in a turn before an edge', ''],
+          ['m_last_turn_ctrl_speed', '\\omega', 'Yaw rate during rotation in place', 'calc_turn_speed()'],
+          ['m_min_turnspeed_limit', '\\omega_{min}', 'Creep rate near the target and during the tape search', 'Key turn_min_rate'],
+          ['m_max_turnspeed_limit', '\\omega_{max}', 'Largest yaw rate of a rotation in place', 'Key turn_max_rate'],
+          ['m_turn_accelerate_rate', '\\dot{\\omega}_{acc}', 'Rate at which the yaw rate rises', 'Key turn_rate_acc'],
+          ['m_turn_decelerate_rate', '\\dot{\\omega}_{dec}', 'Rate at which the yaw rate falls', 'Key turn_rate_dec'],
+          ['m_precise_stop_angle_region', '\\theta_{slow}', 'Remaining angle below which the rotation creeps', 'Key turn_stop_region'],
+          ['m_pre_stop_angle', '\\theta_{pre}', 'Angle before the target at which the tape search begins', 'Key pre_stop_angle'],
+          ['m_allow_turn_incream', '\\theta_{over}', 'Angle past the target at which the tape search is given up', 'Key allow_turn_incream'],
+          ['#', 'Wheel commands'],
+          ['ctrl_decision_f[2], ctrl_decision_b[2]', 'v_{cmd},\\ \\delta', 'For the front and back wheel: [0] the drive speed, [1] the steering angle', 'To m_aim_speed and m_aim_angle of {tongyi}, through updateAimSpeedAngle()'],
+          ['#', 'Geometry and signs, from the config'],
+          ['auto_f, auto_b', '\\rho', 'Where each wheel sits: a radius rho and an angle theta', 'Keys auto_f_rho, auto_f_theta, auto_b_rho, auto_b_theta'],
+          ['manual_f, manual_b', '\\delta_{rot}', 'A radius rho and an angle tau; tau sets the steering angle for a rotation', 'Keys manual_rho, manual_tau'],
+          ['mgs_distance_fb, mgs_distance_lr', '\\ell', 'Distance between the two sensors in use', 'Keys of the same names'],
+          ['steer_in_13', '', 'Which diagonal the wheels sit on', 'Key quadrant_13'],
+          ['Steer_F_Pos_Dir, Steer_B_Pos_Dir', '\\sigma_f,\\ \\sigma_b', 'Sign applied to each position count', 'Keys of the same names'],
+          ['Steer_F_Run_Dir, Steer_B_Run_Dir', '', 'Sign applied to each speed command', 'Keys of the same names'],
+          ['Angle_Direction_Upload', '\\sigma_\\theta', 'Sign applied to the heading increment in the turn before an edge', 'Key m_Angle_Direction_Upload'],
+          ['#', 'Not members: variables of the file inav_mag_ds.cpp'],
+          ['rt_bs', 'e_y', 'Tape error; rt_bs.normal is the lateral error', 'Copied to {glob} at :2087'],
+          ['rt_speed', '\\bar{v}_t,\\ \\omega', 'Commanded travel speed and yaw rate', 'Copied to {glob}'],
+          ['rotate_action', '\\theta_{tgt}', 'The rotate action at a node; its act_data is the target heading', 'Set by setRotateAction()']],
+        methods: [['onTimer()', 'Runs every tick and calls the function for the work mode'], ['run_path()', 'Takes over the current and the next edge'],
+                  ['calc_driver_data()', 'Reads both wheels and fills steer_rt_pos_dev[]'], ['calc_position()', 'Adds the distance travelled and places the pose on the edge'],
+                  ['calc_diff()', 'Computes the tape errors'], ['calc_run_speed()', 'The speed ramp'], ['calc_ctrl_decision()', 'The tracking law: fills ctrl_decision_f[] and _b[]'],
+                  ['runToAimAngle()', 'One tick of a rotation at a node'], ['preprocess_preTurnCtrl()', 'One tick of the turn before an edge'],
+                  ['loadParam()', 'Reads the config keys into the members']] },
+      steer: { name: 'SteerWheel', stereo: 'interface', x: 326, y: 118, w: 154, ops: ['getRtPosition()', 'updateAimSpeedAngle()'],
+        at: 'iPlat/device/motor_driver.h:115', parents: 'none',
+        role: 'Interface to one steered drive wheel, whatever its maker. Navigation only ever uses this type.',
+        members: [],
+        methods: [['getRtPosition()', 'Returns the position count and the distance per count'], ['getRtSpeedAngle()', 'Returns the measured speed in mm/s and the steering angle in degrees'],
+                  ['updateAimSpeedAngle()', 'Takes a drive speed in mm/s and a steering angle in degrees'], ['updateAimSpeedAngleRate()', 'Takes a drive speed and a steering rate']] },
+      tongyi: { name: 'TongYiSteerWheelII', x: 524, y: 118, w: 152,
+        attrs: [['m_position_r', 'N', 'N'], ['m_aim_speed', 'v_{cmd}', ''], ['m_aim_angle', '\\delta', ''], ['counts_2_mm', 'q_s', '']],
+        at: 'iElement/motor_driver/tongyi_steer_wheel.h:28', parents: '{steer}, {candev}',
+        role: 'Driver for one wheel: a traction drive and a steering drive on the CAN bus. There are two objects, "front" and "back".',
+        members: [
+          ['#', 'Reported by the drives'],
+          ['m_position_r', 'N_f,\\ N_b', 'Position count of the traction drive', 'From its frame, bytes 0 to 3. Read by {nav} through getRtPosition().'],
+          ['m_rt_speed', '', 'Measured speed of the traction drive, in 0.1 r/min', 'From the same frame, bytes 4 to 7'],
+          ['m_position_t', '', 'Position count of the steering drive, times Turn_Dir', 'From the steering drive\'s frame'],
+          ['m_status_r, m_status_t', '', 'Status word of each drive', ''],
+          ['m_last_time, m_last_time_t', '', 'When each drive last sent a frame', 'm_last_time is inherited from {candev}'],
+          ['#', 'Commanded by navigation'],
+          ['m_aim_speed', 'v_{cmd}', 'Drive speed to send, times Run_Dir', 'From ctrl_decision_f[0] or _b[0] of {nav}'],
+          ['m_aim_angle', '\\delta', 'Steering angle to send, clamped and times Turn_Dir', 'From ctrl_decision_f[1] or _b[1] of {nav}'],
+          ['#', 'From the config'],
+          ['node_id_run, node_id_turn', '', 'CAN address of the traction and the steering drive', 'Keys of the same names'],
+          ['m_diameter', 'D_w', 'Diameter of the drive wheel', 'Key diameter'],
+          ['m_gear_ratio_r, m_gear_ratio_t', 'n_r,\\ n_t', 'Traction and steering reduction', 'Keys gear_ratio_r, gear_ratio_t'],
+          ['m_cycle_pulse_r, m_cycle_pulse_t', 'N_{rev}', 'Counts per motor turn', 'Keys cycle_pulse_r, cycle_pulse_t'],
+          ['m_min_angle, m_max_angle', '\\delta_{max}', 'Steering angle limits', 'Keys min_angle, max_angle'],
+          ['m_Run_Dir, m_Turn_Dir', '', 'Signs applied to the speed command and to the steering angle and count', 'Keys Run_Dir, Turn_Dir'],
+          ['#', 'Computed once'],
+          ['counts_2_mm', 'q_s', 'Distance the wheel rolls per position count', 'tongyi_steer_wheel.cpp:718'],
+          ['mmps_2_dec', '', 'Drive speed units per mm/s', ':717'],
+          ['degree_2_inc', '', 'Steering counts per degree', ':721']],
+        methods: [['dealCanFrame()', 'Decodes each frame from the two drives'], ['getRtPosition()', 'Returns m_position_r and counts_2_mm'],
+                  ['updateAimSpeedAngle()', 'Stores m_aim_speed and m_aim_angle; sends nothing'], ['flushCtrlData()', 'Sends the stored targets to the drives. The application\'s timer calls it.']] },
+      mag: { name: 'MagSensor', stereo: 'interface', x: 326, y: 228, w: 154, ops: ['getCenterData()'],
+        at: 'iPlat/device/magsensor.h:23', parents: 'none',
+        role: 'Interface to one tape sensor. MagTapeSensor is a second name for the same type.',
+        members: [],
+        methods: [['getCenterData()', 'Gives the filtered reading and returns whether the sensor is on the tape'], ['getOriginData()', 'Gives the latest unfiltered reading'],
+                  ['has_fork()', 'Whether a second strip is seen']] },
+      hmag: { name: 'HinsonMagTapeSensor', x: 524, y: 228, w: 152,
+        attrs: [['data_cache[5]', '\\tilde{m}', ''], ['lost_tap_cache[5]', 'z', 'z'], ['gain', 'g', 'g']],
+        at: 'iElement/magsensors/hinson_mgs.h:18', parents: '{mag}, {candev}',
+        role: 'Driver for one tape sensor. There are four objects: "front", "back", "left" and "right".',
+        members: [['data_cache[5]', '\\tilde{m}', 'The last five readings as stored: the position, or 0 when no tape was seen', 'From the sensor\'s frame, bytes 2 and 3'],
+                  ['lost_tap_cache[5]', 'z', 'For the same five frames: 1 if no tape was seen', 'The opposite of the tape-seen flag'],
+                  ['cache_index', '', 'Which of the five places is written next', ''],
+                  ['gain', 'g', 'Offset added to the reading', 'Key gain'],
+                  ['negative_dir', '', 'Whether the reading is negated', 'Config'],
+                  ['node_id', '', 'CAN address of the sensor', 'Key node_id'],
+                  ['m_last_time', '', 'When the sensor last sent a good frame', 'Inherited from {candev}']],
+        methods: [['dealCanFrame()', 'Decodes one frame and stores the reading'], ['getCenterData()', 'Median filter over the five readings, plus the offset. Read by {nav}.'],
+                  ['isAlive()', 'Whether frames still arrive']] },
+      rfid: { name: 'RfidIface', stereo: 'interface', x: 326, y: 326, w: 154, ops: ['getLastIDAngle()'],
+        at: 'iPlat/device/rfid.h:28', parents: 'none',
+        role: 'Interface to the floor tag reader.',
+        members: [],
+        methods: [['getLastIDAngle()', 'Gives the id and angle of a newly read tag'], ['getLastID()', 'Gives the id only'], ['getLastAngle()', 'Gives the angle only']] },
+      hrfid: { name: 'HinsonRfidReader', x: 524, y: 326, w: 152,
+        attrs: [['m_last_id'], ['last_angle_', '\\theta_{tag}', ''], ['angle_correct', '\\theta_{off}', '']],
+        at: 'GalaxyBattleShip/hinson_rfid.h:14', parents: '{rfid}',
+        role: 'Driver for the tag reader, on a serial port. There is one object.',
+        members: [['m_last_id', '', 'Id of the last tag read', ''],
+                  ['last_angle_', '\\theta_{tag}', 'Angle the reader reports for that tag, after the offset', 'Read by {nav} in tagDetectProcess()'],
+                  ['angle_correct', '\\theta_{off}', 'Offset added to the angle', 'Key angle_correct'],
+                  ['new_data_flag, new_data_flag_angle_', '', 'Whether a tag was read since the last query', ''],
+                  ['m_serial', '', 'The serial port', '']],
+        methods: [['recvData()', 'Decodes the bytes from the serial port'], ['getLastIDAngle()', 'Gives the id and angle once per new tag']] },
+      path: { name: 'IMainPath', stereo: 'struct', x: 16, y: 470, w: 130, attrs: [['node[2]'], ['length', 'L', 'L'], ['max_speed', 'v_{edge}', '']],
+        at: 'iPlat/api/api_data.h:171', parents: 'none',
+        role: 'One edge of an order, as navigation receives it.',
+        members: [['node[2]', '', 'Start node [0] and end node [1]', ''],
+                  ['node[i].x, node[i].y', 'x_0, y_0,\\ x_1, y_1', 'Node position in the map', 'From the order'],
+                  ['node[i].dir_angle', '\\psi,\\ \\psi_1', 'Direction of the edge at that node', ''],
+                  ['node[i].theta, has_theta', '\\theta_{node}', 'Heading the order asks for at the node, if any', ''],
+                  ['node[i].tag_id', '', 'Id of the floor tag at the node', ''],
+                  ['length', 'L', 'Length of the edge', ''],
+                  ['max_speed', 'v_{edge}', 'Speed the edge asks for', ''],
+                  ['type', '', 'Line, arc or Bezier curve', '']],
+        methods: [] },
+      glob: { name: 'Global_<T>', stereo: 'template', x: 176, y: 470, w: 150, attrs: [['m_rdata : T']], ops: ['Get(), Set()'],
+        at: 'iPlat/itools/iutility.h:210', parents: 'none',
+        role: 'One shared value of type T for the whole program, behind a lock. Navigation uses four: Global_<IPose>, Global_<ISpeed>, Global_<IBias> and Global_<IMoveMode>.',
+        members: [['m_rdata', '', 'The shared value. There is one per type T, not one per object.', ''],
+                  ['m_mtxrt', '', 'The lock', ''],
+                  ['#', 'The four that navigation uses'],
+                  ['Global_<IPose>', 'p_x,\\ p_y,\\ p_\\theta', 'Shared copy of the pose', 'Written by {nav} and {project}; read by the API'],
+                  ['Global_<ISpeed>', '\\bar{v}_t,\\ \\omega', 'Commanded travel speed and yaw rate', 'Written by {nav}'],
+                  ['Global_<IBias>', 'e_y,\\ e_\\theta', 'Tape error', 'Written by {nav}'],
+                  ['Global_<IMoveMode>', '', 'Travel type and base angle', 'Written by {nav}']],
+        methods: [['Get()', 'Copies the shared value out'], ['Set()', 'Replaces the shared value']] },
+      project: { name: 'Project', x: 366, y: 470, w: 120,
+        at: 'GalaxyBattleShip/project.h:54', parents: '{hsm}, IPrj (not drawn)',
+        role: 'The application. It turns an order into edges, calls navigation, handles relocation from a tag, and runs the timer that sends the wheel commands.',
+        members: [],
+        methods: [['iplat::GetNavObj().run_path()', 'Hands navigation the current and next edge (project.cpp:1357)'],
+                  ['iplat::GetSteerModule() and two more', 'Give navigation its device pointers from {hw} (project.cpp:3651-3668)'],
+                  ['flushCtrlData() on both wheels', 'Sends the stored wheel commands (project.cpp:565-566)']] },
+      hw: { name: 'HardwarePtr', stereo: 'singleton', x: 642, y: 456, w: 174, attrs: [['steer_wheel[2]'], ['mgs[4]'], ['rfid_reader']],
+        at: 'GalaxyBattleShip/hardware_ptr.h:71', parents: 'none',
+        role: 'The one object that creates and holds every device driver.',
+        members: [['steer_wheel[2]', '', 'The front and back wheel drivers', 'Two objects of {tongyi}, created at hardware_ptr.cpp:74-75'],
+                  ['mgs[4]', '', 'The front, back, left and right tape sensor drivers', 'Four objects of {hmag}, :64-67'],
+                  ['rfid_reader', '', 'The tag reader driver', 'One object of {hrfid}, :69']],
+        methods: [['get_instance()', 'Returns the one object']] }
+    };
+    // Relations. kind: gen (inherits), comp (creates and holds), assoc (holds a pointer), dep (calls).
+    // pts: the line, from the class at the tail to the class at the head. label: [text, x, y, anchor].
+    var R = [
+      { kind: 'gen', pts: [[56, 110], [56, 59]] },
+      { kind: 'gen', pts: [[171, 110], [171, 86]] },
+      { kind: 'comp', pts: [[226, 40], [326, 40]], labels: [['m_pose', 280, 34, 'middle'], ['1', 319, 53, 'end']] },
+      { kind: 'dep', pts: [[634, 34], [696, 34]], labels: [['calls', 664, 28, 'middle']] },
+      { kind: 'assoc', pts: [[230, 160], [326, 160]], labels: [['m_steers', 276, 154, 'middle'], ['2', 317, 173, 'end']] },
+      { kind: 'assoc', pts: [[230, 262], [326, 262]], labels: [['m_msgs', 276, 256, 'middle'], ['4', 317, 275, 'end']] },
+      { kind: 'assoc', pts: [[230, 360], [326, 360]], labels: [['m_rfid_reader', 276, 354, 'middle'], ['1', 317, 373, 'end']] },
+      { kind: 'gen', pts: [[524, 136], [480, 136]] },
+      { kind: 'gen', pts: [[524, 246], [480, 246]] },
+      { kind: 'gen', pts: [[524, 344], [480, 344]] },
+      { kind: 'gen', pts: [[676, 130], [756, 130], [756, 82]] },
+      { kind: 'gen', pts: [[676, 240], [756, 240], [756, 130]], join: true },
+      { kind: 'comp', pts: [[712, 456], [712, 196], [676, 196]], labels: [['2', 682, 190, 'start']] },
+      { kind: 'comp', pts: [[712, 290], [676, 290]], join: true, labels: [['4', 682, 284, 'start']] },
+      { kind: 'comp', pts: [[712, 388], [676, 388]], join: true, labels: [['1', 682, 382, 'start']] },
+      { kind: 'assoc', pts: [[40, 418], [40, 470]], labels: [['m_cur_path,', 47, 437, 'start'], ['m_next_path', 47, 450, 'start']] },
+      { kind: 'dep', pts: [[200, 418], [200, 470]], labels: [['Get(), Set()', 207, 462, 'start']] },
+      { kind: 'dep', pts: [[426, 470], [426, 408], [230, 408]], labels: [['run_path(), stop()', 240, 402, 'start']] },
+      { kind: 'dep', pts: [[366, 492], [326, 492]] },
+      { kind: 'dep', pts: [[486, 492], [642, 492]], labels: [['get_instance()', 564, 486, 'middle']] }
+    ];
+    var KINDS = { gen: 'Inherits', comp: 'Creates and holds', assoc: 'Holds a pointer to', dep: 'Calls' };
+    var st = { sel: 'nav', show: 'all' };
+
+    fig.appendChild(H('h4', {}, 'Classes of the navigation code and its devices'));
+    var svg = S('svg', { viewBox: '0 0 832 570', role: 'img',
+                         'aria-label': 'UML class diagram: INavMagDS, its two base classes, the three device interfaces, their drivers, and the objects that create and connect them' });
+    var gRel = S('g'), gBox = S('g');
+    svg.appendChild(gRel); svg.appendChild(gBox);
+    fig.appendChild(svg);
+
+    // box geometry
+    var NAME_H = 22, STEREO_H = 12, LINE_H = 15, PAD = 8;
+    Object.keys(C).forEach(function (id) {
+      var c = C[id];
+      c.id = id; c.attrs = c.attrs || []; c.ops = c.ops || [];
+      c.headH = NAME_H + (c.stereo ? STEREO_H : 0);
+      c.attrH = c.attrs.length ? c.attrs.length * LINE_H + PAD : 0;
+      c.opH = c.ops.length ? c.ops.length * LINE_H + PAD : 0;
+      c.h = c.headH + c.attrH + c.opH + (c.attrs.length || c.ops.length ? 0 : 6);
+    });
+    function head(kind, p, q) {   // the UML end mark at p, for a line that arrives from q
+      var a = Math.atan2(p[1] - q[1], p[0] - q[0]), co = Math.cos(a), si = Math.sin(a);
+      function pt(l, t) { return fmt(p[0] - l * co + t * si, 1) + ',' + fmt(p[1] - l * si - t * co, 1); }
+      if (kind === 'gen') return S('path', { d: 'M' + pt(0, 0) + ' L' + pt(13, 7) + ' L' + pt(13, -7) + ' Z', class: 'f-card s-ink', 'stroke-width': 1.5 });
+      return S('path', { d: 'M' + pt(10, 5) + ' L' + pt(0, 0) + ' L' + pt(10, -5), class: 'f-none s-ink', 'stroke-width': 1.5 });
+    }
+    function diamond(p, q) {      // the filled diamond at p, for a line that leaves towards q
+      var a = Math.atan2(q[1] - p[1], q[0] - p[0]), co = Math.cos(a), si = Math.sin(a);
+      function pt(l, t) { return fmt(p[0] + l * co - t * si, 1) + ',' + fmt(p[1] + l * si + t * co, 1); }
+      return S('path', { d: 'M' + pt(0, 0) + ' L' + pt(8, 5) + ' L' + pt(16, 0) + ' L' + pt(8, -5) + ' Z', class: 'f-ink s-ink', 'stroke-width': 1 });
+    }
+    function drawRelations() {
+      gRel.textContent = '';
+      R.forEach(function (r) {
+        var g = S('g', { opacity: st.show === 'all' || st.show === r.kind ? 1 : 0.12 }), n = r.pts.length;
+        g.appendChild(S('polyline', { points: r.pts.map(function (p) { return p[0] + ',' + p[1]; }).join(' '), class: 'f-none s-ink',
+                                      'stroke-width': 1.5, 'stroke-dasharray': r.kind === 'dep' ? '6 4' : '' }));
+        if (r.kind === 'comp') { if (!r.join) g.appendChild(diamond(r.pts[0], r.pts[1])); }
+        else if (!r.join) g.appendChild(head(r.kind, r.pts[n - 1], r.pts[n - 2]));
+        if (r.join) g.appendChild(S('circle', { cx: r.pts[r.kind === 'comp' ? 0 : n - 1][0], cy: r.pts[r.kind === 'comp' ? 0 : n - 1][1], r: 2.4, class: 'f-ink' }));
+        (r.labels || []).forEach(function (l) {
+          g.appendChild(S('text', { x: l[1], y: l[2], 'text-anchor': l[3], class: 'mono', style: 'font-size:10.5px' }, [l[0]]));
+        });
+        gRel.appendChild(g);
+      });
+    }
+    function drawBoxes() {
+      gBox.textContent = '';
+      Object.keys(C).forEach(function (id) {
+        var c = C[id], sel = st.sel === id, g = S('g', { tabindex: 0, role: 'button', 'aria-label': 'Class ' + c.name, 'data-class': id });
+        g.style.cursor = 'pointer';
+        g.appendChild(S('rect', { x: c.x, y: c.y, width: c.w, height: c.h, class: 'f-card ' + (sel ? 's-accent' : 's-ink'), 'stroke-width': sel ? 2.6 : 1.4 }));
+        g.appendChild(S('rect', { x: c.x, y: c.y, width: c.w, height: c.headH, class: sel ? 'f-accent' : 'f-primary', opacity: sel ? 0.2 : 0.1 }));
+        var y = c.y;
+        if (c.stereo) g.appendChild(S('text', { x: c.x + c.w / 2, y: y + 12, 'text-anchor': 'middle', style: 'font-size:10px' }, ['«' + c.stereo + '»']));
+        var nm = S('text', { x: c.x + c.w / 2, y: y + c.headH - 7, 'text-anchor': 'middle', class: 'strong', style: 'font-size:12.5px' }, [c.name]);
+        if (c.stereo === 'abstract' || c.stereo === 'interface') nm.setAttribute('font-style', 'italic');
+        g.appendChild(nm);
+        y += c.headH;
+        [[c.attrs, c.attrH], [c.ops.map(function (o) { return [o]; }), c.opH]].forEach(function (part) {
+          if (!part[0].length) return;
+          g.appendChild(S('line', { x1: c.x, y1: y, x2: c.x + c.w, y2: y, class: 's-ink', 'stroke-width': 1 }));
+          part[0].forEach(function (a, i) {
+            var ly = y + PAD / 2 + (i + 1) * LINE_H - 4;
+            g.appendChild(S('text', { x: c.x + 7, y: ly, class: 'mono', style: 'font-size:10.5px' }, [a[0]]));
+            if (a[1]) g.appendChild(mathLabel(a[1], c.x + c.w - 6, ly, { size: 12, anchor: 'end', bg: false, color: 'var(--ink)', plain: a[2] || '' }));
+          });
+          y += part[1];
+        });
+        g.addEventListener('click', function () { pick(id); });
+        g.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(id); } });
+        gBox.appendChild(g);
+      });
+    }
+    function mark(kind) {
+      var line = '<line x1="2" y1="7" x2="' + (kind === 'gen' ? 31 : 44) + '" y2="7" stroke="currentColor" stroke-width="1.5"' +
+        (kind === 'dep' ? ' stroke-dasharray="5 3"' : '') + '/>';
+      var end = kind === 'gen' ? '<path d="M44,7 L31,1 L31,13 Z" fill="none" stroke="currentColor" stroke-width="1.5"/>'
+        : kind === 'comp' ? '<path d="M2,7 L10,2.5 L18,7 L10,11.5 Z" fill="currentColor"/>'
+        : '<path d="M35,2.5 L44,7 L35,11.5" fill="none" stroke="currentColor" stroke-width="1.5"/>';
+      return '<svg viewBox="0 0 46 14" aria-hidden="true">' + line + end + '</svg>';
+    }
+    fig.appendChild(H('div', { class: 'legend uml-legend', html:
+      '<span>' + mark('gen') + 'Inherits from the class at the triangle</span>' +
+      '<span>' + mark('comp') + 'The class at the diamond creates and holds the other</span>' +
+      '<span>' + mark('assoc') + 'Holds a pointer to: the member\'s name, and how many</span>' +
+      '<span>' + mark('dep') + 'Calls</span>' +
+      '<span><span class="sw" style="color:var(--accent);border-top-width:3px"></span>The selected class</span>' }));
+    figCaption(fig, 'UML class diagram of the navigation code. Each box is a class: its name, the members these notes use most ' +
+      'with their symbols, and its main functions. Names in italics are interfaces: types that only list functions. ' +
+      '<code>INavMagDS</code> holds pointers of the interface types, and the drivers on the right supply the code behind them. ' +
+      'Classes outside navigation and its devices are left out, and so are <code>Project</code>\'s own base classes. ' +
+      'Click a class to list its members under the drawing.');
+
+    var selClass = select('Class', Object.keys(C).map(function (id) { return [id, C[id].name]; }), st.sel, function (v) { pick(v); });
+    var selEl = selClass.querySelector('select');
+    fig.appendChild(H('div', { class: 'controls' }, [
+      selClass,
+      select('Relations shown', [['all', 'All'], ['gen', 'Inheritance only'], ['comp', 'Creates and holds'], ['assoc', 'Holds a pointer to'], ['dep', 'Calls']],
+        st.show, function (v) { st.show = v; drawRelations(); })
+    ]));
+    var cardEl = H('div', { class: 'uml-card' });
+    fig.appendChild(cardEl);
+    fig.appendChild(H('p', { class: 'note', html: 'Read from the class declarations. A line reference that starts with a colon is in ' +
+      '<code>iNavMagDSII/inav_mag_ds.cpp</code>. Members that these notes do not use are left out of the lists.' }));
+
+    function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+    function rich(s) {   // escape, then turn {id} into a button that selects that class
+      return esc(s).replace(/\{(\w+)\}/g, function (m, id) {
+        return C[id] ? '<button type="button" class="uml-link" data-goto="' + id + '">' + esc(C[id].name) + '</button>' : m;
+      });
+    }
+    function related(id) {
+      var out = [];
+      function has(c, p) { return p[0] >= c.x - 1 && p[0] <= c.x + c.w + 1 && p[1] >= c.y - 1 && p[1] <= c.y + c.h + 1; }
+      function at(p) { return Object.keys(C).filter(function (k) { return has(C[k], p); })[0]; }
+      R.forEach(function (r) {
+        var tail = r.tail || at(r.pts[0]), headId = r.head || at(r.pts[r.pts.length - 1]);
+        if (tail === id && headId) { if (r.kind !== 'gen') out.push(KINDS[r.kind] + ' {' + headId + '}'); }
+        else if (headId === id && tail) out.push({ gen: 'Inherited by', comp: 'Created and held by', assoc: 'Pointed to by', dep: 'Called by' }[r.kind] + ' {' + tail + '}');
+      });
+      return out;
+    }
+    // The two branches that join another line start or end on that line, not on a box.
+    R[11].head = 'candev'; R[13].tail = 'hw'; R[14].tail = 'hw';
+    function renderCard() {
+      var c = C[st.sel];
+      if (mathOn() && MathJax.typesetClear) MathJax.typesetClear([cardEl]);
+      var h = '<div class="uml-head">' + (c.stereo ? '<span class="uml-stereo">«' + c.stereo + '»</span>' : '') +
+        '<b>' + esc(c.name) + '</b><span class="uml-at"><code>' + esc(c.at) + '</code></span></div>' +
+        '<p class="uml-role">' + rich(c.role) + '</p>' +
+        '<p class="uml-rel"><b>Inherits from:</b> ' + rich(c.parents) + '. <b>Other lines in the diagram:</b> ' + rich(related(c.id).join('; ')) + '.</p>';
+      if (c.members.length) {
+        h += '<div class="table-wrap"><table class="uml-members"><thead><tr><th>Member</th><th>Symbol</th><th>What it holds</th><th>Set from, or goes to</th></tr></thead><tbody>' +
+          c.members.map(function (m) {
+            if (m[0] === '#') return '<tr class="grp"><td colspan="4">' + esc(m[1]) + '</td></tr>';
+            return '<tr><td><code>' + esc(m[0]) + '</code></td><td>' + (m[1] ? '\\(' + m[1] + '\\)' : '') + '</td><td>' + rich(m[2]) + '</td><td>' + rich(m[3]) + '</td></tr>';
+          }).join('') + '</tbody></table></div>';
+      } else {
+        h += '<p class="uml-rel">No data members: this type only lists functions.</p>';
+      }
+      if (c.methods.length) {
+        h += '<div class="table-wrap"><table class="uml-members"><thead><tr><th>Function</th><th>What it does</th></tr></thead><tbody>' +
+          c.methods.map(function (m) { return '<tr><td><code>' + esc(m[0]) + '</code></td><td>' + rich(m[1]) + '</td></tr>'; }).join('') +
+          '</tbody></table></div>';
+      }
+      cardEl.innerHTML = h;
+      if (mathOn() && MathJax.typesetPromise) MathJax.typesetPromise([cardEl]).catch(function () {});
+    }
+    cardEl.addEventListener('click', function (ev) {
+      var b = ev.target.closest('[data-goto]');
+      if (b) pick(b.getAttribute('data-goto'));
+    });
+    function pick(id) { st.sel = id; selEl.value = id; drawBoxes(); renderCard(); }
+    function draw() { drawRelations(); drawBoxes(); renderCard(); }
+    draw();
+    afterMath(draw);
+  };
+
+  // ------------------------------------------------------------------ call tree of one navigation tick
+  W['call-tree-tick'] = function (fig) {
+    var DS = sy('Δs', 'f') + ', ' + sy('Δs', 'b');
+    // A node: fn (the function), at (where it is defined or called), why (html), cond (the test that selects it),
+    // hit (this is calc_driver_data), reads (what it does with the wheel travel), mode, detail (hidden in the short view).
+    var TREE = { fn: 'I_NAV_TIMER_SIG', at: 'every 20 ms', why: 'The navigation timer\'s event, set up at <code>:2527-2528</code>', event: true, kids: [
+      { fn: 'INavMagDS::base()', at: ':2533', why: 'The state machine\'s one state. It handles this event only.', kids: [
+        { fn: 'onTimer()', at: ':2554', why: 'Picks one of three functions by the work mode', kids: [
+          { mode: 'path', cond: 'Work mode: path', fn: 'onTimerPath()', at: ':3246', why: 'Driving an edge of an order', kids: [
+            { hit: true, fn: 'calc_driver_data()', at: 'called at :3250', why: 'First line. Runs whether or not there is an edge.' },
+            { cond: 'An edge is set', fn: 'onTimerPathRun()', at: ':3268', why: 'Picks by the segment phase. <code>onTimerPathStop()</code> (<code>:3302</code>) calls the same function.', kids: [
+              { cond: 'Step_Pre', fn: 'auto_run_preprocessing()', at: ':673', why: 'The turn before an edge, in four steps', kids: [
+                { cond: 'Step 0', fn: 'preprocess_stopStable()', at: ':960', reads: 'standstill test (<code>:963-964</code>)' },
+                { cond: 'Step 1', fn: 'preprocess_adjSteer2RotateState()', at: ':976', why: 'Turns the wheels for a rotation', detail: true },
+                { cond: 'Step 2', fn: 'preprocess_preTurnCtrl()', at: ':1001', reads: 'heading ' + sy('p', 'θ') + ' and angle turned ' + sy('φ') + ' (<code>:1027-1039</code>); standstill tests (<code>:1069-1070</code>, <code>:1115-1116</code>)' },
+                { cond: 'Step 3', fn: 'preprocess_adjSteer2RunState()', at: ':1225', why: 'Turns the wheels back for driving', detail: true }
+              ] },
+              { cond: 'Step_Run', fn: 'auto_run_running()', at: ':1238', reads: 'distance along the edge ' + sy('s') + ' (<code>:1242</code>)', kids: [
+                { fn: 'tagDetectProcess()', at: 'called at :1250', detail: true }, { fn: 'calc_position()', at: 'called at :1252', why: 'Takes the distance from <code>:1242</code>', detail: true },
+                { fn: 'calc_diff()', at: 'called at :1259', detail: true }, { fn: 'calc_run_speed()', at: 'called at :1299', detail: true },
+                { fn: 'calc_ctrl_decision()', at: 'called at :1301', detail: true }
+              ] },
+              { cond: 'Step_Over', fn: 'auto_run_overprocessing()', at: ':2207', reads: 'distance along the edge ' + sy('s') + ' (<code>:2213</code>); standstill test (<code>:2236</code>)' },
+              { cond: 'Step_End', fn: 'auto_run_endprocessing()', at: ':2195', why: 'Marks the edge complete', detail: true },
+              { cond: 'Then, in every phase', fn: 'updateAimSpeedAngle() on both wheels', at: ':3290-3291', why: 'Stores the wheel commands in the wheel drivers', detail: true }
+            ] },
+            { cond: 'No edge', fn: 'updateAimSpeedAngle(0, …) on both wheels', at: ':3261-3262', why: 'Commands zero speed. The wheel travel just computed is not used.', detail: true }
+          ] },
+          { mode: 'act', cond: 'Work mode: node action', fn: 'onTimerAction()', at: ':2899', why: 'Rotating in place at a node', kids: [
+            { hit: true, fn: 'calc_driver_data()', at: 'called at :2903', why: 'First line. Runs whether or not an action is active.' },
+            { cond: 'An action is active', fn: 'processRotateAction()', at: ':2925', why: 'Three steps: wheels to the rotation angle, rotate, wheels back', kids: [
+              { cond: 'Step 2', fn: 'runToAimAngle()', at: ':3009, called at :2954', reads: 'heading ' + sy('p', 'θ') + ' and angle turned ' + sy('φ') + ' (<code>:3036-3049</code>); standstill tests (<code>:3074-3075</code>, <code>:3122-3123</code>)' }
+            ] },
+            { cond: 'Then, if an action is active', fn: 'updateAimSpeedAngle() on both wheels', at: ':2917-2918', why: 'Stores the wheel commands in the wheel drivers', detail: true }
+          ] },
+          { mode: 'cmd', cond: 'Work mode: manual command', fn: 'onTimerCommand()', at: ':2576', why: 'Driving by joystick or panel', kids: [
+            { hit: true, fn: 'calc_driver_data()', at: 'called at :2578', why: 'First line' },
+            { cond: 'Running or starting', fn: 'onTimerCommandRun()', at: ':2586', why: 'Does not read the wheel travel' },
+            { cond: 'Otherwise', fn: 'onTimerCommandStop()', at: ':2770', why: 'Does not read the wheel travel' }
+          ] },
+          { mode: 'none', cond: 'Any other value', fn: 'No call', at: ':2570-2574', why: 'Sets the work mode to manual command and returns. <code>calc_driver_data()</code> does not run on this tick.', detail: true, plain: true }
+        ] }
+      ] }
+    ] };
+    var MODES = { all: 'All three', path: 'Path: driving an edge', act: 'Node action: rotating at a node', cmd: 'Manual command' };
+    var SUMMARY = {
+      path: ['onTimerPath()', ':3250', 'By phase: <code>preprocess_stopStable()</code>, <code>preprocess_preTurnCtrl()</code>, <code>auto_run_running()</code>, <code>auto_run_overprocessing()</code>'],
+      act: ['onTimerAction()', ':2903', '<code>runToAimAngle()</code>'],
+      cmd: ['onTimerCommand()', ':2578', 'Nothing']
+    };
+    var st = { mode: 'all', detail: 'short' };
+
+    fig.appendChild(H('h4', {}, 'One navigation tick: where calc_driver_data runs and who reads its result'));
+    var holder = H('div', { class: 'ct-holder' });
+    fig.appendChild(holder);
+    fig.appendChild(H('div', { class: 'legend', html:
+      '<span><span class="ct-key hit"></span><code>calc_driver_data()</code></span>' +
+      '<span><span class="ct-key read"></span>Reads the wheel travel ' + DS + ' that it stored</span>' +
+      '<span><span class="ct-tag cond">Label</span>The test that selects the call</span>' }));
+    figCaption(fig, 'The call tree of one navigation tick, top to bottom: each function calls the ones indented under it. ' +
+      '<code>calc_driver_data()</code> is the first call in each work mode\'s function, so it runs once per tick and before ' +
+      'every function that reads the wheel travel. Line references are in <code>iNavMagDSII/inav_mag_ds.cpp</code>.');
+    fig.appendChild(H('div', { class: 'controls' }, [
+      select('Work mode', Object.keys(MODES).map(function (k) { return [k, MODES[k]]; }), st.mode, function (v) { st.mode = v; draw(); }),
+      select('Detail', [['short', 'calc_driver_data and its readers'], ['full', 'Every call in the tick']], st.detail, function (v) { st.detail = v; draw(); })
+    ]));
+    var table = H('table', { class: 'readout' });
+    fig.appendChild(H('div', { class: 'table-wrap' }, table));
+    fig.appendChild(H('p', { class: 'note', html: 'Read from the code. All of this runs on one thread, the event thread; ' + figRef('call-stacks-threads') +
+      ' shows the other threads involved.' }));
+
+    function keep(n) {   // whether the node, or anything under it, is shown
+      if (n.mode && st.mode !== 'all' && n.mode !== st.mode) return false;
+      if (st.detail === 'full' || !n.detail) return true;
+      return (n.kids || []).some(keep);
+    }
+    function node(n) {
+      var cls = 'ct-frame' + (n.hit ? ' hit' : '') + (n.reads ? ' read' : '') + (n.event ? ' event' : '');
+      var parts = [];
+      if (n.cond) parts.push(H('span', { class: 'ct-tag cond' }, n.cond));
+      parts.push(n.plain ? H('b', {}, n.fn) : H('code', {}, n.fn));
+      parts.push(H('span', { class: 'ct-at' }, n.at));
+      if (n.reads) parts.push(H('span', { class: 'ct-why', html: '<b>Reads ' + DS + ':</b> ' + n.reads }));
+      else if (n.why) parts.push(H('span', { class: 'ct-why', html: n.why }));
+      var li = H('li', {}, [H('div', { class: cls }, parts)]);
+      var kids = (n.kids || []).filter(keep);
+      if (kids.length) li.appendChild(H('ul', {}, kids.map(node)));
+      return li;
+    }
+    function draw() {
+      holder.textContent = '';
+      holder.appendChild(H('ul', { class: 'calltree' }, [node(TREE)]));
+      var keys = st.mode === 'all' ? ['path', 'act', 'cmd'] : [st.mode];
+      table.innerHTML = '<tr><th>Work mode</th><th>Called from</th><th>At</th><th>Its result is then read by</th></tr>' +
+        keys.map(function (k) {
+          return '<tr><td>' + MODES[k].split(':')[0] + '</td><td><code>' + SUMMARY[k][0] + '</code></td><td><code>' + SUMMARY[k][1] +
+            '</code></td><td>' + SUMMARY[k][2] + '</td></tr>';
+        }).join('');
+    }
+    draw();
+  };
+
+  // ------------------------------------------------------------------ the four threads around the encoder count
+  W['call-stacks-threads'] = function (fig) {
+    // share: [kind, 'w' or 'r', text]. kind picks the colour: q the event queue, n the position count, c the wheel command.
+    var THREADS = [
+      { name: 'Timer thread', sub: 'A loop that sleeps 1 ms', frames: [
+        ['Loop: sleep 1 ms', 'iPlat/src/iplat.cpp:140-144', 'Started with the refresh thread. It has no name in the code.'],
+        ['iplat_timer::timeOut(1)', 'iPlat/src/itimer.cpp:36', 'Adds 1 ms to every timer. The navigation timer is due after 20 calls.'],
+        ['insert_supper_event()', 'iPlat/src/ievent.cpp:104', 'Puts <code>I_NAV_TIMER_SIG</code> at the front of the queue', ['q', 'w', 'event queue']]
+      ] },
+      { name: 'Event thread', sub: 'Named EventThread: handles one event at a time', frames: [
+        ['event_deque::dispatchEvent()', 'iPlat/src/ievent.cpp:137', 'Waits for an event and hands it to every state machine that asked for it', ['q', 'r', 'event queue']],
+        ['IHsm::dispatch()', 'iPlat/src/ihsm.cpp:65', 'Passes the event to the current state'],
+        ['INavMagDS::base()', ':2533', ''],
+        ['onTimer()', ':2554', 'Picks one function by the work mode'],
+        ['onTimerPath(), onTimerAction() or onTimerCommand()', ':3246, :2899, :2576', ''],
+        ['calc_driver_data()', ':1903', 'The first call in each of the three', null, 'hit'],
+        ['TongYiSteerWheelII::getRtPosition()', 'iElement/src/tongyi_steer_wheel.cpp:59', 'Returns the count as it is at that moment. No lock.', ['n', 'r', 'm_position_r']],
+        ['Later in the same tick: updateAimSpeedAngle()', 'tongyi_steer_wheel.cpp:30', 'Stores the wheel command. Sends nothing.', ['c', 'w', 'm_aim_speed, m_aim_angle'], 'later']
+      ] },
+      { name: 'Fast IO thread', sub: 'Named HF_IO_Thread: wakes when a CAN frame arrives', frames: [
+        ['RecvIOThread_HF()', 'iPlat/src/multiplexing_io.cpp:58', 'Waits on the CAN sockets'],
+        ['CanBus::dealCanBusData()', 'iPlat/src/ican_bus.cpp:66', 'Reads one frame and looks up who registered its identifier'],
+        ['TongYiSteerWheelII::dealCanFrame()', 'tongyi_steer_wheel.cpp:67', 'Called for the identifiers the wheel driver registered'],
+        ['decoderRealTimeSpeed()', 'tongyi_steer_wheel.cpp:206', 'Bytes 0 to 3 of the drive\'s frame become the count', ['n', 'w', 'm_position_r']]
+      ] },
+      { name: 'Refresh thread', sub: 'Named RefreshThread: woken every 50 ms by the application\'s timer', frames: [
+        ['iplat::refreshProcess()', 'iPlat/src/irefresh.cpp:37', 'Waits until the event thread calls <code>readyToRefresh()</code> (<code>project.cpp:1910</code>, <code>:2056</code>)'],
+        ['Project::refresh()', 'GalaxyBattleShip/project.cpp:519', ''],
+        ['TongYiSteerWheelII::flushCtrlData()', 'tongyi_steer_wheel.cpp:320, called at project.cpp:565-566', 'Sends the stored command to the two drives', ['c', 'r', 'm_aim_speed, m_aim_angle']],
+        ['CanBus::sendCanFrm()', 'iPlat/src/ican_bus.cpp:62', 'Writes the frames to the bus']
+      ] }
+    ];
+    fig.appendChild(H('h4', {}, 'Four threads, four call stacks'));
+    fig.appendChild(H('div', { class: 'stacks' }, THREADS.map(function (t) {
+      return H('div', { class: 'stack' }, [
+        H('div', { class: 'stack-head' }, [H('b', {}, t.name), H('span', {}, t.sub)]),
+        H('ol', {}, t.frames.map(function (f) {
+          var kids = [H('code', {}, f[0]), H('span', { class: 'ct-at' }, f[1])];
+          if (f[2]) kids.push(H('span', { class: 'ct-why', html: f[2] }));
+          if (f[3]) kids.push(H('span', { class: 'ct-tag share ' + f[3][0], html: (f[3][1] === 'w' ? 'writes ' : 'reads ') + (f[3][0] === 'q' ? 'the ' + f[3][2] : '<code>' + f[3][2] + '</code>') }));
+          return H('li', { class: 'ct-frame' + (f[4] ? ' ' + f[4] : '') }, kids);
+        }))
+      ]);
+    })));
+    fig.appendChild(H('div', { class: 'legend', html:
+      '<span><span class="ct-key hit"></span><code>calc_driver_data()</code></span>' +
+      '<span><span class="ct-tag share q">the event queue</span>How the timer thread starts a tick on the event thread</span>' +
+      '<span><span class="ct-tag share n">m_position_r</span>The position count: written when a frame arrives, read once per tick</span>' +
+      '<span><span class="ct-tag share c">m_aim_speed</span>The wheel command: stored each tick, sent every 50 ms</span>' }));
+    figCaption(fig, 'The four threads that take part between a drive\'s frame and the wheel command. Each column is one thread\'s ' +
+      'call stack, outermost call at the top. The threads do not call each other: they meet only at the three shared ' +
+      'values marked in colour, one thread writing and another reading. So <code>calc_driver_data()</code> does not run ' +
+      'when a frame arrives. It runs on the timer and reads whatever count the last frame left.');
+    fig.appendChild(H('p', { class: 'note', html: 'Read from the code; nothing here was timed on a vehicle. Line references without a file ' +
+      'are in <code>iNavMagDSII/inav_mag_ds.cpp</code>.' }));
+  };
+
   // ------------------------------------------------------------------ sensor bar
   W['sensor-bar'] = function (fig) {
     var MMAX = 75, PITCH = 10, N = 16, BODY = 193, DEPTH = 20, Z = 3.4, CX = 450;
@@ -253,6 +884,14 @@
       'millimetres. The cards follow that reading on its way to the program: the position you set, the number the ' +
       'sensor sends, the four bytes of the CAN frame, and the value the driver stores.');
     fig.appendChild(controls);
+    formulas(fig, [
+      ['The sensor sends the position of the tape centre along the bar, ' + sy('x') + ', to the nearest millimetre. Checked only inside ±75 mm',
+       'm = \\operatorname{round}(x), \\qquad \\lvert m \\rvert \\le 75 \\text{ mm}'],
+      ['The CAN frame carries ' + sy('m') + ' as a signed 16-bit number in two bytes, high byte first',
+       'u = m \\bmod 65536, \\qquad \\text{high} = \\left\\lfloor \\frac{u}{256} \\right\\rfloor, \\qquad \\text{low} = u \\bmod 256'],
+      ['The driver stores the reading, or 0 when the frame says no tape',
+       '\\tilde{m} = \\begin{cases} m & \\text{if tape was seen} \\\\ 0 & \\text{if not} \\end{cases}']
+    ]);
     fig.appendChild(H('div', { class: 'cards' }, [cT.el, cM.el, cF.el, cD.el]));
     fig.appendChild(H('p', { class: 'note', html: 'Inside ±75 mm the reading is the tape centre to the nearest ' +
       'millimetre. Between there and the point where no sensing point is over the tape, what the real sensor ' +
@@ -386,6 +1025,14 @@
     fig.appendChild(svg);
 
     var b = H('div', { class: 'slots' }), res = H('div', { class: 'result' }), flag = H('div', { class: 'row' });
+    formulas(fig, [
+      ['What the driver stores for frame ' + sy('n') + ': the reading, or 0 for a "no tape" frame',
+       '\\tilde{m}_n = \\begin{cases} m_n & \\text{if } z_n = 1 \\\\ 0 & \\text{if } z_n = 0 \\end{cases}'],
+      ['The five most recent stored values, put in order of size',
+       '\\tilde{m}_{(1)} \\le \\tilde{m}_{(2)} \\le \\tilde{m}_{(3)} \\le \\tilde{m}_{(4)} \\le \\tilde{m}_{(5)}'],
+      ['The reading the driver returns: the mean of the middle three, plus the offset ' + sy('g'),
+       '\\bar{m}_k = \\tfrac{1}{3}\\left(\\tilde{m}_{(2)} + \\tilde{m}_{(3)} + \\tilde{m}_{(4)}\\right) + g']
+    ]);
     fig.appendChild(H('div', { class: 'stage' }, 'The window sorted by size: smallest and largest dropped'));
     fig.appendChild(b);
     fig.appendChild(H('div', { class: 'stage' }, 'What the navigation gets at tick k'));
@@ -530,6 +1177,14 @@
       preset('Two strips, +5 mm', 4, [0, 6, 0x00, 0x05]), preset('No tape', 4, [0, 0, 0, 0]),
       preset('Sensor error', 4, [1, 2, 0x00, 0x0C]), preset('3-byte frame', 3, [0, 2, 0x00, 0x0C])
     ]));
+    formulas(fig, [
+      ['Step 1: the frame is read only if it has four data bytes', '\\text{length} = 4'],
+      ['Steps 2 to 4: the tape flag, from the two status bytes ' + sy('b', '0') + ' and ' + sy('b', '1'),
+       'z_n = \\begin{cases} 1 & \\text{if } b_0 = 0 \\text{ and } b_1 \\ne 0 \\\\ 0 & \\text{otherwise} \\end{cases}'],
+      ['Step 5: the position, from bytes ' + sy('b', '2') + ' and ' + sy('b', '3') + ' read as one signed 16-bit number',
+       'u = 256\\, b_2 + b_3, \\qquad m_n = \\begin{cases} u & \\text{if } u \\le 32767 \\\\ u - 65536 & \\text{if } u > 32767 \\end{cases}'],
+      ['Step 6: what the driver stores', '\\tilde{m}_n = \\begin{cases} m_n & \\text{if } z_n = 1 \\\\ 0 & \\text{if } z_n = 0 \\end{cases}']
+    ]);
     var table = H('table', { class: 'readout' });
     fig.appendChild(H('div', { class: 'table-wrap' }, table));
     fig.appendChild(H('p', { class: 'note' }, 'The examples are built from the layout, not captured from a vehicle. ' +
@@ -698,6 +1353,16 @@
       preset('Both', 30, 1.5), preset('Edge of the range', 25, -2.3),
       H('label', { for: 'eg-round' }, [rnd, ' round the readings to 1 mm, as the sensor does'])
     ]));
+    formulas(fig, [
+      ['The geometry: where the tape crosses the leading and the trailing bar, for the offset and the turn you set',
+       'e_{y,f} = \\frac{y_c + \\tfrac{\\ell}{2} \\sin e_\\theta}{\\cos e_\\theta}, \\qquad e_{y,b} = \\frac{y_c - \\tfrac{\\ell}{2} \\sin e_\\theta}{\\cos e_\\theta}'],
+      ['The same two offsets as the driver returns them: the trailing bar reads with the opposite sign',
+       'e_{y,f} = \\bar{m}_{lead}, \\qquad e_{y,b} = -\\bar{m}_{trail}'],
+      ['What the firmware computes, lateral error: the mean of the two offsets', 'e_y = \\tfrac{1}{2}\\left(e_{y,f} + e_{y,b}\\right)'],
+      ['What the firmware computes, heading error: their difference over the sensor spacing',
+       'e_\\theta = \\operatorname{atan2}\\left(e_{y,f} - e_{y,b},\\ \\ell\\right)'],
+      ['How the lateral error relates to the distance you set', 'e_y = \\frac{y_c}{\\cos e_\\theta}']
+    ]);
     var table = H('table', { class: 'readout' });
     fig.appendChild(H('div', { class: 'table-wrap' }, table));
     fig.appendChild(H('p', { class: 'note', html: 'Drawn at the scale of ' + figRef('tracking-law') + ', with the AGV as in ' +
@@ -1006,6 +1671,18 @@
       H('span', {}, 'Try:'), preset('On the tape', 0, 0), preset('Offset only', 60, 0), preset('Turned only', 0, 10),
       preset('Both', 40, 10), preset('Turned the other way', 40, -10), preset('A turn the sensors can measure, 3°', 40, 3)
     ]));
+    formulas(fig, [
+      ['Gain times error, each held inside its limit: two plain numbers, fractions of the travel speed',
+       'k_p\\, e_y \\in [-c_{y,max},\\ c_{y,max}], \\qquad -k_a\\, e_\\theta \\in [-c_{\\theta,max},\\ c_{\\theta,max}]'],
+      ['Body target velocity: travel along the body\'s travel axis, plus a slide towards the tape',
+       '\\bar{\\mathbf{v}} = \\bar{v}_t \\left( \\hat{\\mathbf{t}} - k_p\\, e_y\\, \\hat{\\mathbf{y}}_e \\right)'],
+      ['Body target yaw rate: turn back towards the tape direction', '\\bar{\\omega} = -\\frac{\\bar{v}_t\\, k_a\\, e_\\theta}{\\rho}'],
+      ['Each wheel: the body velocity plus what the turn adds at that wheel, with the wheels at ' + sy('ρ') + ' ahead of and behind the centre',
+       '\\bar{\\mathbf{v}}_f = \\bar{\\mathbf{v}} + \\bar{\\omega}\\, \\hat{\\mathbf{z}} \\times \\mathbf{r}_f = \\bar{\\mathbf{v}} - \\bar{v}_t\\, k_a e_\\theta\\, \\hat{\\mathbf{y}}, \\qquad ' +
+       '\\bar{\\mathbf{v}}_b = \\bar{\\mathbf{v}} + \\bar{v}_t\\, k_a e_\\theta\\, \\hat{\\mathbf{y}}'],
+      ['What is sent to each wheel drive: the length of its target velocity, and its angle from the body\'s front',
+       'v_{cmd,f} = \\lVert \\bar{\\mathbf{v}}_f \\rVert, \\qquad \\delta_f = \\operatorname{atan2}\\left(\\bar{v}_{f,y},\\ \\bar{v}_{f,x}\\right)']
+    ]);
     var table = H('table', { class: 'readout' });
     fig.appendChild(H('div', { class: 'table-wrap' }, table));
     fig.appendChild(H('p', { class: 'note', html: 'On the AGV, each wheel is turned to the direction of its target ' +
@@ -1438,7 +2115,7 @@
 
     var sO = slider({ label: 'Turning term, ' + WB + sy('ρ') + ' / ' + VT, min: -0.3, max: 0.3, step: 0.01, value: st.om, digits: 2,
                       on: function (x) { st.om = x; draw(); } });
-    var sH = slider({ label: 'Body turned from the tape', min: -180, max: 180, step: 1, value: st.head, unit: '°',
+    var sH = slider({ label: 'Body turned from the tape, ' + sy('α'), min: -180, max: 180, step: 1, value: st.head, unit: '°',
                       on: function (x) { st.head = x; draw(); } });
     fig.appendChild(H('div', { class: 'controls' }, [
       sO.el, sH.el,
@@ -1458,6 +2135,19 @@
       H('button', { type: 'button', class: 'btn', title: 'Zoom in', 'aria-label': 'Zoom in', onclick: function () { zoomBy(1.3); } }, '+'),
       playBtn
     ]));
+    formulas(fig, [
+      ['The yaw rate as a vector: straight up for a counter-clockwise turn, straight down for a clockwise one',
+       '\\bar{\\omega}\\, \\hat{\\mathbf{z}} = \\begin{bmatrix} 0 \\\\ 0 \\\\ \\bar{\\omega} \\end{bmatrix}'],
+      ['The cross product with a wheel\'s position: the position turned a quarter turn on the floor, times the yaw rate',
+       '\\bar{\\omega}\\, \\hat{\\mathbf{z}} \\times \\mathbf{r} = \\bar{\\omega} \\begin{bmatrix} -r_y \\\\ r_x \\\\ 0 \\end{bmatrix}'],
+      ['With the wheels where the code has them, ' + sy('ρ') + ' ahead of and behind the centre',
+       '\\mathbf{r}_f = \\begin{bmatrix} \\rho \\\\ 0 \\\\ 0 \\end{bmatrix}: \\ \\bar{\\omega}\\, \\hat{\\mathbf{z}} \\times \\mathbf{r}_f = \\bar{\\omega} \\rho\\, \\hat{\\mathbf{y}}, \\qquad ' +
+       '\\bar{\\omega}\\, \\hat{\\mathbf{z}} \\times \\mathbf{r}_b = -\\bar{\\omega} \\rho\\, \\hat{\\mathbf{y}}'],
+      ['The slider sets the turning term as a fraction of the travel speed, so the table gives each product in units of ' + VT,
+       '\\frac{\\bar{\\omega}\\, \\rho}{\\bar{v}_t}'],
+      ['The same vector in the edge frame: turned by the angle of the body from the tape, ' + sy('α'),
+       '\\begin{bmatrix} \\cos\\alpha & -\\sin\\alpha \\\\ \\sin\\alpha & \\cos\\alpha \\end{bmatrix} \\begin{bmatrix} x \\\\ y \\end{bmatrix}']
+    ]);
     var table = H('table', { class: 'readout' });
     fig.appendChild(H('div', { class: 'table-wrap' }, table));
     fig.appendChild(H('p', { class: 'note', html: 'The config gives each wheel a distance and an angle from the body centre ' +
@@ -1729,6 +2419,19 @@
       H('label', { for: 'tl-exag' }, [exag, ' draw the offsets 5× larger'])
     ]));
 
+    formulas(fig, [
+      ['The errors, from the two offsets and the sensor spacing ' + sy('ℓ'),
+       'e_y = \\tfrac{1}{2}\\left(e_{y,f} + e_{y,b}\\right), \\qquad e_\\theta = \\operatorname{atan2}\\left(e_{y,f} - e_{y,b},\\ \\ell\\right)'],
+      ['Step 1: the change in the lateral error since the last tick, held inside its limit',
+       '\\Delta e_{y,k} = \\operatorname{clamp}\\left(e_{y,k} - e_{y,k-1},\\ \\pm \\Delta e_{y,max}\\right)'],
+      ['Step 2: the two corrections before their limits', 'r_y = k_p\\, e_{y,k} + k_d\\, \\Delta e_{y,k}, \\qquad r_\\theta = -k_a\\, e_{\\theta,k}'],
+      ['Step 3: the corrections held inside their limits',
+       'c_y = \\operatorname{clamp}\\left(r_y,\\ \\pm c_{y,max}\\right), \\qquad c_\\theta = \\operatorname{clamp}\\left(r_\\theta,\\ \\pm c_{\\theta,max}\\right)'],
+      ['Step 4: each wheel\'s target velocity, as travel plus slide plus rotate (minus for the back wheel)',
+       '\\bar{\\mathbf{v}}_{f,b} = \\bar{v}_t \\left[\\, \\mathbf{d}(\\beta) + c_y\\, \\mathbf{d}(\\beta - e_\\theta - 90^\\circ) \\pm c_\\theta\\, \\hat{\\mathbf{y}} \\,\\right]'],
+      ['Step 5: the command to each wheel. In backward and rightside travel the speed is negated and the angle turned by 180°',
+       'v_{cmd} = \\lVert \\bar{\\mathbf{v}} \\rVert, \\qquad \\delta = \\operatorname{atan2}\\left(\\bar{v}_y,\\ \\bar{v}_x\\right)']
+    ]);
     var table = H('table', { class: 'readout' });
     fig.appendChild(H('div', { class: 'table-wrap' }, table));
 
@@ -1860,6 +2563,15 @@
     }
     fig.appendChild(H('div', { class: 'row' }, [H('span', {}, 'Try:'), preset('Offset only', 60, 0), preset('Turned only', 0, 2),
       preset('Both', 40, 2), preset('Turned the other way', 40, -2), preset('On the tape', 0, 0)]));
+    formulas(fig, [
+      ['The two corrections, each held inside its limit',
+       'c_y = \\operatorname{clamp}\\left(k_p\\, e_y,\\ \\pm c_{y,max}\\right), \\qquad c_\\theta = \\operatorname{clamp}\\left(-k_a\\, e_\\theta,\\ \\pm c_{\\theta,max}\\right)'],
+      ['Each wheel\'s target velocity over the travel speed: plus for the front wheel, minus for the back. ' + sy('β') +
+       ' is 0° driving forward and 90° strafing left',
+       '\\frac{\\bar{\\mathbf{v}}_{f,b}}{\\bar{v}_t} = \\mathbf{d}(\\beta) + c_y\\, \\mathbf{d}(\\beta - e_\\theta - 90^\\circ) \\pm c_\\theta\\, \\hat{\\mathbf{y}}'],
+      ['The wheel\'s speed, in units of ' + VT + ': the length of that vector', '\\frac{v_{cmd}}{\\bar{v}_t} = \\left\\lVert \\frac{\\bar{\\mathbf{v}}}{\\bar{v}_t} \\right\\rVert'],
+      ['The wheel\'s steering angle: the angle of that vector from the body\'s front', '\\delta = \\operatorname{atan2}\\left(\\bar{v}_y,\\ \\bar{v}_x\\right)']
+    ]);
     var table = H('table', { class: 'readout' });
     fig.appendChild(H('div', { class: 'table-wrap' }, table));
     fig.appendChild(H('p', { class: 'note', html: 'The gains are the sample values, ' + sy('k', 'p') + ' = ' + P.kp + ' per mm and ' +
@@ -1990,6 +2702,12 @@
     svg.appendChild(g);
     fig.appendChild(svg);
 
+    legend(fig, [
+      ['color:var(--ink)', 'black line: the target travel speed, ' + VT],
+      ['color:var(--accent);border-top-width:8px;opacity:.3', 'orange band: the final approach, the last ' + sy('d', 'stop') + ' before a stop'],
+      ['color:var(--primary);border-top-style:dashed', 'blue dashed line: where braking starts'],
+      ['color:var(--border);border-top-style:dashed', 'dashed lines: ' + sy('v', 'min') + ' and ' + sy('v', 'cruise')]
+    ]);
     figCaption(fig, 'The travel speed planned along one edge, plotted against the distance travelled, from the rules in this section ' +
       'and the sample config values. The vehicle speeds up to its cruise speed, holds it, and brakes before the end ' +
       'of the edge, either to a stop or to the speed of the next edge. The controls set the edge length, the speed ' +
@@ -2012,6 +2730,15 @@
     ]));
     sNext.el.style.display = 'none';
     fig.appendChild(H('div', { class: 'row' }, H('label', { for: 'sr-loaded' }, [loaded, ' loaded (lift at the top)'])));
+    formulas(fig, [
+      ['Cruise speed: what the edge asks for, inside the floor and the cap for the travel mode and load',
+       'v_{cruise} = \\min(\\max(v_{edge},\\ v_{min}),\\ v_{max})'],
+      ['Distance needed to brake from the present speed to the end speed', 'd = \\frac{\\bar{v}_t}{a_{dec}} \\cdot \\frac{\\bar{v}_t + v_{end}}{2}'],
+      ['Braking starts when the distance left is under that (before a stop, measured to the start of the final approach)',
+       'L - s - d_{stop} < d'],
+      ['Each tick the speed moves toward its limit by', 'a_{acc}\\, t_s \\ \\text{up}, \\qquad a_{dec}\\, t_s \\ \\text{down}'],
+      ['The final stop: from the last ' + sy('d', 'pre') + ' the speed falls to zero at', 'a_{stop}']
+    ]);
     var cC = card('Cruise speed, ' + sy('v', 'cruise')), cB = card('Braking starts'), cT = card('Time on the edge'),
         cS = card('Time at ' + sy('v', 'min'));
     fig.appendChild(H('div', { class: 'cards' }, [cC.el, cB.el, cT.el, cS.el]));
@@ -2082,6 +2809,917 @@
       cS.v.innerHTML = fmt(r.slow, 1) + ' <small>s</small>';
     }
     draw();
+  };
+
+  // The turn rate during a rotation in place, from the rules of calc_turn_speed and runToAimAngle.
+  W['turn-profile'] = function (fig) {
+    var C = { ts: 0.02, acc: 0.02, dec: 0.2, pre: 2 };   // tick (s); ramps in deg/s per ms; search window (deg)
+    var PRESETS = { sample: { wmin: 2, wmax: 10, region: 35 }, hito16: { wmin: 6, wmax: 10, region: 20 } };
+    var st = { A: 90, wmin: 2, wmax: 10, region: 35, delay: 100 };
+    var X0 = 64, X1 = 876, Y0 = 250, Y1 = 26;
+
+    fig.appendChild(H('h4', {}, 'The turn rate through one rotation'));
+    var svg = S('svg', { viewBox: '0 0 900 300', role: 'img', 'aria-label': 'Turn rate against the angle turned' });
+    var g = S('g');
+    svg.appendChild(g);
+    fig.appendChild(svg);
+    legend(fig, [
+      ['color:var(--ink)', 'black line: the turn rate asked for, ' + sy('ω')],
+      ['color:var(--accent);border-top-width:8px;opacity:.3', 'orange band: the slow region, the last ' + sy('θ', 'slow') + ' before the target'],
+      ['color:var(--primary);border-top-width:8px;opacity:.45', 'blue band: the tape search, the last ' + sy('θ', 'pre') + ' (2°)'],
+      ['color:var(--border);border-top-style:dashed', 'dashed lines: ' + sy('ω', 'min') + ' and ' + sy('ω', 'max')]
+    ]);
+    figCaption(fig, 'The turn rate the firmware asks for, plotted against the angle it believes it has turned. The rate ' +
+      'climbs to the maximum, holds it, and drops to the minimum rate for the last part of the turn. In the final ' +
+      'search window the vehicle keeps the minimum rate until its sensors find the tape. The controls set the ' +
+      'size of the turn and three config keys; the cards give the times and how far the body moves if the wheels ' +
+      'take a moment to stop after the tape is seen.');
+    var sMin = slider({ label: 'Minimum rate, ' + sy('ω', 'min') + ', key <code>turn_min_rate</code>', min: 1, max: 10, step: 0.5, value: st.wmin,
+                        unit: '°/s', digits: 1, on: function (x) { st.wmin = x; draw(); } });
+    var sMax = slider({ label: 'Maximum rate, ' + sy('ω', 'max') + ', key <code>turn_max_rate</code>', min: 4, max: 40, step: 1, value: st.wmax,
+                        unit: '°/s', on: function (x) { st.wmax = x; draw(); } });
+    var sReg = slider({ label: 'Slow region, ' + sy('θ', 'slow') + ', key <code>turn_stop_region</code>', min: 2, max: 45, step: 1, value: st.region,
+                        unit: '°', on: function (x) { st.region = x; draw(); } });
+    function preset(name) {
+      var p = PRESETS[name];
+      st.wmin = p.wmin; st.wmax = p.wmax; st.region = p.region;
+      sMin.set(p.wmin); sMax.set(p.wmax); sReg.set(p.region);
+      draw();
+    }
+    fig.appendChild(H('div', { class: 'controls' }, [
+      select('Start from', [['sample', 'The sample config'], ['hito16', 'Vehicle hito16 (read 2026-12-11)']], 'sample', preset),
+      slider({ label: 'Angle to turn, ' + sy('Θ'), min: 5, max: 180, step: 5, value: st.A, unit: '°',
+               on: function (x) { st.A = x; draw(); } }).el,
+      sMin.el, sMax.el, sReg.el,
+      slider({ label: 'Delay from seeing the tape to stopped wheels, ' + sy('τ') + ' (assumed)', min: 0, max: 300, step: 10,
+               value: st.delay, unit: 'ms', on: function (x) { st.delay = x; draw(); } }).el,
+      fixed('Rise and fall of the rate (keys <code>turn_rate_acc</code>, <code>turn_rate_dec</code>; fixed here)', '20, 200 °/s²'),
+      fixed('Tick, ' + sy('t', 's') + ' (fixed)', '20 ms')
+    ]));
+    formulas(fig, [
+      ['Angle still to turn, from the angle turned so far ' + sy('φ'), '\\theta_r = \\Theta - \\varphi'],
+      ['The rate for the next tick, in the slow region', '\\omega = \\omega_{min} \\quad \\text{if } \\theta_r \\le \\theta_{slow}'],
+      ['The rate before that: it rises to the maximum, until the slowing point',
+       '\\omega_{k+1} = \\min(\\omega_k + \\dot{\\omega}_{acc}\\, t_s,\\ \\omega_{max}) \\quad \\text{until } \\theta_r - \\theta_{slow} \\le \\frac{\\omega_k^2}{2\\, \\dot{\\omega}_{dec}}'],
+      ['Angle turned and time, added up tick by tick', '\\varphi_{k+1} = \\varphi_k + \\omega_k\\, t_s, \\qquad T = \\sum t_s'],
+      ['How far the body turns between seeing the tape and stopping', '\\omega_{min}\\; \\tau']
+    ]);
+    var cT = card('Time for the turn, ' + sy('T')), cS = card('Time at the minimum rate'), cP = card('Highest rate reached'),
+        cD = card('Body turn during the delay, ' + sy('ω', 'min') + ' ' + sy('τ'));
+    fig.appendChild(H('div', { class: 'cards' }, [cT.el, cS.el, cP.el, cD.el]));
+    fig.appendChild(H('p', { class: 'note' }, 'A sketch, stepped one tick at a time from the rules in this section. It is ' +
+      'not the firmware: it starts from rest, ends the turn exactly at the target, and leaves out the stop states. ' +
+      'The acceleration and deceleration are the sample values, 20 and 200 °/s². The delay is an assumption for ' +
+      'trying out numbers; nothing in the code states it.'));
+
+    // one call of calc_turn_speed: the rate for this tick from the angle still to turn and the last rate
+    function rate(rem, last, s) {
+      var up = last + 1000 * C.ts * C.acc, down = last - 1000 * C.ts * C.dec;
+      if (rem <= st.region) return Math.min(up, st.wmin);
+      if (!s.braking && rem - st.region <= last * last / (2 * C.dec * 1000)) s.braking = true;
+      if (s.braking) return last < st.wmin ? Math.min(up, st.wmin) : Math.max(down, st.wmin);
+      return Math.min(up, st.wmax);
+    }
+    function simulate() {
+      var s = { braking: false }, w = 0, a = 0, t = 0, slow = 0, peak = 0, pts = [[0, 0]];
+      for (var i = 0; i < 200000 && a < st.A; i++) {
+        // inside the search window the code asks for the rate that belongs to the window's edge
+        w = st.A - a < C.pre ? rate(C.pre, w, s) : rate(st.A - a, w, s);
+        a += w * C.ts; t += C.ts;
+        if (w === st.wmin) slow += C.ts;
+        peak = Math.max(peak, w);
+        pts.push([Math.min(a, st.A), w]);
+      }
+      return { pts: pts, t: t, slow: slow, peak: peak, wend: w };
+    }
+    function draw() {
+      var r = simulate(), wtop = Math.max(st.wmax, st.wmin, 10) * 1.15;
+      function PX(a) { return X0 + (X1 - X0) * a / st.A; }
+      function PY(w) { return Y0 - (Y0 - Y1) * w / wtop; }
+      while (g.firstChild) g.removeChild(g.firstChild);
+      var reg = Math.min(st.region, st.A), pre = Math.min(C.pre, st.A);
+      g.appendChild(S('rect', { x: PX(st.A - reg), y: Y1, width: PX(st.A) - PX(st.A - reg), height: Y0 - Y1,
+                                class: 'f-accent', opacity: 0.1 }));
+      g.appendChild(S('text', { x: PX(st.A - reg / 2), y: Y1 + 14, 'text-anchor': 'middle', 'font-size': 11 }, ['slow region']));
+      g.appendChild(S('rect', { x: PX(st.A - pre), y: Y1, width: PX(st.A) - PX(st.A - pre), height: Y0 - Y1,
+                                class: 'f-primary', opacity: 0.22 }));
+      g.appendChild(S('text', { x: PX(st.A) - 4, y: Y1 + 30, 'text-anchor': 'end', 'font-size': 11 }, ['tape search']));
+      [0, st.wmin, st.wmax].forEach(function (y) {
+        g.appendChild(S('line', { x1: X0, y1: PY(y), x2: X1, y2: PY(y), class: 's-border', 'stroke-width': 1,
+                                  'stroke-dasharray': y ? '4 4' : '' }));
+        g.appendChild(S('text', { x: X0 - 6, y: PY(y) + 4, 'text-anchor': 'end', class: 'mono', 'font-size': 10.5 }, [fmt(y, y % 1 ? 1 : 0)]));
+      });
+      g.appendChild(S('line', { x1: X0, y1: Y0, x2: X0, y2: Y1, class: 's-muted', 'stroke-width': 1.2 }));
+      g.appendChild(S('line', { x1: X0, y1: Y0, x2: X1, y2: Y0, class: 's-muted', 'stroke-width': 1.2 }));
+      var step = st.A <= 20 ? 5 : st.A <= 60 ? 10 : st.A <= 120 ? 15 : 30;
+      for (var x = 0; x <= st.A; x += step) {
+        g.appendChild(S('line', { x1: PX(x), y1: Y0, x2: PX(x), y2: Y0 + 5, class: 's-muted', 'stroke-width': 1.2 }));
+        g.appendChild(S('text', { x: PX(x), y: Y0 + 19, 'text-anchor': 'middle', class: 'mono', 'font-size': 10.5 }, [String(x)]));
+      }
+      g.appendChild(S('text', { x: (X0 + X1) / 2, y: Y0 + 40, 'text-anchor': 'middle' }, ['angle turned, by the stored heading (°)']));
+      g.appendChild(S('text', { x: 16, y: (Y0 + Y1) / 2, 'text-anchor': 'middle', transform: 'rotate(-90 16 ' + (Y0 + Y1) / 2 + ')' },
+        ['turn rate asked for (°/s)']));
+      g.appendChild(S('polyline', { points: r.pts.map(function (p) { return fmt(PX(p[0]), 1) + ',' + fmt(PY(p[1]), 1); }).join(' '),
+                                    class: 'f-none s-ink', 'stroke-width': 2.6, 'stroke-linejoin': 'round' }));
+      cT.v.innerHTML = fmt(r.t, 1) + ' <small>s</small>';
+      cS.v.innerHTML = fmt(r.slow, 1) + ' <small>s</small>';
+      cP.v.innerHTML = fmt(r.peak, 1) + ' <small>°/s</small>';
+      cD.v.innerHTML = fmt(r.wend * st.delay / 1000, 2) + ' <small>° at ' + fmt(r.wend, 1) + ' °/s</small>';
+    }
+    draw();
+  };
+
+  // Which phase a tick of a rotate action is in: from the angle turned so far and the tape latch.
+  W['rotation-phases'] = function (fig) {
+    var st = { A: 90, pre: 2, over: 25, phi: 89, latch: 'none' };
+    var X0 = 176, X1 = 876, LANE = 32, GAP = 6;
+    var TOP = 350, FULL = { top: TOP + 48 }, ZOOM = { top: TOP + 236 };
+    var CX = 450, CY = 178, RING0 = 104, RING1 = 120, COL = 196;
+    var PH = {
+      rot: { name: 'Rotating', short: 'rotating', code: 'kRotating', cls: 'f-primary' },
+      creep: { name: 'Creeping onto the tape', short: 'creeping', code: 'kCreepingOntoTape', cls: 'f-accent' },
+      tape: { name: 'Settling on the tape', short: 'settling on tape', code: 'kSettlingOnTape', cls: 'f-green' },
+      past: { name: 'Settling past the target', short: 'past target', code: 'kSettlingPastTarget', cls: 'f-red' }
+    };
+    var LATCH = [['none', 'Neither wheel'], ['front', 'Front wheel only'], ['back', 'Back wheel only'], ['both', 'Both wheels']];
+
+    fig.appendChild(H('h4', {}, 'The phase of a rotation, from the angle turned so far'));
+    var svg = S('svg', { viewBox: '0 0 900 712', role: 'img',
+                         'aria-label': 'Top: the vehicle seen from above, turned by the angle so far, with rays at the angles where the phase changes. Bottom: the phase of each tick against the angle turned so far, for each state of the tape latch, over the whole turn and close to the target' });
+    var g = S('g');
+    svg.appendChild(g);
+    fig.appendChild(svg);
+    legend(fig, [
+      ['color:var(--primary);border-top-width:8px;opacity:.45', 'blue: rotating, the rate from the profile'],
+      ['color:var(--accent);border-top-width:8px;opacity:.45', 'orange: creeping onto the tape at ' + sy('ω', 'min')],
+      ['color:var(--green);border-top-width:8px;opacity:.45', 'green: settling on the tape, both wheels held'],
+      ['color:var(--red);border-top-width:8px;opacity:.45', 'red: settling past the target, rate 0'],
+      ['color:var(--ink);border-top-width:2px', 'solid line, arrow and dot: this tick\'s ' + sy('φ') + ' and latch'],
+      ['color:var(--muted);border-top-style:dashed', 'dashed rays and lines: where the phase changes, and the target ' + sy('Θ')]
+    ]);
+    figCaption(fig, 'The phase a tick of a rotate action is in, picked from the angle the firmware believes it has turned ' +
+      'so far, ' + sy('φ') + ', and from whether both wheels\' sensors have found the tape. At the top, the vehicle seen from ' +
+      'above has turned by ' + sy('φ') + ' from its starting heading; the rays mark where the tape search starts, the target and ' +
+      'where the search is given up, and the ring is coloured by the phase over each part of the turn. Below, the top lane of each band is ' +
+      'a tick with at most one wheel latched, the bottom lane one with both latched. The upper band is the whole turn, ' +
+      'and the lower band magnifies the dashed box around the target, where the tape search starts ' + sy('θ', 'pre') +
+      ' before ' + sy('Θ') + '. The search runs on to ' + sy('Θ') + ' + ' + sy('θ', 'over') + ', so most of it lies past the target.');
+    var sPhi = slider({ label: 'Angle turned so far, ' + sy('φ'), min: 0, max: 240, step: 0.5, value: st.phi, unit: '°', digits: 1,
+                        on: function (x) { st.phi = x; draw(); } });
+    fig.appendChild(H('div', { class: 'controls' }, [
+      slider({ label: 'Angle to turn, ' + sy('Θ'), min: 5, max: 180, step: 5, value: st.A, unit: '°',
+               on: function (x) { st.A = x; draw(); } }).el,
+      slider({ label: 'Search lead, ' + sy('θ', 'pre') + ', key <code>pre_stop_angle</code>', min: 0, max: 10, step: 0.5, value: st.pre,
+               unit: '°', digits: 1, on: function (x) { st.pre = x; draw(); } }).el,
+      slider({ label: 'Overshoot allowed, ' + sy('θ', 'over') + ', key <code>allow_turn_incream</code>', min: 0, max: 45, step: 1,
+               value: st.over, unit: '°', on: function (x) { st.over = x; draw(); } }).el,
+      sPhi.el,
+      select('Wheels latched on the tape', LATCH, st.latch, function (x) { st.latch = x; draw(); })
+    ]));
+    formulas(fig, [
+      ['Settling past the target', '\\varphi > \\Theta + \\theta_{over}'],
+      ['Otherwise, settling on the tape', '\\varphi > \\Theta - \\theta_{pre} \\ \\text{and both wheels latched}'],
+      ['Otherwise, creeping onto the tape', '\\varphi > \\Theta - \\theta_{pre}'],
+      ['Otherwise, rotating', '\\varphi \\le \\Theta - \\theta_{pre}']
+    ]);
+    var table = H('table', { class: 'readout' });
+    fig.appendChild(H('div', { class: 'table-wrap' }, table));
+    fig.appendChild(H('p', { class: 'note', html: 'Read from <code>runToAimAngle</code> on <code>main</code> (<code>:3071-3221</code>). The ' +
+      'phase names are those of <code>SelectPhase</code> on the unmerged branch <code>jmg/SW2-1457/rotate-in-place-functional-core</code>, ' +
+      'which gives the same wheel commands as <code>main</code> in every tick of a host test of 20,000 random turns. ' + sy('φ') + ' is the ' +
+      'angle integrated from the wheels, not the body\'s. The top view is a sketch: the body\'s proportions are not to scale, and ' +
+      'the wheels are drawn on the front-left and back-right diagonal that key <code>quadrant_13</code> selects. Nothing here was run on ' +
+      'a vehicle. The starting values are the sample ' +
+      'config\'s, which hito16 shares.' }));
+
+    function deg(v) { var s = fmt(Math.abs(v), 1).replace(/\.0$/, ''); return (v < -1e-9 ? '−' : '') + s + '°'; }
+    function both() { return st.latch === 'both'; }
+    function phaseOf(phi, b) {
+      if (phi > st.A + st.over) return 'past';
+      if (phi > st.A - st.pre) return b ? 'tape' : 'creep';
+      return 'rot';
+    }
+    function step(span) { return span <= 8 ? 1 : span <= 16 ? 2 : span <= 40 ? 5 : span <= 80 ? 10 : span <= 160 ? 20 : 30; }
+    function T(x, y, s, o) {
+      o = o || {};
+      return S('text', { x: fmt(x, 1), y: fmt(y, 1), 'text-anchor': o.anchor || 'middle', class: o.cls || '',
+                         style: 'font-size:' + (o.size || 12.5) + 'px' + (o.weight ? ';font-weight:' + o.weight : '') }, [s]);
+    }
+    function panel(p, lo, hi, title, isFull) {
+      function PX(v) { return X0 + (X1 - X0) * (v - lo) / (hi - lo); }
+      var b1 = st.A - st.pre, b2 = st.A + st.over, axisY = p.top + 2 * LANE + GAP + 6;
+      g.appendChild(T(X0 - 10, p.top - 12, title, { anchor: 'end', weight: 600 }));
+      [false, true].forEach(function (b, row) {
+        var y = p.top + row * (LANE + GAP);
+        g.appendChild(S('rect', { x: X0, y: y, width: X1 - X0, height: LANE, class: 'f-faint' }));
+        g.appendChild(T(X0 - 10, y + LANE / 2 + 4, b ? 'both latched' : 'not both latched', { anchor: 'end' }));
+        [[lo, b1, 'rot'], [b1, b2, b ? 'tape' : 'creep'], [b2, hi, 'past']].forEach(function (seg) {
+          var a = Math.max(seg[0], lo, 0), z = Math.min(seg[1], hi);
+          if (z <= a) return;
+          var w = PX(z) - PX(a), ph = PH[seg[2]];
+          g.appendChild(S('rect', { x: fmt(PX(a), 1), y: y, width: fmt(w, 1), height: LANE, class: ph.cls, opacity: 0.3 }));
+          if (w > ph.short.length * 7 + 14) g.appendChild(T(PX(a) + w / 2, y + LANE / 2 + 4, ph.short, { cls: 'halo' }));
+        });
+      });
+      g.appendChild(S('line', { x1: X0, y1: axisY, x2: X1, y2: axisY, class: 's-muted', 'stroke-width': 1.2 }));
+      var dx = step(hi - lo);
+      for (var x = Math.ceil(lo / dx) * dx; x <= hi + 1e-9; x += dx) {
+        g.appendChild(S('line', { x1: fmt(PX(x), 1), y1: axisY, x2: fmt(PX(x), 1), y2: axisY + 5, class: 's-muted', 'stroke-width': 1.2 }));
+        g.appendChild(T(PX(x), axisY + 18, String(Math.round(x)), { cls: 'mono', size: 11.5 }));
+      }
+      var marks = [[b1, '\\Theta - \\theta_{pre}', 'Θ − θpre', 's-muted'], [st.A, '\\Theta', 'Θ', 's-ink'],
+                   [b2, '\\Theta + \\theta_{over}', 'Θ + θover', 's-muted']]
+        .filter(function (m) { return m[0] >= Math.max(lo, 0) - 1e-9 && m[0] <= hi + 1e-9; });
+      // over the whole turn the start of the search sits next to the target: it is labelled in the lower band
+      function crowded(m) { return isFull && m[1] !== '\\Theta' && Math.abs(PX(m[0]) - PX(st.A)) < 70; }
+      var lastX = -1e9, lift = 0;
+      marks.forEach(function (m) {
+        var x = PX(m[0]);
+        if (!crowded(m)) { lift = x - lastX < 92 ? (lift + 18) % 54 : 0; lastX = x; }
+        g.appendChild(S('line', { x1: fmt(x, 1), y1: p.top - 6 - lift, x2: fmt(x, 1), y2: axisY, class: m[3],
+                                  'stroke-width': 1.2, 'stroke-dasharray': '4 3' }));
+        if (!crowded(m)) g.appendChild(mathLabel(m[1], x, p.top - 10 - lift, { size: 16, plain: m[2] }));
+      });
+      if (st.phi >= lo && st.phi <= hi) {
+        var px = PX(st.phi), cy = p.top + (both() ? LANE + GAP : 0) + LANE / 2;
+        g.appendChild(S('line', { x1: fmt(px, 1), y1: p.top - 2, x2: fmt(px, 1), y2: axisY, class: 's-ink', 'stroke-width': 2 }));
+        g.appendChild(S('circle', { cx: fmt(px, 1), cy: cy, r: 5.5, class: 'f-ink halo' }));
+      }
+      return PX;
+    }
+    // the vehicle from above, turned by phi from its starting heading (straight up), counterclockwise
+    function polar(a, r) { return [CX - r * Math.sin(rad(a)), CY - r * Math.cos(rad(a))]; }
+    function arc(a0, a1, r0, r1, cls) {
+      if (a1 - a0 < 0.05) return;
+      var big = a1 - a0 > 180 ? 1 : 0, o0 = polar(a0, r1), o1 = polar(a1, r1), i1 = polar(a1, r0), i0 = polar(a0, r0);
+      g.appendChild(S('path', { d: 'M' + o0.map(function (v) { return fmt(v, 1); }).join(',') +
+        ' A' + r1 + ',' + r1 + ' 0 ' + big + ' 0 ' + o1.map(function (v) { return fmt(v, 1); }).join(',') +
+        ' L' + i1.map(function (v) { return fmt(v, 1); }).join(',') +
+        ' A' + r0 + ',' + r0 + ' 0 ' + big + ' 1 ' + i0.map(function (v) { return fmt(v, 1); }).join(',') + ' Z',
+        class: cls, opacity: 0.45 }));
+    }
+    function agvPanel() {
+      var b1 = st.A - st.pre, b2 = st.A + st.over, end = Math.max(b2 + 30, st.phi + 8);
+      g.appendChild(T(X0 - 10, 24, 'Top view', { anchor: 'end', weight: 600 }));
+      g.appendChild(S('circle', { cx: CX, cy: CY, r: RING1, class: 'f-none s-border', 'stroke-width': 1 }));
+      arc(0, Math.max(b1, 0), RING0, RING1, PH.rot.cls);
+      arc(Math.max(b1, 0), b2, RING0, RING1, both() ? PH.tape.cls : PH.creep.cls);
+      arc(b2, Math.min(end, 359.9), RING0, RING1, PH.past.cls);
+      // the body: about 1:2, an arrow at the front, the two steer wheels on one diagonal
+      var body = S('g', { transform: 'rotate(' + fmt(-st.phi, 2) + ' ' + CX + ' ' + CY + ')' });
+      body.appendChild(S('rect', { x: CX - 36, y: CY - 76, width: 72, height: 152, rx: 8, class: 'f-faint s-muted', 'stroke-width': 1.5 }));
+      body.appendChild(S('rect', { x: CX - 30, y: CY - 68, width: 12, height: 26, rx: 2, class: 'f-ink' }));
+      body.appendChild(S('rect', { x: CX + 18, y: CY + 42, width: 12, height: 26, rx: 2, class: 'f-ink' }));
+      body.appendChild(S('path', { d: 'M' + CX + ',' + (CY - 70) + ' l-11,17 h22 z', class: 'f-muted' }));
+      g.appendChild(body);
+      // rays from the centre to the ring: the start heading, the phase boundaries, the target and this tick's phi
+      var rays = [[0, '\\text{start}', 'start', 's-muted', ''], [b1, '\\Theta - \\theta_{pre}', 'Θ − θpre', 's-muted', '4 3'],
+                  [st.A, '\\Theta', 'Θ', 's-ink', '4 3'], [b2, '\\Theta + \\theta_{over}', 'Θ + θover', 's-muted', '4 3'],
+                  [st.phi, '\\varphi', 'φ', 's-ink', '']]
+        .filter(function (r, i) { return i !== 1 || r[0] >= 0; });
+      rays.forEach(function (r) {
+        var isPhi = r[2] === 'φ', tip = polar(r[0], RING1 + (isPhi ? 10 : 4));
+        g.appendChild(S('line', { x1: CX, y1: CY, x2: fmt(tip[0], 1), y2: fmt(tip[1], 1), class: r[3],
+                                  'stroke-width': isPhi ? 2.6 : 1.3, 'stroke-dasharray': r[4],
+                                  'marker-end': isPhi ? 'url(#ah-ink)' : '' }));
+      });
+      // labels in a column on each side, pushed apart so that close rays stay readable, with a leader to each ray
+      var sides = { left: [], right: [] };
+      rays.forEach(function (r) {
+        var a = ((r[0] % 360) + 360) % 360, tip = polar(r[0], RING1 + 6);
+        (a > 0.5 && a < 179.5 ? sides.left : sides.right).push({ r: r, tip: tip, y: tip[1] });
+      });
+      ['left', 'right'].forEach(function (k) {
+        var L = sides[k].sort(function (p, q) { return p.y - q.y || p.r[0] - q.r[0]; }), lo = 30, hi = TOP - 22, gap = 22;
+        L.forEach(function (l, i) { l.y = Math.max(l.y, i ? L[i - 1].y + gap : lo); });
+        var over = L.length ? L[L.length - 1].y - hi : 0;
+        if (over > 0) for (var i = L.length - 1; i >= 0; i--) {
+          L[i].y = Math.min(L[i].y - over, i < L.length - 1 ? L[i + 1].y - gap : hi);
+          L[i].y = Math.max(L[i].y, lo);
+        }
+        L.forEach(function (l) {
+          var sx = k === 'left' ? -1 : 1, x = CX + sx * COL, elbow = CX + sx * (COL - 16);
+          g.appendChild(S('polyline', { points: [l.tip, [elbow, l.y], [x - sx * 4, l.y]].map(function (q) {
+            return fmt(q[0], 1) + ',' + fmt(q[1], 1); }).join(' '), class: 'f-none s-border', 'stroke-width': 1 }));
+          g.appendChild(mathLabel(l.r[1], x, l.y + 5, { size: 16, plain: l.r[2], anchor: k === 'left' ? 'end' : 'start' }));
+        });
+      });
+      g.appendChild(S('circle', { cx: CX, cy: CY, r: 3, class: 'f-ink' }));
+      g.appendChild(T(876, TOP - 30, 'drawn turning counterclockwise; φ counts either direction', { size: 11.5, anchor: 'end' }));
+    }
+    function draw() {
+      while (g.firstChild) g.removeChild(g.firstChild);
+      agvPanel();
+      var b1 = st.A - st.pre, b2 = st.A + st.over;
+      var dFull = step(Math.max(b2, st.phi) * 1.1), hiFull = Math.ceil((Math.max(b2, st.phi) * 1.06 + 2) / dFull) * dFull;
+      var zp = Math.max(2, st.pre), zlo = Math.max(0, b1 - zp), zhi = Math.min(st.A + zp, hiFull);
+      var PXf = panel(FULL, 0, hiFull, 'Whole turn', true);
+      // the magnified range, and lines down to the lower band
+      var bottom = FULL.top + 2 * LANE + GAP;
+      g.appendChild(S('rect', { x: fmt(PXf(zlo), 1), y: FULL.top - 3, width: fmt(Math.max(PXf(zhi) - PXf(zlo), 2), 1),
+                                height: bottom - FULL.top + 6, class: 'f-none s-ink', 'stroke-width': 1, 'stroke-dasharray': '3 3' }));
+      g.appendChild(S('line', { x1: fmt(PXf(zlo), 1), y1: bottom + 3, x2: X0, y2: ZOOM.top - 40, class: 's-border', 'stroke-width': 1,
+                                'stroke-dasharray': '3 3' }));
+      g.appendChild(S('line', { x1: fmt(PXf(zhi), 1), y1: bottom + 3, x2: X1, y2: ZOOM.top - 40, class: 's-border', 'stroke-width': 1,
+                                'stroke-dasharray': '3 3' }));
+      panel(ZOOM, zlo, zhi, 'Close to the target', false);
+      g.appendChild(T((X0 + X1) / 2, ZOOM.top + 2 * LANE + GAP + 6 + 40, 'angle turned so far, φ (°)', { size: 13 }));
+
+      var now = phaseOf(st.phi, both());
+      var rows = [
+        ['rot', b1 > 0 ? '0 to ' + deg(b1) : 'none: ' + sy('Θ') + ' ≤ ' + sy('θ', 'pre'), 'Both roll at the rate from the profile. A latch left from an earlier action does not hold a wheel here.',
+         sy('φ') + ' passes ' + deg(b1)],
+        ['creep', deg(Math.max(b1, 0)) + ' to ' + deg(b2), 'Both roll at ' + sy('ω', 'min') + ', except a wheel whose sensor has found the tape, which is held at 0',
+         'Both wheels are latched, or ' + sy('φ') + ' passes ' + deg(b2)],
+        ['tape', deg(Math.max(b1, 0)) + ' to ' + deg(b2), 'Both held at 0',
+         sy('N', 'still') + ' ticks in a row with both wheels still: the action finishes and the latch is cleared'],
+        ['past', 'above ' + deg(b2), 'Both at 0: the rate is 0',
+         sy('N', 'still') + ' still ticks: the action finishes as a success, and the latch is kept']
+      ];
+      table.innerHTML = '<tr><th>Phase</th><th>Range of ' + sy('φ') + '</th><th>Wheels</th><th>Ends when</th></tr>' +
+        rows.map(function (r) {
+          var on = r[0] === now, ph = PH[r[0]];
+          return '<tr' + (on ? ' style="background:var(--faint);font-weight:600"' : '') + '><td>' + (on ? '▶ ' : '') + ph.name +
+            '<br><code>' + ph.code + '</code></td><td>' + r[1] + '</td><td>' + r[2] + '</td><td>' + r[3] + '</td></tr>';
+        }).join('');
+    }
+    draw();
+    afterMath(draw);
+  };
+
+  // The stored heading against the body's heading through: drive an edge, rotate at its end node, drive on.
+  W['heading-estimate'] = function (fig) {
+    var st = { T: 90, eps: 1.4, over: 0.8, next: 'edge' };
+    var X0 = 64, X1 = 876, A0 = 150, A1 = 30, B0 = 300, B1 = 196;
+    // phases on a schematic time axis: [name, from, to]
+    var PH = [['drive edge A', 0, 3], ['rotate at the node', 3, 8], ['at rest', 8, 10], ['drive edge B', 10, 14]];
+
+    fig.appendChild(H('h4', {}, 'Stored heading and body heading across drive, rotate, drive'));
+    var svg = S('svg', { viewBox: '0 0 900 346', role: 'img',
+                         'aria-label': 'The stored heading and the heading of the body against time, and their difference' });
+    var g = S('g');
+    svg.appendChild(g);
+    fig.appendChild(svg);
+    legend(fig, [
+      ['color:var(--accent);border-top-width:2px', 'orange line: the stored heading, ' + sy('p', 'θ')],
+      ['color:var(--ink);border-top-width:4px', 'dark line: the heading of the body'],
+      ['color:var(--red)', 'red line, lower chart: stored heading minus body heading'],
+      ['color:var(--primary);border-top-width:8px;opacity:.2', 'bands: the four phases']
+    ]);
+    figCaption(fig, 'Top: the heading the firmware stores (orange) and the heading of the body (dark), through an edge, a ' +
+      'rotation at its end node and the next edge. Bottom: the stored heading minus the body heading, on a larger ' +
+      'scale. While driving the stored heading is the map\'s value. In the rotation it is integrated from the ' +
+      'wheels, so a scale error grows with the angle turned, and the body stops where the sensors find the tape, ' +
+      'not where the stored heading says. The start of the next edge overwrites the stored heading.');
+    fig.appendChild(H('div', { class: 'controls' }, [
+      slider({ label: 'Size of the rotation, ' + sy('Θ'), min: 30, max: 180, step: 30, value: st.T, unit: '°',
+               on: function (x) { st.T = x; draw(); } }).el,
+      slider({ label: 'Scale error of the wheel integration, ' + sy('ε'), min: -3, max: 3, step: 0.1, value: st.eps, unit: '%', digits: 1,
+               on: function (x) { st.eps = x; draw(); } }).el,
+      slider({ label: 'Body stops this far past the tape, ' + sy('o'), min: -1, max: 2, step: 0.1, value: st.over, unit: '°', digits: 1,
+               on: function (x) { st.over = x; draw(); } }).el,
+      select('After the rotation', [['edge', 'The order continues onto edge B'], ['end', 'The order ends on the rotation']],
+        st.next, function (x) { st.next = x; draw(); }),
+      fixed('Difference above which the body is turned before an edge (hardcoded)', '2°')
+    ]));
+    formulas(fig, [
+      ['While driving an edge: the stored heading is the map\'s value, whatever the body does', 'p_\\theta = \\psi - \\beta'],
+      ['After the rotation, the body: it stops where the sensors find the tape, plus the overshoot', '\\text{body} = \\Theta + o'],
+      ['After the rotation, the stored heading: the wheel integration of the same turn, with its scale error',
+       'p_\\theta = (1 + \\varepsilon)\\,(\\Theta + o)'],
+      ['Their difference', 'p_\\theta - \\text{body} = \\varepsilon\\,(\\Theta + o)'],
+      ['The body is turned before edge B if', '\\lvert p_\\theta - \\Theta \\rvert > 2^\\circ']
+    ]);
+    var cE = card('Stored heading after the rotation, ' + sy('p', 'θ')), cB = card('Body heading after the rotation'),
+        cD = card('Stored minus body'), cP = card('Turn before edge B');
+    fig.appendChild(H('div', { class: 'cards' }, [cE.el, cB.el, cD.el, cP.el]));
+    fig.appendChild(H('p', { class: 'note' }, 'A sketch of the rules in this section, not a recording. The time axis is ' +
+      'not to scale. The body is drawn square on the tape while driving, and the short turn before edge B is left ' +
+      'out. The starting values are the one field measurement from ticket SW2-1457.'));
+
+    function draw() {
+      var T = st.T, body1 = T + st.over, stored1 = body1 * (1 + st.eps / 100), edge = st.next === 'edge';
+      // [time, stored, body]
+      var P = [[0, 0, 0], [3, 0, 0], [8, stored1, body1], [10, stored1, body1]];
+      if (edge) { P.push([10, T, body1]); for (var i = 1; i <= 16; i++) P.push([10 + i / 4, T, T + st.over * Math.exp(-i / 3)]); }
+      else P.push([14, stored1, body1]);
+      var top = Math.max(stored1, body1, T) * 1.08;
+      var emax = Math.max(1, Math.abs(stored1 - body1), Math.abs(st.over)) * 1.25;
+      function PX(t) { return X0 + (X1 - X0) * t / 14; }
+      function PA(h) { return A0 - (A0 - A1) * h / top; }
+      function PB(e) { return (B0 + B1) / 2 - (B0 - B1) / 2 * e / emax; }
+      function line(f, cls, w) {
+        return S('polyline', { points: P.map(function (p) { return fmt(PX(p[0]), 1) + ',' + fmt(f(p), 1); }).join(' '),
+                               class: 'f-none ' + cls, 'stroke-width': w, 'stroke-linejoin': 'round' });
+      }
+      while (g.firstChild) g.removeChild(g.firstChild);
+      PH.forEach(function (ph, i) {
+        if (i % 2) g.appendChild(S('rect', { x: PX(ph[1]), y: A1 - 14, width: PX(ph[2]) - PX(ph[1]), height: B0 - A1 + 14,
+                                             class: 'f-primary', opacity: 0.07 }));
+        var label = i === 3 && !edge ? 'no further edge' : ph[0];
+        g.appendChild(S('text', { x: (PX(ph[1]) + PX(ph[2])) / 2, y: A1 - 18, 'text-anchor': 'middle', class: 'strong', 'font-size': 12 }, [label]));
+      });
+      // top chart: headings
+      [0, T].forEach(function (h) {
+        g.appendChild(S('line', { x1: X0, y1: PA(h), x2: X1, y2: PA(h), class: 's-border', 'stroke-width': 1, 'stroke-dasharray': h ? '4 4' : '' }));
+        g.appendChild(S('text', { x: X0 - 6, y: PA(h) + 4, 'text-anchor': 'end', class: 'mono', 'font-size': 10.5 }, [String(h)]));
+      });
+      g.appendChild(S('line', { x1: X0, y1: A0, x2: X0, y2: A1, class: 's-muted', 'stroke-width': 1.2 }));
+      g.appendChild(S('text', { x: 16, y: (A0 + A1) / 2, 'text-anchor': 'middle', transform: 'rotate(-90 16 ' + (A0 + A1) / 2 + ')' }, ['heading (°)']));
+      g.appendChild(line(function (p) { return PA(p[2]); }, 's-ink', 3.4));
+      g.appendChild(line(function (p) { return PA(p[1]); }, 's-accent', 1.8));
+      g.appendChild(S('line', { x1: X0 + 14, y1: A1 + 8, x2: X0 + 40, y2: A1 + 8, class: 's-accent', 'stroke-width': 1.8 }));
+      g.appendChild(S('text', { x: X0 + 46, y: A1 + 12, 'font-size': 11.5 }, ['stored heading']));
+      g.appendChild(S('line', { x1: X0 + 14, y1: A1 + 26, x2: X0 + 40, y2: A1 + 26, class: 's-ink', 'stroke-width': 3.4 }));
+      g.appendChild(S('text', { x: X0 + 46, y: A1 + 30, 'font-size': 11.5 }, ['body heading']));
+      // bottom chart: stored minus body
+      var tick = emax > 3 ? 2 : emax > 1.5 ? 1 : 0.5;
+      for (var e = -Math.floor(emax / tick) * tick; e <= emax; e += tick) {
+        g.appendChild(S('line', { x1: X0, y1: PB(e), x2: X1, y2: PB(e), class: 's-border', 'stroke-width': 1,
+                                  'stroke-dasharray': Math.abs(e) < 1e-9 ? '' : '4 4' }));
+        g.appendChild(S('text', { x: X0 - 6, y: PB(e) + 4, 'text-anchor': 'end', class: 'mono', 'font-size': 10.5 }, [fmt(e, tick < 1 ? 1 : 0)]));
+      }
+      g.appendChild(S('line', { x1: X0, y1: B0, x2: X0, y2: B1, class: 's-muted', 'stroke-width': 1.2 }));
+      g.appendChild(S('text', { x: 16, y: (B0 + B1) / 2, 'text-anchor': 'middle', transform: 'rotate(-90 16 ' + (B0 + B1) / 2 + ')' }, ['stored − body (°)']));
+      g.appendChild(line(function (p) { return PB(p[1] - p[2]); }, 's-red', 2.4));
+      if (edge) g.appendChild(S('text', { x: PX(10) + 8, y: B0 + 16, 'font-size': 11 }, ['edge start: stored heading overwritten']));
+      g.appendChild(S('text', { x: (X0 + X1) / 2, y: B0 + 36, 'text-anchor': 'middle' }, ['time (not to scale)']));
+
+      var d = stored1 - T;
+      cE.v.innerHTML = fmt(stored1, 2) + ' <small>° (target ' + T + ')</small>';
+      cB.v.innerHTML = fmt(body1, 2) + ' <small>°</small>';
+      cD.v.innerHTML = (stored1 - body1 >= 0 ? '+' : '') + fmt(stored1 - body1, 2) + ' <small>°</small>';
+      cP.v.innerHTML = !edge ? '<small>none: the stored heading stays ' + fmt(stored1, 2) + '°</small>'
+        : Math.abs(d) > 2 ? 'yes <small>stored is ' + fmt(Math.abs(d), 2) + '° from edge B, above 2°</small>'
+        : 'no <small>stored is ' + fmt(Math.abs(d), 2) + '° from edge B</small>';
+    }
+    draw();
+  };
+
+  // How a rotation's heading increment follows from the arcs the two drive wheels roll.
+  // ------------------------------------------------------------------ traction drive frame, byte by byte
+  W['encoder-frame'] = function (fig) {
+    // Sample config: wheel diameter 200 mm, gear ratio 32, 65536 counts per motor turn. Q is mm per count and
+    // VK the drive's speed units (0.1 r/min of the motor) per mm/s. TICK and GUARD are navigation's.
+    var Q = 200 * Math.PI / (65536 * 32), VK = 60 / (200 * Math.PI) * 32 * 10, GUARD = 100;
+    var WHEELS = [['front', 3], ['back', 5]];
+    var st = { id: 3, N: Math.round(500 / Q), dN: Math.round(8 / Q), v: 400 };
+    var CW = 17, CH = 34, Y0 = 104, BW = 62;
+    var xId = 20, xLen = xId + 11 * CW + 14, xData = xLen + 4 * CW + 24;
+    function byteX(k) { return xData + k * (BW + 6) + (k >= 4 ? 10 : 0); }
+    function grp(n) { return (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US'); }
+    function num(x, d) { return fmt(x, d).replace('-', '−'); }
+
+    fig.appendChild(H('h4', {}, 'One traction drive frame, byte by byte'));
+    var svg = S('svg', { viewBox: '0 0 900 236', role: 'img',
+                         'aria-label': 'A traction drive CAN frame: identifier, length, four position bytes and four speed bytes' });
+    function bits(x, n, title) {
+      var cells = [];
+      for (var i = 0; i < n; i++) {
+        svg.appendChild(S('rect', { x: x + i * CW, y: Y0, width: CW, height: CH, class: 'f-faint s-muted', 'stroke-width': 0.7 }));
+        var d = S('text', { x: x + i * CW + CW / 2, y: Y0 + CH / 2 + 5, 'text-anchor': 'middle', class: 'mono', 'font-size': 13 });
+        svg.appendChild(d);
+        cells.push(d);
+      }
+      svg.appendChild(S('rect', { x: x, y: Y0, width: n * CW, height: CH, class: 'f-none s-ink', 'stroke-width': 2.2 }));
+      svg.appendChild(S('text', { x: x + n * CW / 2, y: Y0 - 44, 'text-anchor': 'middle', class: 'strong' }, [title]));
+      var hex = S('text', { x: x + n * CW / 2, y: Y0 - 26, 'text-anchor': 'middle', class: 'mono strong', 'font-size': 15 });
+      svg.appendChild(hex);
+      return { cells: cells, hex: hex };
+    }
+    function setBits(gp, value) {
+      gp.cells.forEach(function (d, i) { d.textContent = String((value >> (gp.cells.length - 1 - i)) & 1); });
+    }
+    function brace(x1, x2, y, label, sub) {
+      svg.appendChild(S('path', { d: 'M' + x1 + ',' + (y - 5) + ' V' + y + ' H' + x2 + ' V' + (y - 5), class: 'f-none s-muted', 'stroke-width': 1.4 }));
+      svg.appendChild(S('text', { x: (x1 + x2) / 2, y: y + 16, 'text-anchor': 'middle', class: 'strong' }, [label]));
+      if (sub) svg.appendChild(S('text', { x: (x1 + x2) / 2, y: y + 31, 'text-anchor': 'middle', 'font-size': 11 }, [sub]));
+    }
+    var gId = bits(xId, 11, 'identifier, 11 bits'), gLen = bits(xLen, 4, 'length, 4 bits');
+    var WEIGHT = ['× 1', '× 256', '× 256²', '× 256³'];
+    var cells = [0, 1, 2, 3, 4, 5, 6, 7].map(function (k) {
+      var x = byteX(k), r = S('rect', { x: x, y: Y0, width: BW, height: CH, class: (k < 4 ? 'f-primary' : 'f-accent') + ' s-ink',
+                                         'fill-opacity': 0.22, 'stroke-width': 1.6 });
+      var d = S('text', { x: x + BW / 2, y: Y0 + CH / 2 + 6, 'text-anchor': 'middle', class: 'mono strong', 'font-size': 16 });
+      svg.appendChild(r); svg.appendChild(d);
+      svg.appendChild(S('text', { x: x + BW / 2, y: Y0 - 8, 'text-anchor': 'middle', 'font-size': 11.5 }, ['byte ' + k]));
+      svg.appendChild(S('text', { x: x + BW / 2, y: Y0 + CH + 13, 'text-anchor': 'middle', class: 'mono', 'font-size': 9.5 }, [WEIGHT[k % 4]]));
+      return d;
+    });
+    var by = Y0 + CH + 30;
+    brace(xId, xId + 11 * CW, by, 'frame type and drive');
+    brace(xLen, xLen + 4 * CW, by, 'data bytes');
+    brace(byteX(0), byteX(3) + BW, by, 'position count', 'one signed 32-bit number, low byte first');
+    brace(byteX(4), byteX(7) + BW, by, 'speed', 'one signed 32-bit number, low byte first');
+    // bytes 1 and 2, which the driver also reads as an object index
+    var ixBox = S('rect', { x: byteX(1) - 3, y: Y0 - 3, width: 2 * BW + 12, height: CH + 6, rx: 4, class: 'f-none s-red', 'stroke-width': 2.4,
+                            'stroke-dasharray': '6 4' });
+    var ixTxt = S('text', { x: byteX(1) + BW + 3, y: Y0 - 46, 'text-anchor': 'middle', 'font-size': 11.5 });
+    svg.appendChild(ixBox); svg.appendChild(ixTxt);
+    svg.appendChild(S('path', { d: 'M' + byteX(1) + ',' + (Y0 - 24) + ' V' + (Y0 - 30) + ' H' + (byteX(2) + BW) + ' V' + (Y0 - 24),
+                                class: 'f-none s-muted', 'stroke-width': 1.2 }));
+    svg.appendChild(S('text', { x: 20, y: 228, 'font-size': 11 },
+      ['Arrival order is left to right. The bits a CAN controller adds for arbitration and error checking are left out.']));
+    fig.appendChild(svg);
+    legend(fig, [
+      ['color:var(--primary);border-top-width:8px;opacity:.5', 'Bytes 0 to 3: position count'],
+      ['color:var(--accent);border-top-width:8px;opacity:.5', 'Bytes 4 to 7: speed'],
+      ['color:var(--muted)', 'Bytes 1 and 2: also tested as an object index'],
+      ['color:var(--red);border-top-style:dashed', 'Object index matched']
+    ]);
+    figCaption(fig, 'One position and speed frame from a traction drive, as the program receives it. The controls set what the ' +
+      'drive reports; the table decodes the frame as the driver does and follows the count to the wheel travel that ' +
+      'navigation uses.');
+
+    var sP = slider({ label: 'Wheel position reported', min: -1000, max: 6000, step: 1, value: st.N * Q, unit: 'mm',
+                      on: function (x) { st.N = Math.round(x / Q); draw(); } });
+    var sD = slider({ label: 'Travel since the previous tick', min: -150, max: 150, step: 0.5, value: st.dN * Q, digits: 1, unit: 'mm',
+                      on: function (x) { st.dN = Math.round(x / Q); draw(); } });
+    var sV = slider({ label: 'Speed reported', min: -1000, max: 1000, step: 10, value: st.v, unit: 'mm/s',
+                      on: function (x) { st.v = x; draw(); } });
+    function preset(label, N, dmm, v) {
+      return H('button', { type: 'button', class: 'btn', onclick: function () {
+        st.N = N; st.dN = Math.round(dmm / Q); st.v = v;
+        sP.set(N * Q); sD.set(dmm); sV.set(v); draw();
+      } }, label);
+    }
+    fig.appendChild(H('div', { class: 'controls' }, [
+      select('Drive', WHEELS.map(function (x) { return [String(x[1]), x[0] + ' wheel (0x18' + x[1] + ')']; }), String(st.id),
+        function (x) { st.id = parseInt(x, 10); draw(); }),
+      sP.el, sD.el, sV.el,
+      fixed('Travel per count, ' + sy('q', 's'), '0.00029961 mm'),
+      fixed('Largest increment accepted, ' + sy('Δs', 'max'), GUARD + ' mm')
+    ]));
+    fig.appendChild(H('div', { class: 'row' }, [
+      H('span', {}, 'Try:'), preset('+1 mm', 3338, 1, 50), preset('One wheel turn', 2097152, 8, 400),
+      preset('−1 mm', -3338, -1, -50), preset('Jump over 100 mm', Math.round(500 / Q), 120, 400),
+      preset('Bytes 1 and 2 = 64 60', 0x00606480, 2, 100)
+    ]));
+    formulas(fig, [
+      ['Position count', 'N = b_0 + 2^{8}\\, b_1 + 2^{16}\\, b_2 + 2^{24}\\, b_3 \\ \\left(-\\, 2^{32} \\text{ if } b_3 \\ge 128\\right)'],
+      ['Speed, in mm/s', 'v = \\frac{\\pi D_w}{600\\, n_r} \\left( b_4 + 2^{8}\\, b_5 + 2^{16}\\, b_6 + 2^{24}\\, b_7 \\right)'],
+      ['Object index tested', '2^{8}\\, b_2 + b_1'],
+      ['Change in the count per tick', '\\Delta N = \\sigma N - \\sigma N_{prev}'],
+      ['Wheel travel per tick', '\\Delta s = q_s\\, \\Delta N, \\qquad q_s = \\frac{\\pi D_w}{N_{rev}\\, n_r}'],
+      ['Glitch guard', '\\Delta s := 0 \\ \\text{ if } \\lvert \\Delta s \\rvert > \\Delta s_{max}']
+    ]);
+    var table = H('table', { class: 'readout' });
+    fig.appendChild(H('div', { class: 'table-wrap' }, table));
+    fig.appendChild(H('p', { class: 'note', html: 'Built from the layout in the driver and the sample config, not captured from a vehicle. ' +
+      'The previous tick\'s count is taken as read correctly. Both direction constants ' + sy('σ') + ' are +1.' }));
+
+    function le(n) { var u = n >>> 0; return [u & 255, (u >>> 8) & 255, (u >>> 16) & 255, (u >>> 24) & 255]; }
+    function join(b) { var u = b[0] + 256 * b[1] + 65536 * b[2] + 16777216 * b[3]; return b[3] >= 128 ? u - 4294967296 : u; }
+    function sum(b) {
+      return [b[0] + '', '256 × ' + b[1], '65,536 × ' + b[2], '16,777,216 × ' + b[3]].filter(function (x, i) { return i === 0 || b[i] !== 0; }).join(' + ') +
+        (b[3] >= 128 ? ' − 4,294,967,296' : '');
+    }
+    function draw() {
+      var name = WHEELS.filter(function (x) { return x[1] === st.id; })[0][0];
+      var can = 0x180 + st.id, raw = Math.round(st.v * VK), pb = le(st.N), vb = le(raw), b = pb.concat(vb);
+      setBits(gId, can); gId.hex.textContent = '0x' + can.toString(16).toUpperCase();
+      setBits(gLen, 8); gLen.hex.textContent = '8';
+      cells.forEach(function (d, k) { d.textContent = hex2(b[k]); });
+      var N = join(pb), V = join(vb), index = (b[2] << 8) | b[1], hitPos = index === 0x6064, hitStat = index === 0x6041;
+      ixBox.style.display = hitPos || hitStat ? '' : 'none';
+      ixTxt.textContent = 'object index 0x' + ('000' + index.toString(16).toUpperCase()).slice(-4);
+      ixTxt.setAttribute('class', hitPos || hitStat ? 'strong f-red' : '');
+      var stored = hitPos ? V : N, prev = st.N - st.dN, dN = stored - prev, ds = dN * Q, over = Math.abs(ds) > GUARD;
+      var rows = [];
+      rows.push(['Identifier', '0x' + can.toString(16).toUpperCase() + ' = 0x180 + ' + st.id,
+                 'position and speed frame from the ' + name + ' traction drive (config key <code>node_id_run</code>)']);
+      rows.push(['Bytes 0 to 3: position', pb.map(hex2).join(' '), sum(pb) + ' → <b>' + sy('N') + ' = ' + grp(N) + ' counts</b>']);
+      rows.push(['Bytes 4 to 7: speed', vb.map(hex2).join(' '), sum(vb) + ' = ' + grp(V) + ' → ' + grp(V) + ' ÷ ' + fmt(VK, 2) + ' = <b>' +
+                 num(V / VK, 1) + ' mm/s</b>']);
+      rows.push(['Bytes 1 and 2 as an object index', '0x' + ('000' + index.toString(16).toUpperCase()).slice(-4),
+                 hitPos ? '"actual position" <span class="badge warn">match</span> the count is replaced by bytes 4 to 7, ' + grp(V)
+                   : hitStat ? '"status word" <span class="badge warn">match</span> the stored status word is replaced by bytes 4 and 5'
+                   : 'no match: nothing more happens']);
+      rows.push(['Stored by the driver', sy('N') + ' = ' + grp(stored), hitPos ? 'the speed value, not the count' : 'the count']);
+      rows.push(['Change since the previous tick', sy('ΔN') + ' = ' + grp(dN), grp(stored) + ' − ' + grp(prev) + ' (the previous count)']);
+      rows.push(['Wheel travel in this tick', sy('Δs') + ' = ' + (over ? '0' : num(ds, 3)) + ' mm',
+                 grp(dN) + ' × 0.00029961 = ' + num(ds, 1) + ' mm' +
+                 (over ? ' <span class="badge warn">over ' + GUARD + ' mm</span> set to 0, and the travel is lost' : '')]);
+      table.innerHTML = rows.map(function (r) { return '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td><td>' + r[2] + '</td></tr>'; }).join('');
+    }
+    draw();
+  };
+
+  // ------------------------------------------------------------------ signs in the heading update
+  W['heading-signs'] = function (fig) {
+    // Wheel centres from Hito's wheel drawing (key quadrant_13 = 1_3: quadrants 1 and 3), the steering angle of a
+    // rotation, and the two direction constants, as in both config files. START is the heading the turn starts at.
+    var RF = [905, 76.5], RB = [-905, -76.5], DROT = -85, RUN = -1, POS = 1, START = 50;
+    var st = { sigma: 1, phi: 30 };
+    var CX = 400, CY = 272, K = 0.15;
+    var HALO = 'paint-order:stroke;stroke:var(--card);stroke-width:5px;stroke-linejoin:round';
+
+    fig.appendChild(H('h4', {}, 'Sign check for the heading update'));
+    var svg = S('svg', { viewBox: '30 0 700 545', role: 'img',
+                         'aria-label': 'Top view of the vehicle with the map frame, the body frame, the heading, the angle turned and the velocity of each drive wheel in a rotation' });
+    var g = S('g');
+    svg.appendChild(g);
+    fig.appendChild(svg);
+    legend(fig, [
+      ['color:var(--slate)', 'Map frame, ' + sy('X') + ' ' + sy('Y')],
+      ['color:var(--red)', 'Body <b>x̂</b>, front'],
+      ['color:var(--green)', 'Body <b>ŷ</b>, left'],
+      ['color:var(--muted);border-top-style:dashed', 'Body <b>x̂</b> at the start of the turn'],
+      ['color:var(--ink);border-top-width:2px', 'Stored heading, ' + sy('p', 'θ')],
+      ['color:var(--strong);border-top-width:4px', 'Angle turned, ' + sy('φ')],
+      ['color:var(--accent);border-top-width:5px', 'Front wheel velocity'],
+      ['color:var(--primary);border-top-width:5px', 'Back wheel velocity'],
+      ['color:var(--muted);border-top-width:0', '+ / −: rolling sense of a positive and a negative speed command']
+    ]);
+    figCaption(fig, 'Top view with the map frame and the body frame. The stored heading ' + sy('p', 'θ') + ' is the angle from the map ' +
+      sy('X') + ' axis to the body <b>x̂</b> axis, positive counter-clockwise. The angle turned ' + sy('φ') + ' is measured from ' +
+      'the body\'s direction at the start of the turn and has no sign. The table follows the sign of each quantity ' +
+      'through one tick of a rotation, from the turn direction ' + sy('σ') + ' to the change in ' + sy('p', 'θ') + '.');
+    fig.appendChild(H('div', { class: 'controls' }, [
+      select('Turn direction, ' + sy('σ'), [['1', 'σ = +1, counter-clockwise'], ['-1', 'σ = −1, clockwise']], '1',
+        function (x) { st.sigma = parseInt(x, 10); draw(); }),
+      slider({ label: 'Angle turned so far, ' + sy('φ'), min: 0, max: 40, step: 1, value: st.phi, unit: '°',
+               on: function (x) { st.phi = x; draw(); } }).el,
+      fixed('Heading at the start of the turn, ' + sy('p', 'θ,0'), START + '°'),
+      fixed('Steering angle in a rotation, ' + sy('δ', 'rot'), '−85°'),
+      fixed('<code>Steer_F_Run_Dir</code>, <code>Steer_B_Run_Dir</code>', '−1'),
+      fixed('<code>Steer_F_Pos_Dir</code>, <code>Steer_B_Pos_Dir</code>', '+1')
+    ]));
+    formulas(fig, [
+      ['Speed commands', 'v_{cmd,f} = -\\rho\\, \\omega\\, \\sigma\\, \\tfrac{\\pi}{180}, \\qquad v_{cmd,b} = +\\rho\\, \\omega\\, \\sigma\\, \\tfrac{\\pi}{180}'],
+      ['Wheel velocity, body frame', '\\mathbf{v}_f = v_{cmd,f}\\, \\mathbf{d}(\\delta_{rot}), \\qquad \\mathbf{v}_b = v_{cmd,b}\\, \\mathbf{d}(\\delta_{rot})'],
+      ['Velocity the rotation requires at <b>r</b>', '\\sigma\\, \\omega\\, \\hat{\\mathbf{z}} \\times \\mathbf{r} = \\sigma\\, \\omega \\begin{bmatrix} -r_y \\\\ r_x \\end{bmatrix}'],
+      ['Encoder increment, with the two direction constants', '\\Delta s = (-1)(+1)\\, v_{cmd}\\, t_s'],
+      ['Heading update, per tick', '\\Delta p_\\theta = -\\tfrac{180}{\\pi} \\cdot \\frac{\\Delta s_b - \\Delta s_f}{2\\, \\rho} = \\sigma\\, \\omega\\, t_s'],
+      ['Angle turned, per tick', '\\Delta\\varphi = \\lvert \\Delta p_\\theta \\rvert = \\omega\\, t_s'],
+      ['Since the start of the turn', 'p_\\theta = p_{\\theta,0} + \\sigma\\, \\varphi']
+    ]);
+    var table = H('table', { class: 'readout' });
+    fig.appendChild(H('div', { class: 'table-wrap' }, table));
+    fig.appendChild(H('p', { class: 'note', html: 'Signs are from the code and both config files; none was measured on a vehicle. ' +
+      'Two conventions are assumed: steering angles are counter-clockwise from <b>x̂</b>, as in tape following, and the ' +
+      'encoder count rises when a drive is sent a positive speed. Wheel centres are from Hito\'s wheel drawing. The signs ' +
+      'do not depend on the heading.' }));
+
+    var hd = START;   // the heading the body is drawn at
+    // a body-frame point in mm, and a body-frame direction in degrees, on the screen
+    function B(x, y) {
+      var h = rad(hd);
+      return [CX + K * (x * Math.cos(h) - y * Math.sin(h)), CY - K * (x * Math.sin(h) + y * Math.cos(h))];
+    }
+    function D(a, len) { var t = rad(hd + a); return [len * Math.cos(t), -len * Math.sin(t)]; }
+    // a point at a screen angle (degrees, counter-clockwise from the map X direction) and a radius, about the centre
+    function A(a, r) { return [CX + r * Math.cos(rad(a)), CY - r * Math.sin(rad(a))]; }
+    function add(tag, attrs, kids) { var e = S(tag, attrs, kids); g.appendChild(e); return e; }
+    function line(a, b, cls, wd, arrow, dash) {
+      var o = { x1: fmt(a[0], 1), y1: fmt(a[1], 1), x2: fmt(b[0], 1), y2: fmt(b[1], 1), class: cls, 'stroke-width': wd };
+      if (arrow) o['marker-end'] = 'url(#ah-' + arrow + ')';
+      if (dash) o['stroke-dasharray'] = dash;
+      return add('line', o);
+    }
+    function text(p, str, anchor, size, cls) {
+      return add('text', { x: fmt(p[0], 1), y: fmt(p[1], 1), class: cls || '', 'font-size': size || 15, 'text-anchor': anchor || 'middle', style: HALO }, [str]);
+    }
+    function math(tex, p, o) { g.appendChild(mathLabel(tex, p[0], p[1], o)); }
+    // an arc about the body centre from screen angle a0 to a1, in degrees
+    function arc(a0, a1, r, cls, wd, arrow) {
+      var p0 = A(a0, r), p1 = A(a1, r), o = { d: 'M' + fmt(p0[0], 1) + ',' + fmt(p0[1], 1) + ' A' + r + ',' + r + ' 0 0 ' + (a1 > a0 ? 0 : 1) + ' ' +
+        fmt(p1[0], 1) + ',' + fmt(p1[1], 1), class: 'f-none ' + cls, 'stroke-width': wd };
+      if (arrow) o['marker-end'] = 'url(#ah-' + arrow + ')';
+      return add('path', o);
+    }
+    function wrap(a) { while (a > 180) a -= 360; while (a <= -180) a += 360; return a; }
+    function word(x) { return x > 0 ? 'positive' : 'negative'; }
+    function ang(x) { return (x < 0 ? '−' : '') + fmt(Math.abs(x), 1) + '°'; }
+    function ok(t) { return ' <span class="badge ok">' + t + '</span>'; }
+
+    function draw() {
+      var s = st.sigma, phi = st.phi, O = [CX, CY];
+      hd = START + s * phi;
+      while (g.firstChild) g.removeChild(g.firstChild);
+      // the map frame, fixed to the floor
+      var M = [74, 500];
+      line(M, [M[0] + 92, M[1]], 's-slate', 2.2, 'muted');
+      line(M, [M[0], M[1] - 92], 's-slate', 2.2, 'muted');
+      math('X', [M[0] + 108, M[1] + 6], { plain: 'X' });
+      math('Y', [M[0], M[1] - 102], { plain: 'Y' });
+      text([M[0] + 44, M[1] + 28], 'map frame');
+      // the body
+      add('g', { transform: 'translate(' + CX + ' ' + CY + ') rotate(' + (-hd) + ')', opacity: 0.45 }, [agvBody(K, { chevronOpacity: 0.2 })]);
+      // the map X direction through the body centre, and the body's direction at the start of the turn
+      line(O, A(0, 205), 's-slate', 1.4, null, '5 5');
+      math('\\parallel X', [A(0, 212)[0], CY + 6], { anchor: 'start', size: 16, plain: '∥ X' });
+      line(O, A(START, 168), 's-muted', 1.6, null, '3 5');
+      math('\\hat{\\mathbf{x}}_0', [A(START, 184)[0], A(START, 184)[1] + 6], { color: 'var(--muted)', plain: 'x̂ at start' });
+      // the body frame
+      line(O, A(hd, 100), 's-red', 2.6, 'red');
+      line(O, A(hd + 90, 100), 's-green', 2.6, 'green');
+      math('\\hat{\\mathbf{x}}', [A(hd + s * 9, 112)[0], A(hd + s * 9, 112)[1] + 6], { color: 'var(--red)', plain: 'x̂' });
+      math('\\hat{\\mathbf{y}}', [A(hd + 90, 116)[0], A(hd + 90, 116)[1] + 6], { color: 'var(--green)', plain: 'ŷ' });
+      // the stored heading: from the map X direction to the body x axis
+      arc(0, hd, 44, 's-ink', 1.8, 'ink');
+      var pl = hd < 28 ? A(-12, 62) : A(hd / 2, 62);
+      math('p_\\theta', [pl[0], pl[1] + 6], { plain: 'p_θ' });
+      // the angle turned: from the body's direction at the start of the turn to the body x axis
+      if (phi > 0) arc(START, hd, 78, 's-strong', 2.6, phi >= 6 ? 'strong' : null);
+      var fl = A((START + hd) / 2, 98);
+      math('\\varphi', [fl[0], fl[1] + 6], { color: 'var(--strong)', plain: 'φ' });
+      add('circle', { cx: CX, cy: CY, r: 7.5, class: 'f-card s-ink', 'stroke-width': 1.8 });
+      add('circle', { cx: CX, cy: CY, r: 2.4, class: 'f-ink' });
+      var zl = A(hd - 135, 30);
+      math('\\hat{\\mathbf{z}}\\ \\text{up}', [zl[0], zl[1] + 6], { size: 15, plain: 'ẑ up' });
+      // the turn
+      arc(hd + (s > 0 ? 58 : 122), hd + (s > 0 ? 122 : 58), 200, 's-ink', 2.4, 'ink');
+      var sl = A(hd + 90, 224);
+      math('\\sigma = ' + (s > 0 ? '+1' : '-1'), [sl[0], sl[1] + 6], { plain: 'σ = ' + (s > 0 ? '+1' : '−1') });
+      // the two drive wheels: steered to DROT, with the velocity that the sign of the speed command gives
+      var rows = { cmd: [], vel: [], need: [], sent: [], enc: [] }, ds = {};
+      [['f', RF, -s, 'accent', 'front'], ['b', RB, s, 'primary', 'back']].forEach(function (q) {
+        var k = q[0], r = q[1], v = q[2], c = B(r[0], r[1]), u = D(DROT, 1), n = D(DROT + 90, 1);
+        add('rect', { x: -100 * K, y: -40 * K, width: 200 * K, height: 80 * K, rx: 3, class: 'f-ink',
+                      transform: 'translate(' + fmt(c[0], 1) + ' ' + fmt(c[1], 1) + ') rotate(' + (-(hd + DROT)) + ')' });
+        text([c[0] + 32 * u[0] - 15 * n[0], c[1] + 32 * u[1] - 15 * n[1] + 6], '+', 'middle', 19, 'strong');
+        text([c[0] - 32 * u[0] - 15 * n[0], c[1] - 32 * u[1] - 15 * n[1] + 6], '−', 'middle', 19, 'strong');
+        var tip = [c[0] + v * 84 * u[0], c[1] + v * 84 * u[1]];
+        line(c, tip, 's-' + q[3], 4.5, q[3]);
+        math('\\mathbf{v}_' + k, [tip[0] + v * 24 * u[0], tip[1] + v * 24 * u[1] + 6], { color: 'var(--' + q[3] + ')', plain: 'v_' + k });
+        var o = D(k === 'f' ? 0 : 180, 1);
+        text([c[0] + 30 * o[0], c[1] + 30 * o[1] + 5], q[4], 'middle');
+        var got = wrap(v > 0 ? DROT : DROT + 180), need = deg(Math.atan2(s * r[0], -s * r[1]));
+        var sent = v * RUN, enc = sent * POS;
+        ds[k] = enc;
+        rows.cmd.push(sy('v', 'cmd,' + k) + ' = ' + (k === 'f' ? '−' : '+') + sy('ρ') + sy('ω') + sy('σ') + ': ' + word(v));
+        rows.vel.push(ang(got) + ' from <b>x̂</b>, towards ' + (got > 0 ? '+' : '−') + '<b>ŷ</b>');
+        rows.need.push(ang(need) + ok('agrees'));
+        rows.sent.push(word(sent));
+        rows.enc.push(sy('Δs', k) + ' ' + word(enc));
+      });
+      var code = ds.b - ds.f, dp = -code, now = START + s * phi;
+      function row(a, b, c) { return '<tr><td>' + a + '</td><td>' + b + '</td><td>' + (c === undefined ? '' : c) + '</td></tr>'; }
+      table.innerHTML =
+        '<tr><th></th><th>Front wheel</th><th>Back wheel</th></tr>' +
+        row('Turn direction', sy('σ') + ' = ' + (s > 0 ? '+1' : '−1'), s > 0 ? 'counter-clockwise from above' : 'clockwise from above') +
+        row('Speed command', rows.cmd[0], rows.cmd[1]) +
+        row('Wheel velocity, body frame', rows.vel[0], rows.vel[1]) +
+        row('Velocity the turn requires', rows.need[0], rows.need[1]) +
+        row('Sent to the drive (× Run_Dir)', rows.sent[0], rows.sent[1]) +
+        row('Encoder increment (× Pos_Dir)', rows.enc[0], rows.enc[1]) +
+        row('Code: ½(' + sy('Δs', 'b') + ' − ' + sy('Δs', 'f') + ') / ' + sy('ρ'), word(code)) +
+        row('After the negation', word(dp)) +
+        row('Stored heading ' + sy('p', 'θ') + ', per tick', dp > 0 ? 'rises' : 'falls',
+            (dp > 0 ? 'counter-clockwise' : 'clockwise') + ok(dp * s > 0 ? 'agrees with σ' : 'disagrees')) +
+        row('Angle turned ' + sy('φ') + ', per tick', 'rises', 'by |' + sy('Δp', 'θ') + '|, either way') +
+        row('Since the start of the turn', sy('p', 'θ') + ' = ' + START + '° ' + (s > 0 ? '+' : '−') + ' ' + fmt(phi, 0) + '° = ' + fmt(now, 0) + '°',
+            sy('φ') + ' = ' + fmt(phi, 0) + '°');
+    }
+    draw();
+    afterMath(draw);
+  };
+
+  W['heading-integration'] = function (fig) {
+    // The firmware's input is the encoder travel of the two drive wheels. s is that travel, R the real distance
+    // of the wheels from the centre, RHO the distance the config gives.
+    var RHO = 876, st = { s: 460, R: 876 };
+    var WV = 900, HV = 610, CX = 450, CY = 305, K = 0.16;
+    var HALO = 'paint-order:stroke;stroke:var(--card);stroke-width:5px;stroke-linejoin:round';
+
+    fig.appendChild(H('h4', {}, 'Heading from encoder travel'));
+    var svg = S('svg', { viewBox: '90 0 ' + (WV - 180) + ' ' + HV, role: 'img',
+                         'aria-label': 'Top view of the vehicle rotating about its centre, with the arc each drive wheel rolls' });
+    var g = S('g');
+    svg.appendChild(g);
+    fig.appendChild(svg);
+    legend(fig, [
+      ['color:var(--strong);opacity:.35', 'Body at start'],
+      ['color:var(--strong)', 'Body after rotation'],
+      ['color:var(--accent);border-top-width:5px', 'Front wheel travel, ' + sy('Δs', 'f')],
+      ['color:var(--primary);border-top-width:5px', 'Back wheel travel, ' + sy('Δs', 'b')],
+      ['color:var(--ink);border-top-width:2px', 'Actual rotation, ' + sy('θ', 'true')],
+      ['color:var(--red);border-top-style:dotted', 'Stored heading, ' + sy('p', 'θ')],
+      ['color:var(--muted);border-top-style:dashed', 'Wheel path, radius ' + sy('ρ', 'true')],
+      ['color:var(--slate);border-top-style:dotted', 'Configured radius, ' + sy('ρ')]
+    ]);
+    figCaption(fig, 'Rotation about the body centre, top view. The firmware reads the travel of each drive wheel ' +
+      'from its encoder and divides it by the configured radius ' + sy('ρ') + ' to update the stored heading ' +
+      sy('p', 'θ') + '. The stored heading matches the body only when ' + sy('ρ') + ' equals the actual radius ' +
+      sy('ρ', 'true') + '.');
+    var sS = slider({ label: 'Encoder travel per wheel, |' + sy('Δs', 'f') + '| = |' + sy('Δs', 'b') + '|', min: 0, max: 1400, step: 10,
+                      value: st.s, unit: 'mm', on: function (x) { stopPlay(); st.s = x; draw(); } });
+    var play = H('button', { type: 'button', class: 'btn', onclick: function () { startPlay(); } }, '▶ Play from 0');
+    fig.appendChild(H('div', { class: 'controls' }, [
+      sS.el,
+      slider({ label: 'Actual wheel radius, ' + sy('ρ', 'true'), min: 840, max: 940, step: 2, value: st.R,
+               unit: 'mm', on: function (x) { st.R = x; draw(); } }).el,
+      fixed('Configured radius, ' + sy('ρ') + ' (<code>auto_f_rho</code>, <code>auto_b_rho</code>)', RHO + ' mm'),
+      H('div', { class: 'ctl stack' }, [play])
+    ]));
+    formulas(fig, [
+      ['Yaw increment', '\\Delta\\theta = \\frac{\\lvert \\Delta s_f \\rvert + \\lvert \\Delta s_b \\rvert}{2\\,\\rho}'],
+      ['Stored heading change', '\\Delta p_\\theta = \\tfrac{180}{\\pi}\\, \\Delta\\theta'],
+      ['Actual rotation', '\\theta_{\\text{true}} = \\tfrac{180}{\\pi} \\cdot \\frac{\\lvert \\Delta s \\rvert}{\\rho_{\\text{true}}}'],
+      ['Heading error', '\\Delta p_\\theta - \\theta_{\\text{true}} = \\theta_{\\text{true}} \\left( \\frac{\\rho_{\\text{true}}}{\\rho} - 1 \\right)']
+    ]);
+    var cE = card('Stored heading change, ' + sy('Δp', 'θ')), cA = card('Actual rotation, ' + sy('θ', 'true')),
+        cT = card('Heading error, ' + sy('Δp', 'θ') + ' − ' + sy('θ', 'true'));
+    fig.appendChild(H('div', { class: 'cards' }, [cE.el, cA.el, cT.el]));
+    fig.appendChild(H('p', { class: 'note', html: 'Geometry only; the rotation is enlarged for clarity. One 20 ms tick at 10°/s is 0.2° ' +
+      'and about 3 mm of wheel travel. The config gives ' + sy('ρ') + ' = 876 mm; Hito\'s wheel drawing gives 908 mm. ' +
+      'Magnitudes are shown; the signs in the code were not verified on a vehicle. The encoders are assumed to ' +
+      'report the true wheel travel.' }));
+
+    // play the rotation from zero travel up to the value that was set
+    var timer = null;
+    function stopPlay() { if (timer) { cancelAnimationFrame(timer); timer = null; } }
+    function startPlay() {
+      stopPlay();
+      var goal = st.s > 0 ? st.s : 460, t0 = null;
+      function step(t) {
+        if (t0 === null) t0 = t;
+        var f = Math.min(1, (t - t0) / 2500);
+        st.s = Math.round(goal * f / 10) * 10;
+        sS.set(st.s);
+        draw();
+        timer = f < 1 ? requestAnimationFrame(step) : null;
+      }
+      timer = requestAnimationFrame(step);
+    }
+
+    // a point at angle a (degrees, counter-clockwise from the body's starting x axis) and radius r (mm)
+    function P(a, r) { return [CX + r * K * Math.cos(rad(a)), CY - r * K * Math.sin(rad(a))]; }
+    function arc(a0, a1, r, cls, w, arrow) {
+      var p0 = P(a0, r), p1 = P(a1, r), o = { d: 'M' + fmt(p0[0], 1) + ',' + fmt(p0[1], 1) + ' A' + fmt(r * K, 1) + ',' + fmt(r * K, 1) +
+        ' 0 ' + (Math.abs(a1 - a0) > 180 ? 1 : 0) + ' 0 ' + fmt(p1[0], 1) + ',' + fmt(p1[1], 1), class: 'f-none ' + cls, 'stroke-width': w };
+      if (arrow) o['marker-end'] = 'url(#ah-' + arrow + ')';
+      return S('path', o);
+    }
+    function wheel(a, r, cls, opacity) {
+      var p = P(a, r);
+      return S('rect', { x: -40 * K, y: -100 * K, width: 80 * K, height: 200 * K, rx: 3, class: cls, opacity: opacity,
+                         transform: 'translate(' + fmt(p[0], 1) + ' ' + fmt(p[1], 1) + ') rotate(' + (-a) + ')' });
+    }
+    function label(p, base, sub, rest, cls, anchor) {
+      return S('text', { x: p[0], y: p[1], class: 'strong ' + (cls || ''), 'font-size': 16, 'text-anchor': anchor || 'start', style: HALO },
+        [S('tspan', { 'font-style': 'italic' }, [base]), S('tspan', { 'baseline-shift': 'sub', 'font-size': 11.5 }, [sub || '']), rest || '']);
+    }
+    function draw() {
+      var s = st.s, R = st.R, a = deg(s / R), est = deg(s / RHO);
+      while (g.firstChild) g.removeChild(g.firstChild);
+      // where the body started
+      var ghost = S('g', { transform: 'translate(' + CX + ' ' + CY + ')', opacity: 0.2 }, [agvBody(K, { chevronOpacity: 0 })]);
+      g.appendChild(ghost);
+      g.appendChild(wheel(0, R, 'f-ink', 0.25));
+      g.appendChild(wheel(180, R, 'f-ink', 0.25));
+      // the body now
+      g.appendChild(S('g', { transform: 'translate(' + CX + ' ' + CY + ') rotate(' + (-a) + ')', opacity: 0.6 }, [agvBody(K, { chevronOpacity: 0.3 })]));
+      // the circle the wheels move on, and the config's circle when it differs
+      g.appendChild(S('circle', { cx: CX, cy: CY, r: R * K, class: 'f-none s-muted', 'stroke-width': 1.2, 'stroke-dasharray': '6 5' }));
+      if (R !== RHO) {
+        g.appendChild(S('circle', { cx: CX, cy: CY, r: RHO * K, class: 'f-none s-slate', 'stroke-width': 1, 'stroke-dasharray': '2 4' }));
+        var pc = P(-52, RHO);
+        g.appendChild(S('text', { x: pc[0] + (R > RHO ? -6 : 6), y: pc[1] + (R > RHO ? -4 : 12), 'text-anchor': R > RHO ? 'end' : 'start', 'font-size': 13.5, style: HALO },
+          ['configured radius']));
+      }
+      // radii to the front wheel, before and after, and the angle between them
+      [0, a].forEach(function (x) {
+        var p = P(x, R);
+        g.appendChild(S('line', { x1: CX, y1: CY, x2: p[0], y2: p[1], class: 's-ink', 'stroke-width': 1.4 }));
+      });
+      var pb = P(180 + a, R);
+      g.appendChild(S('line', { x1: CX, y1: CY, x2: pb[0], y2: pb[1], class: 's-ink', 'stroke-width': 1.4, opacity: 0.45 }));
+      g.appendChild(S('line', { x1: CX, y1: CY, x2: P(180, R)[0], y2: CY, class: 's-ink', 'stroke-width': 1.4, opacity: 0.45 }));
+      if (a > 0) g.appendChild(arc(0, a, 300, 's-ink', 1.6));
+      var pa = P(a / 2, 420);
+      g.appendChild(S('text', { x: pa[0], y: pa[1] + 5, class: 'strong', 'font-size': 16, 'text-anchor': 'middle', style: HALO }, [fmt(a, 1) + '°']));
+      var pr = P(0, R / 2);
+      g.appendChild(S('text', { x: pr[0], y: pr[1] + 20, class: 'strong', 'font-size': 14.5, 'text-anchor': 'middle', style: HALO },
+        ['wheel radius ' + fmt(R, 0) + ' mm']));
+      // the arcs the wheels roll
+      if (a > 0) {
+        g.appendChild(arc(0, a, R, 's-accent', 5, a >= 3 ? 'accent' : null));
+        g.appendChild(arc(180, 180 + a, R, 's-primary', 5, a >= 3 ? 'primary' : null));
+      }
+      g.appendChild(wheel(a, R, 'f-ink', 1));
+      g.appendChild(wheel(180 + a, R, 'f-ink', 1));
+      var lf = P(a / 2, R + 110), lb = P(180 + a / 2, R + 110);
+      g.appendChild(mathLabel('\\lvert \\Delta s_f \\rvert = ' + fmt(s, 0) + '\\ \\text{mm}', lf[0] + 8, lf[1] + 6,
+        { anchor: 'start', size: 17, color: 'var(--accent)', plain: '|Δs_f| = ' + fmt(s, 0) + ' mm' }));
+      g.appendChild(mathLabel('\\lvert \\Delta s_b \\rvert = ' + fmt(s, 0) + '\\ \\text{mm}', lb[0] - 8, lb[1] + 6,
+        { anchor: 'end', size: 17, color: 'var(--primary)', plain: '|Δs_b| = ' + fmt(s, 0) + ' mm' }));
+      // where the stored heading points after the update
+      var e0 = P(est, 0), e1 = P(est, 1400);
+      g.appendChild(S('line', { x1: e0[0], y1: e0[1], x2: e1[0], y2: e1[1], class: 's-red', 'stroke-width': 2, 'stroke-dasharray': '3 4',
+                                'marker-end': 'url(#ah-red)' }));
+      g.appendChild(S('text', { x: e1[0] + 8, y: e1[1] - 8, class: 'strong f-red', 'font-size': 15, style: HALO }, ['stored heading']));
+      g.appendChild(S('circle', { cx: CX, cy: CY, r: 3.5, class: 'f-ink' }));
+
+      var err = parseFloat(fmt(est - a, 2));
+      cE.v.innerHTML = fmt(est, 2) + ' <small>°</small>';
+      cA.v.innerHTML = fmt(a, 2) + ' <small>°</small>';
+      cT.v.innerHTML = (err < 0 ? '−' : '+') + fmt(Math.abs(err), 2) + ' <small>°' +
+        (R === RHO || a === 0 ? '' : ' (' + (R > RHO ? '+' : '−') + fmt(Math.abs(R / RHO - 1) * 100, 1) + '% of the rotation)') + '</small>';
+    }
+    draw();
+    afterMath(draw);
   };
 
   // ------------------------------------------------------------------ full screen and zoom
@@ -2283,11 +3921,24 @@
     var h = fig.querySelector('h4');
     if (h && fig.dataset.figNo) h.insertBefore(H('span', { class: 'fig-no' }, 'Figure ' + fig.dataset.figNo), h.firstChild);
   }
+  // The same heading over the same kind of part in every figure.
+  var PARTS = [['.legend', 'Legend'], ['.controls', 'Inputs'], ['.formulas', 'Equations'],
+               ['.cards', 'Outputs'], ['table.readout', 'Outputs']];
+  function labelParts(fig) {
+    PARTS.forEach(function (p) {
+      Array.prototype.forEach.call(fig.querySelectorAll(p[0]), function (el) {
+        var text = p[0] === '.controls' && el.closest('details') ? 'Config values' : p[1];
+        var at = el.parentNode.classList.contains('table-wrap') ? el.parentNode : el;   // the heading goes above the frame of a table
+        at.parentNode.insertBefore(H('div', { class: 'part-label' }, text), at);
+      });
+    });
+  }
   Array.prototype.forEach.call(document.querySelectorAll('figure.widget'), function (fig) {
     var fn = W[fig.dataset.widget];
     fig.innerHTML = '';
     if (!fn) { fig.textContent = 'Unknown figure: ' + fig.dataset.widget; return; }
     try { fn(fig); } catch (err) { fig.textContent = 'This figure failed to draw: ' + err.message; return; }
+    labelParts(fig);
     numbered(fig);
     zoomable(fig);
   });
