@@ -11,3 +11,17 @@ __pycache__/
 **/replay_*/
 **/arkona_test/*/failures.txt
 tickets/SW2-1284_blift_idle_agv_deadlock/repro/drain_plans.txt
+# Test run output (sim, unit test and sanitizer summaries, captures); the ticket notes quote what matters
+**/test_results/
+# Empty report files written by scheduler test runs
+tickets/SW2-482_scheduler_core_refactor/SW2-484_tray_assignment_plan/*_report.csv
+# SW2-1457 garage test data and generated results (about 1.2 GB): AGV logs and telemetry, rosbag tables,
+# the built results page with its screenshots, and raw simulation dumps. results/README.md and runs.yaml
+# say how to rebuild the page from the logs.
+tickets/SW2-1457_rotation_node_skew/logs/
+tickets/SW2-1457_rotation_node_skew/rosbag/
+tickets/SW2-1457_rotation_node_skew/results/*
+!tickets/SW2-1457_rotation_node_skew/results/README.md
+!tickets/SW2-1457_rotation_node_skew/results/runs.yaml
+tickets/SW2-1457_rotation_node_skew/stop_fix_sim/candidates_raw.txt
+tickets/SW2-1457_rotation_node_skew/stop_fix_sim/*.json
