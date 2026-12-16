@@ -1,0 +1,141 @@
+# Names, units and meanings of the config values the firmware records at start (<stem>_config.csv), for the
+# Parameters panel of the results page. Keys are "<source>.<key>"; a key listed without a source matches every
+# source. Meanings come from the ticket notes (telemetry_runbook.md, stop_fix_prototype.md, README.md) and the
+# decoder's column descriptions. A value not listed here is shown with "meaning not documented in the ticket notes".
+#
+# group: stop   = rotation stop and speed profile (listed first after the changed values)
+#        geometry = geometry and sensors
+#        (absent) = everything else, alphabetical
+# name:  plain words shown above the key
+
+INavMagDS.turn_max_rate:
+  group: stop
+  name: Highest turn rate
+  unit: deg/s
+  meaning: Turn rate the rotation ramps up to. Rotation speed comes from this value and turn_min_rate, not from the order.
+INavMagDS.turn_min_rate:
+  group: stop
+  name: Final turn rate
+  unit: deg/s
+  meaning: Rate the rotation slows to for the end of the turn and holds while it looks for the tape. 6 on hito17; 3 in the slower final speed test.
+INavMagDS.turn_stop_region:
+  group: stop
+  name: Slow region before the target
+  unit: deg
+  meaning: Within this angle of the planned end the rate ramps down to turn_min_rate.
+INavMagDS.pre_stop_angle:
+  group: stop
+  name: Tape search window
+  unit: deg
+  meaning: The firmware looks for the tape only in this last part of the turn it has computed (creeping onto tape).
+INavMagDS.allow_turn_incream:
+  group: stop
+  name: Allowed turn past the target
+  unit: deg
+  meaning: How far past the planned end the vehicle keeps turning while it has not found the tape, before it stops anyway (set 1 rotation 8 turned this far and stopped off the tape).
+INavMagDS.turn_rate_acc:
+  group: stop
+  name: Turn rate acceleration
+  meaning: Not documented in the ticket notes beyond its name; unit unknown.
+INavMagDS.turn_rate_dec:
+  group: stop
+  name: Turn rate deceleration
+  meaning: Not documented in the ticket notes beyond its name; unit unknown.
+INavMagDS.tape_centring_tolerance:
+  group: stop
+  name: Latch band
+  unit: mm
+  meaning: The results page design calls this the latch band, the plus or minus 5 mm drawn on the tape plot.
+INavMagDS.min_stationary_ticks:
+  group: stop
+  name: Ticks to count as stopped
+  unit: ticks
+  meaning: Not documented in the ticket notes beyond its name.
+INavMagDS.turn_clear_ramp_latch_on_start:
+  group: stop
+  name: Clear the slow-down latch at the start of a rotation (fix f)
+  unit: 0 or 1
+  meaning: New key of the stop fix build. When 1, a rotation that follows another rotation speeds up like one after a drive. Absent or 0 is the old behaviour.
+INavMagDS.is_ramp_latch_cleared_on_rotate_start:
+  group: stop
+  name: Clear the slow-down latch at the start of a rotation (fix f), as recorded
+  unit: 0 or 1
+  meaning: Name under which the stop fix build records turn_clear_ramp_latch_on_start.
+INavMagDS.turn_creep_ramp_distance:
+  group: stop
+  name: Creep ramp distance (fix c)
+  unit: mm
+  meaning: New key. While creeping onto the tape, limit the turn rate to turn_min_rate times the remaining tape reading over this distance. 0 or absent is off.
+INavMagDS.turn_creep_floor_rate:
+  group: stop
+  name: Creep floor rate (fix c)
+  unit: deg/s
+  meaning: New key. Lowest rate the creep ramp may command; keep it above 0 when the ramp is on.
+INavMagDS.tape_search_window_angle:
+  group: stop
+  name: Wider tape search window (fix d)
+  unit: deg
+  meaning: New key. Within this angle of the planned end, start the tape search as soon as both sensors see the tape or a wheel has latched. 0 or absent is off; values up to pre_stop_angle do nothing.
+INavMagDS.mgs_distance_fb:
+  group: geometry
+  name: Front to back tape sensor distance
+  unit: mm
+  meaning: Used for the skew of the front and back pair, skew = (front + back) / this distance.
+INavMagDS.mgs_distance_lr:
+  group: geometry
+  name: Left to right tape sensor distance
+  unit: mm
+  meaning: Used for the skew of the side pair, skew = (left + right) / this distance.
+INavMagDS.auto_f_rho:
+  group: geometry
+  name: Front wheel turning radius
+  unit: mm
+  meaning: Distance from the turning centre to the front drive wheel. Wheel travel divided by it gives the turn angle.
+INavMagDS.auto_b_rho:
+  group: geometry
+  name: Back wheel turning radius
+  unit: mm
+  meaning: Distance from the turning centre to the back drive wheel.
+INavMagDS.only_use_fb_mgs:
+  group: geometry
+  name: Front and back sensors only
+  unit: 0 or 1
+  meaning: When 1 the tape search uses only the front and back sensors.
+INavMagDS.max_drive_travel_per_tick:
+  group: geometry
+  name: Travel guard
+  unit: mm
+  meaning: Wheel travel in one tick above this is rejected as a bad encoder reading.
+INavMagDS.Angle_Direction_Upload:
+  group: geometry
+  name: Pre-turn heading sign
+  meaning: The sign the pre-turn applies to the heading increment.
+HinsonMagTapeSensor.tape_width:
+  group: geometry
+  name: Tape width
+  meaning: Tape width setting of the sensor. Unit not documented in the ticket notes.
+HinsonMagTapeSensor.half_tape_width:
+  group: geometry
+  name: Half tape width
+  meaning: Half the tape width setting of the sensor. Unit not documented in the ticket notes.
+HinsonMagTapeSensor.gain:
+  group: geometry
+  name: Sensor gain
+  meaning: 0 on hito17. Unit not documented in the ticket notes.
+TongYiSteerWheelII.diameter:
+  group: geometry
+  name: Drive wheel diameter
+  meaning: Unit not documented in the ticket notes.
+TongYiSteerWheelII.counts_2_mm:
+  group: geometry
+  name: Encoder counts to distance
+  meaning: Factor from drive encoder counts to travel. Unit not documented in the ticket notes.
+DataLogger.start_steady_time:
+  name: Logger start time
+  unit: µs
+  meaning: Steady clock when the telemetry logger started. Differs on every start; not compared between runs.
+  ignore_in_diff: true
+DataLogger.max_queued_bytes:
+  name: Logger queue size
+  unit: bytes
+  meaning: Telemetry queue limit.

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<MagSensor>
+    <!--MagSensor dev Param list!-->
+    <!--Can ID is HEX data without 0x!-->
+    <front type="HinsonMagSensor">
+        <node_id>33</node_id>
+        <can_port>0</can_port>
+        <gain>0</gain>
+        <tape_width>50</tape_width>
+        <offline_time_out>100</offline_time_out>
+        <negative_dir>0</negative_dir>
+    </front>
+    <back type="HinsonMagSensor">
+        <node_id>34</node_id>
+        <can_port>0</can_port>
+        <gain>0</gain>
+        <tape_width>50</tape_width>
+        <offline_time_out>100</offline_time_out>
+        <negative_dir>0</negative_dir>
+    </back>
+    <left type="HinsonMagSensor">
+        <node_id>35</node_id>
+        <can_port>0</can_port>
+        <gain>0</gain>
+        <tape_width>50</tape_width>
+        <offline_time_out>100</offline_time_out>
+        <negative_dir>0</negative_dir>
+    </left>
+    <right type="HinsonMagSensor">
+        <node_id>36</node_id>
+        <can_port>0</can_port>
+        <gain>0</gain>
+        <tape_width>50</tape_width>
+        <offline_time_out>100</offline_time_out>
+        <negative_dir>0</negative_dir>
+    </right>
+</MagSensor>

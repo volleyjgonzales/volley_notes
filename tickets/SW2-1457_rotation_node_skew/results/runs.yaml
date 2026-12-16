@@ -1,0 +1,94 @@
+# Runs shown on the SW2-1457 rotation results page (scripts/build_results_page.py).
+# Hand-edited. One entry per log folder under logs/telemetry/, in the order of the "Test run" combo box.
+#
+#   folder:       log folder, relative to the ticket folder; it holds one rot_*.binpb
+#   title:        name in the combo box
+#   description:  one line under the title
+#   build:        firmware build and what it is
+#   date:         date and time of the test, AGV clock (runbook "AGV time")
+#   rotations:    keyed by the decoder's rotation number (rotation_number in <stem>_rotations.csv):
+#                   command: the agvctl command that started it, only when the notes document it
+#                   note:    anything the reader should know about that rotation
+#
+# baseline: the run whose parameters the others are compared with.
+# Sources: telemetry_runbook.md sections 5, 8, 9 and 10; set2_run_sheet.md.
+
+baseline: hito17_set1
+
+runs:
+  - id: hito17_set1
+    folder: logs/telemetry/hito17_set1
+    title: "Set 1: in place, 6°/s final rate"
+    description: "Seven rotations at node 8 with no drive between them; the first is the first recorded rotation."
+    build: "v2.3.0+12a3352, baseline (main) plus rotation telemetry"
+    date: "2026-12-16 07:20 to 07:33 AGV time"
+    rotations:
+      1:
+        command: "move 8@0"
+        note: "The first recorded rotation (runbook section 7). Set 1 rotation 2 in the runbook table repeats it."
+      2: {command: "move 8@-90", note: "Set 1 table, row 1."}
+      3: {command: "move 8@0", note: "Set 1 table, row 2."}
+      4: {command: "move 8@90", note: "Set 1 table, row 3."}
+      5: {command: "move 8@0", note: "Set 1 table, row 4."}
+      6: {command: "move 8@180", note: "Set 1 table, row 5."}
+      7: {command: "move 8@0", note: "Set 1 table, row 6."}
+
+  - id: hito17_after_set1
+    folder: logs/telemetry/hito17_after_set1
+    title: "Set 1 plus the missed rotation"
+    description: "The set 1 recording copied again after an eighth in-place rotation that missed the tape (runbook section 8)."
+    build: "v2.3.0+12a3352, baseline (main) plus rotation telemetry"
+    date: "2026-12-16 07:20 to 07:35 AGV time"
+    rotations:
+      1: {command: "move 8@0", note: "Same as set 1 rotation 1."}
+      2: {command: "move 8@-90"}
+      3: {command: "move 8@0"}
+      4: {command: "move 8@90"}
+      5: {command: "move 8@0"}
+      6: {command: "move 8@180"}
+      7: {command: "move 8@0"}
+      8:
+        command: "move 8@90"
+        note: "Sent at 07:34:41 while preparing for set 2 (order 9de8d419). The reported heading lagged the body by about 3.8°, the tape passed before the search started, and the AGV turned about 29° past the tape and stopped off it, with no error."
+
+  - id: hito17_set2
+    folder: logs/telemetry/hito17_set2
+    title: "Set 2: drive in, then rotate, 6°/s final rate"
+    description: "Cases A1, A2, A5, A4 and A6 of the set 2 run sheet: a drive to node 31 and back before each measured rotation, and a turn back after each quarter-turn."
+    build: "v2.3.0+12a3352, baseline (main) plus rotation telemetry"
+    date: "2026-12-16, firmware started 07:51:41 AGV time"
+    rotations:
+      1: {command: "move 8@0", note: "Run sheet step 1 (A1), measured rotation."}
+      2: {command: "move 8@90", note: "Run sheet step 1 (A1), turn back."}
+      3: {note: "Pre-turn at the start of the drive to node 31 (run sheet step 2, A2)."}
+      4: {command: "move 8@180", note: "Run sheet step 2 (A2), measured rotation."}
+      5: {command: "move 8@90", note: "Run sheet step 2 (A2), turn back."}
+      6: {note: "Pre-turn at the start of the drive to node 31 (run sheet step 3, A5)."}
+      7: {command: "move 8@-90", note: "Run sheet step 3 (A5), measured rotation."}
+      8: {note: "Pre-turn at the start of the drive to node 31 (run sheet step 5, A4). Step 4 (A3) is not in the log: the orders go from A5 straight to A4."}
+      9: {command: "move 8@180", note: "Run sheet step 5 (A4), measured rotation."}
+      10: {command: "move 8@-90", note: "Run sheet step 5 (A4), turn back."}
+      11: {note: "Pre-turn at the start of the drive to node 31 (run sheet step 6, A6)."}
+      12: {command: "move 8@90", note: "Run sheet step 6 (A6), measured rotation."}
+
+  - id: hito17_min_rate_3
+    folder: logs/telemetry/hito17_min_rate_3
+    title: "Slower final rate: turn_min_rate 3°/s, with drives"
+    description: "Round 1 of the set 2 run sheet with turn_min_rate set to 3 in the AGV's config (runbook section 9)."
+    build: "v2.3.0+12a3352, baseline (main) plus rotation telemetry; config turn_min_rate 3"
+    date: "2026-12-16, firmware started 08:22:45 AGV time"
+    rotations:
+      1: {command: "move 8@0", note: "Run sheet step 1 (A1), measured rotation."}
+      2: {command: "move 8@90", note: "Run sheet step 1 (A1), turn back."}
+      3: {note: "Pre-turn at the start of the drive to node 31 (run sheet step 2, A2)."}
+      4: {command: "move 8@180", note: "Run sheet step 2 (A2), measured rotation."}
+      5: {command: "move 8@90", note: "Run sheet step 2 (A2), turn back."}
+      6: {command: "move 8@-90", note: "Run sheet step 3 (A5), measured rotation. The log shows no drive and no pre-turn before it, so it started with the slow-down latch carried from the turn back."}
+      7: {note: "Pre-turn at the start of the drive to node 31 (run sheet step 4, A3)."}
+      8: {command: "move 8@0", note: "Run sheet step 4 (A3), measured rotation."}
+      9: {command: "move 8@-90", note: "Run sheet step 4 (A3), turn back."}
+      10: {note: "Pre-turn at the start of the drive to node 31 (run sheet step 5, A4)."}
+      11: {command: "move 8@180", note: "Run sheet step 5 (A4), measured rotation. A stop was requested for 0.36 s at about 23° into the turn and then released (runbook section 10); where it came from is not recorded."}
+      12: {command: "move 8@-90", note: "Run sheet step 5 (A4), turn back."}
+      13: {note: "Pre-turn at the start of the drive to node 31 (run sheet step 6, A6)."}
+      14: {command: "move 8@90", note: "Run sheet step 6 (A6), measured rotation."}

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<TongYiSteerWheelII>
+    <front class="TongYiSteerWheelII">
+        <port_index>1</port_index>
+        <node_id_run>3</node_id_run>
+        <node_id_turn>4</node_id_turn>
+        <offline_time>3000</offline_time>
+        <auto_refresh>0</auto_refresh>
+        <gear_ratio_r>32</gear_ratio_r>
+        <diameter>200</diameter>
+        <cycle_pulse_r>65536</cycle_pulse_r>
+        <gear_ratio_t>315</gear_ratio_t>
+        <cycle_pulse_t>65536</cycle_pulse_t>
+        <angle_correct>0.00</angle_correct>
+        <min_angle>-120.0</min_angle>
+        <max_angle>120.0</max_angle>
+        <max_turn_motor_speed>3000</max_turn_motor_speed>
+        <m_Rated_Current_r>72</m_Rated_Current_r>
+        <m_Rated_Current_t>11</m_Rated_Current_t>
+        <Run_Dir>1</Run_Dir>
+        <Turn_Dir>-1</Turn_Dir>
+    </front>
+    <back class="TongYiSteerWheelII">
+        <port_index>1</port_index>
+        <node_id_run>5</node_id_run>
+        <node_id_turn>6</node_id_turn>
+        <offline_time>3000</offline_time>
+        <auto_refresh>0</auto_refresh>
+        <gear_ratio_r>32</gear_ratio_r>
+        <diameter>200</diameter>
+        <cycle_pulse_r>65536</cycle_pulse_r>
+        <gear_ratio_t>315</gear_ratio_t>
+        <cycle_pulse_t>65536</cycle_pulse_t>
+        <angle_correct>0.00</angle_correct>
+        <min_angle>-120.0</min_angle>
+        <max_angle>120.0</max_angle>
+        <max_turn_motor_speed>3000</max_turn_motor_speed>
+        <m_Rated_Current_r>72</m_Rated_Current_r>
+        <m_Rated_Current_t>11</m_Rated_Current_t>
+        <Run_Dir>1</Run_Dir>
+        <Turn_Dir>-1</Turn_Dir>
+    </back>
+</TongYiSteerWheelII>

@@ -1,0 +1,461 @@
+# CAN总线接口配置
+CanBus:
+  - Interface:
+      index: 0
+      Name: can0
+      Enable: true
+  - Interface:
+      index: 1
+      Name: can1
+      Enable: true
+
+# 车辆身份信息配置
+IAGV:
+  AgvID: 17
+  CarVersion: 0
+
+# MCU参数配置
+MicroParam:
+  Ex5510RtMcu:
+    board_index: 0
+    offline_time: 500
+    DI_Reverse:
+      B0: 04
+      B1: FF
+    DO_Reverse:
+      B0: F8
+      B1: 00
+    SafeCtrlDo: 0
+    Ex5510RtMcu:
+      Prot: /dev/ttyS0
+      Bitrate: 115200
+      DataBits: 8
+      StopBits: 1
+      Parity:
+        choice: O,E,N
+        value: N
+      DirCtrlPort: -1
+
+# 通用IO输入
+AgvIO_IN:
+  DelayedButton:
+    super_start_button:
+      type: SuperStart
+      board_index: 0
+      DI_id: 1
+    estop_button:
+      type: BackDelayedButton
+      board_index: 0
+      DI_id: 3
+      delay_time: 3000
+    safe_edge:
+      type: FrontBackDelayedDI
+      board_index: 0
+      DI_id: 4
+      delay_time_f: 200
+      delay_time_b: 3000
+  PushButton:
+    start_stop_button:
+      board_index: 0
+      DI_id: 2
+    Reset_Button:
+      board_index: 0
+      DI_id: 5
+    manual_auto:
+      board_index: 0
+      DI_id: 7
+    Lift_Up_Limit:
+      board_index: 0
+      DI_id: 9
+    Lift_Down_Limit:
+      board_index: 0
+      DI_id: 10
+  HinsonLaser:
+    front_laser:
+      prot_port:
+        enable: true
+        DI_id: 16
+        board_index: 0
+      stop_port:
+        enable: true
+        DI_id: 15
+        board_index: 0
+      slow_port:
+        enable: true
+        DI_id: 14
+        board_index: 0
+      err:
+        enable: false
+        DI_id: 1
+        board_index: 0
+    back_laser:
+      prot_port:
+        enable: true
+        DI_id: 13
+        board_index: 0
+      stop_port:
+        enable: true
+        DI_id: 12
+        board_index: 0
+      slow_port:
+        enable: true
+        DI_id: 11
+        board_index: 0
+      err:
+        enable: false
+        DI_id: 1
+        board_index: 0
+  JoyStick:
+    joystick_io:
+      type: JoyStickIO
+      Front:
+        board_index: 1
+        DI_id: 1
+      Back:
+        board_index: 1
+        DI_id: 2
+      LeftMove:
+        board_index: 1
+        DI_id: 3
+      RightMove:
+        board_index: 1
+        DI_id: 4
+      Leftrotate:
+        board_index: 1
+        DI_id: 5
+      Rightrotate:
+        board_index: 1
+        DI_id: 6
+
+# 通用IO输出
+AgvIO_OUT:
+  Switch:
+    Estop_Disable_Out:
+      board_index: 0
+      DO_id: 4
+    laser_f_IN1:
+      board_index: 0
+      DO_id: 13
+    laser_f_IN2:
+      board_index: 0
+      DO_id: 14
+    laser_f_IN3:
+      board_index: 0
+      DO_id: 15
+    laser_f_IN4:
+      board_index: 0
+      DO_id: 16
+    laser_b_IN1:
+      board_index: 0
+      DO_id: 5
+    laser_b_IN2:
+      board_index: 0
+      DO_id: 6
+    laser_b_IN3:
+      board_index: 0
+      DO_id: 7
+    laser_b_IN4:
+      board_index: 0
+      DO_id: 8
+    IO_Lift_Up:
+      board_index: 0
+      DO_id: 9
+    IO_Lift_Down:
+      board_index: 0
+      DO_id: 10
+  HinsonLaser:
+    front_laser:
+      ctrl_port:
+        - ctrl_port_index:
+            DO_id: 13
+            board_index: 0
+            value: 0
+        - ctrl_port_index:
+            DO_id: 14
+            board_index: 0
+            value: 1
+        - ctrl_port_index:
+            DO_id: 15
+            board_index: 0
+            value: 2
+        - ctrl_port_index:
+            DO_id: 16
+            board_index: 0
+            value: 3
+    back_laser:
+      ctrl_port:
+        - ctrl_port_index:
+            DO_id: 5
+            board_index: 0
+            value: 0
+        - ctrl_port_index:
+            DO_id: 6
+            board_index: 0
+            value: 1
+        - ctrl_port_index:
+            DO_id: 7
+            board_index: 0
+            value: 2
+        - ctrl_port_index:
+            DO_id: 8
+            board_index: 0
+            value: 3
+  SingleLamp:
+    reset_btn_light:
+      board_index: 0
+      DO_id: 1
+
+# 安全激光雷达模块
+SafeLaser:
+  laser_front:
+    type: Hinson
+    ctrl_port_num: 4
+  laser_back:
+    type: Hinson
+    ctrl_port_num: 4
+
+# 智晶灯带
+ZJ_Lamp:
+  zj_lamp:
+    class: ZJ_Lamp
+    SerialCfg:
+      Prot: /dev/ttyS4
+      Bitrate: 115200
+      DataBits: 8
+      StopBits: 1
+      Parity:
+        choice: O,E,N
+        value: N
+      DirCtrlPort: -1
+
+# 音频模块
+Audio:
+  LocalAudioService:
+    m_volume: 80
+
+# 磁感应传感器参数
+MagSensor:
+  front:
+    type: HinsonMagSensor
+    node_id: 33
+    can_port: 0
+    gain: 0
+    tape_width: 25
+    offline_time_out: 100
+    negative_dir: 0
+  back:
+    type: HinsonMagSensor
+    node_id: 34
+    can_port: 0
+    gain: 0
+    tape_width: 25
+    offline_time_out: 100
+    negative_dir: 0
+  left:
+    type: HinsonMagSensor
+    node_id: 35
+    can_port: 0
+    gain: 0
+    tape_width: 25
+    offline_time_out: 100
+    negative_dir: 0
+  right:
+    type: HinsonMagSensor
+    node_id: 36
+    can_port: 0
+    gain: 0
+    tape_width: 25
+    offline_time_out: 100
+    negative_dir: 0
+
+# RFID串口通信配置
+RFID:
+  rfid:
+    type: HinsonRfid
+    SerialCfg:
+      Prot: /dev/ttyS3
+      Bitrate: 115200
+      DataBits: 8
+      StopBits: 1
+      Parity:
+        choice: O,E,N
+        value: N
+      DirCtrlPort: -1
+    angle_correct: 180
+
+# 电池模块
+BatParam:
+  juyun:
+    type: JuYunA5
+    prot_soc: 10
+    warn_soc: 15
+    SerialCfg:
+      Prot: /dev/ttyS5
+      Bitrate: 9600
+      DataBits: 8
+      StopBits: 1
+      Parity:
+        choice: O,E,N
+        value: N
+      DirCtrlPort: -1
+
+TongYiSteerWheelII:
+  front:
+    class: TongYiSteerWheelII
+    port_index: 1
+    node_id_run: 3
+    node_id_turn: 4
+    offline_time: 3000
+    auto_refresh: 0
+    gear_ratio_r: 32
+    diameter: 200
+    cycle_pulse_r: 65536
+    max_speed: 500
+    gear_ratio_t: 315
+    cycle_pulse_t: 65536
+    angle_correct: 0
+    min_angle: -120
+    max_angle: 120
+    max_turn_motor_speed: 3000
+    m_Rated_Current_r: 72
+    m_Rated_Current_t: 11
+    Run_Dir: 1
+    Turn_Dir: -1
+  back:
+    class: TongYiSteerWheelII
+    port_index: 1
+    node_id_run: 5
+    node_id_turn: 6
+    offline_time: 3000
+    auto_refresh: 0
+    gear_ratio_r: 32
+    diameter: 200
+    cycle_pulse_r: 65536
+    max_speed: 500
+    gear_ratio_t: 315
+    cycle_pulse_t: 65536
+    angle_correct: 0
+    min_angle: -120
+    max_angle: 120
+    max_turn_motor_speed: 3000
+    m_Rated_Current_r: 72
+    m_Rated_Current_t: 11
+    Run_Dir: 1
+    Turn_Dir: -1
+
+# 操纵杆模块
+Joystick:
+  joy_io_fd:
+    AccUnit: PercentForSecond
+    StableUnit: Percent
+
+# 举升旋转电机模块
+Kinco:
+  MixLiftUnit:
+    class: MixLift
+    m_MixLiftModule: 2
+    DirFlag_ro: 1
+    bottom_position: 0
+    top_position: 50
+    origin_offset_ud: 0
+    origin_offset_ro: -280000
+    node_id_ud: 5
+    node_id_ro: 6
+    can_port: 1
+    enable_print_pos: 0
+    tolerance_ud: 2000
+    tolerance_ro: 500
+    origin_mode_ud: 17
+    origin_mode_ro: 21
+    origin_speed_ud_1: 2000
+    origin_speed_ud_2: 2500
+    origin_speed_ro_1: 1200
+    origin_speed_ro_2: 500
+    offline_time: 100
+    encoder_pulse_ud: 10000
+    encoder_pulse_ro: 10000
+    motor_speed_ud: 2500
+    motor_speed_ro: 500
+    TurnTable_gear: 120.95
+    LiftMotor_gear: 70
+    LiftScrew_p: 1
+    Lift_Kf: 0.0091
+    LiftUp_Delay: 1000
+
+# 激光初始化、旋转、测试开关
+project:
+  laser_init_lg_f: 1
+  laser_init_lg_b: 1
+  laser_default_f: 2
+  laser_default_b: 3
+  laser_Left_move: 4
+  laser_Right_move: 5
+  laser_rotate_f: 6
+  laser_rotate_b: 6
+  laser_Load_f: 7
+  laser_Load_b: 8
+  laser_Load_Left_move: 9
+  laser_Load_Right_move: 10
+  Test_TurnLamp: 0
+  laser_Dec_Trig_Speed: 600
+
+# 磁导航参数
+INavMagDS:
+  turn_min_rate: 6
+  turn_max_rate: 10
+  turn_rate_acc: 0.02
+  turn_rate_dec: 0.2
+  turn_stop_region: 20
+  pre_stop_angle: 2
+  allow_turn_incream: 25
+  only_use_fb_mgs: 0
+  run_min_speed: 70
+  run_max_speed: 1000
+  run_max_speed_load: 1000
+  run_speed_acc: 0.2
+  run_speed_dec: 0.2
+  run_speed_dec_over: 0.5
+  run_stop_region: 250
+  max_pos_bias: 100
+  pre_stop_distance: 10
+  max_slidespeed_limit: 400
+  max_slidespeed_limit_load: 320
+  blind_dis: 400
+  auto_f_rho: 876
+  auto_f_theta: 0
+  auto_b_rho: 876
+  auto_b_theta: 180
+  manual_rho: 876
+  manual_tau: -85
+  assemble_angle: 30
+  mgs_distance_fb: 2454
+  mgs_distance_lr: 1494
+  quadrant_13: 1_3
+  kp: 0.005
+  kd: 0.006
+  ka: 0.08
+  kp_arc: 0.004
+  kd_arc: 0.004
+  ka_arc: 0.004
+  manual_run_speed: 200
+  manual_slide_speed: 400
+  manual_turn_speed: 100
+  tag_pre_detect_dis: 90
+  turn_max_mag_diff: 60
+  max_delta_diff: 8
+  Steer_F_Pos_Dir: 1
+  Steer_B_Pos_Dir: 1
+  m_Angle_Direction_Upload: -1
+  Steer_F_Run_Dir: -1
+  Steer_B_Run_Dir: -1
+  m_s_Dec_k_Param: 0.01
+
+# 远程调度模块
+OneKeyCtrl:
+  Server: 192.168.11.221
+  Cycle: 2000
+
+ApiClient:
+  common_message_interval_ms: 1000
+  state_interval_ms: 2000
+  visualization_interval_ms: 200

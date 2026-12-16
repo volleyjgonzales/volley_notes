@@ -1,0 +1,22 @@
+36d774cf80239861e4086015d40392f4  GalaxyBattleShip_Qr
+36d774cf80239861e4086015d40392f4  GalaxyBattleShip_Qr-v2.3.0
+3b2de833d10ec5382435108e0209c096  GalaxyBattleShip_Qr-v2.3.0+9eaad84
+b2bfda594b5ab935edd80d94757d9a23  GalaxyBattleShip_Qr-v2.2.6
+-rw-r--r-- 1 root root 9006 2026-12-09 06:03 config/iconfig.yaml
+-rw-r--r-- 1 root root 8849 2026-08-13 21:41 config/iconfig.yaml.bak
+-rw-r--r-- 1 root root 1977 2026-04-11 07:11 config/INavMagDSII.xml
+Sat 12 Dec 2026 06:40:05 AM CST
+0x0807     modbus check error.
+0x080a     modbus gateway error.
+0x080b     modbus gateway none response.
+0x0c01     mag sensor lose connect
+0x0c02     mag sensor error
+total 520
+drwxr-xr-x  2 root root   4096 Jun 26 05:10 .
+drwxr-xr-x 12 root root   4096 Dec 12 06:18 ..
+-rw-r--r--  1 root root     34 Apr  8  2026 api_config.json
+-rw-r--r--  1 root root   6439 Jun 11  2026 iconfig.yaml
+-rw-r--r--  1 root root   7209 Jan 19  2026 map.json
+-rw-r--r--  1 root root      3 Jan 15  2026 pos_recoder.txt
+-rw-r--r--  1 root root 495025 Dec 30  2025 vda5050_map.json
+-rw-r--r--  1 root root    302 Dec 30  2025 vda5050_mqtt.json

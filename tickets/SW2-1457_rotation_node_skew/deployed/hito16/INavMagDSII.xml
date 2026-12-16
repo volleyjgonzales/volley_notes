@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<INavMagDS>
+    <!--rate unit is °/s-->
+    <turn_min_rate>6</turn_min_rate>
+    <turn_max_rate>11</turn_max_rate>
+    <turn_rate_acc>0.02</turn_rate_acc>
+    <turn_rate_dec>0.2</turn_rate_dec>
+    <turn_stop_region>35</turn_stop_region>
+    <pre_stop_angle>2</pre_stop_angle>
+    <allow_turn_incream>25</allow_turn_incream>
+    <only_use_fb_mgs>0</only_use_fb_mgs>
+    <run_min_speed>70</run_min_speed>
+    <run_max_speed>1200</run_max_speed>
+    <run_max_speed_load>900</run_max_speed_load>
+    <run_speed_acc>0.05</run_speed_acc>
+    <run_speed_dec>0.12</run_speed_dec>
+    <run_speed_dec_over>0.5</run_speed_dec_over>
+    <run_stop_region>500</run_stop_region>
+    <max_pos_bias>100</max_pos_bias>
+    <pre_stop_distance>30</pre_stop_distance>
+    <max_slidespeed_limit>900</max_slidespeed_limit>
+    <max_slidespeed_limit_load>700</max_slidespeed_limit_load>
+    <blind_dis>200</blind_dis>
+    <auto_f_rho>876</auto_f_rho>
+    <auto_f_theta>0</auto_f_theta>
+    <auto_b_rho>876</auto_b_rho>
+    <auto_b_theta>180</auto_b_theta>
+    <manual_rho>876</manual_rho>
+    <manual_tau>-85</manual_tau>
+    <assemble_angle>30</assemble_angle>
+    <mgs_distance_fb>2454</mgs_distance_fb>
+    <mgs_distance_lr>1494</mgs_distance_lr>
+    <quadrant_13>1_3</quadrant_13>
+    <kp>0.005</kp>
+    <kd>0.006</kd>
+    <ka>0.08</ka>
+    <kp_arc>0.004</kp_arc>
+    <kd_arc>0.004</kd_arc>
+    <ka_arc>0.004</ka_arc>
+    <manual_run_speed>500</manual_run_speed>
+    <manual_slide_speed>500</manual_slide_speed>
+    <manual_turn_speed>200</manual_turn_speed>
+    <tag_pre_detect_dis>10</tag_pre_detect_dis>
+    <turn_max_mag_diff>60</turn_max_mag_diff>
+    <max_delta_diff>8</max_delta_diff>
+    <Steer_F_Pos_Dir>1</Steer_F_Pos_Dir>
+    <Steer_B_Pos_Dir>1</Steer_B_Pos_Dir>
+    <m_Steer_F_Run_Dir>-1</m_Steer_F_Run_Dir>
+    <m_Steer_B_Run_Dir>-1</m_Steer_B_Run_Dir>
+    <m_Angle_Direction_Upload>-1</m_Angle_Direction_Upload>
+</INavMagDS>

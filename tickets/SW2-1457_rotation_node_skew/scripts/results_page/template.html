@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Self-contained: this policy blocks every network request (scripts, styles, images, fonts, fetch). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SW2-1457 rotation results</title>
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<header class="top">
+  <h1>SW2-1457 rotation results <span class="sub">hito17 at Pecos node 8, generated __GENERATED__</span></h1>
+  <label class="pick">Test run <select id="run-select" aria-label="Test run"></select></label>
+  <label class="pick">Rotation <select id="rot-select" aria-label="Rotation"></select></label>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="overview">Overview</button>
+    <button role="tab" data-tab="rotation">Rotation</button>
+    <button role="tab" data-tab="parameters">Parameters</button>
+  </nav>
+</header>
+
+<main>
+  <section id="tab-overview" class="tab" hidden>
+    <div class="overview-text" id="overview-text"></div>
+    <div class="charts">
+      <figure class="chart"><figcaption>Overshoot past the tape at standstill, every rotate action (decoder)</figcaption><div id="chart-overshoot"></div></figure>
+      <figure class="chart"><figcaption>Turning time of every rotate action, by what came before it</figcaption><div id="chart-duration"></div></figure>
+    </div>
+    <h2>Every rotation <span class="hint">click a row to open it</span></h2>
+    <div class="table-wrap"><table id="overview-table" class="data"></table></div>
+  </section>
+
+  <section id="tab-rotation" class="tab">
+    <aside id="left" class="panel">
+      <div id="run-summary"></div>
+      <div id="rotation-facts"></div>
+    </aside>
+    <div id="centre">
+      <div id="plots">
+        <div class="plot" id="plot-heading"></div>
+        <div class="plot" id="plot-rate"></div>
+        <div class="plot" id="plot-tape"></div>
+      </div>
+      <div id="map-box">
+        <div class="map-head">
+          <h3>Map of Pecos, floor 0 <span class="hint">wheel to zoom, drag to pan</span></h3>
+          <div class="map-tools">
+            <button id="map-zoom-in" title="Zoom in">+</button>
+            <button id="map-zoom-out" title="Zoom out">−</button>
+            <button id="map-fit-node" title="Show node 8 and node 31">fit node</button>
+            <button id="map-fit-agv" title="Zoom to the AGV's body to see the skew">fit AGV</button>
+            <button id="map-fit-map" title="Show all of floor 0">fit map</button>
+            <label class="toggle"><input type="checkbox" id="map-skew10" aria-label="Draw the skew ten times larger near a tape line"> skew ×10</label>
+          </div>
+        </div>
+        <div id="map-wrap"><svg id="map" aria-label="Map of the Pecos facility"></svg><div id="map-readout"></div></div>
+        <div id="map-legend" class="legend-text"></div>
+      </div>
+    </div>
+    <aside id="params" class="panel">
+      <div class="params-head">
+        <h3>Parameters of this run</h3>
+        <button id="params-toggle" title="Hide or show the parameters">hide</button>
+      </div>
+      <div id="params-body">
+        <input type="search" id="params-search" placeholder="Search parameters" aria-label="Search parameters">
+        <div id="params-list"></div>
+      </div>
+    </aside>
+  </section>
+
+  <section id="tab-parameters" class="tab" hidden>
+    <div class="param-tab-head">
+      <h2>Parameters of every run</h2>
+      <input type="search" id="params-all-search" placeholder="Search parameters" aria-label="Search all parameters">
+    </div>
+    <p class="hint" id="params-all-note"></p>
+    <div class="table-wrap"><table id="params-all" class="data"></table></div>
+  </section>
+</main>
+
+<footer id="timebar">
+  <button id="t-first" title="To the start of the window">|◀</button>
+  <button id="t-prev" title="One tick back (comma key)">◀</button>
+  <button id="t-play" title="Play or pause (space)">play</button>
+  <button id="t-next" title="One tick forward (full stop key)">▶</button>
+  <button id="t-last" title="To the end of the window">▶|</button>
+  <input type="range" id="t-slider" min="0" max="1" step="0.001" value="0" aria-label="Time">
+  <span id="t-readout" class="mono"></span>
+  <label>speed <select id="t-speed"><option value="0.25">0.25×</option><option value="1" selected>1×</option><option value="4">4×</option></select></label>
+  <span class="hint keys">left and right arrow keys: previous and next rotation</span>
+</footer>
+
+<div id="tooltip" hidden></div>
+<script id="data" type="application/json">/*__DATA__*/</script>
+<script>/*__JS__*/</script>
+</body>
+</html>
