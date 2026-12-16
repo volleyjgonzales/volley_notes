@@ -1,4 +1,4 @@
-"""Doc 02 proposal figures for tray_assignment: data flow (today vs proposed), the call tree before
+"""Doc 02 proposal figures for tray_assignment: data flow (before PR #1153 vs main), the call tree before
 (UML of the Scheduler members) and after (UML of the proposed module, Pass nested in DefaultSolver)."""
 from __future__ import annotations
 
@@ -25,17 +25,19 @@ def _lane(d: Doc, x, y, w, h, title, color):
 # 58 — data flow: how PlanContext is read and written, today vs proposed
 # --------------------------------------------------------------------------------------
 
-@figure("58_tray_dataflow", "Tray assignment data flow, today vs proposed", DOC2)
+@figure("58_tray_dataflow", "Tray assignment data flow, before PR #1153 vs main", DOC2)
 def tray_dataflow():
+    # Checked against volley main at 067f83ae5 (2026-12-16): src/task_planning/tray_assignment/tray_assignment.cpp
+    # (AssignTrays, MakeInput, StoreAssignedPlan) and scheduler.cpp (Plan). The upper lane is main at b9654263d.
     d = Doc("58_tray_dataflow", "How tray assignment reads and writes PlanContext",
-            "Today AssignTrays writes ctx throughout its loop. Proposed: AssignTrays reads an Input, works "
-            "on a private copy of the DAG and returns an AssignedPlan.")
+            "Before PR #1153 AssignTrays wrote ctx throughout its loop. On main AssignTrays reads an Input, "
+            "works on a private copy of the DAG and returns an AssignedPlan that Plan() checks and stores.")
     W = 1440
     ctx_lines = ["initial_state", "event_dag", "first_event_by_tray", "agv_evictions"]
 
-    # ---- lane 1: today ----
+    # ---- lane 1: before PR #1153 (main b9654263d) ----
     y0 = 0
-    _lane(d, 0, y0, W, 230, "today", T.muted)
+    _lane(d, 0, y0, W, 230, "before PR #1153", T.muted)
     c1 = card(d, 24, y0 + 48, 230, 162, title="PlanContext", accent=CTX, lines=ctx_lines,
               sub="ctx, owned by Plan()")
     s1 = card(d, 580, y0 + 48, 340, 140, title="AssignTrays(ctx)", accent=SOLVE, sub="Scheduler member",
@@ -46,25 +48,26 @@ def tray_dataflow():
             label="writes during the loop", label_at=((c1.x1 + s1.x0) / 2, c1.y0 + 88))
     note(d, s1.x1 + 30, y0 + 48, W - s1.x1 - 54,
          "AddEvent, AddDependency, SetTrayId / SetDestination on existing events, first_event_by_tray[...] and "
-         "agv_evictions happen inside the loop and its two helpers. A failure halfway leaves ctx half-edited.",
-         title="Writes are spread out", accent=WRITE)
+         "agv_evictions happened inside the loop and its two helpers. A failure halfway left ctx half-edited.",
+         title="Writes were spread out", accent=WRITE)
 
-    # ---- lane 2: proposed ----
+    # ---- lane 2: main since PR #1153 ----
     y1 = 270
     H2 = 330
-    _lane(d, 0, y1, W, H2, "proposed", SOLVE)
+    _lane(d, 0, y1, W, H2, "main since PR #1153", SOLVE)
     c2 = card(d, 24, y1 + 52, 230, 162, title="PlanContext", accent=CTX, lines=ctx_lines,
               sub="ctx, owned by Plan()")
     # Solve box with nested Pass
     sx, sy, sw_, sh = 440, y1 + 52, 330, 232
     d.rect(sx, sy, sw_, sh, rx=10, fill=T.card, stroke=SOLVE, sw=1.5)
-    d.text(sx + 16, sy + 20, "AssignTrays(services, input)", size=13, family="mono", weight=600, fill=SOLVE)
+    d.text(sx + 16, sy + 20, "AssignTrays(services, input, logger)", size=13, family="mono", weight=600,
+           fill=SOLVE)
     d.text(sx + 16, sy + 40, "free function; never writes ctx or its events", size=S.small, fill=T.muted)
     px, py = sx + 16, sy + 56
     d.rect(px, py, sw_ - 32, 98, rx=8, fill=T.tint(PASS, 0.10, T.bg), stroke=PASS, sw=1.3)
     d.text(px + 12, py + 16, "private copy  (one per call)", size=12, family="mono", weight=600, fill=PASS)
-    for i, ln in enumerate(["event_dag copy, tray moves cloned", "working_state, occupancy history",
-                            "today's loop writes here"]):
+    for i, ln in enumerate(["event_dag copy, every tray move cloned", "working_state, occupancy history",
+                            "the loop writes here"]):
         d.text(px + 12, py + 38 + i * 19, ln, size=11.5, family="mono", fill=T.fg2)
     d.text(sx + 16, py + 116, "calls pure functions:", size=S.small, fill=T.muted)
     cx = sx + 16
@@ -74,12 +77,14 @@ def tray_dataflow():
         b = chip(d, cx, py + 140 + (i // 2) * 26, nm, PURE, size=11)
         cx = b.x1 + 8
     s2 = BBox(sx, sy, sx + sw_, sy + sh)
-    r2 = card(d, 930, y1 + 52, 190, 140, title="AssignedPlan", accent=SOLVE,
-              lines=["event_dag", "first_event_by_tray", "agv_evictions"], sub="returned by value")
-    a2 = card(d, 1170, y1 + 52, 246, 140, title="Plan()", accent=CTX,
-              lines=["keeps the returned plan", "builds the AGV stage's Input", "from it"], mono_lines=False)
+    r2 = card(d, 900, y1 + 52, 240, 162, title="AssignedPlan", accent=SOLVE,
+              lines=["event_dag", "first_event_by_tray", "agv_evictions", "last_event_by_entity",
+                     "cloned_event_by_input_event"], sub="returned by value", line_size=11.5)
+    a2 = card(d, 1180, y1 + 52, 236, 162, title="StoreAssignedPlan", accent=CTX,
+              lines=["checks: input events and", "dependencies kept, maps point", "into the plan; then moves",
+                     "it into ctx"], mono_lines=False, title_size=13)
     # arrows
-    connect(d, [(c2.x1, c2.y0 + 50), (s2.x0, c2.y0 + 50)], kind="flow", color=CTX, label="Input (const pointers)",
+    connect(d, [(c2.x1, c2.y0 + 50), (s2.x0, c2.y0 + 50)], kind="flow", color=CTX, label="MakeInput (const refs)",
             label_at=((c2.x1 + s2.x0) / 2, c2.y0 + 34))
     connect(d, [(s2.x1, r2.y0 + 50), (r2.x0, r2.y0 + 50)], kind="flow", color=SOLVE, label="Expected<AssignedPlan>",
             label_at=((s2.x1 + r2.x0) / 2, r2.y0 + 34))
@@ -87,17 +92,18 @@ def tray_dataflow():
     yb = y1 + H2 - 26
     d.text(c2.x0, yb, "ctx and its events are the same before and after the call", size=S.small, fill=T.muted)
     connect(d, [(r2.cx, r2.y1), (r2.cx, r2.y1 + 44)], kind="flow", color=T.muted, dash="5 4")
-    d.text(r2.cx + 8, r2.y1 + 30, "on error: Plan fails", size=S.small, fill=T.muted)
-    d.text(r2.cx + 8, r2.y1 + 46, "every job, ctx untouched", size=S.small, fill=T.muted)
+    d.text(r2.cx + 8, r2.y1 + 30, "on error or a rejected plan: Plan", size=S.small, fill=T.muted)
+    d.text(r2.cx + 8, r2.y1 + 46, "fails every job, ctx untouched", size=S.small, fill=T.muted)
     for n, (x, y) in enumerate([((c2.x1 + s2.x0) / 2, c2.y0 + 64), ((s2.x1 + r2.x0) / 2, r2.y0 + 64),
                                  ((r2.x1 + a2.x0) / 2, r2.y0 + 64)], 1):
         d.circle(x, y + 4, 10, fill=T.fg2, layer="top")
         d.text(x, y + 4.5, str(n), size=11, family="mono", weight=700, fill=T.bg, anchor="middle", layer="top")
     frame(d, title="How tray assignment reads and writes PlanContext",
-          subtitle="Same work, on a private copy. (1) Plan builds a read-only Input from ctx. "
-                   "(2) AssignTrays copies the DAG, clones the tray moves it may change, runs today's loop on the "
-                   "copy and returns it. (3) Plan passes the returned plan to AGV assignment.",
-          badge_key="proposed",
+          subtitle="Same work, on a private copy (PR #1153, main 067f83ae5). (1) MakeInput builds a read-only "
+                   "Input from ctx. (2) AssignTrays copies the DAG, clones every tray move, runs the loop on the "
+                   "copy and returns it. (3) StoreAssignedPlan checks the plan and moves it into ctx, as for AGV "
+                   "assignment.",
+          badge_key="as-built",
           legend=[("box", CTX, "PlanContext (owned by Plan)"), ("box", SOLVE, "the stage / its return value"),
                   ("box", PASS, "private mutable state"), ("box", PURE, "pure function"),
                   ("arrow", WRITE, "writes ctx")])
@@ -173,35 +179,48 @@ def _package(d: Doc, x, y, w, h, name, color, sub=""):
         d.text(x + tw + 12, y + 13, sub, size=S.small, fill=T.muted)
 
 
-@figure("60_tray_tree_after", "SW2-1203 tray_assignment module (on main)", "11-refactor.html")
+@figure("60_tray_tree_after", "The tray_assignment module on main (SW2-1203, SW2-484)", "11-refactor.html")
 def tray_tree_after():
-    d = Doc("60_tray_tree_after", "The tray_assignment module of SW2-1203",
-            "UML of the tray_assignment module as merged in PR #1099: six headers of free functions over a "
-            "read-only GarageServices bundle; every write to PlanContext stays in tray_assignment.cpp.")
+    d = Doc("60_tray_tree_after", "The tray_assignment module on main",
+            "UML of the tray_assignment module on main: the stage, which reads a const Input and returns an "
+            "AssignedPlan (SW2-484), over six headers of free functions over a read-only GarageServices bundle "
+            "(SW2-1203); only StoreAssignedPlan writes PlanContext.")
     GAP = 36
-    # ---- outside the module: Scheduler (tray_assignment.cpp) and PlanContext ----
+    # ---- outside the module: Scheduler and PlanContext ----
     sched = uml_class(d, 0, 0, "Scheduler", accent=CTX, stereo="scheduler library · abridged", size=M,
                       attrs=["- services_: GarageServices  // copy and move deleted"],
-                      methods=["+ AssignTrays(ctx: PlanContextSPtr) const : stdx::Result",
-                               "+ GetServices() const : const GarageServices&",
-                               "- AssignDestinationAndUnblockingMoves(ctx, state, event)",
-                               "- RecordTransitionOccupancy(state, event)",
-                               "- FindUnoccupiedChargersByTravelTime(...)"])
-    emit = uml_class(d, sched.x1 + GAP, 0, "TrayDagWriter", accent=WRITE,
-                     stereo="file-local in tray_assignment.cpp, writes the DAG", size=M,
-                     attrs=["services, logger, ctx: PlanContext&, state: TrayAssignmentState&"],
-                     methods=["EmitMoveChain(moves, job_index, predecessors, ChainKind)",
-                              "  : Expected<shared_ptr<TrayMove>>  // was two copies",
-                              "CommitRootMove(event, tray_id, optional<RootOccupancy>,",
-                              "  predecessors) : Result  // was the root-move tail",
-                              "OrderAfterPriorOccupants(pose, collision_id, event)"])
-    ctx = uml_class(d, emit.x1 + GAP, 0, "PlanContext", accent=CTX, stereo="plan_context.hpp", size=M,
+                      methods=["+ Plan(request, now) const : PlanResponse",
+                               "  // MakeInput, AssignTrays, StoreAssignedPlan in turn",
+                               "+ GetServices() const : const GarageServices&"])
+    ctx = uml_class(d, sched.x1 + 4 * GAP, 0, "PlanContext", accent=CTX, stereo="plan_context.hpp", size=M,
                     attrs=["+ initial_state: DiscreteGarageState", "+ event_dag: EventDag",
-                           "+ first_event_by_tray: unordered_map<...>"])
-    top = max(sched.y1, emit.y1, ctx.y1) + 80
+                           "+ first_event_by_tray, agv_evictions, last_event_by_entity"])
+    top = max(sched.y1, ctx.y1) + 80
+
+    # ---- the stage: tray_assignment.hpp / tray_assignment.cpp (SW2-484) ----
+    st = uml_class(d, 24, top + 44, "tray_assignment.hpp", accent=WRITE,
+                   stereo="the stage (SW2-484): reads a const Input, returns its plan", size=M,
+                   attrs=["Input {initial_state, event_dag, first_event_by_tray, agv_evictions,",
+                          "  last_event_by_entity, unevictable_agvs, keep_out_masks}  // const references",
+                          "AssignedPlan {event_dag, first_event_by_tray, agv_evictions,",
+                          "  last_event_by_entity, cloned_event_by_input_event; ResolveEvent()}"],
+                   methods=["AssignTrays(services, input, logger) : stdx::Expected<AssignedPlan>",
+                            "MakeInput(const PlanContext&) : Input  // temporary context deleted",
+                            "StoreAssignedPlan(AssignedPlan&&, PlanContext&) : stdx::Result",
+                            "  // checks the plan, then writes it into the context"])
+    emit = uml_class(d, st.x1 + GAP, top + 44, "TrayDagWriter", accent=WRITE,
+                     stereo="file-local in tray_assignment.cpp, writes the copied DAG", size=M,
+                     attrs=["services, logger, state: TrayAssignmentState&  // holds the AssignedPlan"],
+                     methods=["EmitMoveChain(moves, job_index, predecessors, ChainKind)",
+                              "  : Expected<shared_ptr<TrayMove>>",
+                              "CommitRootMove(event, tray_id, RootOccupancy, predecessors)",
+                              "OrderAfterPriorOccupants(pose, collision_id, event)",
+                              "  // in the order of the occupants' vertices"])
+    d.text(emit.x0, emit.y1 + 18, "also file-local: AssignDestinationAndUnblockingMoves, RecordTransitionOccupancy, "
+                                  "CopyInputPlan, ValidateAssignedPlan", size=S.small, fill=T.muted)
 
     # ---- package: task_planning/tray_assignment (library scheduler_tray_assignment) ----
-    y1 = top + 44
+    y1 = max(st.y1, emit.y1 + 24) + 30
     hd = uml_class(d, 24, y1, "headings.hpp", accent=PURE, stereo="free functions", size=M,
                    methods=["StoreRetrievalHeadings(motion_graph&, layout, cost_model)", "  : stdx::Result",
                             "GetPreferredRetrievalHeading(services, node_id, payload)", "  : optional<int16_t>",
@@ -220,7 +239,7 @@ def tray_tree_after():
     bt = uml_class(d, 24, y2, "blocking_trays.hpp", accent=PURE, stereo="free functions + plain data", size=M,
                    attrs=["PlannedTrayMove {tray_id, destination, occupied_poses}",
                           "PlannedAgvMove {agv_id, source, destination}",
-                          "TrayParkingPlan {destination, tray_moves, agv_moves}", "ParkingRequest {tray_id, ...}"],
+                          "TrayParkingPlan {destination, route, tray_moves, agv_moves}", "ParkingRequest {tray_id, ...}"],
                    methods=["FindTrayParkingPlan(services, state, request)", "  : stdx::Expected<TrayParkingPlan>",
                             "  // was ResolveBlockingTrays",
                             "ApplyTrayMove(state&, move) : stdx::Result", "  // fails on an occupied destination"])
@@ -245,16 +264,17 @@ def tray_tree_after():
                             "PlanRootPathClearing(services, state, root_path)",
                             "  : Expected<RootPathClearing, ClearingFailure>",
                             "  // were inline blocks and the blocker loop of AssignTrays"])
-    right = max(et.x1, ev.x1, rp.x1 + 360) + 24
+    right = max(et.x1, ev.x1, rp.x1 + 360, emit.x1) + 24
     bottom = max(rp.y1, ev.y1) + 24
     _package(d, 0, top, right, bottom - top, "task_planning/tray_assignment", SOLVE,
              "library scheduler_tray_assignment")
     d.text(right - 24, top + 13, "namespace volley::scheduler::task_planning::tray_assignment", size=S.small,
            fill=T.muted, anchor="end")
     note(d, rp.x1 + GAP, y3, right - rp.x1 - GAP - 24,
-         "No header here includes scheduler.hpp or plan_context.hpp, and no function returns an event: results are "
-         "tray ids, poses and plans, and failures are returned with their reason. The module's test binaries "
-         "(tray_*_tests) link this library and scheduler_initial_states, not the scheduler library.",
+         "No header here includes scheduler.hpp. Only tray_assignment.hpp includes plan_context.hpp, for MakeInput "
+         "and StoreAssignedPlan. The decision headers return tray ids, poses and plans, never events, and failures "
+         "with their reason. The module's test binaries (tray_*_tests, with tray_assignment_plan_tests for the "
+         "stage) link this library and scheduler_initial_states, not the scheduler library.",
          title="The boundary", accent=SOLVE)
 
     # ---- GarageServices and the shared utils library ----
@@ -265,29 +285,32 @@ def tray_tree_after():
     ut = uml_class(d, gs.x1 + GAP, cy0 + 44, "scheduler_utils", accent=T.teal, stereo="static library", size=M,
                    methods=["garage_nodes: IsParkingNode(layout, node_id),",
                             "  IsWaypointNode(layout, node_id)",
-                            "utils.cpp, move_events.cpp",
-                            "  // linked by the module and the scheduler library"])
+                            "agv_chargers: FindUnoccupiedChargersByTravelTime(...)",
+                            "  // bound to ParkingHooks::free_chargers_fn",
+                            "utils.cpp, move_events.cpp, bays.cpp, travel_duration.cpp",
+                            "  // linked by the modules and the scheduler library"])
     cbottom = max(gs.y1, ut.y1) + 24
     _package(d, 0, cy0, right, cbottom - cy0, "shared by the scheduler and the module", T.teal)
 
     # ---- relations ----
-    connect(d, [(sched.cx, sched.y1), (sched.cx, top)], kind="dep", color=CTX, label="«call»",
+    connect(d, [(sched.cx, sched.y1), (sched.cx, st.y0)], kind="dep", color=CTX, label="«call»",
             label_at=(sched.cx, (sched.y1 + top) / 2))
-    connect(d, [(emit.cx, emit.y1), (emit.cx, emit.y1 + 30), (ctx.cx, emit.y1 + 30), (ctx.cx, ctx.y1)],
-            kind="dep", color=WRITE, label="«writes»", label_at=((emit.cx + ctx.cx) / 2, emit.y1 + 30))
-    connect(d, [(sched.x1, sched.y0 + 40), (emit.x0, sched.y0 + 40)], kind="dep", color=CTX)
+    connect(d, [(st.x1 - 40, st.y0), (st.x1 - 40, top - 30), (ctx.cx, top - 30), (ctx.cx, ctx.y1)],
+            kind="dep", color=WRITE, label="«StoreAssignedPlan writes»", label_at=((st.x1 - 40 + ctx.cx) / 2, top - 30))
+    connect(d, [(st.x1, st.y0 + 40), (emit.x0, st.y0 + 40)], kind="dep", color=WRITE)
     connect(d, [(gs.x1 - 20, bottom), (gs.x1 - 20, gs.y0)], kind="dep", color=T.teal, label="«read»",
             label_at=(gs.x1 + 10, (bottom + cy0) / 2))
-    frame(d, title="The tray_assignment module of SW2-1203 (PR #1099, merged 2026-11-30)",
-          subtitle="Tray assignment's decisions as free functions over a read-only GarageServices bundle. They return "
-                   "plain data; TrayDagWriter's EmitMoveChain and CommitRootMove turn the plans into events, and with "
-                   "AssignTrays and AssignDestinationAndUnblockingMoves (tray_assignment.cpp) they are the only tray "
-                   "assignment code that writes PlanContext. SW2-484 would replace them with a solver and an adapter.",
+    frame(d, title="The tray_assignment module on main (SW2-1203 PR #1099, SW2-484 PR #1153)",
+          subtitle="Tray assignment's decisions are free functions over a read-only GarageServices bundle that return "
+                   "plain data (SW2-1203). The stage itself, AssignTrays, copies the event DAG, turns those plans into "
+                   "events on the copy through TrayDagWriter and returns an AssignedPlan; StoreAssignedPlan is the only "
+                   "tray assignment code that writes PlanContext (SW2-484), as in AGV assignment since SW2-1205.",
           badge_key="as-built",
-          legend=[("box", CTX, "scheduler library"), ("box", WRITE, "writes PlanContext"),
+          legend=[("box", CTX, "scheduler library"), ("box", WRITE, "the stage: writes its own plan"),
                   ("box", PURE, "module: free functions"), ("box", T.teal, "shared"), ("dep", T.fg2, "dependency")],
-          footnote="From the headers on main at 86310aafb. Signatures abridged; 'services' is a const GarageServices&, "
-                   "'Expected' is stdx::Expected. '// was' names the Scheduler member each replaces.")
+          footnote="From the headers and tray_assignment.cpp on main at 067f83ae5 (since PR #1099, TrayParkingPlan gained "
+                   "route in PR #1143; tray_assignment.hpp is from PR #1153). Signatures abridged; 'services' is a const "
+                   "GarageServices&, 'Expected' is stdx::Expected. '// was' names the Scheduler member each replaces.")
     return d
 
 

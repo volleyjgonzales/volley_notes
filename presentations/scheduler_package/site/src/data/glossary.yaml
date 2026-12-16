@@ -16,12 +16,17 @@
   decl: "PlanContext"
   code: [PlanContext, PlanContextSPtr, "volley::scheduler::PlanContext", ScheduleContext, ScheduleContextSPtr, plan_ctx]
   to: bg-schedulecontext-the-per-call-workspace
-  def: "All mutable data for one Plan() call (plan_context.hpp; ScheduleContext before PR #1018); created at the start of Plan() and freed when it returns."
+  def: "All mutable data for one Plan() call (plan_context.hpp; ScheduleContext before PR #1018); created at the start of Plan(), copied once per job by ExpandJob, and freed when Plan() returns."
 
 - term: initial_state
   code: [initial_state, ctx->initial_state]
   to: bg-the-definition-annotated
   def: "The garage at request time, with everything used by base_schedule marked disabled (reserved). Never changed after construction."
+
+- term: parallel_fill_job_indices
+  code: [parallel_fill_job_indices, "ctx.parallel_fill_job_indices"]
+  to: bg-the-definition-annotated
+  def: "PlanContext set of the job indices of rebalances with fewer AGVs free for tray moves than bays to fill; each bay's empty-tray move in such a rebalance waits only for its own bay's events (SW2-1324)."
 
 - term: keep_out_masks
   code: [keep_out_masks, "ctx->keep_out_masks", FindKeepOutMask, BuildKeepOutMasks, keep_out_filter_by_footprint, "ctx->keep_out_filter_by_footprint", FindKeepOutFilter, BuildKeepOutFilters, disabledness_filters, "ctx->disabledness_filters", GetDisabledEntitiesFilters]
@@ -32,7 +37,13 @@
   decl: "GarageServices"
   code: [GarageServices, services_, GetServices, "Scheduler::GetServices"]
   to: pc-garage-services
-  def: "Four const references to the Scheduler's static model (motion graph, collision table, cost model, layout); the Scheduler owns one (services_) and passes it to the free functions of the tray assignment module (garage_services.hpp, SW2-1203)."
+  def: "Four const references to the Scheduler's static model (motion graph, collision table, cost model, layout); the Scheduler owns one (services_) and passes it to the free functions of job expansion, tray assignment, AGV assignment, validation and motion planning (garage_services.hpp, SW2-1203)."
+
+- term: GarageRequestCallbacks
+  decl: "GarageRequestCallbacks"
+  code: [GarageRequestCallbacks, clean_garage_request_fn, bay_to_insert_request_fn, garage_request_callbacks_]
+  to: pc-the-scheduler-node
+  def: "The two requests Plan() sends to Dispatch, passed to the Scheduler's constructor by SchedulerRos: clean garage after an insert fails to expand, bay to insert after an insert expands (scheduler.hpp). Replaced the members clear_waypoints_request_fn_ and reset_bay_state_request_fn_."
 
 - term: base_schedule reservation
   code: [ExcludeCommittedResources, SetAgvDisabled, SetNodeDisabled, SetBayDisabled, SetVecsDisabled]
@@ -68,12 +79,12 @@
 - term: last_event_by_entity
   code: [last_event_by_entity, ctx->last_event_by_entity, last_entity_event, ctx->last_entity_event]
   to: bg-last_entity_event-in-detail
-  def: "The last event that touched each AGV, tray, bay or VECS; read and updated by ChainAfterLastEntityEvent during job expansion (last_entity_event before PR #1018)."
+  def: "The last event that touched each AGV, tray, bay or VECS; read and updated by ChainAfterLastEntityEvent during job expansion; tray assignment chains its AGV evictions through its plan's copy of the map, whose entries CopyInputPlan points at the plan's copies of the events, and its StoreAssignedPlan checks that map and moves it into the context; AGV assignment's StoreAssignedPlan re-points each entry of the context's map at its copy (last_entity_event before PR #1018)."
 
 - term: first_event_by_tray
   code: [first_event_by_tray, ctx->first_event_by_tray, first_tray_event, ctx->first_tray_event]
   to: bg-first_tray_event-in-detail
-  def: "The first event of each tray, filled by tray assignment and read by AGV assignment (first_tray_event before PR #1018)."
+  def: "The first event of each tray, filled by tray assignment in its plan (stored by tray_assignment::StoreAssignedPlan) and read by AGV assignment, whose StoreAssignedPlan replaces it with the map of its copies of those events (first_tray_event before PR #1018)."
 
 - term: ChainAfterLastEntityEvent
   code: [ChainAfterLastEntityEvent, AddChainedEvent, UpdateLastEntityEvent]
@@ -88,7 +99,7 @@
 - term: OrderAfterBayAndChargerEvents
   code: [OrderAfterBayAndChargerEvents]
   to: bg-where-the-edges-come-from
-  def: "File-local function in job_expansion.cpp, called only by ExpandReparkTrayJob: orders a tray move after the last event of its destination bay or VECS; reads last_event_by_entity, never writes it."
+  def: "File-local function in task_planning/job_expansion/job_expansion.cpp, called only by ExpandReparkTrayJob: orders a tray move after the last event of its destination bay or VECS; reads last_event_by_entity, never writes it."
 
 - term: Edge helpers
   text: [edge helpers]
@@ -124,7 +135,7 @@
   decl: "EventDag"
   code: [EventDag, "volley::EventDag", ScheduleEventDag, "volley::ScheduleEventDag", "Dag<T>", Dag, event_dag, ctx->event_dag, "DagBase<T>", DagBase, ctx->events]
   to: bg-the-class-dagbaset-and-scheduleeventdag
-  def: "The event DAG (planner_core/event_dag.hpp; ScheduleEventDag before PR #1056): a Dag<ScheduleEvent>, a Boost graph of shared_ptr<ScheduleEvent>; an edge u -> v means u finishes first."
+  def: "The event DAG (planner_core/event_dag.hpp; ScheduleEventDag before PR #1056): a Dag<ScheduleEvent>, a Boost graph of shared_ptr<ScheduleEvent> that the Dag holds behind a unique_ptr, so a move hands the graph over, a copy copies it, and a moved-from Dag must not be used; an edge u -> v means u finishes first."
 
 - term: DAG operations
   code: [AddEvent, AddDependency, WouldCreateCycle, GetRootEvents, GetLeafEvents, GetEvent, GetNode, ApplyEventsTo, GetEventFromVertex]
@@ -148,9 +159,9 @@
   def: The one entry point - validate, expand jobs, assign trays and AGVs, check, plan motions, build the action graph and the response.
 
 - term: Job expansion
-  code: [ExpandJob, ExpandRetrieveJob, ExpandInsertJob, ExpandReparkTrayJob, ExpandAgvMoveJob, ExpandBayTransitionJob, ExpandChargePayloadJob, ExpandReadyForInsertJob, ExpandReadyForRetrieveJob, ExpandAgvChargeJob, ExpandClearWaypointsJob, ExpandCleanGarageJob, ExpandRebalanceGarageJob, MoveAgvsUnderTrays, ReparkWaypointStashedTrays, AddBayTransitionToRetrieve, AssignTraysToBayFillMoves]
+  code: [ExpandJob, ExpandJobInto, ExpandRetrieveJob, ExpandInsertJob, ExpandReparkTrayJob, ExpandAgvMoveJob, ExpandBayTransitionJob, ExpandChargePayloadJob, ExpandReadyForInsertJob, ExpandReadyForRetrieveJob, ExpandAgvChargeJob, ExpandClearWaypointsJob, ExpandCleanGarageJob, ExpandRebalanceGarageJob, MoveAgvsUnderTrays, ReparkWaypointStashedTrays, AddBayTransitionToRetrieve, AssignTraysToBayFillMoves]
   to: bg-the-shape-of-every-job-method
-  def: "The Expand*Job methods (job_expansion.cpp), dispatched by ExpandJob - each turns one SchedulerJob into events and edges in ctx->event_dag or returns a JobFailure. Plan*Job before PR #1018."
+  def: "The file-local Expand*Job functions of task_planning/job_expansion/job_expansion.cpp (static library scheduler_job_expansion), behind ExpandJob, which copies the plan, expands one SchedulerJob into the copy's event DAG and returns the copy or a JobFailure. Scheduler members until PR #1130; Plan*Job before PR #1018."
 
 - term: SchedulerJob
   decl: "SchedulerJobMsg"
@@ -171,15 +182,15 @@
   def: One executable command with parent indices into Schedule.nodes; the only thing Dispatch executes.
 
 - term: node, heading, pose
-  decl: "GaragePoseMsg"
-  code: [GarageNodeMsg, GaragePoseMsg, GaragePose, "interfaces::msg::GaragePose", GeometricPoseMsg, GeometricPose, SizedPoseMsg, heading, node_id]
+  decl: "GaragePose"
+  code: [GarageNode, GarageNodeMsg, "interfaces::msg::GarageNode", GaragePoseMsg, GaragePose, "interfaces::msg::GaragePose", GeometricPoseMsg, GeometricPose, "interfaces::msg::GeometricPose", SizedPose, SizedPoseMsg, heading, node_id]
   to: bg-node-heading-pose-vertex-the-words-for-places
   def: A node is a layout place; a heading is the direction faced (degrees, 0 = +y, CCW+); a pose is node + heading.
 
 - term: asset type
-  decl: "GarageEntityIdMsg"
+  decl: "GarageEntityId"
   text: [asset type, asset types]
-  code: [GarageEntityId, GarageEntityIdMsg, entity_type]
+  code: [GarageEntityId, GarageEntityIdMsg, "interfaces::msg::GarageEntityId", entity_type]
   to: bg-asset-types-and-the-other-kinds-of-type
   def: "The kind of physical thing: AGV ('a'), tray ('t'), bay ('b'), VECS ('v'), VRC ('r'); payloads use a Guid."
 
@@ -211,7 +222,7 @@
   decl: "CollisionTable"
   code: [CollisionTable, collision_table_, "volley::CollisionTable", "collision_table_.Query", ppmap_, CollisionEntityId, table_, "table_.Query"]
   to: bg-collisiontable-precomputed-conflict-sets
-  def: "Precomputed conflict sets - for an entity type at a pose or edge, where another entity type may not be. Cached on disk. The scheduler's collision_table_ (table_ before PR #1018)."
+  def: "Precomputed conflict lists - for an entity type at a pose or edge, where another entity type may not be. Stored as flat sorted lists (the nested maps such as ppmap_ before PR #1098) and cached in a binary file on disk. The scheduler's collision_table_ (table_ before PR #1018)."
 
 - term: SchedulerRos
   code: [SchedulerRos, "volley::scheduler::SchedulerRos", SchedulerComponent, "volley::scheduler::SchedulerComponent", "SchedulerRos::LoadParameters", LoadParameters]
@@ -219,10 +230,17 @@
   def: "The ROS adapter: reads the parameters (LoadParameters), owns the Scheduler and exposes the plan service. SchedulerComponent is rclcppx::Component<SchedulerRos>, the plugin the launcher loads."
 
 - term: AssignTrays
-  code: [AssignTrays, TrayAssignmentState, DoTrayAssignments]
+  decl: "AssignTrays"
+  code: [AssignTrays, "tray_assignment::AssignTrays", "task_planning::tray_assignment::AssignTrays", "Scheduler::AssignTrays", "tray_assignment::MakeInput", "tray_assignment::StoreAssignedPlan", "tray_assignment::Input", "tray_assignment::AssignedPlan", TrayAssignmentState, ValidateAssignedPlan, DoTrayAssignments]
   text: [tray assignment, Tray assignment]
   to: bg-tray-assignment-dotrayassignments
-  def: "Stage 2 (tray_assignment.cpp; DoTrayAssignments before PR #1018): fills blank tray ids and destinations and adds moves for blocking trays. The decisions are free functions in task_planning/tray_assignment; AssignTrays writes their results into the DAG."
+  def: "Stage 2, a free function in task_planning/tray_assignment/tray_assignment.cpp (Scheduler::AssignTrays in src/tray_assignment.cpp before PR #1153, DoTrayAssignments before PR #1018): fills blank tray ids and destinations and adds moves for blocking trays in its own copy of the plan, and returns that AssignedPlan, leaving its input unchanged; tray_assignment::StoreAssignedPlan checks the plan and writes it into the PlanContext."
+
+- term: Assigned plan
+  code: [MakeInput, StoreAssignedPlan, AssignedPlan, ResolveEvent, "AssignedPlan::ResolveEvent", CopyInputPlan, cloned_event_by_input_event]
+  text: [assigned plan]
+  to: tp-who-decides-and-who-writes
+  def: "The shape tray assignment and AGV assignment share, each in its own namespace (tray_assignment, agv_assignment): MakeInput lends the stage a read-only Input of the PlanContext, the stage returns an AssignedPlan in which every input tray move, and for AGV assignment every AGV eviction, is replaced by a copy (ResolveEvent maps an input event to its copy), and StoreAssignedPlan writes the plan into the context. A failure leaves the context unchanged."
 
 - term: Blocking trays
   code: [PlanRootMove, PlanRootPathClearing, FindRootTrayPath, CollectTraysBlockingPath, ResolveDestinationHeading, RootTrayPath, RootPathClearing, ClearingFailure]
@@ -233,7 +251,7 @@
 - term: FindTrayParkingPlan
   code: [FindTrayParkingPlan, TrayParkingPlan, PlannedTrayMove, ParkingRequest, ApplyTrayMove, FindBlockingTrayResolution, FindDestinationForRootTray, ResolveBlockingTrays, "Scheduler::ResolveBlockingTrays", TrayDestinationPlan]
   to: bg-inside-resolveblockingtrays
-  def: "Free function (blocking_trays.cpp): a parking spot for a tray and the tray moves that clear the way to it, as a TrayParkingPlan, or the reason none was found; it moves one blocker at a time and fails when an arrangement repeats. Was Scheduler::ResolveBlockingTrays, which returned a TrayDestinationPlan."
+  def: "Free function (blocking_trays.cpp): a parking spot for a tray, the route its search found to it and the tray moves that clear the way, as a TrayParkingPlan, or the reason none was found; it moves one blocker at a time and fails when an arrangement repeats. Was Scheduler::ResolveBlockingTrays, which returned a TrayDestinationPlan."
 
 - term: ChooseEmptyTray
   code: [ChooseEmptyTray, TrayChoice, AssignEmptyTrayToMove, "Scheduler::AssignEmptyTrayToMove", AssignTrayIdForEmptyMove]
@@ -241,49 +259,85 @@
   def: "Free function (empty_tray.cpp) that returns the empty tray cheapest to bring to a destination, as a TrayChoice the caller writes into the TrayMove. Was Scheduler::AssignEmptyTrayToMove (AssignTrayIdForEmptyMove before PR #1018)."
 
 - term: AssignDestinationAndUnblockingMoves
-  code: [AssignDestinationAndUnblockingMoves, AssignDestForUntargetedMove, ChooseTrayParkingPlan, ResolveTrayParkingPose]
+  code: [AssignDestinationAndUnblockingMoves, "Scheduler::AssignDestinationAndUnblockingMoves", AssignDestForUntargetedMove, ChooseTrayParkingPlan, ResolveTrayParkingPose]
   to: bg-filling-a-blank-destination-assigndestforuntargetedmove
-  def: "Scheduler member that gets a parking destination for a TrayMove that has none from ChooseTrayParkingPlan (agv_eviction.cpp) and emits the evictions, the clearing moves and the move itself (AssignDestForUntargetedMove before PR #1018)."
+  def: "File-local function of tray_assignment.cpp (a Scheduler member before PR #1153, AssignDestForUntargetedMove before PR #1018) that gets a parking destination for a TrayMove that has none from ChooseTrayParkingPlan (agv_eviction.cpp) and emits the evictions, the clearing moves and the move itself into tray assignment's plan."
 
 - term: occupancy_history
-  code: [occupancy_history, "state.occupancy_history", OrderAfterPriorOccupants, "TrayDagWriter::OrderAfterPriorOccupants", GarageOccupancyChecker, freeing_moves, RecordTransitionOccupancy, RootOccupancy]
+  code: [occupancy_history, "state.occupancy_history", OrderAfterPriorOccupants, "TrayDagWriter::OrderAfterPriorOccupants", SortEventsByVertex, GarageOccupancyChecker, freeing_moves, RecordTransitionOccupancy, "Scheduler::RecordTransitionOccupancy", RootOccupancy]
   to: bg-occupancy-becomes-dependencies-freeing_moves
-  def: "TrayAssignmentState::occupancy_history (freeing_moves before PR #1018): which event occupies each pose, so a later move into it can be ordered after that event. A move whose destination tray assignment fills in is not recorded."
+  def: "TrayAssignmentState::occupancy_history (freeing_moves before PR #1018): which event occupies each pose, so a later move into it can be ordered after that event; the edges from a pose's prior occupants are added in the order of their vertices (PR #1153). A move whose destination tray assignment fills in is recorded along the route of its parking plan (PR #1143)."
 
 - term: AssignAgvs
-  code: [AssignAgvs, AgvAssignmentState, ScheduleAgvMoveToPickup, OrderAllTransitionsAroundAgvLifts, OrderTransitionAroundAgvLifts, DoAgvAssignments, AddDepsAfterAmiga, MoveAgvToTrayPose]
-  text: [AGV assignment, AMIGA]
+  decl: "AssignAgvs"
+  code: [AssignAgvs, "agv_assignment::AssignAgvs", "task_planning::agv_assignment::AssignAgvs", "Scheduler::AssignAgvs", "agv_assignment::MakeInput", "agv_assignment::StoreAssignedPlan", "agv_assignment::Input", "agv_assignment::AssignedPlan", AgvAssignmentState, AssignmentContext, AssignReadyTrayMoves, AssignMatchedTrayMoves, OrderAssignedEvents, scheduler_agv_assignment, "task_planning/agv_assignment", "task_planning/agv_assignment/", DoAgvAssignments, AddDepsAfterAmiga, MoveAgvToTrayPose]
+  text: [AGV assignment, AMIGA, AGV assignment module]
   to: bg-agv-assignment-doagvassignments
-  def: "Stage 3 (agv_assignment.cpp; DoAgvAssignments before PR #1018): matches AGVs to tray moves (AMIGA bottleneck matching) and wraps each move in approach, lift and lower events."
+  def: "Stage 3, free functions in task_planning/agv_assignment (static library scheduler_agv_assignment; Scheduler members in agv_assignment.cpp before PR #1143, DoAgvAssignments before PR #1018). MakeInput lends it the plan read-only; AssignAgvs matches AGVs to tray moves (AMIGA bottleneck matching), wraps each move in approach, lift and lower events, and returns a new AssignedPlan with copies of the events it changes, leaving its input unchanged; StoreAssignedPlan puts that plan into the PlanContext."
+
+- term: AGV assignment cost
+  decl: "ComputeAgvAssignmentCost"
+  code: [ComputeAgvAssignmentCost, ComputeAssignmentEdgeCosts, ComputeApproachAndLiftDuration, ChoosePickupPose, ComputeTrayCarryDuration, ComputeAgvLiftDuration, ComputeAgvMoveDuration, LiftDirection, "LiftDirection::RAISE", "LiftDirection::LOWER", FindAgvsNotHeldByBays, FindBayAtNode, ComputeAgvAssignmentEdgeCosts, ComputeAgvPickupDuration, ChoosePickupHeading, is_raising]
+  text: [pickup pose]
+  to: tp-assignment-costs
+  def: "How long until AGV i would lift the tray of move j: its wait for the AGV, the approach to the pickup pose (the tray's node at the AGV's heading when that is the tray's or its opposite, ChoosePickupPose) and the lift (costs.cpp). The same estimates time the assignment; the loaded leg is timed to the pose the AGV ends in (ComputeTrayCarryDuration)."
+
+- term: AGV pickup
+  code: [AssignAgvToTrayMove, AddAgvPickupMove, AddAgvLiftChange, OrderPickupAfterBlockingTrays, OrderArrivalAfterPriorOccupant, ChainAgvEvent, PropagateEarliestStartToChildren, last_pickup_move_by_agv, last_occupying_agv_by_node, ScheduleAgvMoveToPickup, ScheduleAgvLiftChange, OrderAfterTraysOnPath, last_move_to_tray_event_by_agv, last_agv_by_node]
+  to: tp-what-one-assignment-adds
+  def: "What one assignment adds (agv_assignment.cpp): the AGV's move to the pickup pose (AddAgvPickupMove, was ScheduleAgvMoveToPickup), the lift and the lower (AddAgvLiftChange, was ScheduleAgvLiftChange), and the AGV on the TrayMove; the approach waits for the AGV's previous event, the last approach of each direct parent in the AGV order DAG, the node's previous occupant and the first move of every tray on its path (OrderPickupAfterBlockingTrays, was OrderAfterTraysOnPath)."
+
+- term: Lift ordering around transitions
+  code: [OrderTransitionsAroundAgvLifts, OrderLiftsAroundTransition, AddLiftOrderingDependency, OrderAllTransitionsAroundAgvLifts, OrderTransitionAroundAgvLifts]
+  to: tp-lifts-and-bay-transitions
+  def: "The last pass of AGV assignment (move_ordering.cpp; OrderAllTransitionsAroundAgvLifts before PR #1143): a bay or VECS transition waits for the carrier's lower after a tray arrives, and a carrier's lift waits for the transition before a tray leaves; an edge that would close a cycle fails the stage, naming both events."
 
 - term: VRC ride
-  code: [IsVrcAccessSafe, VrcDoorsDuration, DiscreteVrcStateMsg]
+  code: [IsVrcAccessSafe, IsVrcSettledAt, VrcDoorsDuration, DiscreteVrcState, DiscreteVrcStateMsg, "interfaces::msg::DiscreteVrcState"]
   text: [VRC ride, VRC rides, VRC gate, VRC gates]
   to: gm-vrc-floors-gates-and-the-ride
-  def: "An AGV crossing a VRC_TRANSITION edge: close the gate at the current floor, move the carriage, open the gate at the destination. Planned as an edge whose time includes one gate close and one gate open (VrcDoorsDuration), commanded as a VRC move in the action graph; central sends an AGV on or off only when the VRC is idle at that floor with the gate open (IsVrcAccessSafe)."
+  def: "An AGV crossing a VRC_TRANSITION edge: close the gate at the current floor, move the carriage, open the gate at the destination. Planned as an edge whose time includes one gate close and one gate open (VrcDoorsDuration), commanded as a VRC move in the action graph; central sends an AGV on or off only when the VRC is idle and stopped at that floor (IsVrcSettledAt, which reads at_floor) with the gate open (IsVrcAccessSafe)."
 
 - term: AGV path repair
-  code: [OrderAgvMovesAfterBlockingAgvs, AddNextMissingAgvMoveOrder, OrderAgvMoveAfterBlockerDeparture, EnsureAgvMovePathsClear]
+  code: [OrderAgvMovesAfterBlockingAgvs, FindNextMissingAgvMoveDependency, FindBlockingAgvDeparture, FindAgvDepartureFromNode, kMaxAgvMoveOrderingPasses, AddNextMissingAgvMoveOrder, OrderAgvMoveAfterBlockerDeparture, kMaxAgvMoveOrderPasses, EnsureAgvMovePathsClear]
   to: bg-repairing-paths-after-assignment
-  def: "Repair passes that add edges so AGV paths are clear after assignment (EnsureAgvMovePathsClear before PR #1018)."
+  def: "OrderAgvMovesAfterBlockingAgvs (move_ordering.cpp): replays the assigned DAG and, one edge per pass, makes an AGV move whose path only another AGV blocks wait for that AGV's next departure (FindNextMissingAgvMoveDependency and FindBlockingAgvDeparture, were AddNextMissingAgvMoveOrder and OrderAgvMoveAfterBlockerDeparture; EnsureAgvMovePathsClear before PR #1018)."
 
-- term: BottleneckAssignment
-  code: [BottleneckAssignment, MatchAgvsToTrayMoves, AssignAgvsOnTrayNodes, TrayMoveIndex]
+- term: SolveBottleneckAssignment
+  code: [SolveBottleneckAssignment, BottleneckAssignmentInput, TrayMoveIndex, TrayMoveIndexByAgv, MatchReadyTrayMoves, MatchAgvsOnTrayNodes, BottleneckAssignment, MatchAgvsToTrayMoves, AssignAgvsOnTrayNodes]
   text: [bottleneck matching, bottleneck assignment]
   to: tp-matching
-  def: "AGV assignment's matching (task_planner/assignment.hpp): an AGV on a ready tray's node takes that move, then the rest are matched so that the largest single cost is as small as possible."
+  def: "AGV assignment's matching (MatchReadyTrayMoves in task_planning/agv_assignment/matching.cpp; MatchAgvsToTrayMoves before PR #1143): an AGV on a ready tray's node takes that move, then SolveBottleneckAssignment (bottleneck_assignment.cpp; BottleneckAssignment in the task_planner package before PR #1145) matches the rest so that the largest single cost is as small as possible: it searches the sorted distinct edge costs for the lowest one at which a maximum matching on the edges at or below it covers the smaller side."
 
 - term: AGV order DAG
-  code: [BuildAgvOrderDag, FindAssignedAgvsBlockingPickup]
+  code: [BuildAgvOrderDag, FindAgvsBlockingPickup, FindAssignedAgvsBlockingPickup]
   text: [AGV order DAG]
   to: tp-the-agv-order-dag
-  def: "Dag<uint16_t> of the AGVs matched in one round, with an edge A -> B when AGV A stands on B's pickup; matches are expanded in its topological order."
+  def: "Dag<uint16_t> with a vertex for every AGV in one round's TrayMoveByAgv, including AGVs left without a move, and an edge A -> B when AGV A stands on B's pickup; matches are expanded in its topological order."
+
+- term: Held bay transition
+  code: [held_bay_transition_by_agv, FindAssignableAgvInOpenedBay, FindAssignableAgvInBay, FindTransitionReleasedBy, FindStandbyMove, IsAgvNeededOutsideBays, ProjectBayStates, IsBayTakingCar, ApplyNonTrayRootEvents, ApplyNonTrayEvent]
+  text: [standby move, held transition, held transitions]
+  to: tp-agv-assignment-overview
+  def: "AGV assignment holds a bay's transition to insert while an available AGV stands in the bay, and orders it after that AGV's next departure; when nothing else is ready, one such AGV may first drive to a charger (a standby move) so the next insert has an AGV (SW2-1324)."
+
+- term: Parallel bay fill
+  code: [FindFillMovePredecessors, FindBayDeparture, CountAgvsFreeForTrayMoves, IsAgvFreeForTrayMoves]
+  text: [parallel fill]
+  to: bg-type_rebalance_garage--planrebalancegaragejob
+  def: "In a REBALANCE_GARAGE with fewer AGVs free for tray moves than bays to fill, each bay's fill move waits only for its own bay, not for the previous bay's transition to insert; every fill waits for the tray leaving its bay."
+
+- term: Bay rebalancing
+  code: [ClassifyBay, ClassifyBays, BayClassification, ComputeBayRebalancingActions, CalculateDesiredBaySplit, BayRebalancingActions, DesiredBaySplit]
+  text: [bay rebalancing]
+  to: bg-bays-and-rebalancing
+  def: "Choosing which bays a REBALANCE_GARAGE readies for insert and which for retrieve (task_planning/job_expansion/bay_rebalancing.cpp): classify each bay, compute the target split, keep bays already in a wanted state."
 
 - term: AGV eviction
-  code: [FindParkingPlanByEvictingAgvs, ResolveByEvictingAgvs, PlanAgvEvictionsToChargers, agv_evictions, AreTrayMovesReachable, ParkingHooks, FreeChargersCallback, ChargerQuery, EvictionOrderCheckCallback]
+  code: [FindParkingPlanByEvictingAgvs, ResolveByEvictingAgvs, PlanAgvEvictionsToChargers, agv_evictions, AreTrayMovesReachable, ParkingHooks, FreeChargersCallback, ChargerQuery, EvictionOrderCheckCallback, FindParkingPlanByEvictingRouteBlockers, FindRouteBlockers]
   text: [eviction, evictions]
   to: tp-parked-agvs-and-evictions
-  def: "Tray assignment moves parked AGVs to free chargers when the only other destination for a tray is a waypoint stash (FindParkingPlanByEvictingAgvs in agv_eviction.cpp; was Scheduler::ResolveByEvictingAgvs)."
+  def: "Tray assignment moves parked AGVs to free chargers when the only other destination for a tray is a waypoint stash (FindParkingPlanByEvictingAgvs in agv_eviction.cpp; was Scheduler::ResolveByEvictingAgvs), or when they block the only route to the chosen stall (FindParkingPlanByEvictingRouteBlockers)."
 
 - term: Held tray
   code: [CollectTraysHeldInBays, CollectTraysHeldInBaysExcept]
@@ -292,10 +346,10 @@
   def: "A tray in a bay that is not READY_TO_RETRIEVE; tray assignment's searches neither move it nor route through it."
 
 - term: Retrieve put-away check
-  code: [CheckRetrievedTraysCanLeaveBays]
-  text: [put-away check]
+  code: [CheckRetrievedTraysCanBeReparked, CheckRetrievedTraysCanLeaveBays]
+  text: [put-away check, tray repark check after a retrieve]
   to: tp-retrieve-put-away-check
-  def: "After AGV assignment, rejects a plan that would leave a retrieved car's tray in its bay with no reachable stall."
+  def: "After AGV assignment, CheckRetrievedTraysCanBeReparked (was CheckRetrievedTraysCanLeaveBays) rejects a plan that would leave a retrieved car's tray in its bay with no reachable stall: \"Failed tray repark after retrieve: ...\"."
 
 - term: ValidateEventSequence
   code: [ValidateEventSequence, ValidateMoveDestinationAndPath, SanityCheckEvents]
@@ -322,7 +376,7 @@
 - term: Motion planning interface
   code: [PlanMotions, "Scheduler::PlanMotions", PlanningInputs, "motion_planner::PlanningInputs", ComputeEdgeDurations, ComputeShortestDurations, ComputeAllPairsShortestPathCosts, EdgeDurations, ShortestDurations]
   to: mp-the-interface
-  def: "Scheduler::PlanMotions builds the initial GarageTimeline, the edge durations and the all-pairs shortest durations, packs them into PlanningInputs and calls PlanEventTrajectories once per Plan()."
+  def: "PlanMotions (scheduler, motion_planning.cpp; a Scheduler member until PR #1130) builds the initial GarageTimeline, the edge durations and the all-pairs shortest durations, packs them into PlanningInputs and calls PlanEventTrajectories once per Plan()."
   decl: PlanningInputs
 
 - term: Building the action graph
@@ -356,12 +410,12 @@
   code: [scheduler_tray_assignment, "task_planning/tray_assignment", "task_planning/tray_assignment/", TrayDagWriter, EmitMoveChain, CommitRootMove, "TrayDagWriter::EmitMoveChain", "TrayDagWriter::CommitRootMove"]
   text: [tray assignment module]
   to: tp-who-decides-and-who-writes
-  def: "Tray assignment's decisions as free functions in task_planning/tray_assignment (static library scheduler_tray_assignment) over a read-only GarageServices, returning plain data or a failure with its reason; the Scheduler writes their results into the DAG in tray_assignment.cpp (EmitMoveChain and CommitRootMove of the file-local TrayDagWriter). Merged in SW2-1203, PR #1099, 2026-11-30."
+  def: "Tray assignment as free functions in task_planning/tray_assignment (static library scheduler_tray_assignment): the decisions over a read-only GarageServices, returning plain data or a failure with its reason (SW2-1203, PR #1099), and the stage, AssignTrays in tray_assignment.cpp, which writes their results into its own copy of the plan (EmitMoveChain and CommitRootMove of the file-local TrayDagWriter) and returns it (SW2-484, PR #1153; a Scheduler member in src/tray_assignment.cpp before)."
 
 - term: Proposed tray solver
   code: ["tray_assignment::Solver", "tray_assignment::DefaultSolver", DefaultSolver]
-  to: pr-tray-solver-interface
-  def: "SW2-484 (proposed): tray assignment behind a Solver with plain-data input and result; DefaultSolver runs today's loop, an adapter applies the result to the event DAG."
+  to: pr-assignment-solver-interfaces
+  def: "SW2-1461 (in progress on branches, not on main): tray and AGV assignment run through injectable solvers, DefaultSolver running today's loop. First proposed in SW2-484, which merged only the returned plan (PR #1153)."
 
 - term: action dependency graph
   text: [action dependency graph, action dependency graphs, ADG, ADGs]
@@ -498,6 +552,13 @@
   text: [Dispatch]
   to: ds-the-central-package-at-a-glance
   def: "The dispatcher in the central package: queues jobs, calls the scheduler's Plan service, checks the response and executes the schedule. The scheduler's only client."
+
+- term: State Registry
+  code: [GarageStateStore, StateRegistryClient]
+  text: [State Registry]
+  to: ds-the-central-package-at-a-glance
+  decl: GarageStateStore
+  def: "The HTTP service that holds the site's garage document. The garage tracker loads its state from it at start, narrowed to its layout, and sends a JSON merge patch after every event (GarageStateStore, StateRegistryClient). Replaced MySQL (PR #1147). Not used in simulation."
 
 - term: ExecutionState
   code: [ExecutionState, ExecutionGarageState, CreateExecutionStatePtr]

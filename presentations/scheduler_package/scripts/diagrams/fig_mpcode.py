@@ -1,5 +1,5 @@
 """Motion planning code structure: 100 the event trajectory planner's classes, 101 the search layer, 102 the timeline
-data model (all as on main 86310aafb). 103 (one PlanMotions call) and 104 (Trajectory storage) describe the code
+data model (all as on main 067f83ae5). 103 (one PlanMotions call) and 104 (Trajectory storage) describe the code
 before the November 2026 rename and are no longer used by any tab."""
 from __future__ import annotations
 
@@ -35,16 +35,17 @@ def _union(*bs):
 @figure("100_uml_chugg_classes", "The event trajectory planner and its collaborators (UML)", DOC3)
 def uml_chugg_classes():
     d = Doc("100_uml_chugg_classes", "The event trajectory planner and its collaborators",
-            "UML class diagram: Scheduler::PlanMotions builds PlanningInputs and the initial GarageTimeline and calls "
+            "UML class diagram: the scheduler's free function PlanMotions builds PlanningInputs and the initial GarageTimeline and calls "
             "PlanEventTrajectories, which runs the file-local EventTrajectoryPlanner; it owns one AgvPlanner per "
             "movable AGV, each of which searches with FindSafeIntervalPath.")
     SCH, CH, SIP, DAT = T.sky, T.amber, T.green, T.violet
 
-    sched = uml_class(d, 0, 0, "Scheduler", accent=SCH, stereo="scheduler · abridged", size=M,
-                      attrs=["- motion_graph_: GarageGraph", "- collision_table_: CollisionTable",
-                             "- cost_model_: cost::MotionCostModel", "- is_cost_audit_enabled_: bool"],
-                      methods=["+ PlanMotions(ctx) const", "    : stdx::Expected<GarageTimeline>",
-                               "+ BuildActionGraph(ctx, planned_timeline) const"])
+    sched = uml_class(d, 0, 0, "PlanMotions", accent=SCH,
+                      stereo="free function · scheduler/motion_planning.hpp", size=M,
+                      methods=["(services: const GarageServices&,", " ctx: const PlanContext&,",
+                               " is_cost_audit_enabled: bool, logger)",
+                               "    : stdx::Expected<GarageTimeline>   [[nodiscard]]",
+                               "  // called once by Scheduler::Plan with its services_"])
     R1 = sched.y1 + 120
     inp = uml_class(d, 0, R1, "PlanningInputs", accent=DAT, stereo="struct · planning_inputs.hpp", size=M,
                     attrs=["+ motion_graph: const GarageGraph*",
@@ -76,7 +77,8 @@ def uml_chugg_classes():
                            "- garage_state_: DiscreteGarageState",
                            "- planned_trajectories_: TrajectoryMap",
                            "- agv_planners_: unordered_map<uint16_t, AgvPlanner>",
-                           "- audit_: cost::CostVector*"],
+                           "- audit_: cost::CostVector*",
+                           "- bay_vrc_by_bay_id_: unordered_map<uint32_t, BayVrc>"],
                     methods=["+ Plan(): stdx::Expected<GarageTimeline>",
                              "  // setup",
                              "- MakeAgvPlanners(), AddEventGoals(): Result,",
@@ -96,7 +98,8 @@ def uml_chugg_classes():
                            "- safe_interval_table_: SafeIntervalTable",
                            "- event_goals_: unordered_map<size_t, EventGoal>",
                            "    // EventGoal = {Goal, optional<bool> is_lift_raised}",
-                           "- collision_ids_: set<CollisionEntityId_t>"],
+                           "- collision_ids_: set<CollisionEntityId_t>",
+                           "- bay_vrc_by_bay_id_: unordered_map<uint32_t, BayVrc>"],
                     methods=["+ AddEventGoal(AgvMove, event_id, collision_id): Result",
                              "+ AddEventGoal(TrayMove, event_id, collision_id,",
                              "      is_reciprocal): Result",
@@ -153,7 +156,8 @@ def uml_chugg_classes():
                   ("comp", CH, "composition (owns)"), ("assoc", T.fg2, "association (holds a pointer)"),
                   ("dep", T.fg2, "dependency (creates, calls, returns)")],
           footnote="Abridged from event_trajectory_planner.hpp and .cpp, planning_inputs.hpp, safe_interval_agv_planner.hpp, "
-                   "safe_interval_path_planning.hpp, garage_timeline.hpp and traversability_mask.hpp at main 86310aafb.")
+                   "safe_interval_path_planning.hpp, garage_timeline.hpp and traversability_mask.hpp, and the scheduler's "
+                   "motion_planning.hpp, at main 067f83ae5.")
     return d
 
 
@@ -251,7 +255,7 @@ def uml_sipp_classes():
                   ("assoc", T.fg2, "holds a reference"), ("dep", T.fg2, "calls, returns")],
           footnote="Abridged from best_first_search.hpp, safe_interval_path_planning.hpp and .cpp, safe_interval_table.hpp, "
                    "interval.hpp, static_path_planning.cpp, tray_path_search.cpp and agv_arrangement_under_trays.cpp "
-                   "at main 86310aafb.")
+                   "at main 067f83ae5.")
     return d
 
 
@@ -329,6 +333,6 @@ def uml_timeline_data():
                   ("box", SCH, "scheduler (Action graph tab)"), ("comp", DAT, "composition (owns)"),
                   ("dep", T.fg2, "dependency")],
           footnote="Abridged from garage_timeline.hpp, trajectory.hpp and interval.hpp; ScheduledMotions and "
-                   "MotionScheduleOrder are in the scheduler's action_graph.cpp. main 86310aafb.")
+                   "MotionScheduleOrder are in the scheduler's action_graph.cpp. main 067f83ae5.")
     return d
 

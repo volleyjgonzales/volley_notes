@@ -1,6 +1,6 @@
 # Scheduler Engineering Guide
 
-A guide to the volley `scheduler` for an engineer who knows C++ and ROS 2, is new to the scheduler, and will change its code. It explains how one `Plan()` call turns a list of jobs into a timed, dependency-ordered schedule, how Dispatch uses that schedule, how to build, test, debug and simulate a change, and where the scheduler core refactor stands. Every tab describes volley `main` at `86310aafb` (2026-12-03) and says so in its opening box.
+A guide to the volley `scheduler` for an engineer who knows C++ and ROS 2, is new to the scheduler, and will change its code. It explains how one `Plan()` call turns a list of jobs into a timed, dependency-ordered schedule, how Dispatch uses that schedule, how to build, test, debug and simulate a change, and where the scheduler core refactor stands. Every tab describes volley `main` at `067f83ae5` (2026-12-16) and says so in its opening box.
 
 | Group | Tab | Type | What it covers |
 |---|---|---|---|
@@ -19,17 +19,17 @@ A guide to the volley `scheduler` for an engineer who knows C++ and ROS 2, is ne
 
 **Read it as a website.** The tabs are HTML sources in `site/src/content/`, the single source of truth. `site/` builds them into one page: twelve tabs in five groups, a sticky contents sidebar that follows your position, search across all tabs (`Ctrl K`), figure pan and zoom, and links computed at build time for section and figure references and for keywords (`PlanContext`, `Vertex`, `first_event_by_tray`, ...), with hover cards that show the declaration from the snapshots. Section and figure numbers are computed too, so moving a section never leaves a stale reference. Build with `cd site && npm ci && npm run build`, then open `site/dist/index.html`; [`site/README.md`](site/README.md) has the editing conventions and the checks.
 
-**Present it as slides.** [`deck/`](deck/README.md) is a reveal.js deck for stakeholders new to the scheduler, built from the same palette, fonts and figures. Build with `cd deck && npm ci && npm run build`, then open `deck/dist/index.html`. It reads `figures/58_tray_dataflow.svg`, which no tab uses; that figure stays registered for the deck.
+**Present it as slides.** [`deck/`](deck/README.md) is a reveal.js deck for stakeholders new to the scheduler, built from the same palette, fonts and figures. Build with `cd deck && npm ci && npm run build`, then open `deck/dist/index.html`. Its figures are its own (`deck/figures/`). `figures/58_tray_dataflow.svg` draws the same before-and-after comparison as the deck's `a07_tray_dataflow`; no tab and no slide uses it, and it stays in the figure viewer.
 
 **Watch the event DAG get built.** [`exercises/event_dag/`](exercises/event_dag/README.md) is a standalone, step-by-step replay of how `Scheduler::Plan()` builds the event DAG for one MOVE_TRAY job (tray 13 behind two blocking trays, from the stage test `TrayAssignment.ResolvesManyBlockersThenAssignsAgvs`), checked against that test's recorded DAGs. Tabs 04 and 05 link to it; the site build copies it to `site/dist/exercises/`. Open `exercises/event_dag/index.html`, or the site; `node exercises/event_dag/check.js` replays and checks its data.
 
-**How the site was reworked.** `docs_plan/PLAN.md` is the plan of the 2026-11 rework (twelve tabs, page pattern, level-of-detail rules). The delta update to `86310aafb` on 2026-12-03 followed `docs_plan/UPDATE-2026-12-03.md`. The per-agent hand-off and review notes of both (`docs_plan/handoff/`, `docs_plan/review/`) and the Markdown copies of the old nine-tab site (`md/`) were removed on 2026-12-03; they are in git history, last present in `685cb80`.
+**How the site was reworked.** `docs_plan/PLAN.md` is the plan of the 2026-11 rework (twelve tabs, page pattern, level-of-detail rules). The delta update to `86310aafb` on 2026-12-03 followed `docs_plan/UPDATE-2026-12-03.md`, the one to `8fa0cf517` on 2026-12-08 (site, deck and exercise) followed `docs_plan/UPDATE-2026-12-08.md`, the one to `b9654263d` on 2026-12-14 followed `docs_plan/UPDATE-2026-12-14.md`, and the one to `067f83ae5` on 2026-12-16 followed `docs_plan/UPDATE-2026-12-16.md`. The per-agent hand-off and review notes of the first rework and the first update (`docs_plan/handoff/`, `docs_plan/review/`) and the Markdown copies of the old nine-tab site (`md/`) were removed on 2026-12-03; they are in git history, last present in `685cb80`.
 
 ![Planning pipeline](figures/01_pipeline.svg)
 
 ## Sources
 
-The site's statements were checked against an export of volley `main` at `86310aafb` (2026-12-03; first at `0c91dfda0`, 2026-11-24, then updated with the diff between the two). The hover cards and some figures read snapshots of that export in `sources/`, so rebuilding after a refresh updates them:
+The site's statements were checked against an export of volley `main` at `067f83ae5` (2026-12-16; first at `0c91dfda0`, 2026-11-24, then updated with the diff to `86310aafb`, 2026-12-03, from there to `8fa0cf517`, 2026-12-08, from there to `b9654263d`, 2026-12-14, and from there to `067f83ae5`). The hover cards and some figures read snapshots of that export in `sources/`, so rebuilding after a refresh updates them:
 
 | Snapshot | Package | Holds |
 |---|---|---|
@@ -93,7 +93,7 @@ python3 scripts/diagrams/build.py 13 15_   # only figures whose file name starts
 | `fig_code2.py` | 23 `working_state` replay, 25 how job expansion adds DAG edges, 26 one RETRIEVE job through every stage | 01, 05 |
 | `fig_code3.py` | 27 `AssignTrays` decision flow, 28 occupancy becomes dependencies, 29 matching AGVs to tray moves, 30 what one AGV assignment adds, 31 `OrderAgvMovesAfterBlockingAgvs` | 05 |
 | `fig_code4.py` | 32 trajectories to `ActionNode[]`, 33 bay states and rebalancing, 34 coupling matrix and 35 test entry points (both parsed from the snapshot) | 05, 07, 09, 11 |
-| `fig_jobs.py` | 36 the expansion loop, 37 job building blocks and 38 job-method data flow (parsed from the snapshot), 40–50 one 2D scenario per job type | 05 |
+| `fig_jobs.py` | 36 the expansion loop, 37 job building blocks and 38 job-function data flow (parsed from the snapshot), 40–50 one 2D scenario per job type | 05 |
 | `fig_concepts.py` | 51 `Layout` vs `GarageGraph`, 52 `CollisionTable`, 53 topological ordering | 02, 04 |
 | `fig_trayassign.py` | 55 `ChooseEmptyTray`, 56 `AssignDestinationAndUnblockingMoves` | 05 |
 | `fig_proposal.py` | 58 tray-assignment data flow (deck only), 60 the `tray_assignment` module of SW2-1203 (on `main`), 99 swappable motion planners | 11, deck |
@@ -113,7 +113,7 @@ python3 scripts/diagrams/build.py 13 15_   # only figures whose file name starts
 | `fig_dispatch.py` | 123 central components, 124 one plan call seen from Dispatch, 175 dispatcher status, 176 a job's life cycle, 177 response checks, 178 from a ready node to a command | 08 |
 | `fig_sim.py`, `fig_sim2.py`, `fig_sim3.py` | 127–129, 131 and 133–139: on site and in simulation, one scenario run, collision volumes, files to processes, the Pecos sandboxes, site kinds, event feeds, scenario families, the workflow, parking a car | 10 |
 | `fig_formulation.py` | 125 four kinds of edge in the event DAG | 12 |
-| `fig_deck.py` | the deck's own figures (`deck/figures/`), not registered for the site | deck |
+| `fig_deck.py`, `fig_deck_arch.py`, `docstyle.py` | the deck's own figures (`deck/figures/`): the running example `d01`–`d07` and the architecture figures `a01`–`a13` in the card style of `docstyle.py`; not registered for the site | deck |
 | `svgkit.py`, `components.py`, `facility.py`, `theme.py`, `icons.py`, `snapshot.py` | SVG engine, shared components (UML boxes, event boxes, code panels, legends, badges), YAML map renderer, colour tokens, icons, snapshot parser | |
 | `registry.py`, `build.py`, `viewer.py`, `lightmode.py` | figure registry, build entry point, offline gallery (figure order and numbers are read from `site/src/content/*.html`), light theme | |
 

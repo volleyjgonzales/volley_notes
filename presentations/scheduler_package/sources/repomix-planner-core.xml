@@ -46,7 +46,6 @@ The content is organized as follows:
 include/
   planner_core/
     event_dag.hpp
-    planner_core_msgs.hpp
     schedule_events.hpp
 src/
   event_dag.cpp
@@ -69,11 +68,13 @@ This section contains the contents of the repository's files.
 #include <interfaces/msg/action_node.hpp>
 #include <interfaces/msg/bay_command.hpp>
 #include <interfaces/msg/vecs_command.hpp>
+#include <memory>
 #include <queue>
 #include <sstream>
 #include <stdx/expected.hpp>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #include "planner_core/schedule_events.hpp"
 
@@ -90,13 +91,20 @@ public:
 
   Dag() = default;
   virtual ~Dag() = default;
-  Dag(Dag const&) = default;
-  Dag& operator=(Dag const&) = default;
-  Dag(Dag&&) = default;
-  Dag& operator=(Dag&&) = default;
+  Dag(Dag const& other) :
+      graph_(std::make_unique<Graph>(*other.graph_)), vertex_by_node_(other.vertex_by_node_) { }
+  Dag& operator=(Dag const& other) {
+    if(this != &other) {
+      graph_ = std::make_unique<Graph>(*other.graph_);
+      vertex_by_node_ = other.vertex_by_node_;
+    }
+    return *this;
+  }
+  Dag(Dag&& other) noexcept = default;
+  Dag& operator=(Dag&& other) noexcept = default;
 
-  unsigned int NumVertices() const { return boost::num_vertices(graph_); }
-  unsigned int NumEdges() const { return boost::num_edges(graph_); }
+  unsigned int NumVertices() const { return boost::num_vertices(*graph_); }
+  unsigned int NumEdges() const { return boost::num_edges(*graph_); }
 
   bool Has(const std::shared_ptr<T>& node) const { return vertex_by_node_.contains(node); }
   bool HasVertex(const Vertex& vertex) const { return vertex < NumVertices(); }
@@ -105,13 +113,13 @@ public:
     if(!Has(parent) || !Has(child)) {
       return false;
     }
-    return boost::edge(vertex_by_node_.at(parent), vertex_by_node_.at(child), graph_).second;
+    return boost::edge(vertex_by_node_.at(parent), vertex_by_node_.at(child), *graph_).second;
   }
   bool HasDependency(const Vertex& parent, const Vertex& child) const {
     if(!HasVertex(parent) || !HasVertex(child)) {
       return false;
     }
-    return boost::edge(parent, child, graph_).second;
+    return boost::edge(parent, child, *graph_).second;
   }
 
   /// Throws std::invalid_argument for a vertex not in the graph.
@@ -119,7 +127,7 @@ public:
     if(!HasVertex(vertex)) {
       throw std::invalid_argument("Vertex does not exist: " + std::to_string(vertex));
     }
-    return graph_[vertex];
+    return (*graph_)[vertex];
   }
   std::optional<Vertex> GetVertex(const std::shared_ptr<T>& node) const {
     if(!Has(node)) {
@@ -128,10 +136,10 @@ public:
     return vertex_by_node_.at(node);
   }
 
-  Vertex GetSourceVertex(const Edge& edge) const { return boost::source(edge, graph_); }
-  Vertex GetTargetVertex(const Edge& edge) const { return boost::target(edge, graph_); }
+  Vertex GetSourceVertex(const Edge& edge) const { return boost::source(edge, *graph_); }
+  Vertex GetTargetVertex(const Edge& edge) const { return boost::target(edge, *graph_); }
 
-  const Graph& GetBaseGraph() const { return graph_; }
+  const Graph& GetBaseGraph() const { return *graph_; }
 
   // Every vertex after it moves down by one, so vertices held by the caller are invalid afterwards.
   void Remove(const std::shared_ptr<T>& node) {
@@ -140,31 +148,31 @@ public:
       return;
     }
     const Vertex vertex = vertex_opt.value();
-    boost::clear_vertex(vertex, graph_);
+    boost::clear_vertex(vertex, *graph_);
     for(auto& [other_node, other_vertex] : vertex_by_node_) {
       if(other_vertex > vertex) {
         --other_vertex;
       }
     }
-    boost::remove_vertex(vertex, graph_);
+    boost::remove_vertex(vertex, *graph_);
     vertex_by_node_.erase(node);
   }
 
-  std::pair<Iterator, Iterator> GetVertices() const { return boost::vertices(graph_); }
+  std::pair<Iterator, Iterator> GetVertices() const { return boost::vertices(*graph_); }
 
   std::pair<typename Graph::in_edge_iterator, typename Graph::in_edge_iterator> GetInEdges(
       const Vertex& vertex) const {
     if(!HasVertex(vertex)) {
       throw std::invalid_argument("Vertex does not exist: " + std::to_string(vertex));
     }
-    return boost::in_edges(vertex, graph_);
+    return boost::in_edges(vertex, *graph_);
   }
   std::pair<typename Graph::out_edge_iterator, typename Graph::out_edge_iterator> GetOutEdges(
       const Vertex& vertex) const {
     if(!HasVertex(vertex)) {
       throw std::invalid_argument("Vertex does not exist: " + std::to_string(vertex));
     }
-    return boost::out_edges(vertex, graph_);
+    return boost::out_edges(vertex, *graph_);
   }
 
   std::optional<Vertex> Add(const std::shared_ptr<T>& node) {
@@ -175,7 +183,7 @@ public:
     if(Has(node)) {
       return std::nullopt;
     }
-    const Vertex vertex = boost::add_vertex(node, graph_);
+    const Vertex vertex = boost::add_vertex(node, *graph_);
     vertex_by_node_[node] = vertex;
     return vertex;
 #pragma GCC diagnostic pop
@@ -191,7 +199,7 @@ public:
     if(!HasVertex(parent) || !HasVertex(child) || HasDependency(parent, child)) {
       return false;
     }
-    boost::add_edge(parent, child, graph_);
+    boost::add_edge(parent, child, *graph_);
     return true;
   }
 
@@ -208,8 +216,8 @@ public:
     while(!to_visit.empty()) {
       const Vertex vertex = to_visit.front();
       to_visit.pop();
-      for(const auto& edge : boost::make_iterator_range(boost::out_edges(vertex, graph_))) {
-        const Vertex next = boost::target(edge, graph_);
+      for(const auto& edge : boost::make_iterator_range(boost::out_edges(vertex, *graph_))) {
+        const Vertex next = boost::target(edge, *graph_);
         if(next == parent) {
           return true;
         }
@@ -232,7 +240,7 @@ public:
     if(!vertex_opt.has_value()) {
       return false;
     }
-    graph_[vertex_opt.value()] = new_node;
+    (*graph_)[vertex_opt.value()] = new_node;
     vertex_by_node_.erase(old_node);
     vertex_by_node_[new_node] = vertex_opt.value();
     return true;
@@ -247,8 +255,8 @@ public:
     if(!HasVertex(vertex)) {
       return children;
     }
-    for(const auto& edge : boost::make_iterator_range(boost::out_edges(vertex, graph_))) {
-      children.push_back(graph_[boost::target(edge, graph_)]);
+    for(const auto& edge : boost::make_iterator_range(boost::out_edges(vertex, *graph_))) {
+      children.push_back((*graph_)[boost::target(edge, *graph_)]);
     }
     return children;
   }
@@ -262,8 +270,8 @@ public:
     if(!HasVertex(vertex)) {
       return parents;
     }
-    for(const auto& edge : boost::make_iterator_range(boost::in_edges(vertex, graph_))) {
-      parents.push_back(graph_[boost::source(edge, graph_)]);
+    for(const auto& edge : boost::make_iterator_range(boost::in_edges(vertex, *graph_))) {
+      parents.push_back((*graph_)[boost::source(edge, *graph_)]);
     }
     return parents;
   }
@@ -271,7 +279,7 @@ public:
   std::vector<Vertex> GetLeafVertices() const {
     std::vector<Vertex> leaves;
     for(const auto& vertex : boost::make_iterator_range(GetVertices())) {
-      if(boost::out_degree(vertex, graph_) == 0) {
+      if(boost::out_degree(vertex, *graph_) == 0) {
         leaves.push_back(vertex);
       }
     }
@@ -281,7 +289,7 @@ public:
   std::vector<Vertex> GetRootVertices() const {
     std::vector<Vertex> roots;
     for(const auto& vertex : boost::make_iterator_range(GetVertices())) {
-      if(boost::in_degree(vertex, graph_) == 0) {
+      if(boost::in_degree(vertex, *graph_) == 0) {
         roots.push_back(vertex);
       }
     }
@@ -292,7 +300,7 @@ public:
     std::vector<Vertex> ordering;
     try {
       // NOLINTNEXTLINE
-      boost::topological_sort(graph_, std::back_inserter(ordering));
+      boost::topological_sort(*graph_, std::back_inserter(ordering));
       std::reverse(ordering.begin(), ordering.end());
     }
     catch(const std::exception&) {
@@ -317,8 +325,8 @@ public:
     std::vector<std::vector<bool>> reachable(vertex_count, std::vector<bool>(vertex_count, false));
     for(auto it = ordering.rbegin(); it != ordering.rend(); ++it) {
       const Vertex vertex = *it;
-      for(const auto& edge : boost::make_iterator_range(boost::out_edges(vertex, graph_))) {
-        const Vertex child = boost::target(edge, graph_);
+      for(const auto& edge : boost::make_iterator_range(boost::out_edges(vertex, *graph_))) {
+        const Vertex child = boost::target(edge, *graph_);
         reachable[vertex][child] = true;
         for(size_t other = 0; other < vertex_count; ++other) {
           if(reachable[child][other]) {
@@ -329,11 +337,11 @@ public:
     }
 
     std::vector<Edge> redundant_edges;
-    for(const auto& edge : boost::make_iterator_range(boost::edges(graph_))) {
-      const Vertex parent = boost::source(edge, graph_);
-      const Vertex child = boost::target(edge, graph_);
-      for(const auto& other_edge : boost::make_iterator_range(boost::out_edges(parent, graph_))) {
-        const Vertex sibling = boost::target(other_edge, graph_);
+    for(const auto& edge : boost::make_iterator_range(boost::edges(*graph_))) {
+      const Vertex parent = boost::source(edge, *graph_);
+      const Vertex child = boost::target(edge, *graph_);
+      for(const auto& other_edge : boost::make_iterator_range(boost::out_edges(parent, *graph_))) {
+        const Vertex sibling = boost::target(other_edge, *graph_);
         if(other_edge != edge && position[sibling] < position[child] && reachable[sibling][child]) {
           redundant_edges.push_back(edge);
           break;
@@ -341,7 +349,7 @@ public:
       }
     }
     for(const Edge& edge : redundant_edges) {
-      boost::remove_edge(edge, graph_);
+      boost::remove_edge(edge, *graph_);
     }
     return {};
   }
@@ -352,18 +360,18 @@ public:
   }
 
 protected:
-  Graph graph_;
+  std::unique_ptr<Graph> graph_ = std::make_unique<Graph>();
   std::unordered_map<std::shared_ptr<T>, Vertex> vertex_by_node_;
 
 private:
   std::string ToDotFormatString() const {
     const auto graph_writer = [](std::ostream& out) { out << "  rankdir=LR;\n"; };
     const auto vertex_writer = [this](std::ostream& out, const Vertex& vertex) {
-      out << " [label=\"" << DotLabel(*graph_[vertex]) << "\"]";
+      out << " [label=\"" << DotLabel(*(*graph_)[vertex]) << "\"]";
     };
     const auto edge_writer = [](std::ostream&, const Edge&) { };
     std::ostringstream dot;
-    boost::write_graphviz(dot, graph_, vertex_writer, edge_writer, graph_writer);
+    boost::write_graphviz(dot, *graph_, vertex_writer, edge_writer, graph_writer);
     return dot.str();
   }
 
@@ -440,55 +448,6 @@ public:
 };
 
 }  // namespace volley
-</file>
-
-<file path="include/planner_core/planner_core_msgs.hpp">
-#pragma once
-
-#include <interfaces/msg/action_node.hpp>
-#include <interfaces/msg/agv_command.hpp>
-#include <interfaces/msg/agv_lift_changed.hpp>
-#include <interfaces/msg/agv_pose_changed.hpp>
-#include <interfaces/msg/bay_command.hpp>
-#include <interfaces/msg/bay_report.hpp>
-#include <interfaces/msg/bay_state_changed.hpp>
-#include <interfaces/msg/discrete_agv_state.hpp>
-#include <interfaces/msg/discrete_bay_state.hpp>
-#include <interfaces/msg/discrete_tray_state.hpp>
-#include <interfaces/msg/discrete_vrc_state.hpp>
-#include <interfaces/msg/payload_existence_changed.hpp>
-#include <interfaces/msg/tray_existence_changed.hpp>
-#include <interfaces/msg/tray_pose_set_manually.hpp>
-#include <interfaces/msg/vecs_state_changed.hpp>
-#include <interfaces/msg/vrc_command.hpp>
-#include <interfaces/msg/vrc_state_changed.hpp>
-
-using ActionNodeMsg = interfaces::msg::ActionNode;
-using AgvCommandMsg = interfaces::msg::AgvCommand;
-using AgvGoalMsg = interfaces::msg::AgvGoal;
-using BayCommandMsg = interfaces::msg::BayCommand;
-using BayReportMsg = interfaces::msg::BayReport;
-using GarageEntityIdMsg = interfaces::msg::GarageEntityId;
-using GarageNodeMsg = interfaces::msg::GarageNode;
-using GaragePoseMsg = interfaces::msg::GaragePose;
-
-using DiscreteAgvStateMsg = interfaces::msg::DiscreteAgvState;
-using DiscreteBayStateMsg = interfaces::msg::DiscreteBayState;
-using DiscreteTrayStateMsg = interfaces::msg::DiscreteTrayState;
-using DiscreteGarageEventMsg = interfaces::msg::DiscreteGarageEvent;
-using DiscretePayloadStateMsg = interfaces::msg::DiscretePayloadState;
-using DiscreteGarageStateMsg = interfaces::msg::DiscreteGarageState;
-
-using AgvLiftChangedMsg = interfaces::msg::AgvLiftChanged;
-using AgvPoseChangedMsg = interfaces::msg::AgvPoseChanged;
-using BayStateChangedMsg = interfaces::msg::BayStateChanged;
-using PayloadExistenceChangedMsg = interfaces::msg::PayloadExistenceChanged;
-using TrayPoseSetManuallyMsg = interfaces::msg::TrayPoseSetManually;
-using TrayPoseChangedMsg = TrayPoseSetManuallyMsg;
-using DiscreteVrcStateMsg = interfaces::msg::DiscreteVrcState;
-using VecsStateChangedMsg = interfaces::msg::VecsStateChanged;
-using VrcCommandMsg = interfaces::msg::VrcCommand;
-using VrcStateChangedMsg = interfaces::msg::VrcStateChanged;
 </file>
 
 <file path="include/planner_core/schedule_events.hpp">
@@ -802,10 +761,29 @@ std::optional<std::vector<EventDag::Vertex>> EventDag::GetTopologicalOrdering() 
 <file path="src/schedule_events.cpp">
 #include "planner_core/schedule_events.hpp"
 
+#include <interfaces/msg/bay_report.hpp>
+#include <interfaces/msg/bay_state_changed.hpp>
+#include <interfaces/msg/payload_existence_changed.hpp>
 #include <interfaces/msg/tray_pose_set_manually.hpp>
 #include <vrc_interfaces/msg/vrc_state.hpp>
 
 namespace volley {
+
+namespace {
+
+using AgvLiftChangedMsg = interfaces::msg::AgvLiftChanged;
+using AgvPoseChangedMsg = interfaces::msg::AgvPoseChanged;
+using BayCommandMsg = interfaces::msg::BayCommand;
+using BayReportMsg = interfaces::msg::BayReport;
+using BayStateChangedMsg = interfaces::msg::BayStateChanged;
+using DiscreteBayStateMsg = interfaces::msg::DiscreteBayState;
+using GaragePoseMsg = interfaces::msg::GaragePose;
+using PayloadExistenceChangedMsg = interfaces::msg::PayloadExistenceChanged;
+using TrayPoseSetManuallyMsg = interfaces::msg::TrayPoseSetManually;
+using VecsStateChangedMsg = interfaces::msg::VecsStateChanged;
+using VrcStateChangedMsg = interfaces::msg::VrcStateChanged;
+
+}  // namespace
 
 stdx::Result ApplyBayCommand(
     const BayCommandMsg& command, unsigned int bay_id, volley::DiscreteGarageState& state) {

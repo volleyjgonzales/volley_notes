@@ -23,7 +23,8 @@
 bare_msgs: [GaragePose, GarageNode, GeometricPose, SizedPose, Guid, ActionNode, ScheduledJobData,
   SchedulerJob, PlanRequest, PlanResponse, GarageEntityId, ParkingWindow, DiscreteBayState,
   AgvCommand, AgvGoal, BayCommand, VecsCommand, VrcCommand, AgvPoseChanged, AgvLiftChanged,
-  BayStateChanged, VecsStateChanged, VrcStateChanged, DiscreteAgvState, BayState]
+  BayStateChanged, VecsStateChanged, VrcStateChanged, DiscreteAgvState, BayState, DiscreteTrayState,
+  DiscreteVrcState, DiscreteGarageEvent]
 
 cpp:
   # ---- common_ros: the garage model
@@ -134,6 +135,94 @@ cpp:
     from: scheduler
     file: include/scheduler/scheduler.hpp
     parts: ["struct SchedulerParams {"]
+  - names: [SolveBottleneckAssignment, BottleneckAssignmentInput, "agv_assignment::SolveBottleneckAssignment", TrayMoveIndexByAgv, AgvTrayMoveCosts, BottleneckAssignment]
+    title: "SolveBottleneckAssignment (was task_planner's BottleneckAssignment)"
+    from: scheduler
+    file: include/scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp
+    parts: ["struct BottleneckAssignmentInput {", "using AgvTrayMoveCosts", "using TrayMoveIndexByAgv", "[[nodiscard]] stdx::Expected<TrayMoveIndexByAgv> SolveBottleneckAssignment("]
+  - names: [TrayMoveIndex, "agv_assignment::TrayMoveIndex"]
+    from: scheduler
+    file: include/scheduler/task_planning/agv_assignment/bottleneck_assignment.hpp
+    parts: ["struct TrayMoveIndex {"]
+  # ---- the agv_assignment module (task_planning/agv_assignment, PRs #1143 and #1145)
+  # Input, AssignedPlan, MakeInput, StoreAssignedPlan, ResolveEvent and cloned_event_by_input_event exist in both
+  # agv_assignment and tray_assignment (PR #1153): qualified spellings everywhere, bare spellings only in the
+  # section of the tab that describes that stage. Elsewhere a bare spelling gets no card.
+  - names: [AssignAgvs, "agv_assignment::AssignAgvs", "task_planning::agv_assignment::AssignAgvs", "agv_assignment::MakeInput", "agv_assignment::StoreAssignedPlan", "task_planning::agv_assignment::MakeInput", "task_planning::agv_assignment::StoreAssignedPlan", "Scheduler::AssignAgvs"]
+    title: "agv_assignment entry points (AssignAgvs was a Scheduler member)"
+    from: scheduler
+    file: include/scheduler/task_planning/agv_assignment/agv_assignment.hpp
+    parts: ["[[nodiscard]] stdx::Expected<AssignedPlan> AssignAgvs(", "[[nodiscard]] Input MakeInput(", "Input MakeInput(const PlanContext&&) = delete;", "[[nodiscard]] stdx::Result StoreAssignedPlan("]
+  - names: [MakeInput, StoreAssignedPlan]
+    only_h2: [bg-agv-assignment-doagvassignments]
+    title: "agv_assignment::MakeInput and StoreAssignedPlan"
+    from: scheduler
+    file: include/scheduler/task_planning/agv_assignment/agv_assignment.hpp
+    parts: ["[[nodiscard]] Input MakeInput(", "Input MakeInput(const PlanContext&&) = delete;", "[[nodiscard]] stdx::Result StoreAssignedPlan("]
+  - names: ["agv_assignment::Input", "agv_assignment::AssignedPlan", "task_planning::agv_assignment::Input", "task_planning::agv_assignment::AssignedPlan", "agv_assignment::AssignedPlan::ResolveEvent"]
+    title: "agv_assignment::Input and AssignedPlan"
+    from: scheduler
+    file: include/scheduler/task_planning/agv_assignment/agv_assignment.hpp
+    parts: ["struct Input {", "struct AssignedPlan {"]
+  - names: [AssignedPlan, ResolveEvent, "AssignedPlan::ResolveEvent", cloned_event_by_input_event, "AssignedPlan::first_event_by_tray"]
+    only_h2: [bg-agv-assignment-doagvassignments]
+    title: "agv_assignment::AssignedPlan"
+    from: scheduler
+    file: include/scheduler/task_planning/agv_assignment/agv_assignment.hpp
+    parts: ["struct AssignedPlan {"]
+  - names: [Input]
+    only_h2: [bg-agv-assignment-doagvassignments]
+    title: "agv_assignment::Input"
+    from: scheduler
+    file: include/scheduler/task_planning/agv_assignment/agv_assignment.hpp
+    parts: ["struct Input {"]
+  - names: [AgvAssignmentState, AssignmentContext, "agv_assignment::AgvAssignmentState", "agv_assignment::AssignmentContext"]
+    title: "AssignmentContext and AgvAssignmentState (assignment_state.hpp)"
+    from: scheduler
+    file: include/scheduler/task_planning/agv_assignment/assignment_state.hpp
+    parts: ["struct AssignmentContext {", "struct AgvAssignmentState {"]
+  - names: [MatchReadyTrayMoves, "agv_assignment::MatchReadyTrayMoves", BuildAgvOrderDag, "agv_assignment::BuildAgvOrderDag", TrayMoveByAgv, MatchAgvsToTrayMoves]
+    title: "matching.hpp (MatchReadyTrayMoves was MatchAgvsToTrayMoves)"
+    from: scheduler
+    file: include/scheduler/task_planning/agv_assignment/matching.hpp
+    parts: ["using TrayMoveByAgv", "[[nodiscard]] stdx::Expected<TrayMoveByAgv> MatchReadyTrayMoves(", "[[nodiscard]] stdx::Expected<Dag<uint16_t>> BuildAgvOrderDag("]
+  - names: [ChoosePickupPose, ComputeAgvAssignmentCost, ComputeTrayCarryDuration, ComputeAgvLiftDuration, ComputeAgvMoveDuration, LiftDirection, "LiftDirection::RAISE", "LiftDirection::LOWER", ChoosePickupHeading, "Scheduler::ComputeAgvAssignmentCost"]
+    title: "costs.hpp (ChoosePickupPose was ChoosePickupHeading; LiftDirection replaces is_raising)"
+    from: scheduler
+    file: include/scheduler/task_planning/agv_assignment/costs.hpp
+    parts: ["enum class LiftDirection", "[[nodiscard]] interfaces::msg::GaragePose ChoosePickupPose(", "[[nodiscard]] motion_planner::Interval::Duration ComputeAgvLiftDuration(", "[[nodiscard]] stdx::Expected<motion_planner::Interval::Duration> ComputeAgvMoveDuration(", "[[nodiscard]] std::optional<motion_planner::Interval::Duration> ComputeAgvAssignmentCost(", "[[nodiscard]] std::optional<motion_planner::Interval::Duration> ComputeTrayCarryDuration("]
+  - names: [OrderPickupAfterBlockingTrays, OrderAgvMovesAfterBlockingAgvs, OrderTransitionsAroundAgvLifts, "agv_assignment::OrderAgvMovesAfterBlockingAgvs", "agv_assignment::OrderTransitionsAroundAgvLifts", OrderAfterTraysOnPath, OrderAllTransitionsAroundAgvLifts, "Scheduler::OrderAgvMovesAfterBlockingAgvs"]
+    title: "move_ordering.hpp (OrderPickupAfterBlockingTrays was OrderAfterTraysOnPath; OrderTransitionsAroundAgvLifts was OrderAllTransitionsAroundAgvLifts)"
+    from: scheduler
+    file: include/scheduler/task_planning/agv_assignment/move_ordering.hpp
+    parts: ["void OrderPickupAfterBlockingTrays(", "[[nodiscard]] stdx::Expected<EventDag> OrderAgvMovesAfterBlockingAgvs(", "[[nodiscard]] stdx::Expected<EventDag> OrderTransitionsAroundAgvLifts("]
+  - names: [FindBayAtNode]
+    from: scheduler
+    file: include/scheduler/utils.hpp
+    parts: ["[[nodiscard]] std::optional<interfaces::msg::DiscreteBayState> FindBayAtNode("]
+  - names: [GarageRequestCallbacks, clean_garage_request_fn, bay_to_insert_request_fn, "garage_request_callbacks_.clean_garage_request_fn", "garage_request_callbacks_.bay_to_insert_request_fn"]
+    title: "GarageRequestCallbacks"
+    from: scheduler
+    file: include/scheduler/scheduler.hpp
+    parts: ["struct GarageRequestCallbacks {"]
+  - names: [ExpandJob, "task_planning::ExpandJob", "volley::scheduler::task_planning::ExpandJob"]
+    title: "task_planning::ExpandJob"
+    from: scheduler
+    file: include/scheduler/task_planning/job_expansion/job_expansion.hpp
+    parts: ["[[nodiscard]] stdx::Expected<std::unique_ptr<PlanContext>, JobFailure> ExpandJob("]
+  - names: [CheckRetrievedTraysCanBeReparked, "task_planning::CheckRetrievedTraysCanBeReparked", CheckRetrievedTraysCanLeaveBays]
+    title: "task_planning::CheckRetrievedTraysCanBeReparked (was CheckRetrievedTraysCanLeaveBays)"
+    from: scheduler
+    file: include/scheduler/task_planning/job_expansion/job_expansion.hpp
+    parts: ["[[nodiscard]] stdx::Result CheckRetrievedTraysCanBeReparked("]
+  - names: [ValidateEventSequence, "Scheduler::ValidateEventSequence"]
+    from: scheduler
+    file: include/scheduler/validation.hpp
+    parts: ["[[nodiscard]] stdx::Result ValidateEventSequence("]
+  - names: [PlanMotions, "Scheduler::PlanMotions"]
+    from: scheduler
+    file: include/scheduler/motion_planning.hpp
+    parts: ["[[nodiscard]] stdx::Expected<motion_planner::GarageTimeline> PlanMotions("]
   - names: [Scheduler]
     from: scheduler
     file: include/scheduler/scheduler.hpp
@@ -151,6 +240,38 @@ cpp:
     from: scheduler
     file: include/scheduler/job_failure.hpp
     parts: ["struct JobFailure {", "template <typename... Args>"]
+  # job expansion (task_planning/job_expansion) and the helpers it shares with the stages
+  - names: [TrayMoveRequest]
+    title: "TrayMoveRequest (file-local in job_expansion.cpp)"
+    from: scheduler
+    file: src/task_planning/job_expansion/job_expansion.cpp
+    parts: ["struct TrayMoveRequest {"]
+  - names: [ClassifyBay, BayClassification, "task_planning::ClassifyBay"]
+    from: scheduler
+    file: include/scheduler/task_planning/job_expansion/bay_rebalancing.hpp
+    parts: ["enum class BayClassification", "BayClassification ClassifyBay("]
+  - names: [ComputeBayRebalancingActions, BayRebalancingActions, CalculateDesiredBaySplit, DesiredBaySplit]
+    from: scheduler
+    file: include/scheduler/task_planning/job_expansion/bay_rebalancing.hpp
+    parts: ["struct BayRebalancingActions {", "BayRebalancingActions ComputeBayRebalancingActions(const DiscreteGarageState&"]
+  - names: [GetBayRetrieveFloorOrError, GetFirstSystemFloor, IsBayOdpAreaClear, MakeBayInboundPose]
+    title: "bays.hpp (GetBayRetrieveFloorOrError was GetFirstSystemFloor)"
+    from: scheduler
+    file: include/scheduler/bays.hpp
+    parts: ["[[nodiscard]] interfaces::msg::GaragePose MakeBayInboundPose(", "[[nodiscard]] stdx::Expected<uint8_t> GetBayRetrieveFloorOrError(", "[[nodiscard]] bool IsBayOdpAreaClear("]
+  - names: [FindUnoccupiedChargersByTravelTime, FindNearestUnoccupiedCharger, FindUnoccupiedChargerWithShortestTravelTime]
+    title: "agv_chargers.hpp"
+    from: scheduler
+    file: include/scheduler/agv_chargers.hpp
+    parts: ["[[nodiscard]] std::vector<interfaces::msg::GaragePose> FindUnoccupiedChargersByTravelTime(", "[[nodiscard]] std::optional<interfaces::msg::GaragePose> FindNearestUnoccupiedCharger("]
+  - names: [ComputeTravelDuration]
+    from: scheduler
+    file: include/scheduler/travel_duration.hpp
+    parts: ["[[nodiscard]] std::optional<motion_planner::Interval::Duration> ComputeTravelDuration("]
+  - names: [IsAgvFreeForTrayMoves]
+    from: scheduler
+    file: include/scheduler/utils.hpp
+    parts: ["[[nodiscard]] bool IsAgvFreeForTrayMoves("]
   - names: [MotionScheduleOrder]
     from: scheduler
     file: src/action_graph.cpp
@@ -159,13 +280,26 @@ cpp:
     from: planner-core
     file: include/planner_core/schedule_events.hpp
     parts: ["enum class ScheduleEventType"]
-  - names: ["CollisionTable::Edge", "CollisionTable::Pose", PoseOrEdge, EdgeSet, PoseSet, ResMap, PosePoseMap, PoseEdgeMap, EdgePoseMap, EdgeEdgeMap]
-    title: "CollisionTable aliases"
+  - names: ["CollisionTable::Edge", "CollisionTable::Pose", PoseOrEdge, "CollisionTable::PoseOrEdge", PoseView, EdgeView, "CollisionTable::PoseView", "CollisionTable::EdgeView", LocationView, CollisionLocations, "CollisionTable::CollisionLocations"]
+    title: "CollisionTable aliases and query results"
     from: common-ros
     file: include/common_ros/collision_geometry.hpp
-    parts: ["using Pose = GaragePoseMsg", "using Edge = std::array<Pose", "using PoseOrEdge", "using PoseSet", "using EdgeSet", "using ResMap", "using PosePoseMap", "using PoseEdgeMap", "using EdgePoseMap", "using EdgeEdgeMap"]
+    parts: ["using Pose = interfaces::msg::GaragePose", "using Edge = std::array<Pose", "using PoseOrEdge", "using PoseView", "using EdgeView", "struct CollisionLocations {"]
+  - names: [collision_table_cache, "collision_table_cache::Key", "collision_table_cache::Lists", "collision_table_cache::Load", "collision_table_cache::Save", "collision_table_cache::Prune"]
+    title: "The collision table's cache file"
+    from: common-ros
+    file: include/common_ros/collision_table_cache.hpp
+    parts: ["inline constexpr uint32_t kFormatVersion", "struct Lists {", "struct Key {", "[[nodiscard]] stdx::Expected<std::optional<Lists>> Load", "[[nodiscard]] stdx::Result Save", "[[nodiscard]] stdx::Result Prune"]
+  - names: [IsVrcMovableInBayState, "volley::IsVrcMovableInBayState"]
+    from: common-ros
+    file: include/common_ros/discrete_garage_state_utils.hpp
+    parts: ["bool IsVrcMovableInBayState"]
+  - names: [IsVrcSettledAt, "volley::IsVrcSettledAt"]
+    from: common-ros
+    file: include/common_ros/discrete_garage_state_utils.hpp
+    parts: ["[[nodiscard]] stdx::Result IsVrcSettledAt"]
 
-  # ---- motion_planner (sources/repomix-motion-planner.xml), main at 86310aafb (unchanged since 0c91dfda0). Old names (CHUGG, SIPP,
+  # ---- motion_planner (sources/repomix-motion-planner.xml), checked at main b9654263d. Old names (CHUGG, SIPP,
   # ContinuousState, the static filters, the tray searches) stay in `names` so older text still links.
   - names: [GarageTimeline, "motion_planner::GarageTimeline", ContinuousState, "volley::ContinuousState", "std::optional<volley::ContinuousState>", "ContinuousState::GetTrajectories", "GarageTimeline::GetTrajectories"]
     from: motion-planner
@@ -279,6 +413,11 @@ cpp:
     from: motion-planner
     file: include/motion_planner/traversability_mask.hpp
     parts: ["struct IgnoredObstacles {", "TraversabilityMask BuildTraversabilityMask(", "TraversabilityMasks BuildTraversabilityMasks(", "TraversabilityMasks BuildKeepOutMasks("]
+  - names: [BayVrc, CollectBayVrcs, "motion_planner::CollectBayVrcs"]
+    title: "BayVrc and CollectBayVrcs"
+    from: motion-planner
+    file: include/motion_planner/traversability_mask.hpp
+    parts: ["struct BayVrc {", "std::unordered_map<uint32_t, BayVrc> CollectBayVrcs("]
 
   # ---- cost_functions (sources/repomix-cost-functions.xml)
   - names: [MotionCostModel, "cost::MotionCostModel", "volley::cost::MotionCostModel", "const cost::MotionCostModel&"]
@@ -325,6 +464,14 @@ cpp:
     from: central
     file: include/central/dispatch.hpp
     parts: ["enum PlanRequestStrategy {"]
+  - names: [GarageStateStore, "central::GarageStateStore"]
+    from: central
+    file: include/central/garage_state_store.hpp
+    parts: ["class GarageStateStore {"]
+  - names: [StateRegistryClient, "central::StateRegistryClient"]
+    from: central
+    file: include/central/state_registry_client.hpp
+    parts: ["class StateRegistryClient {"]
 
   # ---- the shared utility library (common/types.hpp, stdx) is still NOT in the snapshots. These
   # sketches are reconstructed from call sites, so they show only what is seen in use.
@@ -344,7 +491,60 @@ cpp:
       /* Unexpected(std::string) */                        // return stdx::Unexpected("...")
       }
 
-  # ---- the tray_assignment module of SW2-1203 (on main since PR #1099)
+  # ---- the tray_assignment module of SW2-1203 (on main since PR #1099); the stage joined it in PR #1153
+  - names: [AssignTrays, "tray_assignment::AssignTrays", "task_planning::tray_assignment::AssignTrays", "tray_assignment::MakeInput", "tray_assignment::StoreAssignedPlan", "task_planning::tray_assignment::MakeInput", "task_planning::tray_assignment::StoreAssignedPlan", "Scheduler::AssignTrays", "volley::scheduler::Scheduler::AssignTrays"]
+    title: "tray_assignment entry points (AssignTrays was a Scheduler member)"
+    from: scheduler
+    file: include/scheduler/task_planning/tray_assignment/tray_assignment.hpp
+    parts: ["[[nodiscard]] stdx::Expected<AssignedPlan> AssignTrays(", "[[nodiscard]] Input MakeInput(", "Input MakeInput(const PlanContext&&) = delete;", "[[nodiscard]] stdx::Result StoreAssignedPlan("]
+  - names: [MakeInput, StoreAssignedPlan]
+    only_h2: [bg-tray-assignment-dotrayassignments]
+    title: "tray_assignment::MakeInput and StoreAssignedPlan"
+    from: scheduler
+    file: include/scheduler/task_planning/tray_assignment/tray_assignment.hpp
+    parts: ["[[nodiscard]] Input MakeInput(", "Input MakeInput(const PlanContext&&) = delete;", "[[nodiscard]] stdx::Result StoreAssignedPlan("]
+  - names: ["tray_assignment::Input", "tray_assignment::AssignedPlan", "task_planning::tray_assignment::Input", "task_planning::tray_assignment::AssignedPlan", "tray_assignment::AssignedPlan::ResolveEvent"]
+    title: "tray_assignment::Input and AssignedPlan"
+    from: scheduler
+    file: include/scheduler/task_planning/tray_assignment/tray_assignment.hpp
+    parts: ["struct Input {", "struct AssignedPlan {"]
+  - names: [AssignedPlan, ResolveEvent, "AssignedPlan::ResolveEvent", cloned_event_by_input_event, "AssignedPlan::first_event_by_tray"]
+    only_h2: [bg-tray-assignment-dotrayassignments]
+    title: "tray_assignment::AssignedPlan"
+    from: scheduler
+    file: include/scheduler/task_planning/tray_assignment/tray_assignment.hpp
+    parts: ["struct AssignedPlan {"]
+  - names: [Input]
+    only_h2: [bg-tray-assignment-dotrayassignments]
+    title: "tray_assignment::Input"
+    from: scheduler
+    file: include/scheduler/task_planning/tray_assignment/tray_assignment.hpp
+    parts: ["struct Input {"]
+  - names: [TrayAssignmentState, "tray_assignment::TrayAssignmentState"]
+    title: "TrayAssignmentState (file-local in tray_assignment.cpp)"
+    from: scheduler
+    file: src/task_planning/tray_assignment/tray_assignment.cpp
+    parts: ["struct TrayAssignmentState {"]
+  - names: [RootOccupancy, ChainKind, "ChainKind::ROOT_PATH_CLEARING", "ChainKind::PARKING_PLAN"]
+    title: "RootOccupancy and ChainKind (file-local in tray_assignment.cpp)"
+    from: scheduler
+    file: src/task_planning/tray_assignment/tray_assignment.cpp
+    parts: ["enum class ChainKind", "struct RootOccupancy {"]
+  - names: [AssignTraysAndStore, TrayAssignmentRun, ExpectValidAssignedPlan]
+    title: "tray assignment test helpers (test/task_planning/tray_assignment.hpp)"
+    from: scheduler
+    file: test/include/scheduler/test/task_planning/tray_assignment.hpp
+    parts: ["struct TrayAssignmentRun {", {start: "[[nodiscard]] inline TrayAssignmentRun AssignTraysAndStore(", lines: 1}, {start: "inline void ExpectValidAssignedPlan(", lines: 2}]
+  - names: [AssignAgvsAndStore, AgvAssignmentRun]
+    title: "AGV assignment test helper (test/task_planning/agv_assignment.hpp)"
+    from: scheduler
+    file: test/include/scheduler/test/task_planning/agv_assignment.hpp
+    parts: ["struct AgvAssignmentRun {", {start: "[[nodiscard]] inline AgvAssignmentRun AssignAgvsAndStore(", lines: 1}]
+  - names: [SnapshotEventDag, EventDagSnapshot]
+    title: "SnapshotEventDag (test/task_planning/event_dag_snapshot.hpp)"
+    from: scheduler
+    file: test/include/scheduler/test/task_planning/event_dag_snapshot.hpp
+    parts: ["struct EventDagSnapshot {", {start: "[[nodiscard]] inline EventDagSnapshot SnapshotEventDag(", lines: 1}]
   - names: [TrayChoice]
     from: scheduler
     file: include/scheduler/task_planning/tray_assignment/empty_tray.hpp

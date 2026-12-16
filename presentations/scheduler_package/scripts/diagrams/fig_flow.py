@@ -47,13 +47,13 @@ def pipeline():
     cw, gap, ch = 210, 38, 178
     stages = [
         ("Job expansion", "Validate the base state, create PlanContext, expand each pending job into events.",
-         ["Expand<Type>Job()", "+ edges from the three", "edge helpers"], ACT),
+         ["ExpandJob(services, ctx, job)", "-> Expand<Type>Job on a copy", "+ edges from the edge helpers"], ACT),
         ("Tray assignment", "Fill missing tray ids and destinations; insert moves for blocking trays.",
-         ["AssignTrays(ctx)", "+ occupancy edges"], TRAY),
+         ["AssignTrays(services, input)", "StoreAssignedPlan(plan, ctx)", "+ occupancy edges"], TRAY),
         ("AGV assignment", "Match AGVs to tray moves; add approach, lift and lower events; prune edges + check.",
-         ["AssignAgvs(ctx)", "RemoveRedundantEdges,", "ValidateEventSequence"], AGV),
+         ["AssignAgvs(services, input)", "StoreAssignedPlan(plan, ctx)", "RemoveRedundantEdges,", "ValidateEventSequence"], AGV),
         ("Motion planning", "Plan every event in topological order with the safe-interval AGV planner.",
-         ["PlanMotions(ctx)", "PlanEventTrajectories", "-> GarageTimeline"], BAY),
+         ["PlanMotions(services, ctx)", "PlanEventTrajectories", "-> GarageTimeline"], BAY),
         ("Action DAG", "One action per motion that changes something; order shared space; copy event edges.",
          ["BuildActionGraph", "-> Schedule.nodes"], T.green),
     ]
@@ -99,12 +99,12 @@ def pipeline():
          [("b0", "t0"), ("t0", "b1")], "event DAG: abstract events; some TrayMoves incomplete"),
         ({"b0": (.18, .3, BAY, "solid"), "t0": (.5, .3, TRAY, "solid"), "b1": (.82, .3, BAY, "solid"),
           "t1": (.5, .78, TRAY, "solid"), "x": (.18, .78, TRAY, "new")},
-         [("b0", "t0"), ("t0", "b1"), ("x", "t0"), ("x", "t1")], "same DAG: ids and destinations filled; blocker added"),
+         [("b0", "t0"), ("t0", "b1"), ("x", "t0"), ("x", "t1")], "copy of the DAG: ids and destinations filled; blocker added"),
         ({"b0": (.12, .3, BAY, "solid"), "t0": (.58, .3, TRAY, "solid"), "b1": (.88, .3, BAY, "solid"),
           "t1": (.58, .78, TRAY, "solid"), "x": (.35, .78, TRAY, "solid"), "a0": (.12, .78, AGV, "new"),
           "a1": (.35, .3, AGV, "new")},
          [("b0", "a1"), ("a1", "t0"), ("t0", "b1"), ("x", "t0"), ("x", "t1"), ("a0", "x")],
-         "same DAG: AgvMoves and occupancy edges added, then reduced"),
+         "copy of the DAG: AgvMoves and occupancy edges added, then reduced"),
     ]
     for i, (nodes, edges, cap) in enumerate(dags):
         x = boxes[i].x0
@@ -138,7 +138,7 @@ def pipeline():
     frame(d, title="Scheduler::Plan: from jobs to an action DAG",
           subtitle="Stages 1-3 build one event DAG; PlanEventTrajectories turns it into timed trajectories; the response "
                    "builds a second DAG, of actions, from those trajectories. Simplified: checks and failure paths are "
-                   "omitted. main at 86310aafb.",
+                   "omitted. main at 067f83ae5.",
           badge_key="as-built",
           legend=[("dot", BAY, "BayTransition"), ("dot", TRAY, "TrayMove"), ("dot", AGV, "AgvMove"),
                   ("hollow", TRAY, "incomplete TrayMove"), ("ring", T.muted, "added in this stage"),

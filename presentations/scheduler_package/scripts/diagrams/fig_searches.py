@@ -1,6 +1,6 @@
 """fig_searches: the single-agent searches and traversability masks of motion_planner (140-147).
 
-On main 86310aafb the Motion planning tab uses 142, 143 and 144, updated to the current names
+On main 067f83ae5 the Motion planning tab uses 142, 143 and 144, updated to the current names
 (BuildTraversabilityMask, tray_path_search, FindAgvArrangementUnderTrays). 140, 141, 145, 146 and 147 still
 show the names from before the November 2026 rename and are not used by any tab.
 

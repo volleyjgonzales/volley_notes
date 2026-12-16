@@ -18,7 +18,7 @@ window.EXERCISE = {
   "legend": {
    "tray": "written by tray assignment",
    "agv-chain": "ChainAgvEvent: one AGV's events in order",
-   "agv-route": "OrderAfterTraysOnPath: after the event that moves a tray off the route"
+   "agv-route": "OrderPickupAfterBlockingTrays: after the event that moves a tray off the route"
   }
  },
  "job": [
@@ -469,11 +469,12 @@ window.EXERCISE = {
   },
   {
    "id": "state.last_event_by_tray",
+   "label": "state.last_event_by_tray (shown by its label)",
    "scope": "tray assignment",
-   "note": "Lives only while trays are assigned."
+   "note": "Lives only while trays are assigned. Its heading is its label, not its id."
   },
   {
-   "id": "state.last_agv_by_node",
+   "id": "state.last_occupying_agv_by_node",
    "scope": "AGV assignment",
    "note": "Which AGV stood last on each node."
   },
@@ -1672,7 +1673,7 @@ window.EXERCISE = {
     "goal of a new move"
    ]
   ],
-  "caption": "275_sunrise_b around the job, to scale: x and y in metres from src/config/site_config/layouts/275_sunrise_b.yaml at 86310aafb, y up as in the planner's plan viewer. Stalls are their parking window (MIDSIZE 5.03 x 2.21 m, XL 5.79 x 2.21 m); trays are kTrayLength x kTrayWidth (4.27 x 2.13 m) and AGVs kAgvLength x kAgvWidth (4.00 x 1.87 m), from src/common/include/common/constants.hpp. Heading 90 lies along x and faces -x, heading 0 faces +y; the chevron marks the front. Curved arrows join each move event's start and goal; they show which move a card stands for, not the route.",
+  "caption": "275_sunrise_b around the job, to scale: x and y in metres from src/config/site_config/layouts/275_sunrise_b.yaml at 067f83ae5, y up as in the planner's plan viewer. Stalls are their parking window (MIDSIZE 5.03 x 2.21 m, XL 5.79 x 2.21 m); trays are kTrayLength x kTrayWidth (4.27 x 2.13 m) and AGVs kAgvLength x kAgvWidth (4.00 x 1.87 m), from src/common/include/common/constants.hpp. Heading 90 lies along x and faces -x, heading 0 faces +y; the chevron marks the front. Curved arrows join each move event's start and goal; they show which move a card stands for, not the route.",
   "initial": {
    "trays": {
     "6": 2118,
@@ -1720,7 +1721,7 @@ window.EXERCISE = {
    "title": "ExpandReparkTrayJob creates the tray move",
    "where": {
     "fn": "ExpandReparkTrayJob",
-    "file": "src/planner/scheduler/src/job_expansion.cpp"
+    "file": "src/planner/scheduler/src/task_planning/job_expansion/job_expansion.cpp"
    },
    "text": "<p>A node appears with all its fields. The side table gets its first row.</p>",
    "code": "auto event = MakeTrayMove(job_index, tray_id, destination);\nctx.AddChainedEvent(event);",
@@ -1817,7 +1818,7 @@ window.EXERCISE = {
    "title": "EmitMoveChain creates the move that parks tray 10",
    "where": {
     "fn": "TrayDagWriter::EmitMoveChain",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
    "text": "<p>A second node, applied to the working state: tray 10 moves on the map.</p>",
    "reads": [
@@ -1863,7 +1864,7 @@ window.EXERCISE = {
    "title": "The second move of the round, chained after the first",
    "where": {
     "fn": "TrayDagWriter::EmitMoveChain",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
    "text": "<p>A node and an arrow in one step.</p>",
    "reads": [
@@ -1921,7 +1922,7 @@ window.EXERCISE = {
    "title": "OrderAfterPriorOccupants asks for the same arrow again",
    "where": {
     "fn": "OrderAfterPriorOccupants",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
    "text": "<p>AddDependency returns false: the arrow is there already. It pulses.</p>",
    "reads": [
@@ -1954,8 +1955,8 @@ window.EXERCISE = {
    "stage": "trays",
    "title": "The root move goes after the round",
    "where": {
-    "fn": "AssignTrays",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "fn": "task_planning::tray_assignment::AssignTrays",
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
    "text": "<p>The third arrow, and tray 13 moves off the map into the bay.</p>",
    "reads": [
@@ -2022,7 +2023,7 @@ window.EXERCISE = {
       "Task ID: 0 TRAY_MOVE Tray ID: 13 Dest: 2068@0 Agv ID: Unassigned"
      ]
     ],
-    "first_event_by_tray": {
+    "ctx.first_event_by_tray": {
      "10": "Task ID: 0 TRAY_MOVE Tray ID: 10 Dest: 2087@90 Agv ID: Unassigned",
      "11": "Task ID: 0 TRAY_MOVE Tray ID: 11 Dest: 2117@90 Agv ID: Unassigned",
      "13": "Task ID: 0 TRAY_MOVE Tray ID: 13 Dest: 2068@0 Agv ID: Unassigned"
@@ -2033,8 +2034,8 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "AGV assignment starts again from the initial state",
    "where": {
-    "fn": "AgvAssignmentState",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "MakeAgvAssignmentState",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
    "text": "<p>The map resets; the path is cleared; a new table fills.</p>",
    "reads": [
@@ -2045,7 +2046,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "last_agv_by_node",
+     "last_occupying_agv_by_node",
      "2 entries"
     ]
    ],
@@ -2060,12 +2061,12 @@ window.EXERCISE = {
      "clear": true
     },
     {
-     "table": "state.last_agv_by_node",
+     "table": "state.last_occupying_agv_by_node",
      "key": "2134",
      "value": "a1"
     },
     {
-     "table": "state.last_agv_by_node",
+     "table": "state.last_occupying_agv_by_node",
      "key": "2147",
      "value": "a2"
     }
@@ -2077,10 +2078,10 @@ window.EXERCISE = {
   },
   {
    "stage": "agvs",
-   "title": "ScheduleAgvMoveToPickup: a1 drives under tray 10",
+   "title": "AddAgvPickupMove: a1 drives under tray 10",
    "where": {
-    "fn": "ScheduleAgvMoveToPickup",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AddAgvPickupMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
    "text": "<p>No arrow: a1 has no earlier event.</p>",
    "reads": [
@@ -2126,8 +2127,8 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "Raise the lift, chained after the drive",
    "where": {
-    "fn": "ScheduleAgvLiftChange",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AddAgvLiftChange",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
    "text": "<p>An agv-chain arrow.</p>",
    "reads": [
@@ -2180,7 +2181,7 @@ window.EXERCISE = {
    "title": "E2 gets its AGV",
    "where": {
     "fn": "AssignAgvToTrayMove",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
    "text": "<p>A field changes: the old value is struck through.</p>",
    "reads": [
@@ -2241,8 +2242,8 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "Lower the lift",
    "where": {
-    "fn": "ScheduleAgvLiftChange",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AddAgvLiftChange",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
    "text": "<p>Vertical arrow, and a row leaves a table.</p>",
    "dag": {
@@ -2265,7 +2266,7 @@ window.EXERCISE = {
      "value": "E6"
     },
     {
-     "table": "state.last_agv_by_node",
+     "table": "state.last_occupying_agv_by_node",
      "key": "2134",
      "remove": true
     }
@@ -2283,8 +2284,8 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "Second round: drive to tray 11, ordered after tray 10's move",
    "where": {
-    "fn": "OrderAfterTraysOnPath",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "OrderPickupAfterBlockingTrays",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/move_ordering.cpp"
    },
    "text": "<p>Two arrows into one card: a chain arrow from the bottom of column 0 and a route arrow.</p>",
    "dag": {
@@ -2301,7 +2302,7 @@ window.EXERCISE = {
      {
       "from": "E2",
       "to": "E7",
-      "by": "OrderAfterTraysOnPath",
+      "by": "OrderPickupAfterBlockingTrays",
       "origin": "agv-route"
      }
     ]
@@ -2340,7 +2341,7 @@ window.EXERCISE = {
    "title": "Raise, assign E3, lower",
    "where": {
     "fn": "AssignAgvToTrayMove",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
    "text": "<p>Several changes at once, to test the highlighting of many.</p>",
    "dag": {
@@ -2408,7 +2409,7 @@ window.EXERCISE = {
    "title": "Third round: a2 takes the root move",
    "where": {
     "fn": "AssignAgvToTrayMove",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
    "text": "<p>Column 2 fills, plus two long-range fixture arrows.</p>",
    "dag": {
@@ -2494,7 +2495,7 @@ window.EXERCISE = {
    "title": "The root move goes into the bay",
    "where": {
     "fn": "AssignAgvToTrayMove",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
    "text": "<p>A token on an off-map node, and a path that ends there.</p>",
    "map": {
@@ -2642,7 +2643,7 @@ window.EXERCISE = {
       "Task ID: 0 AGV_MOVE Agv ID: 2 Start: 2068@0 Goal: 2068@0 Lift: lower"
      ]
     ],
-    "first_event_by_tray": {
+    "ctx.first_event_by_tray": {
      "10": "Task ID: 0 TRAY_MOVE Tray ID: 10 Dest: 2087@90 Agv ID: 1",
      "11": "Task ID: 0 TRAY_MOVE Tray ID: 11 Dest: 2117@90 Agv ID: 1",
      "13": "Task ID: 0 TRAY_MOVE Tray ID: 13 Dest: 2068@0 Agv ID: 2"
@@ -2679,7 +2680,7 @@ window.EXERCISE = {
       "Task ID: 0 AGV_MOVE Agv ID: 1 Start: 2119@90 Goal: 2119@90 Lift: raise"
      ]
     ],
-    "first_event_by_tray": {
+    "ctx.first_event_by_tray": {
      "10": "Task ID: 0 TRAY_MOVE Tray ID: 10 Dest: 2087@90 Agv ID: 1",
      "13": "Task ID: 0 TRAY_MOVE Tray ID: 13 Dest: 2068@0 Agv ID: 1",
      "14": "Task ID: 0 TRAY_MOVE Tray ID: 14 Dest: 2000@0 Agv ID: 1"
@@ -2690,7 +2691,7 @@ window.EXERCISE = {
 };
 
 // ?fixture&broken: a step with data bugs (unknown node, unknown table, unknown map node, missing arrow).
-if (/[?&]broken\b/.test(location.search)) {
+if (typeof location !== "undefined" && /[?&]broken\b/.test(location.search)) {
   window.EXERCISE.steps.push({
     stage: "nowhere", title: "A step with data bugs (fixture only)",
     dag: { add_nodes: ["E99"], add_edges: [{ from: "E1", to: "E42", by: "Bug", origin: "tray" }], remove_edges: [{ from: "E5", to: "E9" }],

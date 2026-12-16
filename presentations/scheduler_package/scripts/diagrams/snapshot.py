@@ -4,7 +4,7 @@ Line numbers are those of each file as it appears in the snapshot, which are the
 snapshot's commit. Figures that cite `file:line` compute it here instead of hard-coding it.
 
     defs = functions("scheduler")             # {"Scheduler::Plan": Fn(...), "ChainTrayEvent": Fn(...), ...}
-    loc("Scheduler::ExpandRetrieveJob")       # "job_expansion.cpp:167"
+    loc("Scheduler::AssignTrays")             # "tray_assignment.cpp:<line>"
     calls("Scheduler::Plan", r"\\bExpandJob\\(")  # [line, ...] in scheduler.cpp, inside Plan()'s body
 """
 from __future__ import annotations

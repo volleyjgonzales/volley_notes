@@ -213,21 +213,21 @@ def layout_consumers():
     d.text(bx, 0, "3  Parsed once: volley::Layout (layout.hpp)", size=13.5, weight=600, fill=T.fg)
     members = [("- name_: std::string", "name"),
                ("- md5sum_: std::string", "(md5 of the file)"),
-               ("- parking_window_buffer_: ParkingWindowMsg", "parking_window_buffer"),
-               ("- resource_windows_: vector<ParkingWindowMsg>", "parking_windows + TRAY"),
-               ("- nodes_: vector<GarageNodeMsg>", "nodes, sorted by id"),
+               ("- parking_window_buffer_: ParkingWindow", "parking_window_buffer"),
+               ("- resource_windows_: vector<ParkingWindow>", "parking_windows + TRAY"),
+               ("- nodes_: vector<GarageNode>", "nodes, sorted by id"),
                ("- node_ids_by_type_: map<type, vector<id>>", "nodes[].type"),
                ("- graph_: boost::adjacency_list", "edges (+ VRC pairs)"),
                ("- disallowed_edge_orientations_: map", "edges[].disallowed_..."),
                ("- bay_prioritization_: vector<uint16_t>", "prioritization_value"),
-               ("- floors_: vector<GarageFloorMsg>", "floors"),
+               ("- floors_: vector<GarageFloor>", "floors"),
                ("- vrcs_: unordered_map<uint32_t, Vrc>", "vrcs"),
                ("- tape_circle_radius_: double", "rotation_circle_tape_r..")]
     pecos = ["5675_pecos_combined", YAML_MD5[:8] + "...", "0.1524 x 0.0762", "TRAY .. XL (5)",
              "28 nodes", "4 types", "37 edges", "none", "[7, 21]", "default {0, z 0}", "none", "default"]
     methods = ["+ GetNodeById(id), GetNodeIdsOfType(type)", "+ GetResourceWindow(i), GetBufferedResourceWindow(i)",
                "+ GetBayInboundHeading(bay_id): Wrap(...)", "+ GetBayPrioritization(), GetVrcForNodeId(id)",
-               "+ GetGarageLayout(): GarageLayoutMsg", "free: GetInboundHeading(node), not wrapped"]
+               "+ GetGarageLayout(): GarageLayout", "free: GetInboundHeading(node), not wrapped"]
     attrs = [""] + [m for m, _ in members]
     bw = 690
     L = uml_class(d, bx, 22, "Layout", accent=LAY, attrs=attrs, methods=methods, w=bw, size=11.5)
@@ -279,7 +279,7 @@ def layout_consumers():
     cx = bx + bw + 380
     d.text(cx, 0, "4  Built from it at start-up", size=13.5, weight=600, fill=T.fg)
     pgb = uml_class(d, cx, 22, "PoseGraph", accent=PG, compact=True, size=11.5, w=430,
-                    attrs=["- poses_: vector<GaragePoseMsg>        // 60",
+                    attrs=["- poses_: vector<GaragePose>           // 60",
                            "- pose_indices_: map<GaragePose, int>",
                            "- pose_neighbors_: vector<int>  // 8 slots x 60",
                            "    FORWARD RIGHT BACK LEFT ROT_RIGHT ROT_LEFT",
@@ -295,21 +295,21 @@ def layout_consumers():
                     attrs=["- entity table (footprints):",
                            "    AGV, TRAY, BAY_ODP, TRAY_LEGS,",
                            "    PAYLOAD + window index (5 sizes)",
-                           "- ppmap_: [entity][pose][entity] -> poses",
-                           "    pose x pose and pose x edge conflicts",
-                           "- layout_id_ = hash(name_)",
+                           "- collision_indices_ + list_offsets_:",
+                           "    sorted conflict lists per footprint pair",
+                           "- identity = hash of poses, edges, footprints",
                            "- cache_file_path_:",
-                           "    ~/.cache/volley/<name>_collision_table_<md5>.json"])
+                           "    ~/.cache/volley/<name>_collision_table_<identity>.bin"])
     # vertical PG -> GG -> CT
     connect(d, [(cx + 215, pgb.y1), (cx + 215, ggb.y0)], kind="flow", color=PG, size=9, sw=1.8)
     lines_box(d, cx + 228, pgb.y1 + 18, ["poses -> vertices", "filled slots -> edges"], PG, size=10.5)
     connect(d, [(cx + 215, ggb.y1), (cx + 215, ctb.y0)], kind="flow", color=GG, size=9, sw=1.8)
     lines_box(d, cx + 228, ggb.y1 + 18, ["every vertex and edge, per", "footprint pair: polygon test"], GG, size=10.5)
-    d.text(cx, ctb.y1 + 20, "Built once per layout; LoadTable() reads the cache file when it exists,",
+    d.text(cx, ctb.y1 + 20, "Built once per layout; loads the cache file when its identity matches,",
            size=11, fill=T.muted)
-    d.text(cx, ctb.y1 + 36, "BuildTable() + SaveTable() otherwise. Any edit to the file, a comment",
+    d.text(cx, ctb.y1 + 36, "builds and saves it otherwise. A comment does not change the identity;",
            size=11, fill=T.muted)
-    d.text(cx, ctb.y1 + 52, "included, changes md5 and so forces a rebuild.", size=11, fill=T.muted)
+    d.text(cx, ctb.y1 + 52, "a moved node, a new edge or a changed window does.", size=11, fill=T.muted)
 
     # Layout -> each derived structure, with the fields that flow
     gx0, gx1 = L.x1, cx
@@ -327,7 +327,7 @@ def layout_consumers():
                         "  -> one PAYLOAD footprint per window",
                         "node type Bay -> BAY_ODP only at bays",
                         "floor, vrcs_ -> cross-floor filter",
-                        "name_ + md5sum_ -> cache file name"])]
+                        "name_ + identity -> cache file name"])]
     for box, col, labels in flows:
         y = box.y0 + 30
         ys = min(y, L.y1 - 30)
@@ -360,21 +360,24 @@ def layout_consumers():
             ("G", "Transition type + length -> edge duration (cost model speed)"),
             ("L", "node type -> restricted edge speed (IsRestrictedNode)"),
             ("L", "max_resource_size_index -> TraversabilityMask, IsTraversable"),
-            ("L", "floors_ z -> VRC ride time in motion runs")]),
+            ("L", "floors_ z -> VRC ride time in motion runs"),
+            ("L", "vrcs_ + BLift node -> bay VRC closed while its bay is busy")]),
         ("Action graph: InsertVrcActionsIntoDag", "scheduler action_graph.cpp", [
             ("L", "vrcs_ + node floor -> VRC commands around AGV moves that"),
-            ("", "  enter or leave a VRC (none in Pecos); floors_ z -> transit time")]),
+            ("", "  enter or leave a VRC (none in Pecos); floors_ z -> transit time"),
+            ("L", "BLift node -> bay commands and VRC accesses kept in order")]),
         ("central: Dispatch, GarageTracker, GarageSafetyChecker", "central, common_ros", [
             ("L", "md5sum_ -> VersionInfo; ConsistencyMonitor compares it"),
             ("L", "vrcs_ (root_node, stops) -> trays carried with the VRC"),
             ("C", "blockers of a pose or edge before an action is applied"),
             ("L", "bay inbound heading -> ODP pose; vrcs_ -> VRC gate check"),
-            ("L", "PruneToLayout: drop state entities the layout lacks (tests only)")]),
+            ("L", "BLift node floor -> patron bay commands wait for the VRC there"),
+            ("L", "GarageStateStore: registry state pruned to the layout (PruneToLayout)")]),
         ("vis: tape layout and LayoutVisualizer", "common_ros tape_layout.cpp, vis", [
             ("L", "x, y and graph_ -> tape lines; headings -> extension length"),
             ("L", "rotation_allowed + tape_circle_radius_ -> tape circles"),
             ("L", "buffered windows -> stall outlines (the buffer's only reader)")]),
-        ("GetGarageLayout() -> GarageLayoutMsg", "layout.cpp; read by vis", [
+        ("GetGarageLayout() -> GarageLayout", "layout.cpp; read by vis", [
             ("L", "name_, nodes_, buffer, resource_windows_"),
             ("L", "graph_ edges as vertex INDICES, not node ids (8-31 -> {7, 26})"),
             ("", "  not sent: floors_, vrcs_, DEOs, bay prioritization")]),
@@ -430,10 +433,10 @@ def layout_consumers():
           badge_key="as-built",
           legend=[("box", LAY, "Layout and its fields"), ("box", PG, "PoseGraph"), ("box", GG, "GarageGraph"),
                   ("box", CT, "CollisionTable"), ("arrow", T.faint, "built from / read by")],
-          footnote="Sources (main at 86310aafb): layout.hpp, layout.cpp (Layout(YAML::Node), GetGarageLayout), pose_graph.cpp, "
-                   "garage_graph.cpp, collision_geometry.cpp (CollisionTable ctor, BuildEntityTable, GetCacheFilePath), "
+          footnote="Sources (main at 067f83ae5): layout.hpp, layout.cpp (Layout(YAML::Node), GetGarageLayout), pose_graph.cpp, "
+                   "garage_graph.cpp, collision_table.cpp (CollisionTable ctor, BuildEntityTable), collision_table_cache.cpp (GetFilePath), "
                    "scheduler_ros.cpp, scheduler.cpp, job_expansion.cpp, traversability_mask.cpp, safe_interval_path_planning.cpp, "
-                   "static_path_planning.cpp, action_graph.cpp, garage_safety_checker.cpp, central garage_tracker.cpp, "
+                   "static_path_planning.cpp, action_graph.cpp, garage_safety_checker.cpp, central garage_tracker.cpp and garage_state_store.cpp, "
                    "tape_layout.cpp, vis layout_visualizer.cpp. md5 is computed here from the snapshot copy of the file. "
                    "Pecos counts: 60 poses, 164 directed GarageGraph edges (148 translations, 16 rotations).")
     return d
@@ -572,7 +575,7 @@ def layout_yaml_to_map():
         "waypoints and stalls, the bay spurs W31 and W41, and the 0.61 m charger spurs.",
         "The comments. # 5675_pecos_sandbox_eng and # 5675_pecos_sandbox_qa split the nodes into two sandboxes, "
         "joined only by edge 8-13 (4.391 m); # Offset \"origin\" on node 22 marks the measurement datum. The parser "
-        "throws comments away, but they change the md5 and so force a collision-table rebuild.",
+        "throws comments away; they change the md5, but not the collision table's identity, so the cached table is kept.",
         "Everything: 28 nodes (13 waypoints, 10 parking, 3 chargers, 2 bays), 37 edges, 4 windows plus TRAY, two "
         "sandboxes. This is the map every other Pecos figure draws.",
     ]
@@ -706,19 +709,19 @@ def layout_yaml_to_map():
                      "resource_windows_ (by area): 0 TRAY (kTray*), 1 COMPACT 4.2672,",
                      "  2 STANDARD 5.182, 3 LARGE 5.486, 4 XL 5.791   (all 2.21 wide)",
                      "XL buffered 5.9434 x 2.2862: vis outlines only, not CollisionTable"], C_PARK),
-        ("nodes_[17]  (node 19)", ["GarageNodeMsg {id 19, x 37.1856, y 19.4523, type TYPE_PARKING,",
+        ("nodes_[17]  (node 19)", ["GarageNode {id 19, x 37.1856, y 19.4523, type TYPE_PARKING,",
                                    "  max_resource_size \"XL\", max_resource_size_index 4,",
                                    "  rotation_allowed false, headings [90], faces_reciprocal false}",
                                    "poses (19, -90), (19, 90)"], C_PARK),
-        ("nodes_[7]  (node 8)", ["GarageNodeMsg {id 8, x 30.8823, y 12.7753, type TYPE_WAYPOINT,",
+        ("nodes_[7]  (node 8)", ["GarageNode {id 8, x 30.8823, y 12.7753, type TYPE_WAYPOINT,",
                                  "  max_resource_size_index 4, rotation_allowed true, headings [0, 90]}",
                                  "poses (8, -90), (8, 0), (8, 90), (8, 180)",
                                  "ROT_LEFT / ROT_RIGHT slots; footprint: circle, not rectangle"], T.fg2),
-        ("nodes_[19]  (node 21)", ["GarageNodeMsg {id 21, type TYPE_BAY, headings [90],",
+        ("nodes_[19]  (node 21)", ["GarageNode {id 21, type TYPE_BAY, headings [90],",
                                    "  faces_reciprocal true, insert_floor 0, system_floors [0]}",
                                    "bay_prioritization_ = [7, 21]   (B7 has 1, B21 0)",
                                    "GetBayInboundHeading(21) = Wrap(90 + 180) = -90"], C_BAY),
-        ("nodes_[12]  (node 14)", ["GarageNodeMsg {id 14, x 37.1856, y 16.5567, type TYPE_AGV_CHARGE,",
+        ("nodes_[12]  (node 14)", ["GarageNode {id 14, x 37.1856, y 16.5567, type TYPE_AGV_CHARGE,",
                                    "  max_resource_size \"TRAY\", index 0, headings [90],",
                                    "  faces_reciprocal true}",
                                    "GetInboundHeading = 270 (not wrapped); charge pose (14, -90)"], C_CHG),
@@ -728,8 +731,8 @@ def layout_yaml_to_map():
                     "PoseGraph turns them into 148 translation pose edges"], T.fg2),
         ("Comments", ["dropped by YAML::LoadFile: no field holds the sandbox",
                       "names or the datum; facility.py re-reads them from the text",
-                      "md5sum_ covers every byte, comments included",
-                      "  -> new cache file ~/.cache/volley/..._<md5>.json"], T.green),
+                      "md5sum_ covers every byte, comments included;",
+                      "  the collision-table cache identity does not"], T.green),
         ("Totals", ["28 nodes: 13 Waypoint, 10 Parking, 3 AgvCharge, 2 Bay",
                     "37 edges, 5 resource windows, 60 poses, 164 pose edges",
                     "2 rotation nodes (8, 22), 2 bays (7, 21), 3 chargers (10, 14, 16)",
@@ -746,7 +749,7 @@ def layout_yaml_to_map():
                   ("box", C_BAY, "bay"), ("ring", C_CHG, "AGV charger"), ("dot", C_WP, "waypoint"),
                   ("arrow", PG, "pose heading (facing, body +x)"), ("dashbox", T.fg2, "rotation footprint")],
           footnote="Parser behaviour from layout.cpp (Layout(YAML::Node)), pose_utils.cpp (GetAllowedHeadings) and "
-                   "collision_geometry.cpp (BuildEntityTable uses the unbuffered window), main at 86310aafb. Line "
+                   "collision_table.cpp (BuildEntityTable uses the unbuffered window), main at 067f83ae5. Line "
                    "numbers in the panel are the file's own.")
     return d
 

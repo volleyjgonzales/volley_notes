@@ -177,6 +177,7 @@ interfaces/
     AgvStop.srv
     BayCommand.srv
     ChargePayload.srv
+    ConfirmInsert.srv
     GetGarageLayout.srv
     GetJobState.srv
     LocalizeAgv.srv
@@ -192,7 +193,6 @@ interfaces/
     Retrieve.srv
     SetFloat32.srv
     SetPayload.srv
-    SetPayloadInfo.srv
     SetResourceDisabledness.srv
     SetString.srv
     SetUInt16.srv
@@ -387,6 +387,7 @@ inline constexpr volley::rclcppx::Topic<std_msgs::msg::String> kGuidancePayloadD
 uint8 BREAK_BEAM_INVALID=0
 uint8 BREAK_BEAM_OPEN=1
 uint8 BREAK_BEAM_BROKEN=2
+uint8 BREAK_BEAM_NOT_INSTALLED=3  # Optional sensor that is not in the bay's IO-Link port config
 
 std_msgs/Header header
 
@@ -412,6 +413,9 @@ uint8 lidar_left
 uint8 lidar_height_tall
 uint8 lidar_height_mid
 uint8 lidar_height_short
+
+# Vehicle presence 2D Lidar, for bays without load cells - see BREAK_BEAM_*.
+uint8 lidar_presence
 
 # Ankle sensors (people presence detection) - see BREAK_BEAM_*
 uint8 ankle_patron
@@ -596,7 +600,8 @@ volley_ament_auto_package()
         }
       ],
       "current_floor": 1,
-      "requested_floor": 1
+      "requested_floor": 1,
+      "at_floor": true
     },
     "2": {
       "state": 2,
@@ -615,7 +620,8 @@ volley_ament_auto_package()
         }
       ],
       "current_floor": 1,
-      "requested_floor": 3
+      "requested_floor": 3,
+      "at_floor": false
     }
   },
   "trays": {
@@ -1076,7 +1082,7 @@ volley_ament_auto_package()
     },
     "vrc": {
       "type": "object",
-      "required": ["state", "gates", "current_floor", "requested_floor"],
+      "required": ["state", "gates", "current_floor", "requested_floor", "at_floor"],
       "additionalProperties": false,
       "properties": {
         "state": {
@@ -1106,6 +1112,10 @@ volley_ament_auto_package()
         "requested_floor": {
           "$ref": "#/$defs/floor",
           "description": "If MOVING, the floor being moved to. Otherwise equal to current_floor."
+        },
+        "at_floor": {
+          "type": "boolean",
+          "description": "Whether the carriage is stopped at current_floor, ready to load. False while moving and when stopped between floors."
         }
       }
     },
@@ -1291,12 +1301,12 @@ volley_ament_auto_package(
 #include <std_srvs/srv/trigger.hpp>
 
 #include "interfaces/srv/bay_command.hpp"
-#include "interfaces/srv/set_payload_info.hpp"
+#include "interfaces/srv/confirm_insert.hpp"
 
 namespace interfaces {
 
 inline constexpr volley::rclcppx::Service<srv::BayCommand> kBayCommandService {.name = "command"};
-inline constexpr volley::rclcppx::Service<srv::SetPayloadInfo> kBayConfirmInsertService {
+inline constexpr volley::rclcppx::Service<srv::ConfirmInsert> kBayConfirmInsertService {
     .name = "confirm_insert"};
 inline constexpr volley::rclcppx::Service<std_srvs::srv::Trigger> kBayConfirmRetrieveService {
     .name = "confirm_retrieve"};
@@ -1313,6 +1323,7 @@ inline constexpr volley::rclcppx::Service<std_srvs::srv::Trigger> kBayFaultReset
 #include <rclcppx/topic.hpp>
 
 #include "interfaces/msg/bay_report.hpp"
+#include "interfaces/msg/discrete_garage_state.hpp"
 #include "interfaces/msg/dispatch_report.hpp"
 #include "interfaces/msg/door_report.hpp"
 #include "interfaces/msg/odp_observer.hpp"
@@ -1349,6 +1360,11 @@ inline constexpr volley::rclcppx::Topic<msg::DoorReport> kDoorReportTopic {
 inline constexpr volley::rclcppx::Topic<msg::DispatchReport> kDispatchReportTopic {
     .name = "report",
     .qos = volley::rclcppx::kQoSProfileReliable,
+};
+
+inline constexpr volley::rclcppx::Topic<msg::DiscreteGarageState> kDiscreteGarageStateTopic {
+    .name = "discrete_garage_state",
+    .qos = volley::rclcppx::kQoSProfileBestEffort,
 };
 
 }  // namespace interfaces
@@ -1803,7 +1819,7 @@ std_msgs/Header header
 # The serialized event
 DiscreteGarageEvent event
 
-# The sequence number for this event, which is a strictly monotonically increasing value
+# Unused. The garage tracker no longer sets it, and the state store keeps its own snapshot ordering.
 uint64 sequence_number
 
 # The Garage Tracker maintains the garage state over time, and
@@ -1867,6 +1883,10 @@ vrc_interfaces/GateReport[] gates
 # If state.value is STATE_IDLE this represents the current floor the VRC is on
 # If not, this represents the last floor the VRC was idle on or passed while moving
 uint16 current_floor
+
+# Whether the carriage is stopped at current_floor and ready to process a load.
+# False while moving or stopped between floors (e.g. after a fault aborted a move).
+bool at_floor
 
 # If state.value is STATE_MOVING this represents the floor the VRC is moving to
 # If not, this will be set to the current_floor
@@ -2765,6 +2785,42 @@ string message # informational, e.g. for error messages
 Guid job_id    # if successful, we include the job id assigned to the new job
 </file>
 
+<file path="interfaces/srv/ConfirmInsert.srv">
+# Patron confirms they have finished parking and hands the vehicle over for storage.
+# Rejected if the bay cannot accept the vehicle.
+
+# Payload being inserted. A dimension or mass of 0 uses the bay's measurement.
+Payload payload
+
+# Window the vehicle must fit in. A dimension of 0 is not limited. Empty skips the size check.
+ParkingWindow[<=1] parking_window
+
+---
+# Vehicle accepted.
+uint8 RETURN_CODE_ACCEPTED = 0
+# Rejected for a reason not listed below.
+uint8 RETURN_CODE_UNSPECIFIED = 1
+# Bay is not awaiting insert confirmation.
+uint8 RETURN_CODE_INVALID_STATE = 2
+# Vehicle is not properly parked.
+uint8 RETURN_CODE_NOT_PARKED = 3
+# Radar sees motion in the bay.
+uint8 RETURN_CODE_RADAR_NOT_CLEAR = 4
+# Vehicle does not fit parking_window.
+uint8 RETURN_CODE_EXCEEDS_PARKING_WINDOW = 5
+# Central did not accept the payload.
+uint8 RETURN_CODE_CENTRAL_REFUSED = 6
+
+# Return code, see above RETURN_CODE_* definitions
+uint8 return_code
+
+# Informational, e.g. for non-accepted return codes.
+string message
+
+# Payload as measured by the bay, with overrides applied. Zeros until the vehicle is properly parked.
+Payload payload
+</file>
+
 <file path="interfaces/srv/GetGarageLayout.srv">
 # request is empty
 
@@ -2918,25 +2974,6 @@ string message # informational, e.g. for error messages
 
 <file path="interfaces/srv/SetPayload.srv">
 Payload payload
-
----
-bool success   # indicate successful run of triggered service
-string message # informational, e.g. for error messages
-</file>
-
-<file path="interfaces/srv/SetPayloadInfo.srv">
-Guid payload_id
-bool ev_charge_requested
-
-# Optional payload dimensions. When any of these is > 0 the bay uses them
-# instead of the values it sensed via VehicleBayPose. Real hardware leaves
-# them at 0 (the default) and falls back to vehicle_pose; simulation fills
-# them with the scenario's actual patron payload so per-payload height
-# reaches the scheduler.
-float32 length_m
-float32 width_m
-float32 height_m
-float32 mass
 
 ---
 bool success   # indicate successful run of triggered service
@@ -3241,6 +3278,10 @@ GateReport[] gates
 # If not, this represents the last floor the VRC was idle on or passed while moving
 uint16 current_floor
 
+# Whether the carriage is stopped at current_floor and ready to process a load.
+# False while moving or stopped between floors (e.g. after a fault aborted a move).
+bool at_floor
+
 # If state.value is STATE_MOVING this represents the floor the VRC is moving to
 # If not, this will be set to the current_floor
 uint16 requested_floor
@@ -3256,10 +3297,7 @@ float32 carriage_height_m
 uint8 STATE_INITIALIZING=0
 uint8 STATE_IDLE=1
 uint8 STATE_MOVING=2
-uint8 STATE_CLOSING=3
-uint8 STATE_OPENING=4
-uint8 STATE_DISABLED=5
-uint8 STATE_ERROR=6
+uint8 STATE_ERROR=3
 uint8 STATE_UNKNOWN=255
 
 uint8 value

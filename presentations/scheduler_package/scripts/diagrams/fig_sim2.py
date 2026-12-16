@@ -3,7 +3,7 @@
 Doc 10-simulation.html. Facts from sources/repomix-launcher.xml (launch/sim.launch.py, launcher/sim_nodes.py,
 utils.py, bay_nodes.py, central_nodes.py, vecs_nodes.py, vrc_nodes.py, params/*), sources/repomix-scenario.xml
 (scenario/exercise_sim_events.py, scenario/events/*.py, scenarios/*.yaml, batch_configs/*.yaml) and
-sources/5675_pecos_combined.yaml. Checked against main at 86310aafb (2026-12-03).
+sources/5675_pecos_combined.yaml. Checked against main at 067f83ae5 (2026-12-16).
 """
 from __future__ import annotations
 
@@ -262,7 +262,7 @@ def sim_two_runners():
     d.text(0, yB + 34, "run by exercise_sim_events", size=11, fill=T.muted)
     d.text(0, yB + 50, "(Python, own process)", size=11, fill=T.muted)
     by = yB + 6
-    blocks = [("wait", "wait\nfor Dispatch RUNNING", 160, T.border),
+    blocks = [("wait", "wait for Dispatch\nRUNNING (600 s max)", 160, T.border),
               ("1", "retrieve_request\nwait_for_job_completion", 210, SIM),
               ("2", "retrieve_request\nwait_for_job_completion", 210, SIM),
               ("3", "patron_arrival\nwaits for a READY bay", 200, SIM),
@@ -279,8 +279,9 @@ def sim_two_runners():
             chip(d, x + w - 14, by - 4, f"event {k}", col, anchor="end", size=10, fill=T.tint(col, 0.2, T.bg),
                  layer="labels")
         x += w
-    d.text(X0, by + 80, "Starts the next event only when the previous one is handled: the service answered and, "
-                        "with wait_for_job_completion, its job is SUCCESS or ERROR.", size=11.5, fill=T.fg2)
+    d.text(X0, by + 80, "Starts the next event only when the previous one is handled: the service answered, its new "
+                        "job appeared and, with wait_for_job_completion, that job is SUCCESS or ERROR.",
+           size=11.5, fill=T.fg2)
     d.text(X0, by + 98, "Each event goes to /sim/enqueue_garage_event with time 0, so sim_world fires it on its "
                         "next update.", size=11.5, fill=T.fg2)
     frame(d, title="Two ways to feed events: timed and sequential",

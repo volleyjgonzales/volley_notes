@@ -548,13 +548,7 @@
   // or by the last part of its id ("x" matches "ctx.x"). The table's values are node ids; the check's values
   // are node strings, so the comparison goes through the node strings.
   function findTable(key) {
-    if (tableIds.has(key)) return key;
-    var hit = null;
-    tableDefs.forEach(function (t) {
-      var id = String(t.id);
-      if (!hit && id.slice(-(key.length + 1)) === '.' + key) hit = id;
-    });
-    return hit;
+    return tableIds.has(key) ? key : null;
   }
   function evalCheck(st, chk, i, rep) {
     var res = { name: str(chk.name), problems: [], summary: [] };
@@ -593,7 +587,7 @@
       if (!isObj(exp)) return;
       var tid = findTable(key);
       if (!tid) {
-        rep(i, 'check.' + key + ': there is no table with that id or id ending.');
+        rep(i, 'check.' + key + ': there is no table with that id.');
         res.problems.push({ kind: 'No table to compare with', text: key });
         return;
       }
@@ -2366,7 +2360,7 @@
         var set = cur.tset.get(id) || new Set();
         var removed = cur.tremoved.get(id) || new Map();
         var cleared = cur.tcleared.get(id);
-        var head = el('h4', {}, [id, cleared ? el('span', { class: 'cleared', text: 'cleared in this step' }) : null]);
+        var head = el('h4', {}, [t.label != null ? str(t.label) : id, cleared ? el('span', { class: 'cleared', text: 'cleared in this step' }) : null]);
         var box = el('div', { class: 'tbl' }, [head, t.note ? el('p', { class: 'note', text: str(t.note) }) : null]);
         var rows = [];
         tbl.forEach(function (v, k) { rows.push({ k: k, v: v, cls: set.has(k) ? 'set' : '' }); });

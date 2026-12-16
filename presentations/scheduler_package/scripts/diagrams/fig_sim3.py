@@ -339,8 +339,10 @@ def sim_insert_paths():
     # yes branch: down the right
     steps = [
         ("/bay/b<N>/bay_sim", "takes the patron: plays the car driving onto the tray (load cells, sensors)", SIM),
-        ("confirm the insert", "automatic by default; with auto_confirm_insert:=false, by hand: "
-                               "POST /api/bay/b<N>/confirm-insert (scripts/confirm_insert.bash)", SIM),
+        ("confirm the insert", "automatic by default: bay_sim sends the patron's car to the bay's ConfirmInsert "
+                               "service; with auto_confirm_insert:=false, by hand: ros2 service call "
+                               "/bay/b<N>/confirm_insert or POST /api/v2/bay/b<N>/confirm-insert "
+                               "(scripts/confirm_insert.bash)", SIM),
         ("/bay/b<N>/bay_state_machine", "reports the inserted car; Dispatch creates an INSERT job", PROD),
         ("/scheduler/scheduler", "plans the park: which stall, which AGV, which route", SCH),
         ("/agv/a<N>/sim", "carries the tray with the car from the bay to the stall", SIM),

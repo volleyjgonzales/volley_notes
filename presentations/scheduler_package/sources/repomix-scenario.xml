@@ -224,7 +224,12 @@ from rclpy.clock import Clock
 from rclpy.task import Future
 from rclpy.timer import Timer
 from common_py.general_utils import guid_to_string
-from interfaces.msg import DiscreteGarageState, DispatchReport, SchedulerJob
+from interfaces.msg import (
+    DiscreteGarageState,
+    DiscreteTrayState,
+    DispatchReport,
+    SchedulerJob,
+)
 from interfaces.srv import SimEvent
 from sim_metrics.csv_metrics_utils import SimEventMetrics
 @dataclasses.dataclass
@@ -254,6 +259,8 @@ class EventBase(ABC):
             if job_type is not None
             else None
         )
+        self._source_payload_id: str | None = None
+        self._source_node_frozen: bool = False
         self._update_timer: Timer | None = None
         self._sim_event_future: Future | None = None
         self._sim_event_response: SimEvent.Response | None = None
@@ -352,6 +359,7 @@ class EventBase(ABC):
         if self._job_tracker is None:
             return True
         self._job_tracker.update()
+        self._record_source_node()
         finished_job: SchedulerJob | None = self._job_tracker.get_finished_job()
         if finished_job is not None:
             print(
@@ -361,6 +369,53 @@ class EventBase(ABC):
                 self._metrics.update(finished_job)
             return True
         return False
+    def _track_source_node(self, payload_id: str) -> None:
+        """Start recording the node `payload_id`'s tray sits on, from now until the
+        job is planned."""
+        self._source_payload_id = payload_id
+        self._record_source_node()
+    def _record_source_node(self) -> None:
+        """Record which node the payload's tray sits on before the job picks it up.
+        Readings start when the request goes out, because a free AGV can get the
+        job planned before the first update sees it. Trays can be moved while a
+        request waits, so the node is re-read on every update until the job is
+        planned. Readings taken while the tray is on an AGV are ignored.
+        """
+        if (
+            self._metrics is None
+            or self._source_payload_id is None
+            or self._source_node_frozen
+        ):
+            return
+        job: SchedulerJob | None = (
+            self._job_tracker.get_tracked_job() if self._job_tracker else None
+        )
+        if job is not None and job.state not in (
+            SchedulerJob.STATE_UNPLANNED,
+            SchedulerJob.STATE_EXECUTING,
+        ):
+            # The job finished between updates, so keep the last reading from before
+            # it was planned
+            self._source_node_frozen = True
+            return
+        tray = find_payload_tray(
+            self._context.discrete_garage_state, self._source_payload_id
+        )
+        if tray is not None and tray.agv_id == 0:
+            self._metrics.source_node_id = tray.pose.node_id
+        if job is not None and job.state == SchedulerJob.STATE_EXECUTING:
+            self._source_node_frozen = True
+def find_payload_tray(
+    garage_state: DiscreteGarageState | None, payload_id: str
+) -> DiscreteTrayState | None:
+    """Return the tray carrying `payload_id`, or None if not found."""
+    if garage_state is None:
+        return None
+    for tray in garage_state.trays:
+        if guid_to_string(tray.payload_id) == payload_id:
+            return tray
+    return None
+FINISHED_STATES = (SchedulerJob.STATE_SUCCESS, SchedulerJob.STATE_ERROR)
 class SchedulerJobTracker:
     """
     Tracks the SchedulerJob created by an event. Captures a snapshot of pre-existing
@@ -372,42 +427,70 @@ class SchedulerJobTracker:
         self._job_type: int = job_type
         self._pre_existing_guids: set[str] = set()
         self._tracked_guid: str | None = None
-        self._finished_job: SchedulerJob | None = None
+        self._tracked_job: SchedulerJob | None = None
+        self._is_match_required: bool = False
+        self._is_matching: bool = False
+        self._payload_id: str | None = None
+        self._candidate_bay_ids: set[int] = set()
         self._snapshot_existing_jobs()
+    def require_match(self) -> None:
+        self._is_match_required = True
+    def start_matching(self, payload_id: str, bay_ids: set[int]) -> None:
+        self._snapshot_existing_jobs()
+        self._payload_id = payload_id
+        self._candidate_bay_ids = set(bay_ids)
+        self._is_matching = True
+    def add_candidate_bays(self, bay_ids: set[int]) -> None:
+        self._candidate_bay_ids |= bay_ids
     def has_new_job_appeared(self) -> bool:
         return self._tracked_guid is not None
     def has_job_finished(self) -> bool:
-        return self._finished_job is not None
+        return self.get_finished_job() is not None
     def get_tracked_job_guid(self) -> str | None:
         return self._tracked_guid
+    def get_tracked_job(self) -> SchedulerJob | None:
+        """Latest copy of the tracked job from the dispatch report."""
+        return self._tracked_job
     def get_finished_job(self) -> SchedulerJob | None:
-        return self._finished_job
+        """The tracked job, once it has reached a finished state."""
+        job = self._tracked_job
+        return job if job is not None and job.state in FINISHED_STATES else None
     def update(self) -> None:
-        # No need to update if we don't have a dispatch_report or if we already have a
-        # _tracked_guid and _finished_job
+        # No need to update if we don't have a dispatch_report or if the tracked job
+        # has already finished (this also freezes _tracked_job at its finished copy)
         if self._context.dispatch_report is None:
             return
-        if (self._tracked_guid is not None) and (self._finished_job is not None):
+        if self.has_job_finished():
             return
+        if self._tracked_guid is None:
+            self._tracked_guid = self._find_new_job_guid(
+                self._context.dispatch_report.jobs
+            )
         for job in self._context.dispatch_report.jobs:
             # Skip job if the type does not match our expected job type
             if job.type != self._job_type:
                 continue
             guid = guid_to_string(job.guid)
-            # Update _tracked_guid if job GUID is new
-            if (self._tracked_guid is None) and (guid not in self._pre_existing_guids):
-                self._tracked_guid = guid
-            # Update _finished_job if we are tracking a job GUID and that job is no
-            # longer executing
-            if (
-                (self._tracked_guid is not None)
-                and (guid == self._tracked_guid)
-                and (self._finished_job is None)
-                and (
-                    job.state in [SchedulerJob.STATE_SUCCESS, SchedulerJob.STATE_ERROR]
-                )
-            ):
-                self._finished_job = job
+            if guid == self._tracked_guid:
+                self._tracked_job = job
+    def _find_new_job_guid(self, jobs: list[SchedulerJob]) -> str | None:
+        new_jobs = [
+            job
+            for job in jobs
+            if job.type == self._job_type
+            and guid_to_string(job.guid) not in self._pre_existing_guids
+        ]
+        if not self._is_match_required:
+            return guid_to_string(new_jobs[0].guid) if new_jobs else None
+        if not self._is_matching:
+            return None
+        for job in new_jobs:
+            if guid_to_string(job.payload_id) == self._payload_id:
+                return guid_to_string(job.guid)
+        for job in new_jobs:
+            if job.bay_id in self._candidate_bay_ids:
+                return guid_to_string(job.guid)
+        return None
     def _snapshot_existing_jobs(self) -> None:
         if self._context.dispatch_report is None:
             return
@@ -467,7 +550,7 @@ class MoveTrayEvent(EventBase):
 <file path="scenario/events/patron_arrival_event.py">
 from rclpy.timer import Timer
 from common_py.general_utils import guid_to_string, parse_guid, random_guid
-from interfaces.msg import BayReport, DiscreteBayState, SchedulerJob
+from interfaces.msg import BayReport, SchedulerJob
 from interfaces.srv import SimEvent
 from .event_base import EventContext, EventBase
 # Default payload attributes
@@ -482,8 +565,10 @@ class PatronArrivalEvent(EventBase):
         super().__init__(event_id, context, SchedulerJob.TYPE_INSERT)
         self._complete: bool = False
         self._event_yaml: dict | None = None
-        self._bays_for_insertion: list[DiscreteBayState] = []
+        self._is_requested: bool = False
         self._check_bay_timer: Timer | None = None
+        if self._job_tracker is not None:
+            self._job_tracker.require_match()
     def _execute(self, event_yaml: dict) -> None:
         self._event_yaml = event_yaml
         print("Waiting for a bay to be ready for insertion...")
@@ -491,61 +576,54 @@ class PatronArrivalEvent(EventBase):
             self.CHECK_BAY_TIMER_PERIOD_SEC, self._check_bay
         )
     def _is_event_handled(self) -> bool:
+        if self._sim_event_failed or not self._is_sim_event_response_ready():
+            return False
+        if self._job_tracker is not None and self._job_tracker.has_new_job_appeared():
+            self._complete = True
+            if self._check_bay_timer is not None:
+                self._check_bay_timer.cancel()
         return self._complete
-    def _get_ready_to_insert_bays(self) -> list[DiscreteBayState]:
-        bays: list[DiscreteBayState] = []
-        if self._context.discrete_garage_state is not None:
-            for bay in self._context.discrete_garage_state.bays:
-                if bay.state == BayReport.STATE_READY_TO_INSERT:
-                    bays.append(bay)
-        return bays
-    def _request_insert(self):
+    def _get_ready_to_insert_bay_ids(self) -> set[int]:
+        if self._context.discrete_garage_state is None:
+            return set()
+        return {
+            bay.id
+            for bay in self._context.discrete_garage_state.bays
+            if bay.state == BayReport.STATE_READY_TO_INSERT
+        }
+    def _request_insert(self, ready_bay_ids: set[int]):
+        event_yaml = self._event_yaml if self._event_yaml is not None else {}
         request = SimEvent.Request()
         request.type = self.NAME
         request.time = 0.0
-        payload_id_str = self._event_yaml.get("payload_id")
+        payload_id_str = event_yaml.get("payload_id")
         request.payload.id = (
             random_guid() if payload_id_str is None else parse_guid(payload_id_str)
         )
-        request.payload.mass = self._event_yaml.get("mass", DEFAULT_PAYLOAD_MASS_KG)
-        request.payload.length_m = self._event_yaml.get(
-            "length_m", DEFAULT_PAYLOAD_LENGTH_M
-        )
-        request.payload.width_m = self._event_yaml.get(
-            "width_m", DEFAULT_PAYLOAD_WIDTH_M
-        )
-        request.payload.height_m = self._event_yaml.get(
-            "height_m", DEFAULT_PAYLOAD_HEIGHT_M
-        )
+        request.payload.mass = event_yaml.get("mass", DEFAULT_PAYLOAD_MASS_KG)
+        request.payload.length_m = event_yaml.get("length_m", DEFAULT_PAYLOAD_LENGTH_M)
+        request.payload.width_m = event_yaml.get("width_m", DEFAULT_PAYLOAD_WIDTH_M)
+        request.payload.height_m = event_yaml.get("height_m", DEFAULT_PAYLOAD_HEIGHT_M)
         print(
             f"Requesting {self.NAME}: payload_id={guid_to_string(request.payload.id)}"
         )
+        if self._job_tracker is not None:
+            self._job_tracker.start_matching(
+                guid_to_string(request.payload.id), ready_bay_ids
+            )
+        self._is_requested = True
         self._send_sim_event_request(request)
     def _check_bay(self):
-        # The insert request has already been sent, nothing left to do
         if self._complete:
             return
-        # Check if any bay is ready for insertion
-        if len(self._bays_for_insertion) == 0:
-            self._bays_for_insertion = self._get_ready_to_insert_bays()
-            # If a bay is ready for insertion, send request
-            if self._bays_for_insertion:
+        ready_bay_ids = self._get_ready_to_insert_bay_ids()
+        if not self._is_requested:
+            if ready_bay_ids:
                 print("A bay is ready for insertion")
-                self._request_insert()
+                self._request_insert(ready_bay_ids)
             return
-        # Still waiting for response from enqueue sim event service
-        if not self._is_sim_event_response_ready():
-            print(f"Waiting for {self.NAME} sim event response")
-            return
-        # Loop through the bays that were ready for insertion and check if any have
-        # transitioned to a new state (signaling the bay is handling the insert)
-        for bay_for_insertion in self._bays_for_insertion:
-            for discrete_bay in self._context.discrete_garage_state.bays:
-                if bay_for_insertion.id == discrete_bay.id:
-                    if discrete_bay.state != BayReport.STATE_READY_TO_INSERT:
-                        print(f"Bay {discrete_bay.id} is processing the insertion")
-                        self._check_bay_timer.cancel()
-                        self._complete = True
+        if self._job_tracker is not None:
+            self._job_tracker.add_candidate_bays(ready_bay_ids)
 </file>
 
 <file path="scenario/events/repark_tray_event.py">
@@ -594,6 +672,7 @@ class RetrieveRequestEvent(EventBase):
             payload_id_str = self._get_random_payload_id_from_garage()
             self._context.retrieve_req_payload_ids.add(payload_id_str)
         request.payload.id = parse_guid(payload_id_str)
+        self._track_source_node(guid_to_string(request.payload.id))
         print(
             f"Requesting {self.NAME}: payload_id={guid_to_string(request.payload.id)}"
         )
@@ -649,6 +728,7 @@ import rclpy
 from rclpy.node import Node
 import subprocess
 import sys
+import time
 from common_py.scenario import load_scenario_by_name
 from interfaces.msg import (
     DiscreteGarageState,
@@ -696,8 +776,12 @@ class ExerciseSimEventsNode(Node):
     """
     ROS node that exercises the sim events
     """
-    def __init__(self, name: str, events: dict):
+    def __init__(self, name: str, events: str, startup_timeout_s: float):
         super().__init__(name)
+        # Wall-clock deadline for the dispatcher to start running. If the sim dies during startup,
+        # the dispatcher never starts, so without a deadline this node would wait forever.
+        self._startup_deadline = time.monotonic() + startup_timeout_s
+        self._startup_timeout_s = startup_timeout_s
         # A future that stores the execution status of this node. It should only be
         # marked as finished when this node is complete and the simulation can end
         self.executing: rclpy.Future[bool] = rclpy.Future()
@@ -734,8 +818,11 @@ class ExerciseSimEventsNode(Node):
             discrete_garage_state=None,
             dispatch_report=None,
         )
-        # Wait for sim event service to exist before starting
-        if not self._sim_event_client.wait_for_service(timeout_sec=300):
+        # Wait for sim event service to exist before starting. This blocks _check_events, so cap it
+        # at the startup timeout to keep a short timeout from waiting longer than asked.
+        if not self._sim_event_client.wait_for_service(
+            timeout_sec=min(300.0, startup_timeout_s)
+        ):
             print("Timeout waiting for sim event service")
             self.executing.set_result(False)
     def write_metrics(self, output_path: Path):
@@ -776,6 +863,13 @@ class ExerciseSimEventsNode(Node):
             )
             if ready_to_start:
                 self._start_next_event()
+            elif time.monotonic() > self._startup_deadline:
+                print(
+                    f"Dispatcher did not start running within {self._startup_timeout_s:g} s; "
+                    "giving up"
+                )
+                if not self.executing.done():
+                    self.executing.set_result(False)
             else:
                 print("Waiting for dispatcher to start running")
             return
@@ -827,6 +921,13 @@ parser.add_argument(
     required=False,
     default="/tmp/sim_results/events_summary.csv",
 )
+parser.add_argument(
+    "--startup-timeout",
+    help="Wall-clock seconds to wait for the dispatcher to start running before failing",
+    type=float,
+    required=False,
+    default=600.0,
+)
 def main():
     """ROS executable entry function."""
     success = False
@@ -836,7 +937,9 @@ def main():
         print(
             f"Exercising sim events with layout {args.layout} and events {args.events}"
         )
-        node = ExerciseSimEventsNode("sim_event_exerciser", args.events)
+        node = ExerciseSimEventsNode(
+            "sim_event_exerciser", args.events, args.startup_timeout
+        )
         rclpy.spin_until_future_complete(node, node.executing)
         success = node.executing.result()
         node.write_metrics(Path(args.output))

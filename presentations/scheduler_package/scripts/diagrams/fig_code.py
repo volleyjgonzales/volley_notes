@@ -28,9 +28,7 @@ def system_context():
         ("in", "debug/printdags", "std_srvs/srv/Trigger", "engineering toggle", T.faint),
         ("out", "/central/clean_garage", "std_srvs/srv/Trigger", "after a failed INSERT", T.amber),
         ("out", "/central/rebalance_garage", "std_srvs/srv/Trigger", "after the ratio changes", T.amber),
-        ("out", "/central/transition_bay_to_insert", "interfaces/srv/TransitionBayToInsert", "after an INSERT",
-         T.amber),
-        ("out", "/central/transition_bay_to_retrieve", "interfaces/srv/TransitionBayToRetrieve", "(supported)",
+        ("out", "/central/transition_bay_to_insert", "interfaces/srv/TransitionBayToInsert", "after an INSERT expands",
          T.amber),
         ("pub", "version_info", "VersionInfo · every 5 s", "release, git SHA, layout md5", T.green),
         ("pub", "report", "SchedulerReport · every 5 s", "bay_readiness_ratio (old name kept)", T.green),
@@ -62,8 +60,8 @@ def system_context():
                     w=nx1 - 18 - sx,
                     methods=["+ Plan(request, now)", "+ SetBayReadinessRatioCallback()", "+ GetVersionInfo()",
                              "+ GetSchedulerReport()", "+ ToggleDagPrinting()"],
-                    attrs=["- clear_waypoints_request_fn_", "- rebalance_garage_request_fn_",
-                           "- reset_bay_state_request_fn_"])
+                    attrs=["- garage_request_callbacks_: GarageRequestCallbacks",
+                           "    clean_garage_request_fn", "    bay_to_insert_request_fn(bay_id)"])
     for i, (dirn, name, typ, nt, col) in enumerate(rows):
         y = top + i * H_ROW + 8
         # port on SchedulerRos
@@ -86,10 +84,11 @@ def system_context():
             label="Plan(...)", label_at=((ros_x + ros_w + sch.x0) / 2, ay - 14), sw=1.5)
     by = sch.y1 - 30
     connect(d, [(sch.x0, by), (ros_x + ros_w, by)], kind="flow", color=T.amber, size=8, dash="5 4", sw=1.5)
-    label_pill(d, (ros_x + ros_w + sch.x0) / 2, by - 14, "*_request_fn_()", color=T.amber)
+    label_pill(d, (ros_x + ros_w + sch.x0) / 2, by - 14, "*_request_fn()", color=T.amber)
     n1 = note(d, sx, sch.y1 + 18, nx1 - 18 - sx,
-              "SchedulerRos stores lambdas in the three *_request_fn_ members (friend class). Scheduler calls them "
-              "while planning, so it can ask Dispatch for follow-up jobs without knowing about ROS clients.",
+              "SchedulerRos passes two lambdas to the Scheduler constructor (GarageRequestCallbacks). Plan() calls "
+              "them after an INSERT expands or fails, so it can ask Dispatch for follow-up jobs without knowing about "
+              "ROS clients. SchedulerRos sends the rebalance request itself.",
               title="Callbacks instead of ROS clients")
     n2 = note(d, sx, n1.y1 + 14, nx1 - 18 - sx,
               "Timers run in their own MutuallyExclusive callback group, so a long Plan() call cannot delay the "
@@ -101,7 +100,7 @@ def system_context():
     frame(d, title="The scheduler node and its ROS interfaces",
           subtitle="SchedulerComponent (rclcppx::Component<SchedulerRos>) builds SchedulerRos, which reads the ROS "
                    "parameters (layout name, motion-cost limits, bay readiness ratio) and owns the Scheduler. Arrows show "
-                   "who initiates each exchange. main at 86310aafb.",
+                   "who initiates each exchange. main at 067f83ae5.",
           badge_key="as-built",
           legend=[("arrow", T.sky, "called from outside (plan: by Dispatch)"), ("arrow", T.amber, "scheduler asks Dispatch"),
                   ("dasharrow", T.green, "published every 5 s")])
@@ -133,9 +132,12 @@ def runtime_objects():
                            "- logger_: rclcpp::Logger", "- cost_model_: cost::MotionCostModel",
                            "- services_: GarageServices",
                            "- target_insert_ready_bay_fraction_: atomic<float>",
-                           "- is_cost_audit_enabled_: const bool"],
-                    methods=["+ Plan(request, now) const", "+ AssignTrays(ctx) const",
-                             "+ AssignAgvs(ctx) const", "+ GetServices(): const GarageServices&"])
+                           "- is_cost_audit_enabled_: const bool",
+                           "- is_dag_printing_enabled_: bool",
+                           "- garage_request_callbacks_: const GarageRequestCallbacks"],
+                    methods=["+ Plan(request, now) const",
+                             "+ BuildActionGraph(ctx, timeline) const",
+                             "+ GetServices(): const GarageServices&"])
     connect(d, [(ros.x1, ros.y0 + 50), (sch.x0, ros.y0 + 50)], kind="comp", color=T.fg2, label="shared_ptr",
             label_at=((ros.x1 + sch.x0) / 2, ros.y0 + 36))
     # construction order strip
@@ -146,7 +148,7 @@ def runtime_objects():
              ("collision_table_", "CollisionTable(motion_graph_, logger)", "pairwise conflicts"),
              ("cost_model_", "MotionCostModel(params.motion_cost)", "speeds, lift, doors"),
              ("services_", "GarageServices{motion_graph_, collision_table_, cost_model_, *layout_}",
-              "const references for the tray assignment functions"),
+              "const references for job expansion, tray and AGV assignment, validation, motion planning"),
              ("motion_graph_", "tray_assignment::StoreRetrievalHeadings(...)", "constructor body: best parking heading")]
     W = max(W, cx + max(text_width(c, 11.5, "mono") for _, c, _ in steps) + 50)
     d.rect(0, b1y, W, b1h, rx=12, fill=T.tint(T.sky, 0.03, T.bg), stroke=T.tint(T.sky, 0.4, T.bg), sw=1, dash="6 5",
@@ -180,17 +182,22 @@ def runtime_objects():
                                       "+ last_event_by_entity: map<msg::GarageEntityId, EventSPtr>",
                                       "+ first_event_by_tray: map<uint16_t, EventSPtr>",
                                       "+ agv_evictions: set<EventSPtr>",
-                                      "+ unassignable_agvs, unevictable_agvs: set<uint16_t>"], compact=True)
+                                      "+ unassignable_agvs, unevictable_agvs: set<uint16_t>",
+                                      "+ parallel_fill_job_indices: set<size_t>"], compact=True)
     connect(d, [(sch.cx, sch.y1), (sch.cx, b2y + 30), (ctx.cx, b2y + 30), (ctx.cx, ctx.y0)], kind="dep",
-            color=T.green, label="«create» make_shared in Plan()", label_at=((sch.cx + ctx.cx) / 2, b2y + 30))
+            color=T.green, label="«create» make_unique in Plan(); a copy per job", label_at=((sch.cx + ctx.cx) / 2, b2y + 30))
     nx = ctx.x1 + 40
     note(d, nx, b2y + 50, W - nx - 20,
          "Scheduler's planning methods are const: they never change the Scheduler. Everything that changes "
          "during planning lives in *ctx. A const method may still modify the object a shared_ptr argument "
-         "points to, which is how AssignTrays(ctx) const edits ctx->event_dag.", title="Why const methods can still plan")
+         "points to, which is how BuildActionGraph(ctx, ...) const writes node_indices. Tray and AGV assignment "
+         "are free functions that return a plan; StoreAssignedPlan writes it into *ctx.",
+         title="Why const methods can still plan")
     note(d, nx, b2y + 172, W - nx - 20,
-         "The context is created at the start of Plan() and released when Plan() returns. Nothing persists "
-         "between plan calls except the Scheduler members above.", title="No hidden state between calls")
+         "The context is created at the start of Plan() and released when Plan() returns. ExpandJob expands "
+         "each job on a copy, which Plan() keeps if the job expands; after the loop the context is held as a "
+         "PlanContextSPtr. Nothing persists between plan calls except the Scheduler members above.",
+         title="No hidden state between calls")
     frame(d, title="Who owns what, and for how long",
           subtitle="Two lifetimes matter. The node keeps one Scheduler with its graphs, its cost model and a "
                    "GarageServices that refers to them; every plan "
@@ -216,19 +223,22 @@ def plan_flow():
          "bad", "success = false · \"Invalid base state\" · no jobs touched"),
         ("ExcludeCommittedResources(state, base_schedule.nodes)",
          "AGVs, their src/dst nodes, bays, VECS in running actions", None, None),
-        ("ctx = make_shared<PlanContext>(...)", "plus keep_out_masks = BuildKeepOutMasks(...), the two AGV lists",
-         None, None),
-        ("for each job in pending_jobs: copy *ctx; ExpandJob(ctx, job)",
-         "Expand<Type>Job adds events to ctx->event_dag", "job",
-         "restore the copy (no events left behind); MakeFailedJob(job, message, is_retryable): STATE_ERROR, "
-         "other jobs continue"),
+        ("expansion_ctx = make_unique<PlanContext>(...)",
+         "plus keep_out_masks = BuildKeepOutMasks(...), the two AGV lists", None, None),
+        ("for each job: ExpandJob(services_, *expansion_ctx, job, ...)",
+         "returns an expanded copy; Plan() keeps it (INSERT: bay-to-insert request)", "job",
+         "the copy is dropped (no events left behind); MakeFailedJob(job, message, is_retryable): STATE_ERROR, "
+         "other jobs continue; a failed INSERT sends the clean-garage request"),
         ("ctx->scheduled_jobs empty?", None, "empty", "success = true · \"No jobs succeeded to plan\""),
-        ("AssignTrays(ctx)", "every TrayMove gets a tray id and a destination", "all", None),
-        ("AssignAgvs(ctx)", "AGVs matched; move / lift / lower events added", "all", None),
-        ("CheckRetrievedTraysCanLeaveBays(...)", "a retrieved tray must not be stranded in its bay", "all", None),
+        ("AssignTrays(services_, MakeInput(*ctx), logger_)",
+         "returns a plan (tray ids, destinations, blockers); StoreAssignedPlan(plan, *ctx)", "all", None),
+        ("AssignAgvs(services_, MakeInput(*ctx), logger_)",
+         "returns a plan (AGVs, move / lift / lower); StoreAssignedPlan(plan, *ctx)", "all", None),
+        ("CheckRetrievedTraysCanBeReparked(services_, *ctx, ...)", "a retrieved tray must have a repark destination",
+         "all", None),
         ("ctx->event_dag.RemoveRedundantEdges()", "drop redundant edges; fails on a cycle", "all", None),
-        ("ValidateEventSequence(ctx)", "replay in topological order; every move must have a path", "all", None),
-        ("PlanMotions(ctx)", "PlanEventTrajectories: timed trajectories, or why not", "all", None),
+        ("ValidateEventSequence(services_, *ctx)", "replay in topological order; every move must have a path", "all", None),
+        ("PlanMotions(services_, *ctx, ...)", "PlanEventTrajectories: timed trajectories, or why not", "all", None),
         ("BuildActionGraph(ctx, timeline)", "action DAG -> ActionNode[] with parent indices", "all", None),
         ("mark jobs STATE_EXECUTING (request order)", "RETRIEVE jobs get bay_id + bay_arrival_node_guid", "ok",
          "success = true · schedule returned"),
@@ -317,8 +327,8 @@ def job_recipes():
          [("VecsTransition", "stop charging", "o"), ("TrayMove", "tray -> dest or ?", "s")],
          "heading may change to the cached retrieval heading"),
         ("TYPE_INSERT", "ExpandInsertJob",
-         [("BayTransition", "TO_RETRIEVE (open door)", "s"), ("TrayMove", "loaded tray -> ?", "s"),
-          ("async", "ask /central for READY_FOR_INSERT", "a")], "bay must be AWAITING_INSERT_JOB or READY_TO_RETRIEVE"),
+         [("BayTransition", "TO_RETRIEVE (open door)", "o"), ("TrayMove", "loaded tray -> ?", "s"),
+          ("async", "Plan(): ask /central for bay to insert", "a")], "bay must be AWAITING_INSERT_JOB or READY_TO_RETRIEVE"),
         ("TYPE_READY_FOR_INSERT", "ExpandReadyForInsertJob",
          [("recipe", "CHARGE_PAYLOAD", "o"), ("TrayMove", "? empty tray -> bay", "s"),
           ("BayTransition", "TO_INSERT", "s")], "bay must be READY_TO_RETRIEVE"),
@@ -351,8 +361,8 @@ def job_recipes():
                     "CHARGE_AGV reuses ExpandAgvMoveJob."),
         ([1, 3], "Customer jobs through a bay. RETRIEVE switches the chosen bay to retrieve mode if needed, moves a "
                  "tray already in the bay out (destination '?'), brings the car's tray in and hands over with "
-                 "PROCESS_RETRIEVE. INSERT opens the bay towards the garage, moves the loaded tray out to a spot "
-                 "chosen later, and after planning asks for a follow-up READY_FOR_INSERT job."),
+                 "PROCESS_RETRIEVE. INSERT opens a bay that awaits the insert job towards the garage, moves the loaded "
+                 "tray out to a spot chosen later, and Plan() then asks Dispatch to return the bay to insert mode."),
         ([4, 5], "Bay preparation. READY_FOR_INSERT sends a car that asked for charging to a VECS, brings an empty "
                  "tray (chosen later, '?') into the bay and then switches it to insert mode. READY_FOR_RETRIEVE "
                  "switches an insert-mode bay to retrieve mode and moves the tray in it out, to a VECS if its car "

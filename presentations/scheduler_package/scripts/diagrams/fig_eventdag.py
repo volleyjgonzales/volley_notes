@@ -1,6 +1,6 @@
 """EventDag figures for doc 01 ("Directed acyclic graphs, then EventDag"): class family, storage and identity, the operations
 on a small example, and the shallow copy used as a work queue in AssignAgvs.
-Types from sources/repomix-planner-core.xml (main 86310aafb) and the interfaces .msg files."""
+Types from sources/repomix-planner-core.xml (main 067f83ae5) and the interfaces .msg files."""
 from __future__ import annotations
 
 from components import EVENT_COLOR, chip, connect, frame, label_pill, note, uml_class
@@ -95,11 +95,12 @@ def _panel(d: Doc, x, y, w, h, n, title, sub, col=T.sky):
 def event_dag_classes():
     d = Doc("63_event_dag_classes", "EventDag and the Dag family",
             "EventDag specialises the generic Dag<T> for events. The scheduler uses three Dag "
-            "instantiations.")
+            "instantiations and five DAG objects.")
     M = 11.5
     base = uml_class(d, 0, 0, "Dag<T>", accent=T.violet,
                      stereo="class template · planner_core/event_dag.hpp", size=M,
-                     attrs=["# graph_: adjacency_list<vecS, vecS, bidirectionalS,", "        shared_ptr<T>>",
+                     attrs=["# graph_: unique_ptr<adjacency_list<vecS, vecS,",
+                            "        bidirectionalS, shared_ptr<T>>>  // a move hands it over",
                             "# vertex_by_node_: unordered_map<shared_ptr<T>, Vertex>",
                             "  Vertex = vertex_descriptor (size_t, 0..n-1)"],
                      methods=["+ Add(node): optional<Vertex>  // nullopt if present",
@@ -136,11 +137,14 @@ def event_dag_classes():
     ix = max(base.x1, sub.x1) + 110
     inst = [
         ("ctx->event_dag", "EventDag", T.amber,
-         ["the plan: built in job expansion,", "extended by tray and AGV assignment,", "read by motion planning and the action graph"]),
+         ["the plan: built in job expansion (on one copy of", "the context per job), replaced by tray assignment's", "and then AGV assignment's plan, read by later stages"]),
+        ("AssignedPlan::event_dag (x2)", "EventDag", T.amber,
+         ["each assignment stage's copy of the plan, with", "the events it changes replaced by copies;",
+          "returned, then moved in by StoreAssignedPlan"]),
         ("pending_events", "EventDag", T.amber,
-         ["local in AssignAgvs: a shallow copy", "consumed root by root (Remove)", "as a work queue (see below)"]),
+         ["in AgvAssignmentState: a shallow copy of", "the plan's DAG, consumed root by root", "(Remove) as a work queue (see below)"]),
         ("agv_order_dag", "Dag<uint16_t>", T.violet,
-         ["local in AssignAgvs (BuildAgvOrderDag):", "which matched AGV must go first", "within one matching round"]),
+         ["local in AssignReadyTrayMoves (BuildAgvOrderDag):", "which matched AGV must go first", "within one matching round"]),
         ("final_actions_dag", "Dag<interfaces::msg::ActionNode>", T.violet,
          ["local in BuildActionGraph:", "one vertex per action node; becomes", "the response's parent indices"]),
     ]
@@ -156,11 +160,11 @@ def event_dag_classes():
         boxes.append((BBox(ix, y, ix + w, y + h), col))
         y += h + 22
     # dependency lines from instances to their class
-    for (b, col), tgt in zip(boxes, [sub, sub, base, base]):
+    for (b, col), tgt in zip(boxes, [sub, sub, sub, base, base]):
         mx = ix - 50
         connect(d, [(b.x0, b.cy), (mx, b.cy), (mx, tgt.y0 + 30 if tgt is sub else tgt.y0 + 60),
                     (tgt.x1, tgt.y0 + 30 if tgt is sub else tgt.y0 + 60)], kind="dep", color=col)
-    label_pill(d, ix - 50, (boxes[1][0].y1 + boxes[2][0].y0) / 2, "«instance of»", color=T.muted)
+    label_pill(d, ix - 50, (boxes[2][0].y1 + boxes[3][0].y0) / 2, "«instance of»", color=T.muted)
     note(d, ix, y + 6, 370,
          "Dag<T> is header-only. EventDag's ApplyEventsTo, GetEventsInTopologicalOrder, GetRootEvents, "
          "GetLeafEvents and GetTopologicalOrdering are in src/event_dag.cpp; AddEvent and GetEvent are one-line "
@@ -384,26 +388,29 @@ def event_dag_operations():
 @figure("66_event_dag_copy_queue", "pending_events as a work queue", DOC1)
 def event_dag_copy_queue():
     d = Doc("66_event_dag_copy_queue", "AssignAgvs consumes a shallow copy of the DAG",
-            "Rounds of AssignAgvs: the copy loses its roots one by one while ctx->event_dag gains AGV events; "
-            "both point at the same event objects.")
+            "Rounds of AssignAgvs: the work queue loses its roots one by one while the plan's DAG gains AGV events; "
+            "both point at the same event objects, and ctx->event_dag is untouched until StoreAssignedPlan.")
     # step k: (nodes left in the copy, roots highlighted, title, code line)
     S_ = [
-        (ORDER, {"a", "e"}, "start", "auto pending_events(ctx->event_dag);"),
+        (ORDER, {"a", "e"}, "start", "auto pending_events(plan.event_dag);"),
         (["b", "c", "d", "e", "f"], {"b", "e"}, "round 1 · phase 1", "ApplyNonTrayRootEvents: apply + Remove a"),
         (["c", "d", "f"], {"c", "f"}, "round 1 · phase 2", "match AGVs to tray roots b, e; Remove them"),
         (["d"], {"d"}, "round 2 · phase 2", "match AGVs to tray roots c, f; Remove them"),
         ([], set(), "round 3 · phase 1", "apply + Remove d; the copy is empty"),
     ]
-    d.step("Start: the copy has the same six events (the same objects) as ctx->event_dag. Its roots, a and e, are the "
-           "events with no unprocessed prerequisite.")
+    d.step("Start: CopyInputPlan copied ctx->event_dag into plan.event_dag and replaced the tray moves b, c, e and f "
+           "with copies; the work queue is a copy of plan.event_dag and holds the same objects. Its roots, a and e, "
+           "are the events with no unprocessed prerequisite.")
     d.step("Phase 1 drains the non-tray roots: the bay transition a is applied to working_state and removed from the "
-           "copy. Removing a makes b a root. ctx->event_dag is unchanged.")
-    d.step("Phase 2 matches AGVs to the TrayMove roots b and e (BottleneckAssignment), calls SetAgvId on them and "
-           "removes them from the copy. Their approach, lift and lower events are added to ctx->event_dag only.")
-    d.step("Round 2: no non-tray roots, so phase 2 matches c and f. Their AGV events go into ctx->event_dag; d becomes "
+           "copy. Removing a makes b a root. plan.event_dag is unchanged.")
+    d.step("Phase 2 matches AGVs to the TrayMove roots b and e (MatchReadyTrayMoves, SolveBottleneckAssignment), "
+           "calls SetAgvId on them and removes them from the copy. Their approach, lift and lower events are added "
+           "to plan.event_dag only.")
+    d.step("Round 2: no non-tray roots, so phase 2 matches c and f. Their AGV events go into plan.event_dag; d becomes "
            "the only root.")
     d.step("Round 3: d is applied and removed. The copy is empty and the loop ends; OrderAgvMovesAfterBlockingAgvs, "
-           "RemoveRedundantEdges() and OrderAllTransitionsAroundAgvLifts then run on ctx->event_dag.")
+           "RemoveRedundantEdges() and OrderTransitionsAroundAgvLifts then run on plan.event_dag, AssignAgvs returns "
+           "the plan, and StoreAssignedPlan moves it into ctx->event_dag.")
     GX = 96
     # ---- left: the copy
     W1 = 470
@@ -422,11 +429,11 @@ def event_dag_copy_queue():
                     _node(d, 30 + c * GX, 96 + r * 58, n, state="gone")
             d.text(14, 230, "roots: " + (", ".join(sorted(roots)) if roots else "none (empty)"), size=S.small,
                    fill=T.fg)
-    # ---- right: ctx->event_dag
+    # ---- right: plan.event_dag
     X2 = W1 + 40
     W2 = 720
     d.rect(X2, 0, W2, 262, rx=10, fill=T.tint(T.sky, 0.05, T.bg), stroke=T.sky, sw=1.3)
-    d.text(X2 + 14, 18, "ctx->event_dag: never shrinks, keeps every vertex index", size=12.5, weight=600, fill=T.sky)
+    d.text(X2 + 14, 18, "plan.event_dag: never shrinks, keeps every vertex index", size=12.5, weight=600, fill=T.sky)
     _mini_dag(d, X2 + 30, 76, gx=GX)
     agv = {"b": ("AGV-1", 2), "e": ("AGV-2", 2), "c": ("AGV-1", 3), "f": ("AGV-3", 3)}
     for n, (who, k) in agv.items():
@@ -436,25 +443,26 @@ def event_dag_copy_queue():
                    anchor="middle")
     rows = [("b, e", "approach, lift, lower for b (AGV-1) and e (AGV-2), with edges", 2),
             ("c, f", "approach, lift, lower for c (AGV-1) and f (AGV-3), with edges", 3),
-            ("then", "OrderAgvMovesAfterBlockingAgvs, RemoveRedundantEdges(), OrderAllTransitionsAroundAgvLifts", 4)]
+            ("then", "OrderAgvMovesAfterBlockingAgvs, RemoveRedundantEdges(), OrderTransitionsAroundAgvLifts", 4)]
     d.text(X2 + 14, 204, "added AGV events:", size=S.small, weight=600, fill=T.fg2)
     for i, (who, txt, k) in enumerate(rows):
         with d.at(k):
             d.text(X2 + 130, 204 + i * 20, f"{who}: {txt}", size=S.small, fill=T.fg)
     with d.at(0, 1):
         d.text(X2 + 130, 204, "none yet", size=S.small, fill=T.muted)
-    d.text(0, 292, "Every SetAgvId(...) on a root of the copy is visible in ctx->event_dag: both DAGs hold the same TrayMove "
-           "objects. New AGV events are added only to ctx->event_dag, so they never become roots of the copy.",
+    d.text(0, 292, "Every SetAgvId(...) on a root of the copy is visible in plan.event_dag: both DAGs hold the same TrayMove "
+           "copies. New AGV events are added only to plan.event_dag, so they never become roots of the copy.",
            size=S.small, fill=T.muted)
     frame(d, title="AssignAgvs consumes a shallow copy of the DAG",
           subtitle="The copy is a work queue (Kahn's algorithm in rounds): its roots are the events whose "
                    "prerequisites are all assigned. Phase 1 drains non-tray roots, phase 2 matches AGVs to the "
-                   "TrayMove roots with BottleneckAssignment.",
+                   "TrayMove roots with MatchReadyTrayMoves.",
           badge_key="illustrative",
           legend=[("box", T.green, "roots of the copy at this step"), ("dashbox", T.faint, "already removed from the copy"),
-                  ("box", T.sky, "ctx->event_dag")],
+                  ("box", T.sky, "plan.event_dag (AssignedPlan)")],
           footnote="AGV numbers are illustrative; the matching depends on costs. In the code, unmatched TrayMove roots "
-                   "stay in the copy for the next round.")
+                   "stay in the copy for the next round. ctx->event_dag is not changed until StoreAssignedPlan "
+                   "(task_planning/agv_assignment/agv_assignment.cpp, main 067f83ae5).")
     return d
 
 

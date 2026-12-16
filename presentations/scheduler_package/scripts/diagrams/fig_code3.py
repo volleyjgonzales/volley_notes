@@ -67,18 +67,21 @@ def tray_flow():
     d = Doc("27_tray_assignment_flow", "Inside AssignTrays()",
             "For every event in topological order: apply non-tray events, fill a missing tray, fill a missing "
             "destination, or plan the root path and the moves that clear it. Free functions of the tray_assignment "
-            "module decide and return plain results; AssignTrays writes every event and edge.")
+            "module decide and return plain results; AssignTrays writes every event and edge into its own copy of "
+            "the plan and returns it.")
     MOD = T.teal
     # ---- steps: walk concrete events e0, e1, e2 (+ its blocker e4) through the loop
-    S0 = d.step("Start of AssignTrays() (Scheduler, tray_assignment.cpp): a TrayAssignmentState holds a copy of the "
-                "initial state (working_state) and an empty occupancy_history. The loop visits the events in "
-                "topological order: e0, e1, e2, ...")
+    S0 = d.step("Start of AssignTrays(services, input, logger) (task_planning/tray_assignment/tray_assignment.cpp): "
+                "CopyInputPlan copies the input's event DAG with a copy of every TrayMove, and a TrayAssignmentState "
+                "holds that plan, a copy of the initial state (working_state) and an empty occupancy_history. The "
+                "loop visits the plan's events in topological order: e0, e1, e2, ...")
     S1 = d.step("e0 is a BayTransition (TO_RETRIEVE on B21), not a TrayMove. RecordTransitionOccupancy() "
                 "records it at B21's inbound pose in occupancy_history, it is applied to working_state and the loop "
                 "continues.")
     S2 = d.step("e1 moves T21 out of bay B21 but has no destination. AssignDestinationAndUnblockingMoves() asks the "
-                "free function ChooseTrayParkingPlan(), whose FindTrayParkingPlan() finds parking spot P23 in tier 1. "
-                "The plan has no other moves; CommitRootMove() applies and chains e1 but records no occupancy for it.")
+                "free function ChooseTrayParkingPlan(), whose FindTrayParkingPlan() finds parking spot P23 in tier 1 "
+                "and the route to it. The plan has no other moves; CommitRootMove() orders e1 after the earlier "
+                "occupants of P23 and B21, records its source and route, applies and chains it.")
     S3 = d.step("e2 (T17: P17 -> B21) has a tray and a destination. PlanRootMove() checks B21 "
                 "(ResolveDestinationHeading; B21 is free because e1 already ran) and runs tray_path_search::FindPath: "
                 "root path P17 -> P15 -> W13 -> ... -> B21, with T15 on P15 in the way.")
@@ -97,12 +100,13 @@ def tray_flow():
     S9 = d.step("A later event e5 that asks for 'any empty tray' has no tray id. ChooseEmptyTray() runs "
                 "FindNearestEmptyTray from the destination and returns a TrayChoice, which AssignTrays writes into "
                 "the move; then 'has destination?'.")
-    S10 = d.step("After the last event the loop ends. Every TrayMove now has a tray id and a destination; "
-                 "RemoveRedundantEdges() is deliberately not called here.")
+    S10 = d.step("After the last event the loop ends. Every TrayMove of the plan now has a tray id and a "
+                 "destination, and AssignTrays returns the AssignedPlan; Plan() hands it to StoreAssignedPlan, which "
+                 "checks it and writes it into the PlanContext. RemoveRedundantEdges() is not called here.")
     cx = 250
     y = 0
-    loop = _box(d, cx - 230, y, 460, "for event : event_dag.GetEventsInTopologicalOrder()",
-                ["state = {working_state = ctx->initial_state, occupancy_history}"], col=T.sky, title_col=T.sky)
+    loop = _box(d, cx - 230, y, 460, "for event : plan.event_dag.GetEventsInTopologicalOrder()",
+                ["state: plan = CopyInputPlan(input), working_state, occupancy_history"], col=T.sky, title_col=T.sky)
     q1 = _diamond(d, cx, loop.y1 + 60, "TrayMove?", w=170)
     p_l_q1 = [(cx, loop.y1), (cx, q1.y0)]
     connect(d, p_l_q1, kind="flow", color=T.faint, size=7)
@@ -129,7 +133,7 @@ def tray_flow():
     connect(d, p_a1_q3, kind="flow", color=T.faint, size=7)
     a2 = _box(d, cx + 160, q3.cy - 52, 330, "AssignDestinationAndUnblockingMoves()",
               ["ChooseTrayParkingPlan() -> TrayParkingPlan:", "destination, tray moves, AGV evictions;",
-               "EmitMoveChain + CommitRootMove (no occupancy", "recorded for this move); continue"],
+               "EmitMoveChain + CommitRootMove (occupancy", "from the plan's route); continue"],
               col=TRAY, title_col=TRAY)
     p_q3_a2 = [(q3.x1, q3.cy), (a2.x0, q3.cy)]
     connect(d, p_q3_a2, kind="flow", color=T.faint, size=7, label="no",
@@ -188,8 +192,9 @@ def tray_flow():
     connect(d, p_em_fin, kind="flow", color=T.faint, size=7)
     with d.at(S10):
         nb = note(d, cx + 300, em.y0 - 4, 350,
-                  "RemoveRedundantEdges() is deliberately not called here: a comment in Plan() says calling it "
-                  "after tray assignment breaks AGV assignment. Every TrayMove now has a tray id and a destination.",
+                  "AssignTrays returns the plan; StoreAssignedPlan checks it and writes it into the PlanContext. "
+                  "RemoveRedundantEdges() is not called here: a comment in Plan() says removing redundant edges "
+                  "before AGV assignment changes the plan.",
                   title="After the loop", accent=T.amber)
 
     # ---- per-step highlights: boxes on the current branch and the arrows taken
@@ -222,11 +227,11 @@ def tray_flow():
     d.text(cx - 216, py + 16, "current event", size=10.5, family="mono", weight=600, fill=T.muted)
     cur = {
         S0: ("before the first event", T.sky,
-             "working_state = initial state, occupancy_history = {}; order: e0, e1, e2, ..."),
+             "plan = copy of the input, working_state = initial state, occupancy_history = {}; order: e0, e1, e2, ..."),
         S1: ("e0  BayTransition TO_RETRIEVE @ B21", BAYC,
              "not a TrayMove -> record B21 in occupancy_history, ApplyTo(e0), continue"),
         S2: ("e1  TrayMove T21: B21 -> ?", TRAY,
-             "tray id yes, destination no -> ChooseTrayParkingPlan picks P23; e1 records no occupancy; continue"),
+             "tray id yes, destination no -> ChooseTrayParkingPlan picks P23; e1 records its route; continue"),
         S3: ("e2  TrayMove T17: P17 -> B21", TRAY,
              "PlanRootMove: B21 free (T21 left in e1); root path P17 -> P15 -> W13 -> ... -> B21; blocker: T15"),
         S4: ("e2  PlanRootPathClearing, round 1", MOD,
@@ -240,7 +245,7 @@ def tray_flow():
              "fallback 1: move T17 one clear step, search again; fallback 2: allow the root path; else error"),
         S9: ("e5  TrayMove ?: -> dest (empty tray wanted)", TRAY,
              "no tray id -> ChooseEmptyTray returns the nearest empty tray; then 'has destination?'"),
-        S10: ("loop finished", T.green, "every TrayMove has a tray id and a destination; no RemoveRedundantEdges() here"),
+        S10: ("loop finished", T.green, "every TrayMove has a tray id and a destination; return the AssignedPlan"),
     }
     for k, (ev, col, what) in cur.items():
         with d.only(k):
@@ -249,9 +254,10 @@ def tray_flow():
     frame(d, title="Inside AssignTrays()",
           subtitle="One pass over the event DAG in topological order. Teal boxes are free functions in "
                    "task_planning/tray_assignment that take GarageServices and a state and return plain results; "
-                   "AssignTrays and TrayDagWriter in tray_assignment.cpp write the event DAG.",
+                   "AssignTrays and TrayDagWriter in tray_assignment.cpp write the stage's copy of the event DAG, "
+                   "which AssignTrays returns as an AssignedPlan.",
           badge_key="as-built",
-          legend=[("box", MOD, "free function (tray_assignment module)"), ("box", TRAY, "Scheduler: writes the DAG"),
+          legend=[("box", MOD, "free function (tray_assignment module)"), ("box", TRAY, "tray_assignment.cpp: writes the plan"),
                   ("box", BAYC, "non-tray event"), ("dashbox", T.red, "fallback"),
                   ("arrow", T.faint, "control flow"), ("box", T.fg, "current step")])
     return d
@@ -265,28 +271,28 @@ def tray_flow():
 def freeing_moves():
     d = Doc("28_freeing_moves", "occupancy_history: turning shared space into dependencies",
             "GarageOccupancyChecker remembers which events used each pose. An event is ordered after every earlier "
-            "event recorded at a pose that collides with one it queries; a move whose destination tray assignment "
-            "fills in is never recorded.")
+            "event recorded at a pose that collides with one it queries, and records the poses it uses itself.")
     S0 = d.step("Start: occupancy_history (a GarageOccupancyChecker in TrayAssignmentState) is empty. T21 sits in "
                 "bay B21, T15 on P15, T17 on P17, T20 on P20.")
     S1 = d.step("e0, the BayTransition TO_RETRIEVE, is processed: RecordTransitionOccupancy() records e0 at B21's "
                 "inbound pose with the TRAY footprint. The dashed arrow previews the next event, e1 (T21 -> P23).")
-    S2 = d.step("e1 (TrayMove T21 -> ?) gets P23 from ChooseTrayParkingPlan. CommitRootMove() applies it (T21 now "
-                "stands on P23 in working_state) but records nothing: e1 is in no pose's list, and no edge is added "
-                "for it from occupancy.")
+    S2 = d.step("e1 (TrayMove T21 -> ?) gets P23 and the route to it from ChooseTrayParkingPlan. CommitRootMove() "
+                "queries its destination P23 (nothing) and its source B21 (e0, so e0 -> e1), applies it (T21 now "
+                "stands on P23 in working_state) and records its source B21 (TRAY footprint) and its route "
+                "B21, W41, W22, P23 (T21's footprint).")
     S3 = d.step("e2 (T17 -> B21) needs T15 out of the way. EmitMoveChain() adds the blocker move e4 (T15 -> P19), "
-                "which claims the whole root path P17, P15, W13, ..., B21: GetBlockers at B21 returns e0, so e0 -> e4, "
-                "and every pose of the root path is recorded for e4.")
+                "which claims the whole root path P17, P15, W13, ..., B21: GetBlockers returns e0 at B21 and e1 at "
+                "B21, W41 and W22, so e0 -> e4 and e1 -> e4, and every pose of the root path is recorded for e4.")
     S4 = d.step("e4's destination P19 is queried (nothing recorded there) and its source P15 is recorded with the "
                 "TRAY footprint. AssignTrays then adds e4 -> e2 directly: the last move of the round goes before "
                 "the root move.")
-    S5 = d.step("CommitRootMove() finishes e2. GetBlockers at its destination B21 returns e0 and e4: edges "
-                "e0 -> e2 and e4 -> e2 (already there).")
+    S5 = d.step("CommitRootMove() finishes e2. GetBlockers at its destination B21 returns e0, e1 and e4: edges "
+                "e0 -> e2, e1 -> e2 and e4 -> e2 (already there).")
     S6 = d.step("GetBlockers at e2's source P17 returns e4, which claimed the root path. e2's path poses are not "
                 "queried, only its destination and source.")
-    S7 = d.step("e1 -> e2 is in the DAG, but not from occupancy: job expansion added it, because e1 and e2 belong to "
-                "the same RETRIEVE job (OrderAfterJobLeafEvents). A later move of another job through B21 or P23 "
-                "gets no edge from e1.")
+    S7 = d.step("e1 -> e2 was in the DAG already: job expansion added it, because e1 and e2 belong to the same "
+                "RETRIEVE job (OrderAfterJobLeafEvents). Because e1 is recorded, a later move of another job through "
+                "B21, W41, W22 or P23 also waits for T21 to pass.")
     S8 = d.step("Finally e2 is applied (T17 now stands in B21 in working_state) and records its source P17 and its "
                 "remaining path, so later moves that query those poses will depend on e2.")
     s = 24
@@ -310,17 +316,13 @@ def freeing_moves():
                    halo=T.bg_deep, halo_w=3)
     with d.at(S3):
         m.route([17, 15, 13, 18, 22, 41, 21], TRAY, sw=3.5, offset=(0, 7), num=2, num_at=0)
-    with d.at(S2, S7):   # e1 leaves no trace in occupancy_history
-        x, y = m.P(23)
-        d.text(x + 50, y + 12, "e1 not recorded", size=10.5, family="mono", fill=T.red, anchor="start",
-               halo=T.bg_deep, halo_w=3, layer="top")
     # poses with recorded occupants
-    for nid, k in ((21, S1), (17, S3), (15, S3), (13, S3), (18, S3), (22, S3), (41, S3)):
+    for nid, k in ((21, S1), (41, S2), (22, S2), (23, S2), (17, S3), (15, S3), (13, S3), (18, S3)):
         x, y = m.P(nid)
         with d.at(k):
             d.circle(x, y, 13, fill="none", stroke=T.sky, sw=2, layer="top")
     # pose being queried by GetBlockers
-    for nid, k in ((21, S3), (19, S4), (21, S5), (17, S6)):
+    for nid, k in ((23, S2), (21, S2), (21, S3), (19, S4), (21, S5), (17, S6)):
         x, y = m.P(nid)
         with d.only(k):
             d.circle(x, y, 20, fill=T.tint(T.fg, 0.08, T.bg_deep), stroke=T.fg, sw=2.2, layer="over")
@@ -330,7 +332,7 @@ def freeing_moves():
     tw = 1060 - tx
     d.text(tx, 12, "occupancy_history contents, filled as events are processed", size=12.5, weight=600, fill=T.fg)
     rows = [("B21 (bay pose)", "e0  BayTransition TO_RETRIEVE", "RecordTransitionOccupancy", S1),
-            ("(no pose)", "e1  TrayMove T21 -> P23", "destination filled here: not recorded", S2),
+            ("B21, W41, W22, P23", "e1  TrayMove T21 -> P23", "source and route of the parking plan", S2),
             ("P17, P15, W13 ... B21", "e4  TrayMove T15 -> P19", "claims the root path", S3),
             ("P15", "e4  (source)", "source, TRAY footprint", S4),
             ("P17, P15, W13 ... B21", "e2  TrayMove T17 -> B21", "source and remaining path", S8)]
@@ -341,7 +343,7 @@ def freeing_moves():
         with d.at(k):
             d.rect(tx, y, tw, 52, rx=8, fill=T.card, stroke=T.border_soft, sw=1)
             d.text(tx + 12, y + 18, pose, size=11.5, family="mono", weight=600,
-                   fill=T.red if k == S2 else T.sky)
+                   fill=T.sky)
             d.text(tx + 12, y + 37, ev, size=11.5, family="mono", fill=T.fg)
             d.text(tx + tw - 10, y + 18, why, size=10.5, fill=T.muted, anchor="end")
         RB[k] = BBox(tx, y, tx + tw, y + 52)
@@ -349,15 +351,17 @@ def freeing_moves():
     with d.only(S0):
         d.text(tx + tw / 2, 30 + 26, "(empty)", size=11.5, family="mono", fill=T.faint, anchor="middle")
     # rows that answer GetBlockers (or are written) in each step
-    for k, rk in ((S1, S1), (S2, S2), (S3, S1), (S3, S3), (S4, S4), (S5, S1), (S5, S3), (S6, S3), (S7, S2),
-                  (S8, S8)):
+    for k, rk in ((S1, S1), (S2, S1), (S2, S2), (S3, S1), (S3, S2), (S3, S3), (S4, S4), (S5, S1), (S5, S2),
+                  (S5, S3), (S6, S3), (S7, S2), (S8, S8)):
         with d.only(k):
             _hl(d, RB[rk], T.fg, pad=4)
-    d.text(tx, y + 12, "edges into e4 and e2", size=12.5, weight=600, fill=T.fg)
-    edges = [("e0 -> e4", "e4 claims B21, where e0 is recorded", S3),
+    d.text(tx, y + 12, "edges into e1, e4 and e2", size=12.5, weight=600, fill=T.fg)
+    edges = [("e0 -> e1", "e1's source B21, where e0 is recorded", S2),
+             ("e0 -> e4", "e4 claims B21, where e0 is recorded", S3),
+             ("e1 -> e4", "e4 claims B21, W41, W22, on e1's route", S3),
              ("e4 -> e2", "last move of the round, added directly", S4),
-             ("e0 -> e2", "e2's destination B21: e0 (and e4) recorded", S5),
-             ("e1 -> e2", "job expansion (same job), not occupancy", S7)]
+             ("e0 -> e2", "e2's destination B21: e0, e1, e4 recorded", S5),
+             ("e1 -> e2", "also from job expansion (same job)", S5)]
     y += 26
     for e, why, k in edges:
         with d.at(k):
@@ -365,20 +369,21 @@ def freeing_moves():
             d.text(tx + 92, y + 10, why, size=11.5, fill=T.fg2)
         y += 30
     cp = code_panel(d, 0, max(mb.y1, y) + 30, 1060, [
-        "// TrayDagWriter::OrderAfterPriorOccupants and the AddOccupant calls (tray_assignment.cpp), simplified:",
-        "TrayAssignmentState state {.working_state = ctx->initial_state, .occupancy_history = {collision_table_, motion_graph_}};",
+        "// TrayDagWriter::OrderAfterPriorOccupants and the AddOccupant calls (task_planning/tray_assignment/tray_assignment.cpp), simplified:",
+        "TrayAssignmentState state {.plan = CopyInputPlan(input), .working_state = input.initial_state, .occupancy_history = {...}};",
         "auto blockers_or = state.occupancy_history.GetBlockers(pose, collision_id);  // who used this space before? (or error)",
-        "for(const auto& blocker : blockers_or.value()) ctx.event_dag.AddDependency(blocker, event);  // must happen first",
+        "for(const auto& blocker : SortEventsByVertex(state.plan.event_dag, blockers_or.value()))  // in vertex order",
+        "  state.plan.event_dag.AddDependency(blocker, event);                       // must happen first",
         "state.occupancy_history.AddOccupant(pose, collision_id, event, /*lifted=*/true);    // remember this move too",
     ], title="the occupancy-to-edge pattern", size=11.5)
-    for k, (a, b) in {S0: (1, 1), S1: (4, 4), S2: (1, 1), S3: (2, 4), S4: (2, 4), S5: (2, 3), S6: (2, 3),
-                      S7: (1, 1), S8: (4, 4)}.items():
+    for k, (a, b) in {S0: (1, 1), S1: (5, 5), S2: (2, 5), S3: (2, 5), S4: (2, 5), S5: (2, 4), S6: (2, 4),
+                      S7: (1, 1), S8: (5, 5)}.items():
         with d.only(k):
             _hl_code(d, cp, a, b)
     frame(d, title="occupancy_history: turning shared space into dependencies",
           subtitle="Collision checks use the CollisionTable, so a pose \"collides\" if the two footprints overlap, "
                    "not only when node ids match. A move whose destination tray assignment fills in records "
-                   "nothing. Redundant edges are pruned later by RemoveRedundantEdges().",
+                   "the route its parking search found. Redundant edges are pruned later by RemoveRedundantEdges().",
           badge_key="yaml+hyp",
           legend=[("route", TRAY, "e2: T17 -> B21 (the root path)"), ("dashbox", TRAY, "vacated by an earlier event"),
                   ("ring", T.sky, "pose with recorded occupants"), ("ring", T.fg, "pose being queried")])
@@ -386,25 +391,26 @@ def freeing_moves():
 
 
 # --------------------------------------------------------------------------------------
-# 29 — AGV matching (BottleneckAssignment)
+# 29 — AGV matching (SolveBottleneckAssignment)
 # --------------------------------------------------------------------------------------
 
 @figure("29_agv_matching", "Matching AGVs to tray moves", DOC1)
 def agv_matching():
     d = Doc("29_agv_matching", "Matching AGVs to root tray moves",
-            "AssignAgvs builds an AGV-by-TrayMove cost table for the current root events and runs "
-            "BottleneckAssignment; infeasible pairs get no edge.")
-    S0 = d.step("One outer iteration of AssignAgvs: the root TrayMoves are e4 (T15 -> P19) and e1 (T21 -> "
-                "P23); the candidate AGVs are AGV-1, AGV-2 and AGV-3. The cost table is still empty.")
+            "MatchReadyTrayMoves builds an AGV-by-TrayMove cost table for the ready tray moves and runs "
+            "SolveBottleneckAssignment; infeasible pairs get no edge.")
+    S0 = d.step("One round of AssignAgvs (AssignReadyTrayMoves): the ready TrayMoves are e4 (T15 -> P19) and e1 "
+                "(T21 -> P23); the candidate AGVs are AGV-1, AGV-2 and AGV-3. The cost table is still empty.")
     S1 = d.step("ComputeAgvAssignmentCost(AGV-1, e4): AGV-1 drives from W26 to T15 on P15 and lifts it, about 41 s.")
     S2 = d.step("AGV-1 -> e1: AGV-1 drives to T21 in bay B21, about 48 s.")
     S3 = d.step("AGV-2 -> e4: AGV-2 at W18 is close to P15, about 19 s, the cheapest pair.")
     S4 = d.step("AGV-2 -> e1: AGV-2 drives to B21, about 36 s.")
     S5 = d.step("AGV-3 already carries T24, so the cost function returns nullopt for both moves and AGV-3 gets no edge.")
-    S6 = d.step("BottleneckAssignment minimises the largest cost used. With only edges <= 19 s (AGV-2/e4) it can match "
-                "one move, not two.")
-    S7 = d.step("Raise the limit to 36 s: AGV-2/e4 and AGV-2/e1 both need AGV-2, so still only one move can be matched.")
-    S8 = d.step("At 41 s, AGV-1/e4 joins and {AGV-1/e4, AGV-2/e1} matches both moves; the threshold is 41 s. The "
+    S6 = d.step("SolveBottleneckAssignment() minimises the largest cost used. It sorts the distinct costs (19, 36, 41, "
+                "48 s) and binary-searches them for the smallest at which the edges at or below it match every move. "
+                "First try, 41 s: with AGV-1/e4, AGV-2/e4 and AGV-2/e1 usable, both moves are matched.")
+    S7 = d.step("Next try, 36 s: AGV-2/e4 and AGV-2/e1 both need AGV-2, so only one move can be matched; 36 s is too low.")
+    S8 = d.step("So the threshold is 41 s, and the matching found at 41 s, {AGV-1/e4, AGV-2/e1}, is returned. The "
                 "cheaper total {AGV-2/e4 19 s, AGV-1/e1 48 s} loses because its worst pair is 48 s.")
     S9 = d.step("The matching goes to BuildAgvOrderDag(), which puts a matched AGV after any matched AGV standing on its "
                 "pickup; then each pair is expanded into AGV events (the green legs show the drives to the trays).")
@@ -457,7 +463,7 @@ def agv_matching():
         MB.append(event_box(d, mx, y, "TrayMove " + e, t, size=11.5, w=150))
     costs = {(0, 0): ("41 s", True, S1), (0, 1): ("48 s", False, S2), (1, 0): ("19 s", False, S3),
              (1, 1): ("36 s", True, S4)}
-    thresh = {S6: 19, S7: 36, S8: 41}
+    thresh = {S6: 41, S7: 36, S8: 41}
     for (i, j), (c, chosen, k) in costs.items():
         a, b = AB[i], MB[j]
         t = 0.30 if (i + j) % 2 == 0 else 0.70
@@ -471,7 +477,7 @@ def agv_matching():
         # edges inside the current threshold
         cost = int(c.split()[0])
         for st, th in thresh.items():
-            if cost <= th and not (chosen and st == S8):
+            if cost <= th and st != S8:
                 with d.only(st):
                     d.line(a.x1, a.cy, b.x0, b.cy, stroke=T.sky, sw=2.2, layer="edges")
         if chosen:
@@ -492,9 +498,9 @@ def agv_matching():
             d.text(gx, gy + i * 16, ln, size=11, fill=T.muted)
     # matching status line
     sy = gy + 50
-    status = {S6: ("threshold <= 19 s", T.sky, "usable: AGV-2/e4 -> max matching 1 of 2"),
-              S7: ("threshold <= 36 s", T.sky, "usable: AGV-2/e4, AGV-2/e1 (both AGV-2) -> 1 of 2"),
-              S8: ("threshold <= 41 s", AGV, "+ AGV-1/e4 -> {AGV-1/e4, AGV-2/e1}: 2 of 2"),
+    status = {S6: ("try <= 41 s", T.sky, "usable: AGV-1/e4, AGV-2/e4, AGV-2/e1 -> 2 of 2"),
+              S7: ("try <= 36 s", T.sky, "usable: AGV-2/e4, AGV-2/e1 (both AGV-2) -> 1 of 2"),
+              S8: ("threshold 41 s", AGV, "smallest feasible cost -> {AGV-1/e4, AGV-2/e1}: 2 of 2"),
               S9: ("matching", AGV, "{AGV-1/e4, AGV-2/e1}, threshold 41 s -> BuildAgvOrderDag()")}
     for k, (lab, col, txt) in status.items():
         with d.at(k, None if k == S9 else k):
@@ -504,22 +510,22 @@ def agv_matching():
         nb = note(d, gx, sy + 26, 1080 - gx,
                   "Bottleneck matching minimises the worst single cost. {AGV-1/e4 41 s, AGV-2/e1 36 s} wins with a "
                   "worst case of 41 s, although {AGV-2/e4 19 s, AGV-1/e1 48 s} has the lower total. busy_duration_by_agv "
-                  "starts at zero (a TODO), so work an AGV already has is not yet modelled.", title="What gets optimised", accent=T.amber)
+                  "starts at zero in every call, so work an AGV already has is not modelled.", title="What gets optimised", accent=T.amber)
     cp = code_panel(d, 0, max(mb.y1, nb.y1) + 30, 1080, [
-        "// Scheduler::AssignAgvs() (agv_assignment.cpp), one round, trimmed",
+        "// MatchReadyTrayMoves() (matching.cpp) and AssignReadyTrayMoves() (agv_assignment.cpp), one round, trimmed",
         "// cost(agv, move) = max(busy(agv) - earliest_start(move), 0) + travel(agv.pose -> pickup pose) + lift_up",
-        "const auto edge_costs = ComputeAgvAssignmentEdgeCosts(state, root_events, available_agv_ids);",
-        "// an AGV on a ready tray's node takes that move (AssignAgvsOnTrayNodes); the rest go to BottleneckAssignment",
-        "const auto root_event_by_agv_opt = MatchAgvsToTrayMoves(state.working_state, available_agv_ids, root_events, edge_costs);",
-        "auto agv_order_dag = BuildAgvOrderDag(root_event_by_agv, state.working_state);  // A first if A stands on B's pickup",
-    ], title="task_planner::BottleneckAssignment", size=11.5)
+        "const auto edge_costs = ComputeAssignmentEdgeCosts(services, state, assignable_agv_ids, ready_tray_moves);",
+        "// an AGV on a ready tray's node takes that move (MatchAgvsOnTrayNodes); the rest go to SolveBottleneckAssignment",
+        "const auto matching_or = SolveBottleneckAssignment({.agv_ids = ..., .tray_move_indices = ..., .edge_costs = ...});",
+        "const auto agv_order_dag_or = BuildAgvOrderDag(services, tray_move_by_agv, state.working_state);  // A first if A stands on B's pickup",
+    ], title="task_planning/agv_assignment: matching", size=11.5)
     for k in range(S1, S9 + 1):
         a, b = (1, 2) if k <= S5 else ((3, 4) if k <= S8 else (5, 5))
         with d.only(k):
             _hl_code(d, cp, a, b)
     frame(d, title="Matching AGVs to root tray moves",
-          subtitle="Each outer loop first applies every non-tray root, then matches AGVs to the TrayMoves that have no "
-                   "unassigned parents. AGVs trapped in a bay that is not READY_TO_RETRIEVE are skipped.",
+          subtitle="Each round first applies every non-tray root, then matches AGVs to the TrayMoves that have no "
+                   "unassigned parents. AGVs trapped in a bay that is not READY_TO_RETRIEVE get no cost.",
           badge_key="yaml+hyp",
           legend=[("route", AGV, "matched pair"), ("dash", T.faint, "feasible, not chosen"),
                   ("route", T.sky, "within the threshold"), ("box", TRAY, "root TrayMove"),
@@ -534,29 +540,30 @@ def agv_matching():
 @figure("30_agv_event_expansion", "What one AGV assignment adds", DOC1)
 def agv_expansion():
     d = Doc("30_agv_event_expansion", "What one AGV assignment adds to the DAG",
-            "Assigning AGV-1 to TrayMove e4 adds AgvMove(to tray), lift, sets agv_id on the TrayMove, and adds lower, "
+            "Assigning AGV-1 to TrayMove e4 adds the pickup move, lift, sets agv_id on the TrayMove, and adds lower, "
             "with four kinds of dependency edges.")
     S0 = d.step("Before: TrayMove e4 (T15: P15 -> P19) is a root of pending_events with no AGV yet. "
-                "BottleneckAssignment matched it to AGV-1.")
-    S1 = d.step("ScheduleAgvMoveToPickup() adds an AgvMove that drives AGV-1 from W26 to the tray pose P15 (it is skipped "
-                "when the AGV is already there).")
-    S2 = d.step("ScheduleAgvLiftChange(raising) adds an AgvMove that lifts T15 onto AGV-1, after the drive.")
+                "SolveBottleneckAssignment matched it to AGV-1.")
+    S1 = d.step("AddAgvPickupMove() adds an AgvMove that drives AGV-1 from W26 to the pickup pose on P15 "
+                "(ChoosePickupPose: AGV-1's heading if it is the tray's or its opposite, else the tray's). It is "
+                "skipped when the AGV already stands on P15 at such a heading.")
+    S2 = d.step("AddAgvLiftChange(RAISE) adds an AgvMove that lifts T15 onto AGV-1, after the drive.")
     S3 = d.step("SetAgvId(AGV-1) fills in the TrayMove itself: e4 now carries T15 to P19 on AGV-1, after the lift.")
-    S4 = d.step("ScheduleAgvLiftChange(lowering) adds the lower at P19, so AGV-1 is free again after e4.")
+    S4 = d.step("AddAgvLiftChange(LOWER) adds the lower at P19, so AGV-1 is free again after e4.")
     S5 = d.step("Incoming edge 1: AGV-1's previous event (last_event_by_agv[AGV-1], ChainAgvEvent) must finish before AGV-1 drives off: one chain "
                 "of events per AGV.")
-    S6 = d.step("Incoming edge 2: if a tray stands on AGV-1's navigation path, that tray's first move "
-                "(ctx->first_event_by_tray, OrderAfterTraysOnPath) must clear it first.")
+    S6 = d.step("Incoming edge 2: if a tray stands on AGV-1's route to the pickup pose, that tray's first move "
+                "(plan.first_event_by_tray, OrderPickupAfterBlockingTrays) must clear it first.")
     S7 = d.step("Incoming edge 3: OrderArrivalAfterPriorOccupant() makes AGV-1's arrival at P15 wait until the previous AGV on that "
                 "node has left.")
     S8 = d.step("Incoming edge 4: if agv_order_dag says another matched AGV (parent AGV-2) must go first, "
-                "its last_move_to_tray_event_by_agv[AGV-2] precedes AGV-1's drive.")
-    S9 = d.step("Finally the assignment's event_cost (travel + lift_up + carry + lift_down) is propagated to the "
+                "its last_pickup_move_by_agv[AGV-2] precedes AGV-1's drive.")
+    S9 = d.step("Finally the assignment's duration (travel + lift_up + carry + lift_down) is propagated to the "
                 "children (earliest_start_by_event) and added to busy_duration_by_agv[AGV-1].")
     W = 1060
     d.text(0, 0, "before", size=12.5, family="mono", weight=700, fill=T.muted)
     pre = event_box(d, 0, 16, "TrayMove e4", "T15: P15 -> P19   agv = ?", size=11.5)
-    d.text(pre.x1 + 30, pre.cy, "a root of pending_events, matched to AGV-1 by BottleneckAssignment", size=11.5,
+    d.text(pre.x1 + 30, pre.cy, "a root of pending_events, matched to AGV-1 by SolveBottleneckAssignment", size=11.5,
            fill=T.muted)
     with d.only(S0):
         _hl(d, pre, T.fg, pad=4)
@@ -564,10 +571,10 @@ def agv_expansion():
     d.text(0, y - 20, "after", size=12.5, family="mono", weight=700, fill=T.fg)
     bw = 210
     gx = 44
-    chain = [("AgvMove", "AGV-1: W26 -> P15", "ScheduleAgvMoveToPickup()"),
-             ("AgvMove", "AGV-1 lift", "ScheduleAgvLiftChange(true)"),
+    chain = [("AgvMove", "AGV-1: W26 -> P15", "AddAgvPickupMove()"),
+             ("AgvMove", "AGV-1 lift", "AddAgvLiftChange(RAISE)"),
              ("TrayMove e4", "T15 -> P19, agv = AGV-1", "SetAgvId(AGV-1)"),
-             ("AgvMove", "AGV-1 lower", "ScheduleAgvLiftChange(false)")]
+             ("AgvMove", "AGV-1 lower", "AddAgvLiftChange(LOWER)")]
     xs = [i * (bw + gx) for i in range(4)]
     B = []
     for i, ((k, t, sub), x) in enumerate(zip(chain, xs)):
@@ -583,9 +590,9 @@ def agv_expansion():
     src_y = y + 170
     kinds = [
         ("AGV-1's previous event", "last_event_by_agv[AGV-1]", AGV, 0, "chain per AGV"),
-        ("first move of a path tray", "ctx->first_event_by_tray[id]", TRAY, 0, "tray on AGV-1's nav path clears first"),
+        ("first move of a path tray", "plan.first_event_by_tray[id]", TRAY, 0, "tray on AGV-1's route clears first"),
         ("prior occupant of P15", "OrderArrivalAfterPriorOccupant()", T.sky, 0, "previous AGV must leave the node"),
-        ("parent AGV in agv_order_dag", "last_move_to_tray_event_by_agv", T.violet, 0, "collision order among matches"),
+        ("parent AGV in agv_order_dag", "last_pickup_move_by_agv", T.violet, 0, "collision order among matches"),
     ]
     for i, (name, code, col, tgt, why) in enumerate(kinds):
         x = i * (bw + gx)
@@ -607,7 +614,7 @@ def agv_expansion():
     # cost strip
     cy = src_y + 120
     with d.at(S9):
-        d.text(0, cy, "event_cost for this assignment", size=12.5, weight=600, fill=T.fg)
+        d.text(0, cy, "duration of this assignment", size=12.5, weight=600, fill=T.fg)
         parts = [("travel W26 -> P15", 0.34, AGV), ("lift_up", 0.10, T.violet), ("carry P15 -> P19", 0.42, TRAY),
                  ("lift_down", 0.10, T.violet)]
         x = 0
@@ -618,7 +625,8 @@ def agv_expansion():
             d.text(x + 10, cy + 29, lab, size=11, family="mono", fill=T.fg)
             x += w
         d.text(x + 10, cy + 29, "-> PropagateEarliestStartToChildren()", size=11.5, family="mono", fill=T.muted)
-        d.text(0, cy + 66, "ComputeTravelDuration() and ComputeAgvLiftDuration(); busy_duration_by_agv[AGV-1] += event_cost",
+        d.text(0, cy + 66, "ComputePathDuration() of the pickup path, ComputeTrayCarryDuration(), ComputeAgvLiftDuration(); "
+               "busy_duration_by_agv[AGV-1] += the sum",
                size=11, fill=T.muted)
     frame(d, title="What one AGV assignment adds to the DAG",
           subtitle="Matching only picks pairs; the loop that follows turns each pair into real events and wires them "
@@ -637,20 +645,21 @@ def path_repair():
     d = Doc("31_agv_path_repair", "Repairing AGV paths after assignment",
             "OrderAgvMovesAfterBlockingAgvs replays the DAG in topological order; if an AGV reposition is blocked only by "
             "another AGV's body, it gates the move on that AGV's next departure.")
-    S0 = d.step("AddNextMissingAgvMoveOrder() replays the DAG in topological order with exact AGV occupancy. At index k it "
+    S0 = d.step("FindNextMissingAgvMoveDependency() replays the DAG in topological order with exact AGV occupancy. At index k it "
                 "reaches the AgvMove that sends AGV-1 from W25 to W8.")
     S1 = d.step("Check 1: is AGV-1's path feasible when only AGV-1 itself is ignored? No: the path down past W13 is blocked, "
-                "so OrderAgvMoveAfterBlockerDeparture() continues.")
+                "so FindBlockingAgvDeparture() continues.")
     S2 = d.step("Check 2: ignoring every other AGV the path is clear, so the obstacle is an AGV, not a tray or a "
                 "disabled node.")
     S3 = d.step("Check 3: try each other AGV X and ignore only {AGV-1, X}. With X = AGV-2 the path clears: AGV-2, "
                 "parked on W13, is the blocker.")
     S4 = d.step("Check 4: FindAgvDepartureFromNode(AGV-2, W13) looks after index k for the event in which AGV-2 leaves "
                 "W13: AGV-2's AgvMove W13 -> P15 (dashed arrow).")
-    S5 = d.step("Check 5: AddDependency(departure, AGV-1's move), unless WouldCreateCycle() says it would form a cycle. AGV-1 now waits until "
-                "AGV-2 has left W13.")
-    S6 = d.step("The pass returns true (one edge added) and OrderAgvMovesAfterBlockingAgvs starts a fresh replay. It stops "
-                "when a full replay adds nothing, on an error, or after 256 passes.")
+    S5 = d.step("Check 5: the departure is returned unless WouldCreateCycle() says the edge would form a cycle or the "
+                "edge exists already (then the next AGV is tried); the caller adds the edge departure -> AGV-1's move. "
+                "AGV-1 now waits until AGV-2 has left W13.")
+    S6 = d.step("After one edge the order is stale, so OrderAgvMovesAfterBlockingAgvs starts a fresh replay. It stops "
+                "when a full replay finds nothing, on an error, or after 256 passes.")
     P1 = d.step("Playing the repaired order: AGV-2 departs first, driving from W13 into stall P15 under T15. W13 is "
                 "now free.")
     P2 = d.step("Only then AGV-1 drives its reposition W25 -> W22 -> W18 -> W13 -> W8, through the node AGV-2 has left.")
@@ -710,10 +719,10 @@ def path_repair():
         "feasible ignoring every other AGV?  yes -> an AGV is the problem",
         "for each other AGV X: feasible ignoring {AGV-1, X}?  -> X = AGV-2",
         "FindAgvDepartureFromNode(AGV-2, W13) after idx k",
-        "AddDependency(departure, move) unless it would form a cycle",
+        "edge departure -> move, unless it would form a cycle",
     ]
     yy = b.y1 + 34
-    d.text(rx, yy - 8, "OrderAgvMoveAfterBlockerDeparture(), in order", size=12, weight=600, fill=T.fg)
+    d.text(rx, yy - 8, "FindBlockingAgvDeparture(), in order", size=12, weight=600, fill=T.fg)
     for i, st in enumerate(steps, start=1):
         lines = wrap(st, rw - 30, 11.5, "mono")
         hgt = 16 * len(lines)
@@ -726,17 +735,18 @@ def path_repair():
                 d.text(rx + 26, yy + 14 + j * 16, ln, size=11.5, family="mono", fill=T.fg2)
         yy += hgt + 12
     cp = code_panel(d, 0, max(mb.y1, yy) + 24, 1060, [
-        "// Scheduler::OrderAgvMovesAfterBlockingAgvs(ctx): at the end of AssignAgvs(), before RemoveRedundantEdges()",
-        "for(size_t pass = 0; pass < kMaxAgvMoveOrderPasses; ++pass) {  // 256; a productive pass adds one edge",
-        "  const auto is_edge_added = AddNextMissingAgvMoveOrder(ctx);  // stdx::Expected<bool>",
-        "  if(!is_edge_added.has_value()) return error;                 // unsortable DAG or a failed replay",
-        "  if(!*is_edge_added) return {};                               // full replay needed no repair",
-        "}                                                              // cap hit: ValidateEventSequence is the backstop",
+        "// OrderAgvMovesAfterBlockingAgvs(services, initial_state, event_dag), move_ordering.cpp, trimmed",
+        "for(size_t pass = 0; pass < kMaxAgvMoveOrderingPasses; ++pass) {  // 256; each pass adds at most one edge",
+        "  const auto missing_dependency_or = FindNextMissingAgvMoveDependency(services, initial_state, event_dag);",
+        "  if(!missing_dependency_or.has_value()) return error;      // unsortable DAG or a failed replay",
+        "  if(!missing_dependency_or->has_value()) return event_dag;  // full replay needed no repair",
+        "  event_dag.AddDependency(departure, agv_move);              // then replay again",
+        "}                                                            // cap hit: ValidateEventSequence is the backstop",
     ], title="why a separate pass", size=11.5)
     with d.at(S0, S5):
         _hl_code(d, cp, 2)
     with d.only(S6):
-        _hl_code(d, cp, 1, 5)
+        _hl_code(d, cp, 1, 6)
     frame(d, title="Repairing AGV paths after assignment",
           subtitle="AssignAgvs orders events by its own serial assignment loop, which can differ from the final "
                    "topological order. This pass replays the real order, where AGV occupancy is exact, and adds one "

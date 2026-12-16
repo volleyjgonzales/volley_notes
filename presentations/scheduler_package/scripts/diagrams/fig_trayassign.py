@@ -56,8 +56,9 @@ def assign_tray_id():
         "Take the tray on the node the search reached. ChooseEmptyTray changes nothing: it only reads the state.",
         "Avoid a pointless rotation: if the tray already sits on the same axis as the destination heading, the "
         "chosen destination keeps the tray's heading.",
-        "Return the choice as a plain TrayChoice. AssignTrays writes it into the existing event (no event or edge "
-        "is added) and runs the blocking-tray loop for it like any other complete move.",
+        "Return the choice as a plain TrayChoice. AssignTrays writes it into its copy of the event (made by "
+        "CopyInputPlan on entry; no event or edge is added) and runs the blocking-tray loop for it like any other "
+        "complete move.",
     ]
 
     def draw(d, m, sc):
@@ -125,11 +126,11 @@ def assign_tray_id():
                        bg=T.bg_deep, border=T.sky)
 
     return job_figure(
-        "55_assign_tray_id_empty", heading="ChooseEmptyTray: which empty tray?",
+        "55_assign_tray_id_empty", code_header="code (tray assignment)", heading="ChooseEmptyTray: which empty tray?",
         subtitle="A READY_FOR_INSERT job asked for 'an empty tray into bay B21' without saying which. This free "
                  "function searches outward from the bay for the nearest tray without a payload and returns it; "
                  "the caller writes it into the event.",
-        req=[("call", "ChooseEmptyTray(services_, state.working_state,\n  move->GetDestination().value())"),
+        req=[("call", "ChooseEmptyTray(services, state.working_state,\n  move->GetDestination().value())"),
              ("services", "const GarageServices&: graph, collisions, costs, layout"),
              ("state", "const DiscreteGarageState&: the garage after all earlier events"),
              ("destination", "GaragePose {node_id: 21, heading: -90}, from the TrayMove"),
@@ -139,12 +140,12 @@ def assign_tray_id():
         request_title="Input", region="qa", draw_map=draw,
         map_caption="search from B21 outward; numbers = order the nodes are reached (illustrative)",
         events=[("TrayMove", "tray_id ? -> {node_id: 21, heading: -90}", 0, "optional", "before: tray id blank"),
-                ("TrayMove", "tray_id 23: P23 -> {node_id: 21, heading: 90}", 0, "solid", "after: the same event object, tray id and heading set")],
+                ("TrayMove", "tray_id 23: P23 -> {node_id: 21, heading: 90}", 0, "solid", "after: the plan's copy of the event, tray id and heading set")],
         edges=[],
         events_title="The event, before and after", events_sub="no events or edges are added by this helper",
         steps=[
             ("// AssignTrays\nif(!move->GetDestination()) return Unexpected(\n  \"Can't resolve a tray move with no tray id or dest\");\n"
-             "choice_or = ChooseEmptyTray(services_, ..., dest)",
+             "choice_or = ChooseEmptyTray(services, ..., dest)",
              "dest = {node_id: 21, heading: -90}, the bay's inbound pose (heading 90, faces_reciprocal: true).", "call", "call"),
             ("motion_graph.GetVertexFromPose(dest)\n  else Unexpected(\"Tray pose does not\n  exist in garage graph\")",
              "The vertex for {node_id: 21, heading: -90} exists.", "start = B21", "ok"),
@@ -185,11 +186,11 @@ def assign_tray_id():
 @figure("56_assign_dest_untargeted", "AssignDestinationAndUnblockingMoves", DOC1)
 def assign_dest():
     GENERAL["56_assign_dest_untargeted"] = [
-        "A move without a destination must at least name its tray, and that tray must exist in the current "
-        "garage.",
+        "A move without a destination names its tray (a move without one got it from ChooseEmptyTray first), "
+        "and that tray must exist in the current garage.",
         "Build the ParkingRequest: a tray with a car must end at a heading that allows a fast retrieve later; AGVs "
         "with moves still ahead in the DAG may not be evicted. The hooks lend the free-charger search and the "
-        "eviction-order check, which need the plan context.",
+        "eviction-order check, which need the stage's input (the AGV keep-out mask) and its plan's DAG.",
         "Ask the free function ChooseTrayParkingPlan for a plan. It calls FindTrayParkingPlan; steps 4 to 7 happen "
         "inside that, on a private copy of the garage.",
         "Search outward from the tray for the cheapest free parking node. The search may path through other "
@@ -201,15 +202,17 @@ def assign_dest():
         "Record the blocker's move as a PlannedTrayMove and apply it to the private copy, so the next search sees "
         "the new layout.",
         "Search again for the root tray. Repeat until a spot with nothing in the way is found, or fail. A waypoint "
-        "destination would make ChooseTrayParkingPlan try to evict parked AGVs; P23 is a stall, so it does not.",
+        "destination would make ChooseTrayParkingPlan try to evict parked AGVs, and so would a stall that parked AGVs "
+        "keep out of reach; P23 is a stall reachable past every AGV, so neither applies.",
         "ChooseTrayParkingPlan sets the parking heading (ResolveTrayParkingPose: an empty tray keeps its axis, a "
         "loaded tray takes the retrieval heading) and returns the plain plan. The caller writes the destination "
-        "into the existing event.",
-        "TrayDagWriter::EmitMoveChain turns the planned moves into events: apply each, add it to the DAG, chain "
+        "into the plan's copy of the event.",
+        "TrayDagWriter::EmitMoveChain turns the planned moves into events: apply each, add it to the plan's DAG, chain "
         "them in order and per tray, order each after earlier occupants of its occupied poses and record them "
         "and its source in occupancy_history.",
-        "CommitRootMove applies the root move, makes it wait for the last planned move and chains it per tray. It "
-        "records nothing in occupancy_history and is ordered after no earlier occupant.",
+        "CommitRootMove orders the root move after the earlier occupants of its destination and source, records "
+        "its source and the plan's route in occupancy_history, applies it, makes it wait for the last planned move "
+        "and chains it per tray.",
         "Return. AssignTrays skips its main blocking-tray loop for this event (continue), because its "
         "blockers were handled here.",
     ]
@@ -290,15 +293,16 @@ def assign_dest():
                        bg=T.bg_deep, border=T.fg2)
 
     return job_figure(
-        "56_assign_dest_untargeted", heading="AssignDestinationAndUnblockingMoves: where should this tray go?",
-        subtitle="A RETRIEVE job planned 'empty tray T21 out of bay B21' without saying where. This Scheduler "
-                 "method asks the tray_assignment module for a parking plan, which may first move other trays out "
-                 "of the way, then turns the plan into events.",
-        req=[("call", "AssignDestinationAndUnblockingMoves(ctx, state, event)"),
-             ("event", "const std::shared_ptr<ScheduleEvent>&: TrayMove tray 21, dest ?"),
+        "56_assign_dest_untargeted", code_header="code (tray assignment)", heading="AssignDestinationAndUnblockingMoves: where should this tray go?",
+        subtitle="A RETRIEVE job planned 'empty tray T21 out of bay B21' without saying where. This file-local "
+                 "function of tray_assignment.cpp asks the module for a parking plan, which may first move other "
+                 "trays out of the way, then turns the plan into events in the stage's copy of the DAG.",
+        req=[("call", "AssignDestinationAndUnblockingMoves(services, input,\n  state, move, logger)"),
+             ("move", "const std::shared_ptr<TrayMove>&: the plan's copy,\n  tray 21, dest ?"),
              ("", "  (created by ExpandRetrieveJob)"),
-             ("ctx", "PlanContextSPtr: event_dag, first_event_by_tray,\n  agv_evictions are CHANGED"),
+             ("input", "const Input&: unevictable_agvs, keep_out_masks"),
              ("state", "TrayAssignmentState&: CHANGED"),
+             ("", "  .plan: event_dag, first_event_by_tray,\n  agv_evictions, last_event_by_entity"),
              ("", "  .working_state: moves are applied"),
              ("", "  .occupancy_history: who used which pose"),
              ("", "  .last_event_by_tray: per-tray chain"),
@@ -312,13 +316,13 @@ def assign_dest():
         events_title="The DAG, before and after",
         events_sub="one new event and one new edge (plus any occupancy edges)",
         steps=[
-            ("if(!move->GetTrayId()) fail;\ntray_opt = working_state.GetTray(*move->GetTrayId())",
+            ("tray_id = move->GetTrayId().value();\ntray_opt = state.working_state.GetTray(tray_id)",
              "T21 is in B21.", "passes", "ok"),
             ("request = ParkingRequest{.tray_id = 21,\n  .unevictable_agvs = AGVs with pending moves,\n"
              "  .is_retrieval_heading_enforced = has payload};\nhooks = {free_chargers_fn, eviction_order_check_fn}",
              "T21 is empty, so the retrieval heading is not enforced. is_waypoint_stash_allowed keeps its default, "
              "true.", "request", "ok"),
-            ("plan_or = ChooseTrayParkingPlan(services_,\n  state.working_state, request, hooks)\n"
+            ("parking_plan_or = ChooseTrayParkingPlan(services,\n  state.working_state, request, hooks)\n"
              "  -> FindTrayParkingPlan(services, state, request)",
              "Both are free functions in the tray_assignment module.", "call", "call"),
             ("FindDestinationForRootTray(services, working_state,\n  request, collision_id)   // tier 1 first",
@@ -331,18 +335,20 @@ def assign_dest():
              "ApplyTrayMove(private copy, blocker_move);\nrequired_moves.push_back(blocker_move)",
              "P23 is free in the private copy.", "recorded", "ok"),
             ("loop: FindDestinationForRootTray(...) again\n  no blocking trays -> return TrayParkingPlan{\n"
-             "  P23, required_moves}; not a waypoint: no eviction",
-             "The best spot is now P23, with nothing in the way.", "dest = P23", "ok"),
+             "  P23, route, required_moves}; not a waypoint and\n  reachable (AreTrayMovesReachable): no eviction",
+             "The best spot is now P23, with nothing in the way. The plan carries the route the search found.",
+             "dest = P23", "ok"),
             ("plan.destination = ResolveTrayParkingPose(...);\n// AssignDestinationAndUnblockingMoves:\n"
-             "move->SetDestination(plan.destination)",
+             "move->SetDestination(parking_plan.destination)",
              "T21 is empty: it keeps its axis. T21 faces 90 and so does P23.", "dest set", "event"),
-            ("writer.EmitMoveChain(plan.tray_moves, job_index,\n  agv_moves, ChainKind::PARKING_PLAN)\n"
+            ("writer.EmitMoveChain(parking_plan.tray_moves, job_index,\n  agv_moves, ChainKind::PARKING_PLAN)\n"
              "  // apply, AddEvent, chain, ChainTrayEvent,\n  // OrderAfterPriorOccupants + AddOccupant",
-             "Adds event 2, T23: P23 -> P24. first_event_by_tray[23] = event 2.", "adds 1 event", "event"),
-            ("writer.CommitRootMove(event, 21, std::nullopt,\n  {last planned move})\n"
-             "  // apply, AddDependency, ChainTrayEvent",
-             "Edge event 2 -> event 3: T23 must be gone before T21 arrives. No occupancy recorded for event 3.",
-             "adds 1 edge", "event"),
+             "Adds event 2, T23: P23 -> P24. plan.first_event_by_tray[23] = event 2.", "adds 1 event", "event"),
+            ("writer.CommitRootMove(event, 21, root_occupancy,\n  {last planned move})\n"
+             "  // occupancy edges and records, apply,\n  // AddDependency, ChainTrayEvent",
+             "Edge event 2 -> event 3: T23 must be gone before T21 arrives. Event 3 also waits for earlier "
+             "occupants of P23 and B21, and records B21 and its route to P23.",
+             "adds edges", "event"),
             ("return {};   // AssignTrays: continue", "The main blocking-tray loop is skipped "
              "for this event.", "success", "ok"),
         ],
@@ -351,7 +357,7 @@ def assign_dest():
                 "and the root tray takes its place.", T.green),
                ("Plan, then write", "Steps 3 to 7 only read: FindTrayParkingPlan works on its own copy and returns "
                 "plain data. Step 8 writes the destination into the event; steps 9 and 10 apply the same moves to "
-                "the caller's working_state and write the DAG.",
+                "the stage's working_state and write the stage's copy of the DAG.",
                 T.sky),
                ("Waypoint stash", "If no parking spot is reachable at all, tier 2 may return a waypoint (T9 on W25 "
                 "is such a leftover); ChooseTrayParkingPlan then tries to evict parked AGVs to chargers first. A "

@@ -1,7 +1,9 @@
 """Architecture figures of the stakeholder deck (deck/figures/a*.svg), in the card style of the SW2-1350 design
 document (docstyle.py): no title block, no legend frame; the slide carries the title.
 
-Facts are those of the scheduler with PR #1130 (714d05a86, 2026-12-05) unless a figure says otherwise.
+Facts are those of the scheduler on volley main at 067f83ae5 (2026-12-16: PR #1153, tray assignment as a module
+that returns its plan, merged; checked on 2026-12-16) unless a figure says otherwise. a03 compares the class with
+main a468657f (2026-11-05); a07 compares tray assignment before PR #1153 (main b9654263d) with main.
 
 Run:  python3 scripts/diagrams/fig_deck_arch.py   (writes deck/figures/a*.svg, then the light-theme map)
 """
@@ -18,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "deck" / "figures"
 
 C_DONE = T.green        # already a free function / merged
-C_FOCUS = T.sky         # in scope of the next tickets, or proposed
+C_FOCUS = T.sky         # in scope of the next tickets, or proposed; the stage still in the class
 C_CTX = T.violet        # the per-call plan
 C_BAD = T.red           # a problem: an undeclared write
 C_OLD = T.faint         # the earlier state
@@ -66,37 +68,36 @@ def a01_system_context() -> Doc:
 # a02: what is still in the class
 # --------------------------------------------------------------------------------------------------------------
 def a02_current_structure() -> Doc:
-    d = Doc("a02_current_structure", "The two assignment stages share the class and the plan",
-            "AssignTrays and AssignAgvs are Scheduler members that edit the shared PlanContext in place.")
+    d = Doc("a02_current_structure", "Only the action graph still shares the class",
+            "The three task planning stages are free functions that return a plan; Plan() stores it, after "
+            "checking the assignment stages' plans. BuildActionGraph is the last stage that is a Scheduler member.")
     x, w = 40, 330
-    plan = box(d, x, 52, w, "Plan()", "128 lines. Builds the context and runs the stages in order.",
-               accent=T.fg2, title_family="mono")
-    tray = box(d, x, plan.y1 + 16, w, "AssignTrays(ctx)", "113 lines and 2 helpers. The searches and decisions "
-               "are in the module; this loop writes the plan.", accent=C_FOCUS, fill=soft(C_FOCUS),
-               title_family="mono")
-    agv = box(d, x, tray.y1 + 16, w, "AssignAgvs(ctx)", "109 lines and 21 helpers: matching, cost estimates, "
-              "path repair and lift ordering.", accent=C_FOCUS, fill=soft(C_FOCUS), title_family="mono")
-    mem = box(d, x, agv.y1 + 16, w, "Long-lived members", None, accent=T.border,
+    plan = box(d, x, 52, w, "Plan()", "143 lines. Builds the context, runs the stages in order and stores "
+               "each assigned plan.", accent=T.fg2, title_family="mono")
+    agb = box(d, x, plan.y1 + 16, w, "BuildActionGraph(ctx, ...)", "Stage 5, the only stage that is still a "
+              "member. It reads the plan and builds the response.", accent=C_FOCUS, fill=soft(C_FOCUS),
+              title_family="mono")
+    mem = box(d, x, agb.y1 + 16, w, "Long-lived members", None, accent=T.border,
               code=["layout_, motion_graph_,", "collision_table_, cost_model_"])
     group(d, x - 20, 20, w + 40, mem.y1 + 18 - 20, "class Scheduler")
 
     cx_, cw = 520, 380
-    out = box(d, cx_, 20, cw, "Already outside the class", "Job expansion, validation, motion planning and the "
-              "shared helpers are free functions over GarageServices (PR #1130).", accent=C_DONE,
-              fill=soft(C_DONE))
-    ctx = box(d, cx_, tray.y0 - 4, cw, "PlanContext", "One per Plan() call, passed as a shared pointer.",
+    out = box(d, cx_, 20, cw, "Outside the class", "Job expansion, tray assignment, AGV assignment, validation, "
+              "motion planning and the shared helpers are free functions over GarageServices (tray assignment "
+              "since PR #1153).", accent=C_DONE, fill=soft(C_DONE))
+    ctx = box(d, cx_, out.y1 + 24, cw, "PlanContext", "One per Plan() call, owned by Plan().",
               accent=C_CTX, title_family="mono",
               code=["event_dag and its events", "first_event_by_tray", "agv_evictions",
                     "last_event_by_entity", "scheduled_jobs"])
     mid = (x + w + cx_) / 2
-    arrow(d, [(tray.x1, tray.cy), (mid - 14, tray.cy), (mid - 14, ctx.y0 + 40), (ctx.x0, ctx.y0 + 40)],
-          color=C_BAD)
-    arrow(d, [(agv.x1, agv.cy), (mid + 14, agv.cy), (mid + 14, ctx.y0 + 84), (ctx.x0, ctx.y0 + 84)],
-          color=C_BAD)
-    d.text(mid, tray.y0 - 12, "writes in place", size=11.5, family="mono", fill=C_BAD, anchor="middle")
-    box(d, cx_, ctx.y1 + 16, cw, "Not visible in a signature", "Both stages add events and edges, and set "
-        "fields on events that already exist: the tray and destination of a move, then its AGV. A failure "
-        "halfway leaves the plan half-edited.", accent=C_BAD, fill=soft(C_BAD, 0.07))
+    arrow(d, [(plan.x1, plan.cy), (ctx.x0, plan.cy)], color=C_DONE)
+    d.text(mid + 10, plan.y0 - 12, "StoreAssignedPlan", size=11.5, family="mono", fill=C_DONE, anchor="middle")
+    arrow(d, [(agb.x1, agb.cy), (ctx.x0, agb.cy)], color=T.fg2)
+    d.text(mid, agb.y1 + 16, "shared pointer", size=11.5, family="mono", fill=T.muted, anchor="middle")
+    box(d, cx_, ctx.y1 + 16, cw, "Stated in the signatures", "ExpandJob takes a const context and returns the "
+        "expanded one. Each assignment stage reads a const Input built by MakeInput and returns an "
+        "AssignedPlan, which StoreAssignedPlan checks and writes into the context. A failure leaves it untouched.",
+        accent=C_DONE, fill=soft(C_DONE, 0.07))
     return d
 
 
@@ -105,10 +106,10 @@ def a02_current_structure() -> Doc:
 # --------------------------------------------------------------------------------------------------------------
 def a03_scheduler_today() -> Doc:
     d = Doc("a03_scheduler_today", "Scheduler member functions by responsibility",
-            "main a468657f (2026-11-05) against the branch of PR #1130.")
+            "main a468657f (2026-11-05) against main 067f83ae5 (2026-12-16).")
     rows = [("Job expansion", 20, 0, "moved out: free functions"),
-            ("Tray assignment", 12, 3, "the loop and two helpers"),
-            ("AGV assignment", 22, 22, "untouched"),
+            ("Tray assignment", 12, 0, "moved out: free functions"),
+            ("AGV assignment", 22, 0, "moved out: free functions"),
             ("Orchestration, checks", 6, 2, "Plan, PrintDagIfEnabled"),
             ("Motion planning, response", 2, 1, "BuildActionGraph"),
             ("Services, config, accessors", 12, 9, "")]
@@ -122,7 +123,7 @@ def a03_scheduler_today() -> Doc:
         d.line(xs(k), y - 6, xs(k), y + len(rows) * 48, stroke=T.grid, sw=1, layer="bg")
         d.text(xs(k), y + len(rows) * 48 + 14, str(k), size=11, family="mono", fill=T.muted, anchor="middle")
     for name, before, now, what in rows:
-        focus = name in ("Tray assignment", "AGV assignment")
+        focus = name == "Motion planning, response"
         d.text(x0 - 14, y + 18, name, size=12.5, weight=600 if focus else 400, fill=T.fg if focus else T.fg2,
                anchor="end")
         for j, (v, col) in enumerate([(before, C_OLD), (now, C_FOCUS if focus else T.muted)]):
@@ -137,7 +138,7 @@ def a03_scheduler_today() -> Doc:
     d.text(x0 - 14, y + 14, "member functions", size=11, fill=T.muted, anchor="end")
     legend_block(d, 20, y + 40, x0 + width + 40 - 20,
                  [("fill", C_OLD, "main a468657f, 2026-11-05: 74"),
-                  ("fill", C_FOCUS, "with PR #1130: 37 (accent: still to extract)")], title=None)
+                  ("fill", C_FOCUS, "main 067f83ae5, 2026-12-16: 12 (accent: the stage still in the class)")], title=None)
 
     mx, mw = 710, 300
     a = box(d, mx, 30, mw, "Fixed per site, built once", None, accent=T.border,
@@ -146,9 +147,9 @@ def a03_scheduler_today() -> Doc:
             code=["target_insert_ready_bay_fraction_", "is_cost_audit_enabled_", "is_dag_printing_enabled_"])
     c = box(d, mx, b.y1 + 12, mw, "Infrastructure", None, accent=T.border,
             code=["logger_, garage_request_callbacks_"])
-    box(d, mx, c.y1 + 12, mw, "Per-call state is not a member", "One PlanContext per Plan(). The two "
-        "assignment stages still receive it as a shared pointer and modify it in place.", accent=C_CTX,
-        fill=soft(C_CTX, 0.08))
+    box(d, mx, c.y1 + 12, mw, "Per-call state is not a member", "One PlanContext per Plan(). The task planning "
+        "stages read it as const input and return a plan that Plan() stores; only the action graph still "
+        "receives it as a shared pointer.", accent=C_CTX, fill=soft(C_CTX, 0.08))
     heading(d, mx, 16, "The ten members, by lifetime")
     return d
 
@@ -160,12 +161,12 @@ def a04_target_pipeline() -> Doc:
     d = Doc("a04_target_pipeline", "Plan() as an orchestrator of replaceable stages",
             "Each stage reads its arguments and returns a value; Plan() passes it on.")
     x0, w, gap = 20, 168, 26
-    stages = [("ExpandJob", "A const plan and a job in, the expanded plan out.", C_DONE, "PR #1130"),
-              ("AssignTrays", "An input in, an assigned plan out: trays and destinations chosen.", C_FOCUS,
-               "proposed"),
-              ("AssignAgvs", "An input in, an assigned plan out: an AGV on every tray move.", C_FOCUS,
-               "proposed"),
-              ("PlanMotions", "A const plan in, timed trajectories out.", C_DONE, "PR #1130"),
+    stages = [("ExpandJob", "A const plan and a job in, the expanded plan out.", C_DONE, "main · PR #1130"),
+              ("AssignTrays", "An input in, an assigned plan out: trays and destinations chosen.", C_DONE,
+               "main · PR #1153"),
+              ("AssignAgvs", "An input in, an assigned plan out: an AGV on every tray move.", C_DONE,
+               "main · PR #1143"),
+              ("PlanMotions", "A const plan in, timed trajectories out.", C_DONE, "main · PR #1130"),
               ("BuildActionGraph", "The plan and trajectories in, the actions out.", T.fg2,
                "Scheduler member")]
     total = len(stages) * w + (len(stages) - 1) * gap
@@ -189,9 +190,9 @@ def a04_target_pipeline() -> Doc:
         arrow(d, [(a.x1, a.cy), (b.x0, b.cy)], color=T.fg2)
 
     ly = sy + hh + 44
-    later = box(d, boxes[1].x0, ly, boxes[2].x1 - boxes[1].x0, "Later: a Solver interface",
-                "A virtual Solve with the same signature, chosen at construction, once a second solver exists. "
-                "Substitute it, run the benchmark set, compare.", accent=C_LATER, dash="6 4")
+    later = box(d, boxes[1].x0, ly, boxes[2].x1 - boxes[1].x0, "Next: a solver interface",
+                "Solvers with the same signature, chosen at construction (SW2-1461, in progress on a branch, "
+                "not merged). Substitute one, run the benchmark set, compare.", accent=C_LATER, dash="6 4")
     for bx in boxes[1:3]:
         d.line(bx.cx, bx.y1 + 24, bx.cx, later.y0, stroke=C_LATER, sw=1.4, dash="6 4", layer="edges")
     box(d, x0, ly, w, "GarageServices", "Layout, motion graph, collision table, cost model. Long-lived and "
@@ -218,7 +219,7 @@ def a05_dependencies() -> Doc:
     sy = plan.y1 + 44
     stage = []
     for i, name in enumerate(names):
-        focus = name in ("tray_assignment", "agv_assignment")
+        focus = name == "action_graph"
         stage.append(box(d, x0 + i * (w + gap), sy, w, name, None, accent=C_FOCUS if focus else T.border,
                          title_family="mono", title_size=11, fill=soft(C_FOCUS) if focus else None))
     d.text(x0 + total, sy - 12, "no stage includes another stage's headers", size=11, fill=T.muted, anchor="end")
@@ -240,7 +241,7 @@ def a05_dependencies() -> Doc:
 def a06_parity() -> Doc:
     d = Doc("a06_parity", "Verifying behavioural parity", "Each scenario file holds a recorded output; the "
             "refactored code must reproduce it.")
-    src = box(d, 20, 70, 220, "Scenario files", "A garage state and a request, in YAML: 104 scenarios over 103 initial states.",
+    src = box(d, 20, 70, 220, "Scenario files", "A garage state and a request, in YAML: 106 scenarios over 105 initial states.",
               accent=T.fg2, num=1)
     rec = box(d, 330, 20, 250, "Recorded output", "Stored in each scenario file.", accent=T.border, num=2)
     new = box(d, 330, rec.y1 + 40, 250, "Refactored branch", "The same test, through the new functions.",
@@ -258,48 +259,50 @@ def a06_parity() -> Doc:
 
 
 # --------------------------------------------------------------------------------------------------------------
-# a07: tray assignment data flow, today and proposed
+# a07: tray assignment data flow, before PR #1153 and on main
 # --------------------------------------------------------------------------------------------------------------
 def a07_tray_dataflow() -> Doc:
-    d = Doc("a07_tray_dataflow", "Tray assignment data flow, today and proposed",
-            "Today AssignTrays writes the context throughout its loop. Proposed: it works on a private copy "
-            "and returns it.")
+    d = Doc("a07_tray_dataflow", "Tray assignment data flow, before PR #1153 and on main",
+            "Before, AssignTrays wrote the context throughout its loop. On main it works on a private copy, "
+            "returns it, and Plan() checks it before storing it.")
     ctx_code = ["initial_state", "event_dag", "first_event_by_tray", "agv_evictions",
                 "last_event_by_entity"]
-    # today
+    # before
     y0 = 20
     c1 = box(d, 40, y0 + 34, 220, "PlanContext", "Owned by Plan().", accent=C_CTX, title_family="mono",
              code=ctx_code)
-    s1 = box(d, 420, y0 + 34, 280, "AssignTrays(ctx)", "A Scheduler member. Its loop walks the DAG and decides "
-             "through the module's pure functions.", accent=T.fg2, title_family="mono")
+    s1 = box(d, 420, y0 + 34, 280, "AssignTrays(ctx)", "A Scheduler member. Its loop walked the DAG and decided "
+             "through the module's pure functions.", accent=C_OLD, title_family="mono")
     arrow(d, [(c1.x1, c1.y0 + 30), (s1.x0, c1.y0 + 30)], color=C_CTX, label="shared pointer",
           label_at=((c1.x1 + s1.x0) / 2, c1.y0 + 16))
     arrow(d, [(s1.x0, c1.y0 + 70), (c1.x1, c1.y0 + 70)], color=C_BAD, label="writes during the loop",
           label_at=((c1.x1 + s1.x0) / 2, c1.y0 + 86))
-    n1 = box(d, 760, y0 + 34, 250, "Writes are spread out", "New events and edges, the tray and destination of "
-             "existing moves, and three context maps. A failure halfway leaves the context half-edited.",
+    n1 = box(d, 760, y0 + 34, 250, "Writes were spread out", "New events and edges, the tray and destination of "
+             "existing moves, and three context maps. A failure halfway left the context half-edited.",
              accent=C_BAD, fill=soft(C_BAD, 0.07))
-    g1 = group(d, 20, y0, 1010, max(c1.y1, s1.y1, n1.y1) + 18 - y0, "today")
+    g1 = group(d, 20, y0, 1010, max(c1.y1, s1.y1, n1.y1) + 18 - y0, "before PR #1153 (main b9654263d)")
 
-    # proposed
+    # on main
     y1 = g1.y1 + 26
     c2 = box(d, 40, y1 + 34, 220, "PlanContext", "Owned by Plan(). The same before and after the call.",
              accent=C_CTX, title_family="mono", code=ctx_code)
-    s2 = box(d, 350, y1 + 34, 300, "AssignTrays(services, input)", "A free function. It copies the DAG, clones "
-             "the tray moves it may change, and runs today's loop on that private copy.", accent=C_FOCUS,
-             fill=soft(C_FOCUS), title_family="mono", num=2,
+    s2 = box(d, 350, y1 + 34, 300, "AssignTrays(services, input, logger)", "A free function in the "
+             "tray_assignment library. It copies the DAG, clones every tray move, and runs the loop on that "
+             "private copy.", accent=C_DONE, fill=soft(C_DONE), title_family="mono", num=2,
              code=["ChooseEmptyTray, PlanRootMove,", "ChooseTrayParkingPlan, ..."])
     r2 = box(d, 730, y1 + 34, 280, "AssignedPlan", "Returned by value.", accent=C_DONE, fill=soft(C_DONE),
-             title_family="mono", num=3, code=["event_dag", "first_event_by_tray", "agv_evictions"])
+             title_family="mono", num=3, code=["event_dag", "first_event_by_tray", "agv_evictions",
+                                               "last_event_by_entity", "cloned_event_by_input_event"])
     arrow(d, [(c2.x1, c2.y0 + 40), (s2.x0, c2.y0 + 40)], color=C_CTX, label="Input",
           label_at=((c2.x1 + s2.x0) / 2, c2.y0 + 26))
     d.text((c2.x1 + s2.x0) / 2, c2.y0 + 56, "const", size=11, fill=T.muted, anchor="middle")
     arrow(d, [(s2.x1, r2.y0 + 40), (r2.x0, r2.y0 + 40)], color=C_DONE)
-    nxt = box(d, 730, max(r2.y1, s2.y1) + 22, 280, "Plan() passes it to AGV assignment",
-              "On an error every job fails, and nothing was written.", accent=T.border)
+    nxt = box(d, 730, max(r2.y1, s2.y1) + 22, 280, "StoreAssignedPlan checks, then stores",
+              "Every input event and dependency must still be there, and the maps must point into the plan. "
+              "On an error every job fails, and the context is untouched.", accent=T.border, num=4)
     arrow(d, [(r2.cx, r2.y1), (r2.cx, nxt.y0)], color=C_DONE)
-    d.text(c2.x0, nxt.cy, "1  Plan() builds a read-only Input from the context.", size=11.5, fill=T.fg2)
-    group(d, 20, y1, 1010, nxt.y1 + 18 - y1, "proposed", color=T.tint(C_FOCUS, 0.5, T.bg))
+    d.text(c2.x0, nxt.cy, "1  MakeInput builds a read-only Input from the context.", size=11.5, fill=T.fg2)
+    group(d, 20, y1, 1010, nxt.y1 + 18 - y1, "on main since PR #1153", color=T.tint(C_DONE, 0.5, T.bg))
     return d
 
 

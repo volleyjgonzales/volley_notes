@@ -51,7 +51,6 @@ include/
     scenario_runner.hpp
     sim_clients.hpp
     sim_clock_ros.hpp
-    sim_msgs.hpp
     simulator.hpp
     tray.hpp
 scripts/
@@ -84,11 +83,21 @@ This section contains the contents of the repository's files.
 #include <bay/doors_interface_base.hpp>
 #include <bay/garage_door_ros.hpp>
 #include <bay/sim/garage_door_sim.hpp>
+#include <bay_interfaces/msg/io_link_sensors.hpp>
+#include <bay_interfaces/msg/load_cells.hpp>
+#include <bay_interfaces/msg/radar.hpp>
+#include <bay_interfaces/msg/vehicle_prox_sensor.hpp>
+#include <bay_interfaces/srv/patron_light_control.hpp>
 #include <common_ros/node.hpp>
 #include <common_ros/print_utils.hpp>
+#include <interfaces/msg/bay_report.hpp>
+#include <interfaces/msg/bay_state.hpp>
+#include <interfaces/msg/odp_observer.hpp>
+#include <interfaces/msg/payload.hpp>
+#include <interfaces/msg/vehicle_bay_pose.hpp>
+#include <interfaces/srv/confirm_insert.hpp>
 #include <rclcpp/logger.hpp>
-
-#include "sim/sim_msgs.hpp"
+#include <std_srvs/srv/trigger.hpp>
 
 namespace volley::sim {
 
@@ -114,21 +123,21 @@ public:
 
   // Set a payload as inserting to this bay. Only allowed when there isn't already a payload being inserted
   // and the bay is in the ready to insert state.
-  bool SetInsertingPayload(const std::optional<PayloadMsg>& payload);
+  bool SetInsertingPayload(const std::optional<interfaces::msg::Payload>& payload);
 
   BayDoors GetDoors() const;
-  const BayStateMsg& GetState() const { return state_; };
-  BayReportMsg GetReport() const { return report_; };
+  const interfaces::msg::BayState& GetState() const { return state_; };
+  interfaces::msg::BayReport GetReport() const { return report_; };
 
   uint8_t GetPatronLight() const { return patron_light_state_; }
   void SetPatronLight(uint8_t new_state) { patron_light_state_ = new_state; }
 
 private:
   void ResetInsertingPayload() { inserting_payload_.reset(); }
-  void SetState(const BayStateMsg& state) { state_ = state; }
+  void SetState(const interfaces::msg::BayState& state) { state_ = state; }
   unsigned int GetId() const { return bay_id_; }
   const rclcpp::Logger& GetLogger() const { return logger_; }
-  const std::optional<PayloadMsg>& GetInsertingPayload() const { return inserting_payload_; }
+  const std::optional<interfaces::msg::Payload>& GetInsertingPayload() const { return inserting_payload_; }
 
   unsigned int bay_id_;
 
@@ -140,10 +149,10 @@ private:
   uint8_t patron_light_state_ = 0;
 
   // A patron currently in the insertion process in the bay
-  std::optional<PayloadMsg> inserting_payload_ = std::nullopt;
+  std::optional<interfaces::msg::Payload> inserting_payload_ = std::nullopt;
 
   // The true state of the bay
-  BayStateMsg state_;
+  interfaces::msg::BayState state_;
 
   rclcpp::Logger logger_;
 
@@ -165,10 +174,10 @@ private:
   std::optional<unsigned int> tire_trip_counter_;
 
   // The last received bay report
-  BayReportMsg report_;
+  interfaces::msg::BayReport report_;
 
   // The last received vehicle pose message
-  VehicleBayPoseMsg vehicle_pose_;
+  interfaces::msg::VehicleBayPose vehicle_pose_;
 
   // The last updated true door state
   std::unordered_map<bay::doors::InterfaceBase::DoorId, bay::open_close::DoorState> true_door_state_;
@@ -177,23 +186,23 @@ private:
   std::vector<std::unique_ptr<bay::GarageDoorRos>> bay_doors_;
 
   // Subscribers
-  rclcpp::Subscription<BayReportMsg>::SharedPtr report_sub_;
-  rclcpp::Subscription<VehicleBayPoseMsg>::SharedPtr vehicle_pose_sub_;
+  rclcpp::Subscription<interfaces::msg::BayReport>::SharedPtr report_sub_;
+  rclcpp::Subscription<interfaces::msg::VehicleBayPose>::SharedPtr vehicle_pose_sub_;
 
   // Publishers
-  rclcpp::Publisher<LoadCellsMsg>::SharedPtr load_cells_pub_;
-  rclcpp::Publisher<IoLinkSensorsMsg>::SharedPtr io_link_sensors_pub_;
-  rclcpp::Publisher<VehicleProxSensorMsg>::SharedPtr vehicle_prox_sensor_pub_;
-  rclcpp::Publisher<RadarMsg>::SharedPtr radar_pub_;
-  rclcpp::Publisher<OdpObserverMsg>::SharedPtr observer_pub_;
+  rclcpp::Publisher<bay_interfaces::msg::LoadCells>::SharedPtr load_cells_pub_;
+  rclcpp::Publisher<bay_interfaces::msg::IoLinkSensors>::SharedPtr io_link_sensors_pub_;
+  rclcpp::Publisher<bay_interfaces::msg::VehicleProxSensor>::SharedPtr vehicle_prox_sensor_pub_;
+  rclcpp::Publisher<bay_interfaces::msg::Radar>::SharedPtr radar_pub_;
+  rclcpp::Publisher<interfaces::msg::OdpObserver>::SharedPtr observer_pub_;
 
   // Services
-  rclcpp::Service<PatronLightControlSrv>::SharedPtr light_control_srv_;
-  rclcpp::Service<TriggerSrv>::SharedPtr reset_hardware_srv_;
+  rclcpp::Service<bay_interfaces::srv::PatronLightControl>::SharedPtr light_control_srv_;
+  rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_hardware_srv_;
 
   // Clients
-  rclcpp::Client<SetPayloadInfoSrv>::SharedPtr confirm_insert_cli_;
-  rclcpp::Client<TriggerSrv>::SharedPtr confirm_retrieve_cli_;
+  rclcpp::Client<interfaces::srv::ConfirmInsert>::SharedPtr confirm_insert_cli_;
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr confirm_retrieve_cli_;
   rclcpp::CallbackGroup::SharedPtr client_cb_group_;
 };
 
@@ -203,25 +212,26 @@ private:
 <file path="include/sim/collision_detector.hpp">
 #pragma once
 
+#include <interfaces/msg/collision_body.hpp>
+#include <interfaces/msg/geometric_pose.hpp>
 #include <iostream>
 #include <map>
 #include <optional>
 #include <vector>
 
 #include "sim/collision_utils.hpp"
-#include "sim/sim_msgs.hpp"
 
 namespace volley::sim {
 
 // An enum that distinguished between collision body types.
 enum class BodyType : uint8_t {
-  UNKNOWN = CollisionBodyMsg::TYPE_UNKNOWN,
-  AGV = CollisionBodyMsg::TYPE_AGV,
-  TRAY = CollisionBodyMsg::TYPE_TRAY,
-  BAY = CollisionBodyMsg::TYPE_BAY,
-  PAYLOAD = CollisionBodyMsg::TYPE_PAYLOAD,
-  CHARGER = CollisionBodyMsg::TYPE_CHARGER,
-  OBSTRUCTION = CollisionBodyMsg::TYPE_OBSTRUCTION,
+  UNKNOWN = interfaces::msg::CollisionBody::TYPE_UNKNOWN,
+  AGV = interfaces::msg::CollisionBody::TYPE_AGV,
+  TRAY = interfaces::msg::CollisionBody::TYPE_TRAY,
+  BAY = interfaces::msg::CollisionBody::TYPE_BAY,
+  PAYLOAD = interfaces::msg::CollisionBody::TYPE_PAYLOAD,
+  CHARGER = interfaces::msg::CollisionBody::TYPE_CHARGER,
+  OBSTRUCTION = interfaces::msg::CollisionBody::TYPE_OBSTRUCTION,
   // TODO(any): TYPE_EV_CHARGE_RIG when dimentions are known
 };
 
@@ -261,7 +271,7 @@ public:
   bool AddBody(const BodyIdentifier& iden, const OrientedBoundingBox3D& volume);
 
   // Update the position and orientation of a collision volume. Returns when it was successul.
-  bool UpdateVolume(const BodyIdentifier& iden, const GeometricPoseMsg& pose);
+  bool UpdateVolume(const BodyIdentifier& iden, const interfaces::msg::GeometricPose& pose);
 
   // Overwrite a collision volume.  Returns when it was successul.
   bool SetVolume(const BodyIdentifier& iden, const OrientedBoundingBox3D& volume);
@@ -277,7 +287,7 @@ public:
   std::vector<std::pair<BodyIdentifier, BodyIdentifier>> FindCollisions();
 
   // Contstruct a list of collision body ROS messages.
-  std::vector<CollisionBodyMsg> ConstructBodyMessages() const;
+  std::vector<interfaces::msg::CollisionBody> ConstructBodyMessages() const;
 
 private:
   // Map of name to data.
@@ -329,7 +339,10 @@ bool DoesIntersect(const OrientedBoundingBox3D& box_a, const OrientedBoundingBox
 <file path="include/sim/oriented_bounding_box.hpp">
 #pragma once
 
-#include "sim/sim_msgs.hpp"
+#include <interfaces/msg/agv_state.hpp>
+#include <interfaces/msg/garage_node.hpp>
+#include <interfaces/msg/geometric_pose.hpp>
+#include <interfaces/msg/payload.hpp>
 
 namespace volley::sim {
 // A 2D box with a location and orientation, often call OBB in the literature.
@@ -349,14 +362,15 @@ struct OrientedBoundingBox3D {
 };
 
 // Constructors for entity oriented bounding boxes.
-OrientedBoundingBox MakeBoundingBox(const GeometricPoseMsg& pose, double len_x, double len_y);
-OrientedBoundingBox3D MakeBoundingBoxForAGV(const AgvStateMsg& agv_state, double ground_z = 0);
-OrientedBoundingBox3D MakeBoundingBoxForTray(const GeometricPoseMsg& pose, double ground_z = 0);
+OrientedBoundingBox MakeBoundingBox(const interfaces::msg::GeometricPose& pose, double len_x, double len_y);
+OrientedBoundingBox3D MakeBoundingBoxForAGV(const interfaces::msg::AgvState& agv_state, double ground_z = 0);
+OrientedBoundingBox3D MakeBoundingBoxForTray(const interfaces::msg::GeometricPose& pose, double ground_z = 0);
 OrientedBoundingBox3D MakeBoundingBoxForBay(
-    const GarageNodeMsg& bay_node, bool system_open, double ground_z = 0);
+    const interfaces::msg::GarageNode& bay_node, bool system_open, double ground_z = 0);
 OrientedBoundingBox3D MakeBoundingBoxForPayload(
-    const GeometricPoseMsg& pose, const PayloadMsg& payload, double ground_z = 0);
-OrientedBoundingBox3D MakeBoundingBoxForCharger(const GarageNodeMsg& charge_node, double ground_z = 0);
+    const interfaces::msg::GeometricPose& pose, const interfaces::msg::Payload& payload, double ground_z = 0);
+OrientedBoundingBox3D MakeBoundingBoxForCharger(
+    const interfaces::msg::GarageNode& charge_node, double ground_z = 0);
 
 }  // namespace volley::sim
 </file>
@@ -367,14 +381,13 @@ OrientedBoundingBox3D MakeBoundingBoxForCharger(const GarageNodeMsg& charge_node
 #include <common_ros/node.hpp>
 #include <common_ros/print_utils.hpp>
 #include <common_ros/ros_utils.hpp>
+#include <interfaces/msg/payload.hpp>
 #include <structures/unique_queue.hpp>
-
-#include "sim/sim_msgs.hpp"
 
 namespace volley::sim {
 
 struct PayloadComparator {
-  bool operator()(const PayloadMsg& lhs, const PayloadMsg& rhs) const {
+  bool operator()(const interfaces::msg::Payload& lhs, const interfaces::msg::Payload& rhs) const {
     return volley::GuidComparator()(lhs.id, rhs.id);
   }
 };
@@ -387,22 +400,23 @@ public:
   explicit Patrons(const rclcpp::Logger& logger);
 
   // Returns the payload at the front of the insert queue if it exists.
-  std::optional<PayloadMsg> GetWaitingPayload() const;
+  std::optional<interfaces::msg::Payload> GetWaitingPayload() const;
 
   // Removes the payload at the front of the insert queue if it exists.
   void PopWaitingPayload() { insert_queue_.PopFront(); }
 
   // Enter the back of the insert queue.
-  bool EnterInsertQueueCallback(const PayloadMsg& payload);
+  bool EnterInsertQueueCallback(const interfaces::msg::Payload& payload);
 
   unsigned int GetNumWaitingPatrons() const { return insert_queue_.Size(); }
 
   // Get the current insert queue
-  std::vector<PayloadMsg> GetInsertQueue() const;
+  std::vector<interfaces::msg::Payload> GetInsertQueue() const;
 
 private:
   // A queue of patron payloads
-  volley::UniqueQueue<PayloadMsg, std::numeric_limits<size_t>::max(), PayloadComparator> insert_queue_;
+  volley::UniqueQueue<interfaces::msg::Payload, std::numeric_limits<size_t>::max(), PayloadComparator>
+      insert_queue_;
 
   rclcpp::Logger logger_;
 };
@@ -415,20 +429,25 @@ private:
 
 #include <common/enum.hpp>
 #include <common_ros/layout.hpp>
+#include <interfaces/msg/garage_pose.hpp>
+#include <interfaces/msg/payload.hpp>
+#include <interfaces/srv/add_agv.hpp>
+#include <interfaces/srv/add_payload.hpp>
+#include <interfaces/srv/add_tray.hpp>
+#include <interfaces/srv/sim_event.hpp>
 #include <map>
 #include <string>
 #include <vector>
 
 #include "sim/collision_utils.hpp"
-#include "sim/sim_msgs.hpp"
 
 namespace volley::sim {
 
 // AGVs, Trays, and Payloads that should be initially loaded into the sim
 struct InitialConditions {
-  std::vector<AddAgvSrv::Request> agvs;
-  std::vector<AddTraySrv::Request> trays;
-  std::vector<AddPayloadSrv::Request> payloads;
+  std::vector<interfaces::srv::AddAgv::Request> agvs;
+  std::vector<interfaces::srv::AddTray::Request> trays;
+  std::vector<interfaces::srv::AddPayload::Request> payloads;
   std::vector<std::pair<uint16_t, OrientedBoundingBox3D>> obstructions;
   void Clear() {
     agvs.clear();
@@ -465,7 +484,7 @@ struct Event {
 
   Event() = delete;
   Event(Type type, double time) : type(type), time(time) { }
-  explicit Event(const SimEventSrv::Request::SharedPtr ev) {
+  explicit Event(const interfaces::srv::SimEvent::Request::SharedPtr ev) {
     auto type_opt = common::EnumCastCaseInsensitive<Type>(ev->type);
     if(!type_opt) {
       throw std::runtime_error("Failed to construct Event from type " + ev->type);
@@ -486,16 +505,13 @@ struct Event {
 
   // Possible fields for each event type
   unsigned int resource_id = 0;
-  GaragePoseMsg garage_pose {};
+  interfaces::msg::GaragePose garage_pose {};
   float float_value = 0.0f;
   unsigned int uint_value = 0;
   bool bool_value = false;
-  PayloadMsg payload {};
+  interfaces::msg::Payload payload {};
 };
 
-// TODO(Gunther) Just parse directly into a DiscreteGarageState just like from mysql
-// In fact, doesn't even need to be just discrete, starting the sim mid-action would
-// be rad.
 std::tuple<std::vector<Event>, InitialConditions, LayoutSPtr> ParseScenarioFile(
     const std::string& scenario_file);
 
@@ -528,10 +544,25 @@ private:
 #pragma once
 
 #include <common_ros/node.hpp>
+#include <interfaces/msg/garage_pose.hpp>
+#include <interfaces/msg/guid.hpp>
+#include <interfaces/srv/add_payload.hpp>
+#include <interfaces/srv/add_tray.hpp>
+#include <interfaces/srv/charge_payload.hpp>
+#include <interfaces/srv/move_agv.hpp>
+#include <interfaces/srv/move_tray.hpp>
+#include <interfaces/srv/repark_tray.hpp>
+#include <interfaces/srv/retrieve.hpp>
+#include <interfaces/srv/set_float32.hpp>
+#include <interfaces/srv/set_resource_disabledness.hpp>
+#include <interfaces/srv/set_u_int16.hpp>
+#include <interfaces/srv/set_u_int8.hpp>
+#include <interfaces/srv/transition_bay_to_insert.hpp>
+#include <interfaces/srv/transition_bay_to_retrieve.hpp>
 #include <rclcpp/time.hpp>
+#include <std_srvs/srv/trigger.hpp>
 
 #include "sim/scenario_runner.hpp"
-#include "sim/sim_msgs.hpp"
 
 namespace volley::sim {
 
@@ -544,14 +575,14 @@ public:
   bool ProcessInitialConditions(const InitialConditions& initial_conditions);
 
   void CallPlanner(const rclcpp::Time& now);
-  bool ChargePayload(const GuidMsg& payload_id, const rclcpp::Time& now);
-  bool MoveAgv(unsigned int agv_id, const GaragePoseMsg& pose, const rclcpp::Time& now);
-  bool MoveTray(unsigned int tray_id, const GaragePoseMsg& pose, const rclcpp::Time& now);
+  bool ChargePayload(const interfaces::msg::Guid& payload_id, const rclcpp::Time& now);
+  bool MoveAgv(unsigned int agv_id, const interfaces::msg::GaragePose& pose, const rclcpp::Time& now);
+  bool MoveTray(unsigned int tray_id, const interfaces::msg::GaragePose& pose, const rclcpp::Time& now);
   bool Pause();
   bool RemoveAgv(unsigned int agv_id);
-  bool ReparkTray(
-      unsigned int tray_id, const GaragePoseMsg& pose, bool allow_reciprocal, const rclcpp::Time& now);
-  bool Retrieve(const GuidMsg& payload_id, const rclcpp::Time& now);
+  bool ReparkTray(unsigned int tray_id, const interfaces::msg::GaragePose& pose, bool allow_reciprocal,
+      const rclcpp::Time& now);
+  bool Retrieve(const interfaces::msg::Guid& payload_id, const rclcpp::Time& now);
   bool SetAutoPlanner(bool plan_ready_jobs);
   bool SetBayReadinessRatio(float bay_readiness_ratio);
   bool SetMode(unsigned int mode);
@@ -565,27 +596,27 @@ public:
 private:
   // Service clients
   rclcpp::CallbackGroup::SharedPtr clients_callback_group_;
-  rclcpp::Client<SetUInt16Srv>::SharedPtr add_agv_cli_;
-  rclcpp::Client<AddTraySrv>::SharedPtr add_tray_cli_;
-  rclcpp::Client<AddPayloadSrv>::SharedPtr add_payload_cli_;
-  rclcpp::Client<MoveAgvSrv>::SharedPtr move_agv_cli_;
-  rclcpp::Client<MoveTraySrv>::SharedPtr move_tray_cli_;
-  rclcpp::Client<SetUInt16Srv>::SharedPtr remove_agv_cli_;
-  rclcpp::Client<SetResourceDisablednessSrv>::SharedPtr set_node_disabledness_cli_;
-  rclcpp::Client<SetResourceDisablednessSrv>::SharedPtr set_tray_disabledness_cli_;
-  rclcpp::Client<SetUInt8Srv>::SharedPtr set_mode_cli_;
-  rclcpp::Client<TriggerSrv>::SharedPtr start_cli_;
-  rclcpp::Client<TriggerSrv>::SharedPtr stop_cli_;
-  rclcpp::Client<TriggerSrv>::SharedPtr pause_cli_;
-  rclcpp::Client<ReparkTraySrv>::SharedPtr repark_tray_cli_;
-  rclcpp::Client<RetrieveSrv>::SharedPtr retrieve_cli_;
-  rclcpp::Client<SetFloat32Srv>::SharedPtr set_bay_readiness_ratio_cli_;
-  rclcpp::Client<TriggerSrv>::SharedPtr stop_planner_cli_;
-  rclcpp::Client<TriggerSrv>::SharedPtr start_planner_cli_;
-  rclcpp::Client<TriggerSrv>::SharedPtr trigger_plan_cli_;
-  rclcpp::Client<TransitionBayToInsertSrv>::SharedPtr transition_bay_to_insert_cli_;
-  rclcpp::Client<TransitionBayToRetrieveSrv>::SharedPtr transition_bay_to_retrieve_cli_;
-  rclcpp::Client<ChargePayloadSrv>::SharedPtr charge_payload_cli_;
+  rclcpp::Client<interfaces::srv::SetUInt16>::SharedPtr add_agv_cli_;
+  rclcpp::Client<interfaces::srv::AddTray>::SharedPtr add_tray_cli_;
+  rclcpp::Client<interfaces::srv::AddPayload>::SharedPtr add_payload_cli_;
+  rclcpp::Client<interfaces::srv::MoveAgv>::SharedPtr move_agv_cli_;
+  rclcpp::Client<interfaces::srv::MoveTray>::SharedPtr move_tray_cli_;
+  rclcpp::Client<interfaces::srv::SetUInt16>::SharedPtr remove_agv_cli_;
+  rclcpp::Client<interfaces::srv::SetResourceDisabledness>::SharedPtr set_node_disabledness_cli_;
+  rclcpp::Client<interfaces::srv::SetResourceDisabledness>::SharedPtr set_tray_disabledness_cli_;
+  rclcpp::Client<interfaces::srv::SetUInt8>::SharedPtr set_mode_cli_;
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr start_cli_;
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr stop_cli_;
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr pause_cli_;
+  rclcpp::Client<interfaces::srv::ReparkTray>::SharedPtr repark_tray_cli_;
+  rclcpp::Client<interfaces::srv::Retrieve>::SharedPtr retrieve_cli_;
+  rclcpp::Client<interfaces::srv::SetFloat32>::SharedPtr set_bay_readiness_ratio_cli_;
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr stop_planner_cli_;
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr start_planner_cli_;
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr trigger_plan_cli_;
+  rclcpp::Client<interfaces::srv::TransitionBayToInsert>::SharedPtr transition_bay_to_insert_cli_;
+  rclcpp::Client<interfaces::srv::TransitionBayToRetrieve>::SharedPtr transition_bay_to_retrieve_cli_;
+  rclcpp::Client<interfaces::srv::ChargePayload>::SharedPtr charge_payload_cli_;
 
   rclcpp::Logger logger_;
 };
@@ -635,177 +666,26 @@ private:
 }  // namespace volley::sim
 </file>
 
-<file path="include/sim/sim_msgs.hpp">
-#pragma once
-
-#include <bay_interfaces/msg/io_link_sensors.hpp>
-#include <bay_interfaces/msg/load_cells.hpp>
-#include <bay_interfaces/msg/radar.hpp>
-#include <bay_interfaces/msg/vehicle_prox_sensor.hpp>
-#include <bay_interfaces/srv/patron_light_control.hpp>
-#include <interfaces/msg/agv_battery_fraction.hpp>
-#include <interfaces/msg/agv_command.hpp>
-#include <interfaces/msg/agv_command_report.hpp>
-#include <interfaces/msg/agv_command_report_list.hpp>
-#include <interfaces/msg/agv_goal.hpp>
-#include <interfaces/msg/agv_report.hpp>
-#include <interfaces/msg/agv_sim_state.hpp>
-#include <interfaces/msg/agv_snapshot.hpp>
-#include <interfaces/msg/agv_state.hpp>
-#include <interfaces/msg/bay_command.hpp>
-#include <interfaces/msg/bay_report.hpp>
-#include <interfaces/msg/bay_state.hpp>
-#include <interfaces/msg/collision_body.hpp>
-#include <interfaces/msg/consistency_report.hpp>
-#include <interfaces/msg/continuous_garage_info.hpp>
-#include <interfaces/msg/discrete_garage_event_stamped.hpp>
-#include <interfaces/msg/discrete_garage_state.hpp>
-#include <interfaces/msg/dispatch_report.hpp>
-#include <interfaces/msg/door_report.hpp>
-#include <interfaces/msg/garage_event.hpp>
-#include <interfaces/msg/garage_layout.hpp>
-#include <interfaces/msg/garage_node.hpp>
-#include <interfaces/msg/garage_pose.hpp>
-#include <interfaces/msg/garage_snapshot.hpp>
-#include <interfaces/msg/geometric_pose.hpp>
-#include <interfaces/msg/odp_observer.hpp>
-#include <interfaces/msg/payload.hpp>
-#include <interfaces/msg/schedule.hpp>
-#include <interfaces/msg/sim_report.hpp>
-#include <interfaces/msg/vehicle_bay_pose.hpp>
-#include <interfaces/msg/version_info.hpp>
-#include <interfaces/srv/add_agv.hpp>
-#include <interfaces/srv/add_payload.hpp>
-#include <interfaces/srv/add_tray.hpp>
-#include <interfaces/srv/agv_command.hpp>
-#include <interfaces/srv/agv_stop.hpp>
-#include <interfaces/srv/bay_command.hpp>
-#include <interfaces/srv/charge_payload.hpp>
-#include <interfaces/srv/localize_agv.hpp>
-#include <interfaces/srv/move_agv.hpp>
-#include <interfaces/srv/move_tray.hpp>
-#include <interfaces/srv/place_payload_in_bay.hpp>
-#include <interfaces/srv/plan.hpp>
-#include <interfaces/srv/remove_agv.hpp>
-#include <interfaces/srv/remove_payload.hpp>
-#include <interfaces/srv/repark_tray.hpp>
-#include <interfaces/srv/retrieve.hpp>
-#include <interfaces/srv/set_float32.hpp>
-#include <interfaces/srv/set_payload_info.hpp>
-#include <interfaces/srv/set_resource_disabledness.hpp>
-#include <interfaces/srv/set_u_int16.hpp>
-#include <interfaces/srv/set_u_int32.hpp>
-#include <interfaces/srv/set_u_int8.hpp>
-#include <interfaces/srv/sim_event.hpp>
-#include <interfaces/srv/transition_bay_to_insert.hpp>
-#include <interfaces/srv/transition_bay_to_retrieve.hpp>
-#include <rosgraph_msgs/msg/clock.hpp>
-#include <std_srvs/srv/trigger.hpp>
-
-using AgvBatteryFractionMsg = interfaces::msg::AgvBatteryFraction;
-using AgvStateMsg = interfaces::msg::AgvState;
-using AgvStopSrv = interfaces::srv::AgvStop;
-using AgvReportMsg = interfaces::msg::AgvReport;
-using AgvCommandMsg = interfaces::msg::AgvCommand;
-using AgvSimStateMsg = interfaces::msg::AgvSimState;
-using AgvCommandReportListMsg = interfaces::msg::AgvCommandReportList;
-using AgvCommandReportMsg = interfaces::msg::AgvCommandReport;
-using AgvFaultMsg = interfaces::msg::AgvFault;
-using AgvGoalMsg = interfaces::msg::AgvGoal;
-using AgvSnapshotMsg = interfaces::msg::AgvSnapshot;
-
-using BayReportMsg = interfaces::msg::BayReport;
-using BayCommandMsg = interfaces::msg::BayCommand;
-using BayStateMsg = interfaces::msg::BayState;
-
-using CollisionBodyMsg = interfaces::msg::CollisionBody;
-using ContinuousGarageInfoMsg = interfaces::msg::ContinuousGarageInfo;
-
-using ConsistencyReportMsg = interfaces::msg::ConsistencyReport;
-
-using DoorReportMsg = interfaces::msg::DoorReport;
-using DoorsReportMsg = interfaces::msg::DoorsReport;
-using DiscreteGarageStateMsg = interfaces::msg::DiscreteGarageState;
-using DiscreteTrayStateMsg = interfaces::msg::DiscreteTrayState;
-using DiscreteGarageEventStampedMsg = interfaces::msg::DiscreteGarageEventStamped;
-using DiscreteAgvStateMsg = interfaces::msg::DiscreteAgvState;
-using DiscretePayloadStateMsg = interfaces::msg::DiscretePayloadState;
-using DispatchReportMsg = interfaces::msg::DispatchReport;
-
-using GarageSnapshotMsg = interfaces::msg::GarageSnapshot;
-using GaragePoseMsg = interfaces::msg::GaragePose;
-using GarageTrayMsg = interfaces::msg::GarageTray;
-using GaragePayloadMsg = interfaces::msg::GaragePayload;
-using GarageEventMsg = interfaces::msg::GarageEvent;
-using GarageNodeMsg = interfaces::msg::GarageNode;
-using GarageLayoutMsg = interfaces::msg::GarageLayout;
-using GeometricPoseMsg = interfaces::msg::GeometricPose;
-using GuidMsg = interfaces::msg::Guid;
-
-using IoLinkSensorsMsg = bay_interfaces::msg::IoLinkSensors;
-
-using LoadCellsMsg = bay_interfaces::msg::LoadCells;
-
-using OdpObserverMsg = interfaces::msg::OdpObserver;
-
-using PayloadMsg = interfaces::msg::Payload;
-using PlanSrv = interfaces::srv::Plan;
-
-using RadarMsg = bay_interfaces::msg::Radar;
-
-using ScheduleMsg = interfaces::msg::Schedule;
-using SetPayloadInfoSrv = interfaces::srv::SetPayloadInfo;
-using SimReportMsg = interfaces::msg::SimReport;
-using SimEventSrv = interfaces::srv::SimEvent;
-
-using TriggerSrv = std_srvs::srv::Trigger;
-
-using VehicleBayPoseMsg = interfaces::msg::VehicleBayPose;
-using VehicleProxSensorMsg = bay_interfaces::msg::VehicleProxSensor;
-
-using SetUInt8Srv = interfaces::srv::SetUInt8;
-using SetUInt16Srv = interfaces::srv::SetUInt16;
-using SetUInt32Srv = interfaces::srv::SetUInt32;
-
-using AddTraySrv = interfaces::srv::AddTray;
-using AddPayloadSrv = interfaces::srv::AddPayload;
-
-using AddAgvSrv = interfaces::srv::AddAgv;
-using ChargePayloadSrv = interfaces::srv::ChargePayload;
-
-using LocalizeAgvSrv = interfaces::srv::LocalizeAgv;
-
-using MoveAgvSrv = interfaces::srv::MoveAgv;
-using MoveTraySrv = interfaces::srv::MoveTray;
-using PatronLightControlSrv = bay_interfaces::srv::PatronLightControl;
-using PlacePayloadInBaySrv = interfaces::srv::PlacePayloadInBay;
-
-using ReparkTraySrv = interfaces::srv::ReparkTray;
-using RetrieveSrv = interfaces::srv::Retrieve;
-
-using SetResourceDisablednessSrv = interfaces::srv::SetResourceDisabledness;
-using SetFloat32Srv = interfaces::srv::SetFloat32;
-
-using TransitionBayToInsertSrv = interfaces::srv::TransitionBayToInsert;
-using TransitionBayToRetrieveSrv = interfaces::srv::TransitionBayToRetrieve;
-
-using AgvCommandMsgVec = std::vector<AgvCommandMsg>;
-</file>
-
 <file path="include/sim/simulator.hpp">
 #pragma once
 
 #include <common_ros/layout.hpp>
 #include <common_ros/node.hpp>
+#include <interfaces/msg/dispatch_report.hpp>
+#include <interfaces/msg/garage_snapshot.hpp>
+#include <interfaces/msg/geometric_pose.hpp>
+#include <interfaces/msg/sim_report.hpp>
+#include <interfaces/srv/place_payload_in_bay.hpp>
+#include <interfaces/srv/sim_event.hpp>
 #include <map>
 #include <memory>
+#include <set>
 #include <unordered_map>
 
 #include "sim/collision_detector.hpp"
 #include "sim/patrons.hpp"
 #include "sim/scenario_runner.hpp"
 #include "sim/sim_clients.hpp"
-#include "sim/sim_msgs.hpp"
 
 namespace volley::sim {
 
@@ -841,8 +721,8 @@ private:
   //! @brief Returns whether the two collision bodies @c a and @c b represent an AGV carrying a tray and thus
   //! should not be treated as a collision
   bool IsCarriedTrayCollision(const BodyIdentifier& a, const BodyIdentifier& b,
-      const std::unordered_map<unsigned int, GeometricPoseMsg>& agv_pose_by_id,
-      const std::unordered_map<unsigned int, GeometricPoseMsg>& tray_pose_by_id) const;
+      const std::unordered_map<unsigned int, interfaces::msg::GeometricPose>& agv_pose_by_id,
+      const std::unordered_map<unsigned int, interfaces::msg::GeometricPose>& tray_pose_by_id) const;
 
   //! @brief Offer the front of the patron insert queue to each simulated bay. A bay will accept the payload
   //! only when it is @c READY_TO_INSERT so we can offer blindly to all bays and pop from the patron queue
@@ -866,8 +746,8 @@ private:
 
   std::unique_ptr<SimClients> sim_clients_;
 
-  GarageSnapshotMsg::ConstSharedPtr snapshot_;
-  DispatchReportMsg::ConstSharedPtr dispatch_report_;
+  interfaces::msg::GarageSnapshot::ConstSharedPtr snapshot_;
+  interfaces::msg::DispatchReport::ConstSharedPtr dispatch_report_;
 
   // The set of payload collision body IDs from the previous snapshot that are being tracked by the collision
   // detector. This is used to remove payloads in the case where a previously tracked payload does not appear
@@ -878,16 +758,16 @@ private:
   bool running_ = false;
   rclcpp::Time start_time_ {0, 0, RCL_ROS_TIME};
 
-  rclcpp::Publisher<SimReportMsg>::SharedPtr report_pub_;
-  rclcpp::Subscription<GarageSnapshotMsg>::SharedPtr snapshot_sub_;
-  rclcpp::Subscription<DispatchReportMsg>::SharedPtr dispatch_sub_;
-  rclcpp::Service<SimEventSrv>::SharedPtr event_srv_;
+  rclcpp::Publisher<interfaces::msg::SimReport>::SharedPtr report_pub_;
+  rclcpp::Subscription<interfaces::msg::GarageSnapshot>::SharedPtr snapshot_sub_;
+  rclcpp::Subscription<interfaces::msg::DispatchReport>::SharedPtr dispatch_sub_;
+  rclcpp::Service<interfaces::srv::SimEvent>::SharedPtr event_srv_;
   rclcpp::TimerBase::SharedPtr update_timer_;
 
   // Per-bay "offer inserting payload" clients (one per bay-like node in the layout). On a separate
   // callback group so the blocking offer calls can complete while the update callback waits.
   rclcpp::CallbackGroup::SharedPtr bay_offer_cb_group_;
-  std::map<unsigned int, rclcpp::Client<PlacePayloadInBaySrv>::SharedPtr> bay_offer_clients_;
+  std::map<unsigned int, rclcpp::Client<interfaces::srv::PlacePayloadInBay>::SharedPtr> bay_offer_clients_;
 };
 
 }  // namespace volley::sim
@@ -896,8 +776,10 @@ private:
 <file path="include/sim/tray.hpp">
 #pragma once
 
+#include <interfaces/msg/garage_pose.hpp>
+#include <interfaces/msg/geometric_pose.hpp>
+#include <interfaces/msg/payload.hpp>
 #include <optional>
-#include <sim/sim_msgs.hpp>
 
 namespace volley::sim {
 
@@ -913,26 +795,25 @@ struct Tray {
   bool reciprocal_to_payload = false;
 
   // The tray's continuous position and orientation; yaw in [rad]
-  GeometricPoseMsg geometric_pose {};
-  GaragePoseMsg garage_pose {};
+  interfaces::msg::GeometricPose geometric_pose {};
+  interfaces::msg::GaragePose garage_pose {};
 
   // The payload, if we have one.
-  std::optional<PayloadMsg> payload {};
+  std::optional<interfaces::msg::Payload> payload {};
 };
 
-GeometricPoseMsg GetPayloadPose(const Tray& tray);
+interfaces::msg::GeometricPose GetPayloadPose(const Tray& tray);
 
 }  // namespace volley::sim
 </file>
 
 <file path="scripts/confirm_insert.bash">
 #! /bin/bash
-UUID=$(uuidgen)
-echo "UUID: ${UUID}"
-DATA=$(printf '{"payload_id":"%s","payload_id_claim":"%s","patron_name":"","patron_identity":"","payload_type":"auto"}' "${UUID}" "${UUID}")
+# V2 generates the payload id server-side and does not return it.
+DATA='{"patron_name":"","patron_identity":"","payload_type":"auto"}'
 # Need to change the bay number to the correct bay number if not using Eccles layout
 echo "Data: ${DATA}"
-curl -d "${DATA}" -H "Content-Type: application/json" -X POST "http://localhost:5000/api/bay/b39/confirm-insert"
+curl -d "${DATA}" -H "Content-Type: application/json" -X POST "http://localhost:5000/api/v2/bay/b39/confirm-insert"
 </file>
 
 <file path="scripts/trigger_patron_arrival.bash">
@@ -981,6 +862,8 @@ payload:
 #include <common_ros/component.hpp>
 #include <common_ros/node.hpp>
 #include <common_ros/ros_utils.hpp>
+#include <interfaces/msg/garage_snapshot.hpp>
+#include <interfaces/srv/place_payload_in_bay.hpp>
 #include <memory>
 #include <optional>
 #include <rclcppx/interface_factories.hpp>
@@ -992,6 +875,13 @@ payload:
 namespace volley::sim {
 
 using namespace std::chrono_literals;
+
+namespace {
+
+using GarageSnapshotMsg = interfaces::msg::GarageSnapshot;
+using PlacePayloadInBaySrv = interfaces::srv::PlacePayloadInBay;
+
+}  // namespace
 
 // How often the bay hardware sim advances, in simulated time (scales with real_time_factor via /clock).
 constexpr auto kBayTickPeriod = 50ms;
@@ -1097,6 +987,8 @@ RCLCPP_COMPONENTS_REGISTER_NODE(volley::sim::BaySimComponent)
 #include <common/constants.hpp>
 #include <common/enum.hpp>
 #include <common_ros/ros_utils.hpp>
+#include <interfaces/msg/doors_report.hpp>
+#include <interfaces/msg/garage_event.hpp>
 #include <interfaces/services.hpp>
 #include <interfaces/topics.hpp>
 #include <rclcppx/interface_factories.hpp>
@@ -1108,11 +1000,26 @@ RCLCPP_COMPONENTS_REGISTER_NODE(volley::sim::BaySimComponent)
 namespace volley::sim {
 
 using namespace std::chrono_literals;
+using ConfirmInsertSrv = interfaces::srv::ConfirmInsert;
 
 // When mocking a tire sensor, this is the number of times it will return broken.
 constexpr int kTireSensorBrokenCounts = 6;
 
 namespace {
+
+using BayReportMsg = interfaces::msg::BayReport;
+using BayStateMsg = interfaces::msg::BayState;
+using DoorsReportMsg = interfaces::msg::DoorsReport;
+using GarageEventMsg = interfaces::msg::GarageEvent;
+using IoLinkSensorsMsg = bay_interfaces::msg::IoLinkSensors;
+using LoadCellsMsg = bay_interfaces::msg::LoadCells;
+using OdpObserverMsg = interfaces::msg::OdpObserver;
+using PatronLightControlSrv = bay_interfaces::srv::PatronLightControl;
+using PayloadMsg = interfaces::msg::Payload;
+using RadarMsg = bay_interfaces::msg::Radar;
+using TriggerSrv = std_srvs::srv::Trigger;
+using VehicleBayPoseMsg = interfaces::msg::VehicleBayPose;
+using VehicleProxSensorMsg = bay_interfaces::msg::VehicleProxSensor;
 
 // Returns true when the bay reports a state it can only reach once the insert has been confirmed. Used when
 // `auto_confirm_insert` is false so the sim can watch for one of these to learn that something outside the
@@ -1334,14 +1241,9 @@ void BaySim::Tick(const std::optional<Tray>& tray_opt, const rclcpp::Time& now) 
       // Let the bay know that we are confirming insert. Pass through the patron's actual
       // dimensions from the scenario so the bay records the real per-payload height/length/
       // width (the bay's vehicle_estimator can only sense L/W and hardcodes height).
-      auto set_payload_request = std::make_shared<SetPayloadInfoSrv::Request>();
-      set_payload_request->payload_id = GetInsertingPayload().value().id;
-      set_payload_request->ev_charge_requested = GetInsertingPayload().value().ev_charge_requested;
-      set_payload_request->length_m = GetInsertingPayload().value().length_m;
-      set_payload_request->width_m = GetInsertingPayload().value().width_m;
-      set_payload_request->height_m = GetInsertingPayload().value().height_m;
-      set_payload_request->mass = GetInsertingPayload().value().mass;
-      volley::Call<SetPayloadInfoSrv::Response>(confirm_insert_cli_, set_payload_request, GetLogger());
+      auto confirm_insert_request = std::make_shared<ConfirmInsertSrv::Request>();
+      confirm_insert_request->payload = GetInsertingPayload().value();
+      volley::Call<ConfirmInsertSrv::Response>(confirm_insert_cli_, confirm_insert_request, GetLogger());
       pending_insert_payload_ = true;
     }
     else if(!auto_confirm_insert_ && InsertConfirmedExternally(report_.state_string)) {
@@ -1439,6 +1341,13 @@ bool BaySim::SetInsertingPayload(const std::optional<PayloadMsg>& payload) {
 #include <vis/math.hpp>
 
 namespace volley::sim {
+
+namespace {
+
+using CollisionBodyMsg = interfaces::msg::CollisionBody;
+using GeometricPoseMsg = interfaces::msg::GeometricPose;
+
+}  // namespace
 
 BodyIdentifier AgvIdentifier(unsigned int id) {
   return BodyIdentifier {id, BodyType::AGV};
@@ -1678,6 +1587,15 @@ bool DoesIntersect(const OrientedBoundingBox3D& a, const OrientedBoundingBox3D& 
 namespace volley::sim {
 using namespace vis;
 
+namespace {
+
+using AgvStateMsg = interfaces::msg::AgvState;
+using GarageNodeMsg = interfaces::msg::GarageNode;
+using GeometricPoseMsg = interfaces::msg::GeometricPose;
+using PayloadMsg = interfaces::msg::Payload;
+
+}  // namespace
+
 OrientedBoundingBox MakeBoundingBox(const GeometricPoseMsg& pose, double len_x, double len_y) {
   return OrientedBoundingBox {pose.x, pose.y, pose.yaw, len_x / 2.0f, len_y / 2.0f};
 }
@@ -1787,7 +1705,16 @@ OrientedBoundingBox3D MakeBoundingBoxForCharger(const GarageNodeMsg& charge_node
 <file path="src/patrons.cpp">
 #include "sim/patrons.hpp"
 
+#include <interfaces/msg/garage_event.hpp>
+
 namespace volley::sim {
+
+namespace {
+
+using GarageEventMsg = interfaces::msg::GarageEvent;
+using PayloadMsg = interfaces::msg::Payload;
+
+}  // namespace
 
 Patrons::Patrons(const rclcpp::Logger& logger) : logger_(logger) {
 }
@@ -1835,6 +1762,12 @@ std::vector<PayloadMsg> Patrons::GetInsertQueue() const {
 #include <common_ros/ros_utils.hpp>
 
 namespace {
+
+using AddAgvSrv = interfaces::srv::AddAgv;
+using AddPayloadSrv = interfaces::srv::AddPayload;
+using AddTraySrv = interfaces::srv::AddTray;
+using GaragePoseMsg = interfaces::msg::GaragePose;
+
 // Default Payload constants
 constexpr float kDefaultPayloadMassKg = 1800.0;
 constexpr float kDefaultPayloadLengthM = 4.5;
@@ -2056,11 +1989,32 @@ std::vector<Event> ScenarioRunner::GetNextEvents(double seconds_since_start) {
 #include "sim/sim_clients.hpp"
 
 #include <common/topics_central.hpp>
+#include <common_ros/print_utils.hpp>
 #include <common_ros/ros_utils.hpp>
+#include <format>
+#include <stdexcept>
+#include <string>
 
 namespace volley::sim {
 
 namespace {
+
+using AddPayloadSrv = interfaces::srv::AddPayload;
+using AddTraySrv = interfaces::srv::AddTray;
+using ChargePayloadSrv = interfaces::srv::ChargePayload;
+using GaragePoseMsg = interfaces::msg::GaragePose;
+using GuidMsg = interfaces::msg::Guid;
+using MoveAgvSrv = interfaces::srv::MoveAgv;
+using MoveTraySrv = interfaces::srv::MoveTray;
+using ReparkTraySrv = interfaces::srv::ReparkTray;
+using RetrieveSrv = interfaces::srv::Retrieve;
+using SetFloat32Srv = interfaces::srv::SetFloat32;
+using SetResourceDisablednessSrv = interfaces::srv::SetResourceDisabledness;
+using SetUInt16Srv = interfaces::srv::SetUInt16;
+using SetUInt8Srv = interfaces::srv::SetUInt8;
+using TransitionBayToInsertSrv = interfaces::srv::TransitionBayToInsert;
+using TransitionBayToRetrieveSrv = interfaces::srv::TransitionBayToRetrieve;
+using TriggerSrv = std_srvs::srv::Trigger;
 
 // Calls the service and waits for its response, then logs the response. Returns whether a response
 // was received, not whether the service succeeded.
@@ -2073,6 +2027,24 @@ bool CallAndWait(const std::shared_ptr<rclcpp::Client<Service>>& client,
   }
   volley::PrintServiceResponse(logger, client->get_service_name(), response->success, response->message);
   return true;
+}
+
+// Calls a service that adds an entity to central's garage tracker. Throws if central doesn't respond or
+// rejects the request, naming the entity and the cause.
+template <typename Service>
+void AddToTrackerOrThrow(const std::shared_ptr<rclcpp::Client<Service>>& client,
+    const std::shared_ptr<typename Service::Request>& request, const std::string& entity,
+    const rclcpp::Logger& logger) {
+  auto response_opt = volley::Call<typename Service::Response>(client, request, logger);
+  if(!response_opt.has_value()) {
+    throw std::runtime_error(std::format(
+        "Failed to add {} to the tracker: no response from {}", entity, client->get_service_name()));
+  }
+  const auto& response = *response_opt;
+  if(!response->success) {
+    throw std::runtime_error(std::format("Failed to add {} to the tracker: {} rejected it: {}", entity,
+        client->get_service_name(), response->message));
+  }
 }
 
 }  // namespace
@@ -2132,28 +2104,21 @@ bool SimClients::ProcessInitialConditions(const InitialConditions& initial_condi
     return false;
   }
 
+  // Throw rather than retry: add_tray and add_payload reject duplicates and fault the garage, so retrying
+  // a call that timed out but was applied late would fault central.
   for(const auto& agv_request : initial_conditions.agvs) {
     auto request = std::make_shared<SetUInt16Srv::Request>();
     request->value = agv_request.id;
-
-    auto response_opt = volley::Call<SetUInt16Srv::Response>(add_agv_cli_, request, logger_);
-    if(!response_opt.has_value() || !response_opt.value()->success) {
-      throw std::runtime_error("Failed to add AGV to the tracker");
-    }
+    AddToTrackerOrThrow(add_agv_cli_, request, std::format("a{}", agv_request.id), logger_);
   }
   for(const auto& tray_request : initial_conditions.trays) {
     auto request = std::make_shared<AddTraySrv::Request>(tray_request);
-    auto response_opt = volley::Call<AddTraySrv::Response>(add_tray_cli_, request, logger_);
-    if(!response_opt.has_value() || !response_opt.value()->success) {
-      throw std::runtime_error("Failed to add Tray to the tracker");
-    }
+    AddToTrackerOrThrow(add_tray_cli_, request, std::format("t{}", tray_request.id), logger_);
   }
   for(const auto& payload_request : initial_conditions.payloads) {
     auto request = std::make_shared<AddPayloadSrv::Request>(payload_request);
-    auto response_opt = volley::Call<AddPayloadSrv::Response>(add_payload_cli_, request, logger_);
-    if(!response_opt.has_value() || !response_opt.value()->success) {
-      throw std::runtime_error("Failed to add Payload to the tracker");
-    }
+    AddToTrackerOrThrow(add_payload_cli_, request,
+        std::format("payload {}", std::to_string(payload_request.payload.id)), logger_);
   }
 
   return true;
@@ -2441,6 +2406,9 @@ RCLCPP_COMPONENTS_REGISTER_NODE(volley::sim::SimulatorComponent)
 #include <common/topics_sim.hpp>
 #include <common_ros/print_utils.hpp>
 #include <common_ros/ros_utils.hpp>
+#include <interfaces/msg/garage_node.hpp>
+#include <interfaces/msg/garage_tray.hpp>
+#include <interfaces/msg/guid.hpp>
 #include <rclcpp/create_timer.hpp>
 #include <rclcppx/interface_factories.hpp>
 #include <sstream>
@@ -2453,6 +2421,20 @@ RCLCPP_COMPONENTS_REGISTER_NODE(volley::sim::SimulatorComponent)
 
 namespace volley::sim {
 using namespace std::chrono_literals;
+
+namespace {
+
+using DispatchReportMsg = interfaces::msg::DispatchReport;
+using GarageNodeMsg = interfaces::msg::GarageNode;
+using GarageSnapshotMsg = interfaces::msg::GarageSnapshot;
+using GarageTrayMsg = interfaces::msg::GarageTray;
+using GeometricPoseMsg = interfaces::msg::GeometricPose;
+using GuidMsg = interfaces::msg::Guid;
+using PlacePayloadInBaySrv = interfaces::srv::PlacePayloadInBay;
+using SimEventSrv = interfaces::srv::SimEvent;
+using SimReportMsg = interfaces::msg::SimReport;
+
+}  // namespace
 
 // How often the simulator updates (in simulated time)
 constexpr auto kUpdatePeriod = 50ms;
@@ -2787,7 +2769,7 @@ bool Simulator::IsDispatchStopped(const rclcpp::Time&) const {
 
 namespace volley::sim {
 
-GeometricPoseMsg GetPayloadPose(const Tray& tray) {
+interfaces::msg::GeometricPose GetPayloadPose(const Tray& tray) {
   auto payload_pose = tray.geometric_pose;
   payload_pose.yaw += static_cast<float>(tray.reciprocal_to_payload * M_PI);
   return payload_pose;
@@ -2814,8 +2796,6 @@ volley_add_library(
   src/patrons.cpp
   src/scenario_runner.cpp
   src/tray.cpp
-  LINK_LIBRARIES
-    mysqlcppconn
 )
 
 volley_add_library(${PROJECT_NAME}_clock SHARED src/sim_clock_ros.cpp)
@@ -2892,7 +2872,6 @@ volley_ament_auto_package()
   <depend>common_ros</depend>
   <depend>geometry_msgs</depend>
   <depend>interfaces</depend>
-  <depend>libmysqlcppconn-dev</depend>
   <depend>rclcpp</depend>
   <depend>rclcpp_components</depend>
   <depend>rclcppx</depend>

@@ -106,7 +106,7 @@ def layout_vs_graph():
                   "  - {src: 41, dst: 22}", "  - {src: 22, dst: 25}"]
     yc = _card(d, 0, lb.y1 + 18, pw, "Node W22 as it appears in the YAML", yaml_lines, T.sky,
                sub="Undirected edges between node ids; positions in metres; per-node allowed headings.")
-    api = ["layout_->GetNodeById(22)        -> std::optional<GarageNodeMsg>",
+    api = ["layout_->GetNodeById(22)        -> std::optional<GarageNode>",
            "layout_->GetNodeIdsOfType(TYPE_AGV_CHARGE)",
            "layout_->GetBayInboundHeading(bay) -> heading",
            "layout_->GetBayPrioritization()   -> bay ids",
@@ -159,7 +159,7 @@ def layout_vs_graph():
         d.text(lx, ly, f"v{VERT[(nid, h)]}", size=10, family="mono", weight=700, fill=T.fg2, anchor="middle",
                halo=T.bg_deep, halo_w=3, layer="top")
     gapi = ["motion_graph_.GetVertexFromPose({node_id: 22, heading: 0}) -> Vertex 43",
-            "motion_graph_.GetPoseFromVertex(v)      -> GaragePoseMsg",
+            "motion_graph_.GetPoseFromVertex(v)      -> GaragePose",
             "motion_graph_.GarageNodeFromVertex(v)   -> layout node",
             "motion_graph_.GetOutEdges(v), .EdgeFromPoses(a, b)",
             "motion_graph_.GetRetrievalHeading(node) (cached at start-up)",
@@ -321,7 +321,7 @@ def collision_table():
              T.violet),
             ("services.collision_table.Query(...) in CollectTraysBlockingPath",
              "Tray assignment module: does another tray block a pose or a swept edge on the moving tray's path?", TRAY),
-            ("collision_table_.Query(...) in FindAssignedAgvsBlockingPickup",
+            ("services.collision_table.Query(...) in FindAgvsBlockingPickup",
              "Would another AGV at its pose conflict with this AGV at the tray? Then order that AGV first.", AGV)]
     yy = y + 20
     for i, (c, t, col) in enumerate(uses):
@@ -341,8 +341,8 @@ def collision_table():
           legend=[("box", TRAY, "parked tray footprint"), ("dashbox", T.green, "candidate pose: free"),
                   ("dashbox", T.red, "candidate pose: conflict"), ("fill", T.tint(T.red, 0.55, T.bg_deep), "overlap")],
           footnote="Footprints use the XL parking window (5.79 x 2.21 m) as a schematic tray size. The real table "
-                   "stores precomputed conflict sets (CollisionTable in common_ros); footprint dimensions are constants "
-                   "in the `common` package, which is not in the snapshots.")
+                   "stores precomputed conflict lists (CollisionTable in common_ros, main at 067f83ae5); footprint "
+                   "dimensions are constants in the `common` package, which is not in the snapshots.")
     return d
 
 

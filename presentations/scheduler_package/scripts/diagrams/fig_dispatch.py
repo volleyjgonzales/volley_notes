@@ -1,6 +1,6 @@
 """fig_dispatch: the central package and the plan call seen from Dispatch (123, 124, 175-178).
 
-Tab 08-dispatch.html. Facts from sources/repomix-central.xml (main at 86310aafb):
+Tab 08-dispatch.html. Facts from sources/repomix-central.xml (main at 067f83ae5):
 * dispatch_ros.cpp: publishers/subscriptions/services/clients (Plan client "/scheduler/plan", per-entity
   /command, /commandlist, VRC action), planner timer kPlannerPeriod = 850 ms, plan request/response published
   for bagging.
@@ -8,8 +8,10 @@ Tab 08-dispatch.html. Facts from sources/repomix-central.xml (main at 86310aafb)
 * consistency_monitor: compares gitsha / layout md5 of every entity, including the scheduler's version info.
 * Dispatch::ShouldCallPlanner, GetPlannerServiceRequest, PlanClientCallback, CreateExecutionStatePtr,
   ExecutionState::SendReadyCommands (30 s command horizon), UpdateInternal, CompleteJobs.
-* scheduler_ros.cpp: the scheduler calls /central/clean_garage, /central/rebalance_garage and
-  /central/transition_bay_to_insert back (fire and forget).
+* scheduler_ros.cpp / scheduler.cpp: the scheduler calls /central/clean_garage and
+  /central/transition_bay_to_insert from Scheduler::Plan (GarageRequestCallbacks) and /central/rebalance_garage
+  from set_bay_readiness_ratio (fire and forget).
+* garage_tracker: state loaded from and saved to the State Registry through GarageStateStore (not drawn).
 * 175 status: Dispatch::MainTimerCallback (stop conditions), StartSrvCallback, ActOnStarting, ActOnStoppedOrStopping.
 * 176 jobs: RegisterPendingJob, CreateJobsFromEvents (AWAITING_INSERT_JOB), FailRetrieveOnPatronNoShow,
   GetPlannerServiceRequest, PlanClientCallback, CompleteJobs, CullOldTerminalJobs.
@@ -259,7 +261,7 @@ def dispatch_status():
     arrow("STOPPED", "STARTING", ["start service:", "consistency report", "fresh and consistent,", "garage info fresh,",
                                   "not faulted"], T.amber)
     arrow("STARTING", "RUNNING", ["enabled AGVs active,", "lifts down; bays, VECS", "stopped; all reports",
-                                  "fresh; every VRC IDLE"], T.green)
+                                  "fresh; every VRC IDLE", "and stopped at a floor"], T.green)
     # RUNNING <-> PAUSED
     rx = bb["RUNNING"].cx
     connect(d, [(rx - 40, bb["RUNNING"].y1), (rx - 40, bb["PAUSED"].y0)], kind="flow", color=T.sky, sw=1.5, size=9)
@@ -443,7 +445,7 @@ def dispatch_command_gates():
             (8, "AGV: every node of the batch passes the VRC gate check", W + " (logged)", wait),
         ]),
         ("GarageSafetyChecker", T.green, [
-            (9, "Apply(node): no other occupant; VRC moves only if BLift idle", W, wait),
+            (9, "Apply(node): no other occupant; the BLift rules for VRC and bay", W, wait),
             (10, "the entity's service or action accepts the command", W, wait),
         ]),
     ]
@@ -457,5 +459,7 @@ def dispatch_command_gates():
           badge_key="as-built",
           footnote="For an AGV, check 9 applies only the first node of the batch to the occupancy checker; check 8 "
                    "covers every node of the batch. A ready node starts at t = 0, so the horizon limits only the "
-                   "chaining of a successor.")
+                   "chaining of a successor. BLift rules in check 9: its VRC moves only while the bay is "
+                   "READY_TO_RETRIEVE; TRANSITION_TO_INSERT and PROCESS_RETRIEVE wait until the VRC is IDLE and "
+                   "stopped (at_floor) at the BLift's floor; check 8 also needs the VRC stopped at the floor.")
     return d

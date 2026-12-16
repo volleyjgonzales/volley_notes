@@ -73,6 +73,7 @@ params/
     params_576_eccles.yaml
     params_vrc_sandbox.yaml
   params_agv.yaml
+  params_b148.yaml
   params_b21.yaml
   params_b7.yaml
   params_bay.yaml
@@ -84,8 +85,8 @@ resource/
   launcher
 scripts/
   generate_layout.py
-  layout_yaml_to_xml.py
 test/
+  test_central_nodes.py
   test_launcher_utils.py
   test_paths.py
 package.xml
@@ -627,21 +628,37 @@ def get_driver_composable_nodes(params):
                     ("/rosout", "/bay/b" + str(bay_id) + "/rosout"),
                 ],
             ),
-            ComposableNode(
-                package="bay",
-                plugin="volley::bay::LoadCellDriverComponent",
-                name="load_cell_driver",
-                namespace="/bay/b" + str(bay_id),
-                parameters=[params],
-                remappings=[
-                    ("/rosout", "/bay/b" + str(bay_id) + "/rosout"),
-                ],
-            ),
+            _load_cell_driver_node(params, bay_id),
         ]
 
         bay_id_to_driver_nodes[bay_id] = driver_nodes
 
     return bay_id_to_driver_nodes
+
+
+def _load_cell_driver_node(params, bay_id):
+    """The real load cell driver, or the mock one for a bay without load cells."""
+    if params["bay"]["load_cells"]["enabled"]:
+        return ComposableNode(
+            package="bay",
+            plugin="volley::bay::LoadCellDriverComponent",
+            name="load_cell_driver",
+            namespace="/bay/b" + str(bay_id),
+            parameters=[params],
+            remappings=[
+                ("/rosout", "/bay/b" + str(bay_id) + "/rosout"),
+            ],
+        )
+    return ComposableNode(
+        package="bay",
+        plugin="volley::bay::MockLoadCellDriverComponent",
+        name="mock_load_cell_driver",
+        namespace="/bay/b" + str(bay_id),
+        parameters=[params, {"bay_id": bay_id}],
+        remappings=[
+            ("/rosout", "/bay/b" + str(bay_id) + "/rosout"),
+        ],
+    )
 </file>
 
 <file path="launcher/central_nodes.py">
@@ -653,20 +670,36 @@ from launch_ros.descriptions import ComposableNode
 PROXY_NAME = "hito_proxy"
 
 
-def _get_hito_proxy_env_as_params():
-    """Map connection environment variables to hito_proxy ROS params, skipping unset ones."""
-    env_to_param = {
-        "MQTT_BROKER_HOST": ("mqtt_broker_host", str),
-        "MQTT_BROKER_PORT": ("mqtt_broker_port", int),
-        "MAP_SERVER_HOST": ("map_server_host", str),
-        "MAP_SERVER_PORT": ("map_server_port", int),
-    }
-    connection_params = {}
+def _env_as_params(env_to_param):
+    """Map environment variables to ROS params, skipping unset ones."""
+    params = {}
     for env_var, (param_name, param_type) in env_to_param.items():
         value = os.environ.get(env_var)
         if value is not None:
-            connection_params[param_name] = param_type(value)
-    return connection_params
+            params[param_name] = param_type(value)
+    return params
+
+
+def _get_hito_proxy_env_as_params():
+    """Map connection environment variables to hito_proxy ROS params."""
+    return _env_as_params(
+        {
+            "MQTT_BROKER_HOST": ("mqtt_broker_host", str),
+            "MQTT_BROKER_PORT": ("mqtt_broker_port", int),
+            "MAP_SERVER_HOST": ("map_server_host", str),
+            "MAP_SERVER_PORT": ("map_server_port", int),
+        }
+    )
+
+
+def _get_garage_tracker_env_as_params():
+    """Map the site state registry environment variables to garage_tracker ROS params."""
+    return _env_as_params(
+        {
+            "SITE_STATE_REGISTRY_HOST": ("garage_tracker.state_registry.host", str),
+            "SITE_STATE_REGISTRY_PORT": ("garage_tracker.state_registry.port", int),
+        }
+    )
 
 
 def get_standalone_nodes(params):
@@ -750,7 +783,7 @@ def get_composable_nodes(params):
             plugin="central::GarageTrackerComponent",
             namespace="central",
             name="garage_tracker",
-            parameters=[params],
+            parameters=[params, _get_garage_tracker_env_as_params()],
             remappings=[
                 ("/rosout", "/central/rosout"),
             ],
@@ -1012,11 +1045,9 @@ def get_ros_home_dir() -> str:
 
 import common_py.layout
 import common_py.pose_graph
-import common_py.processing.grid_generation as grid_generation
 import common_py.scenario
 import os
 import re
-import tempfile
 from datetime import datetime, timezone
 from common_py.general_utils import merge_params_dict
 from ament_index_python.packages import get_package_share_directory
@@ -1048,21 +1079,6 @@ import copy
 
 # Simulated garages all use this test installation.
 SIM_INSTALLATION_ID = 9998
-
-
-def write_grid_to_file(layout, layout_md5sum):
-    """
-    Generate a temporary grid XML file, of the sort consumed by the NOC.
-    The grid file is written to a temp file, and the name of which is returned.
-    """
-
-    grid = grid_generation.generate_grid_for_layout(layout, layout_md5sum)
-
-    # Write out the config XML to a file in our temp directory.
-    filepath = os.path.join(tempfile.gettempdir(), "grid.xml")
-    grid_generation.write_xml_element_to_utf8(grid, filepath)
-
-    return filepath
 
 
 def load_params_and_initial_conditions(scenario_filepath):
@@ -1942,6 +1958,18 @@ bay:
 
 </file>
 
+<file path="params/params_b148.yaml">
+---
+bay:
+  load_cells:
+    enabled: false
+  # TODO(SW2-1374) - set io_link port mappings and addresses
+  estimator:
+    sensor_bounding_box:
+      length_m: 5.791
+      width_m: 2.2098
+</file>
+
 <file path="params/params_b21.yaml">
 ---
 bay:
@@ -1991,11 +2019,6 @@ bay:
 
 <file path="params/params_sim.yaml">
 # Param overrides for the simulator
-garage_tracker:
-  write_to_mysql: false # Do not write to MySQL in the sim
-  mysql:
-    host: 'localhost'
-
 bay:
   guidance:
     websocket_port: 0
@@ -2042,6 +2065,7 @@ bay:
     ip: '192.168.1.33' # IP address of the PLC
     port: 502 # Port to talk to the PLC over
   load_cells:
+    enabled: true # False runs the mock load cell driver, for bays built without load cells
     # A modbus-proxy is used to connect to the MCS-08EN load cell digitizer
     # Following values are set to the modbus-proxy and NOT the digitizer
     address: '192.168.1.50'
@@ -2089,15 +2113,6 @@ dispatch:
 
 garage_monitor:
   status_period_ms: 10000
-
-garage_tracker:
-  write_to_mysql: true
-  mysql:
-    port: 3306 # Default port used by mysql
-    host: 'mysql'
-    user: 'scheduler'
-    password: 'password'
-    database: 'scheduler'
 
 scheduler:
   bay_readiness_ratio: 0.5 # fraction of bays we wish to be ready-to-insert
@@ -2192,39 +2207,66 @@ if __name__ == "__main__":
     generate_corridor_layout()
 </file>
 
-<file path="scripts/layout_yaml_to_xml.py">
-#!/usr/bin/env python3
-# pylint: disable=E1120
+<file path="test/test_central_nodes.py">
+import unittest
+from unittest import mock
 
-import os
-import click
-from common_py.layout import load_layout, get_layout_filepath
-from common_py.shell_utils import get_md5sum
-from common_py.processing.grid_generation import (
-    generate_grid_for_layout,
-    write_xml_element_to_utf8,
-)
+from launch_ros.utilities import normalize_parameters
+
+from launcher import central_nodes
 
 
-# Load the layout and generate the grid
-@click.command()
-@click.argument("layout_name", required=1)
-@click.argument("xml_output_path", required=0, default=None)
-def layout_yaml_to_xml(layout_name, xml_output_path):
-    layout = load_layout(layout_name)
-    yaml_path = get_layout_filepath(layout_name)
-    layout_yaml_md5sum = get_md5sum(yaml_path)
-    grid = generate_grid_for_layout(layout, layout_yaml_md5sum)
+class TestCentralNodesEnvParams(unittest.TestCase):
+    """Testing that connection environment variables become ROS params"""
 
-    if xml_output_path is None:
-        xml_output_path = os.path.join(os.path.dirname(yaml_path), layout_name + ".xml")
+    def test_garage_tracker_registry_env_becomes_params(self):
+        env = {
+            "SITE_STATE_REGISTRY_HOST": "registry.example",
+            "SITE_STATE_REGISTRY_PORT": "5101",
+        }
+        with mock.patch.dict("os.environ", env, clear=True):
+            params = central_nodes._get_garage_tracker_env_as_params()
 
-    write_xml_element_to_utf8(grid, xml_output_path)
-    print(f"Wrote to {xml_output_path}")
+        self.assertEqual(
+            params,
+            {
+                "garage_tracker.state_registry.host": "registry.example",
+                "garage_tracker.state_registry.port": 5101,
+            },
+        )
 
+    def test_unset_env_is_skipped(self):
+        with mock.patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(central_nodes._get_garage_tracker_env_as_params(), {})
+            self.assertEqual(central_nodes._get_hito_proxy_env_as_params(), {})
 
-if __name__ == "__main__":
-    layout_yaml_to_xml()
+    def test_hito_proxy_env_still_becomes_params(self):
+        env = {
+            "MQTT_BROKER_HOST": "broker",
+            "MQTT_BROKER_PORT": "1883",
+            "MAP_SERVER_PORT": "5050",
+        }
+        with mock.patch.dict("os.environ", env, clear=True):
+            params = central_nodes._get_hito_proxy_env_as_params()
+
+        self.assertEqual(
+            params,
+            {
+                "mqtt_broker_host": "broker",
+                "mqtt_broker_port": 1883,
+                "map_server_port": 5050,
+            },
+        )
+
+    def test_dotted_param_names_are_accepted_by_launch(self):
+        env = {"SITE_STATE_REGISTRY_HOST": "registry.example"}
+        with mock.patch.dict("os.environ", env, clear=True):
+            params = central_nodes._get_garage_tracker_env_as_params()
+
+        normalized = normalize_parameters([params])
+        self.assertEqual(len(normalized), 1)
+        names = [name[0].text for name in normalized[0]]
+        self.assertEqual(names, ["garage_tracker.state_registry.host"])
 </file>
 
 <file path="test/test_launcher_utils.py">

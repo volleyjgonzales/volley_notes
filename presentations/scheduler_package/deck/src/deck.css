@@ -180,6 +180,7 @@ section.present .bars .bar.go, .bars .bar.go.visible { width: var(--w); }
 .reveal table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 15px; text-transform: uppercase; letter-spacing: .06em; border-bottom: 1px solid var(--line-strong); padding: 6px 10px; }
 .reveal table td { border-bottom: 1px solid var(--line); padding: 8px 10px; vertical-align: top; color: var(--fg-2); }
 .reveal table td code { font-size: 16px; }
+.reveal table td.mono { white-space: nowrap; }  /* a ticket id stays on one line */
 .reveal table tr.hl td { background: rgba(56,189,248,.06); }
 
 /* staged plan timeline */

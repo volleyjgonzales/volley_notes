@@ -157,10 +157,10 @@ EX.steps.forEach((s, i) => {
     ok(sameMultiset(ev, s.check.events), `${at}: events differ\n  ours ${JSON.stringify(ev.sort())}\n  rec  ${JSON.stringify([...s.check.events].sort())}`);
     ok(sameMultiset(ed, recEd), `${at}: edges differ\n  ours ${JSON.stringify(ed.sort())}\n  rec  ${JSON.stringify(recEd.sort())}`);
     const fe = Object.fromEntries([...tables["ctx.first_event_by_tray"]].map(([k, v]) => [k, toString(v)]));
-    ok(JSON.stringify(Object.entries(fe).sort()) === JSON.stringify(Object.entries(s.check.first_event_by_tray).sort()),
+    ok(JSON.stringify(Object.entries(fe).sort()) === JSON.stringify(Object.entries((s.check["ctx.first_event_by_tray"] || {})).sort()),
       `${at}: first_event_by_tray differs ${JSON.stringify(fe)}`);
     const match = sameMultiset(ev, s.check.events) && sameMultiset(ed, recEd) &&
-      JSON.stringify(Object.entries(fe).sort()) === JSON.stringify(Object.entries(s.check.first_event_by_tray).sort());
+      JSON.stringify(Object.entries(fe).sort()) === JSON.stringify(Object.entries((s.check["ctx.first_event_by_tray"] || {})).sort());
     console.log(`check "${s.check.name}" at step ${i + 1}: ${ev.length} events, ${ed.length} edges, first_event_by_tray ${JSON.stringify(Object.keys(fe))} -> ${match ? "match" : "MISMATCH"}`);
   }
 });

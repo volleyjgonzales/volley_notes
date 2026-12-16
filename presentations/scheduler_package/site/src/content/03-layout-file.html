@@ -22,7 +22,7 @@
 <blockquote class="scope">
   <p><strong>You will learn:</strong> where a layout file is found and which programs read it; every key in each block (top level, nodes, edges, parking windows, floors, VRCs) with its type, default and readers; what the parser rejects and what it accepts silently; which problems are still open on <code>main</code>.</p>
   <p><strong>Read first:</strong> <a href="#doc-garage-model">Garage model</a> (frames, headings, how nodes become poses and graph edges, VRCs end to end). <strong>Not covered here:</strong> the pose graph, garage graph and collision table themselves (<a href="#doc-garage-model">Garage model</a>); edge timing and the cost parameters (<a href="#doc-motion-planning">Motion planning</a>); bay order in task planning (<a href="#doc-task-planning">Task planning</a>).</p>
-  <p><strong>Checked against:</strong> <code>main</code> at <code>86310aafb</code> (2026-12-03).</p>
+  <p><strong>Checked against:</strong> <code>main</code> at <code>067f83ae5</code> (2026-12-16).</p>
 </blockquote>
 <p>All examples use the Pecos layout, <code>src/config/site_config/layouts/5675_pecos_combined.yaml</code> (copy in <code>sources/5675_pecos_combined.yaml</code>). The parser is <code>Layout::Layout(YAML::Node)</code> in <code>common_ros/src/layout.cpp</code>. Statements about behaviour are read from the code; none was observed in a run unless the text says so.</p>
 
@@ -49,11 +49,11 @@
 </table>
 <p>This tab documents the C++ parser. The Python one reads the same keys into a <code>GarageLayout</code> message, with the differences listed in <a class="ref" href="#ly-python-loader-differences">section 9.6</a>. Two newer readers:</p>
 <ul>
-  <li><strong><code>volley::central::PruneToLayout(state, layout)</code></strong> (<code>central/garage_state_pruning.hpp</code>) drops from a <code>DiscreteGarageState</code> what a <code>Layout</code> does not hold: AGVs and trays on a pose the layout lacks (an unlocalised AGV, pose <code>{0, 0}</code>, is kept), a carrier whose partner was dropped, payloads on dropped trays, bays without an inbound heading, VECS not on an <code>EvCharge</code> node, unknown VRCs and disabled nodes. <code>PruneDocumentToLayout</code> does the same to a registry garage-state JSON document. On <code>main</code> only their tests call them, pruning a state of <code>5675_pecos_combined</code> to <code>5675_pecos_sandbox_eng</code> or <code>_qa</code> (<code>central/test/garage_state_pruning_tests.cpp</code>).</li>
+  <li><strong><code>volley::central::PruneToLayout(state, layout)</code></strong> (<code>central/garage_state_pruning.hpp</code>) drops from a <code>DiscreteGarageState</code> what a <code>Layout</code> does not hold: AGVs and trays on a pose the layout lacks (an unlocalised AGV, pose <code>{0, 0}</code>, is kept), a carrier whose partner was dropped, payloads on dropped trays, bays without an inbound heading, VECS not on an <code>EvCharge</code> node, unknown VRCs and disabled nodes. <code>PruneDocumentToLayout</code> does the same to a State Registry garage-state JSON document. The garage tracker's store (<code>GarageStateStore</code>, <code>central/garage_state_store.cpp</code>) calls both: <code>Load</code> prunes the state it reads from the State Registry at start-up, and <code>Save</code> prunes the registry's document before it computes the patch it writes back, so a registry shared with other parts of the site keeps the entities this layout lacks (<code>GarageStateStoreRegistryTest.SavePreservesOtherSubsites</code>). In simulation there is no registry and neither runs. Tests: <code>central/test/garage_state_pruning_tests.cpp</code> (a state of <code>5675_pecos_combined</code> pruned to <code>5675_pecos_sandbox_eng</code> or <code>_qa</code>) and <code>garage_state_store_tests.cpp</code>.</li>
   <li><strong>The REST API's <code>GET /api/layout</code></strong> (<code>central_api/rest_api.py</code>, <code>layout_document.py</code>) returns the running garage's layout file as JSON, keys in file order, with the layout name in an <code>X-Layout-Name</code> header. It finds the file with <code>common_py.layout.get_layout_filepath</code> and reads it with <code>yaml.safe_load</code>, once at start-up, so the client gets the file itself, not either parser's view of it.</li>
 </ul>
 <p><strong>What the scheduler builds from it.</strong> The constructor parses the file and expands it into the planning graph and the collision table, once:</p>
-<pre><code class="language-cpp">// planner/scheduler/src/scheduler.cpp, Scheduler::Scheduler(layout_filepath, logger, params)
+<pre><code class="language-cpp">// planner/scheduler/src/scheduler.cpp, Scheduler::Scheduler(layout_filepath, logger, params, garage_request_callbacks)
 layout_(std::make_shared&lt;Layout&gt;(layout_filepath)),   // parse the YAML
 motion_graph_(PoseGraph(layout_)),                     // poses and neighbour slots -> GarageGraph
 collision_table_(motion_graph_, logger),               // which poses and edges conflict
@@ -65,7 +65,7 @@ collision_table_(motion_graph_, logger),               // which poses and edges 
 <p>Three consequences follow:</p>
 <ul>
   <li><strong>A layout change needs a restart.</strong> The objects are members built in constructors; nothing reloads them.</li>
-  <li><strong>The file's md5 matters.</strong> <code>Layout(path)</code> stores the md5 of the file. The collision table is cached at <code>~/.cache/volley/&lt;name&gt;_collision_table_&lt;md5&gt;.json</code> (<code>CollisionTable::GetCacheFilePath</code>), so any byte change, a comment included, forces a rebuild. The scheduler and <code>Dispatch</code> both report the md5 in their version info, and central's <code>ConsistencyMonitor</code> warns when the two differ. <code>Layout(YAML::Node)</code>, used by tests, leaves the md5 empty.</li>
+  <li><strong>The file's md5 identifies the layout to central; the collision table's cache uses its own hash.</strong> <code>Layout(path)</code> stores the md5 of the file. The scheduler and <code>Dispatch</code> both report it in their version info, and central's <code>ConsistencyMonitor</code> warns when the two differ. <code>Layout(YAML::Node)</code>, used by tests, leaves the md5 empty. The collision table is cached at <code>~/.cache/volley/&lt;name&gt;_collision_table_&lt;identity&gt;.bin</code> (<code>collision_table_cache::GetFilePath</code>), where the identity is a hash of the poses, edges and placed footprints the file produces, not of its bytes: a change that moves a node, adds an edge or changes a window builds a new table, and a comment does not (<a class="ref" href="#bg-collisiontable-precomputed-conflict-sets">section 0</a>).</li>
   <li><strong>Downstream code sees the file only through these objects.</strong> Task planning asks <code>layout_</code> for the bay order, inbound headings, windows and floors; the motion planner uses the garage graph and collision table; the action graph uses <code>layout_</code> again for floors and VRCs. The "Read by" columns below say which reader uses which key.</li>
 </ul>
 
@@ -81,7 +81,7 @@ collision_table_(motion_graph_, logger),               // which poses and edges 
       <td>string</td>
       <td>required</td>
       <td>The layout's name</td>
-      <td><code>CollisionTable</code> (cache file name, <code>layout_id_</code> hash); <code>GetGarageLayout</code></td>
+      <td><code>CollisionTable</code> (cache file name, and which old cache files to prune); <code>GetGarageLayout</code></td>
       <td><code>5675_pecos_combined</code></td>
     </tr>
     <tr>
@@ -158,7 +158,7 @@ collision_table_(motion_graph_, logger),               // which poses and edges 
   <tbody>
     <tr><td><code>5675_pecos_combined</code></td><td>no</td><td>The default simulation site; scenario families, launcher, plan viewer, agvctl. The layout this site uses throughout</td></tr>
     <tr><td><code>5675_pecos_sandbox_eng</code>, <code>5675_pecos_sandbox_qa</code></td><td>no</td><td>One half of Pecos each; central dispatch and layout-pruning tests, Python tests, QA scenarios and batch configs</td></tr>
-    <tr><td><code>5675_pecos_all</code>, <code>5675_pecos_showcase</code></td><td>2 floors, 2 VRCs</td><td>Scheduler scenario tests (bay rebalancing, retrieve), sim metrics tests</td></tr>
+    <tr><td><code>5675_pecos_all</code>, <code>5675_pecos_showcase</code></td><td>2 floors, 2 VRCs</td><td>Scheduler scenario tests (bay rebalancing, retrieve, and on <code>5675_pecos_all</code> the BLift BL148 bay, insert and move jobs and an AGV assignment recording), sim metrics tests</td></tr>
     <tr><td><code>5675_pecos_bench</code></td><td>no</td><td>No reference outside the layouts folder</td></tr>
     <tr><td><code>275_sunrise_b</code></td><td>no</td><td>Most scheduler scenario tests (<code>test/scenarios/plan/</code>)</td></tr>
     <tr><td><code>175_e82nd</code></td><td>no</td><td>Retrieve-job scenario tests</td></tr>
@@ -202,7 +202,7 @@ collision_table_(motion_graph_, logger),               // which poses and edges 
       <td><code>uint32</code> → <code>uint8</code></td>
       <td>0</td>
       <td>Floor id; must match an entry of <code>floors</code> to have a height</td>
-      <td><code>GetEdge</code>, <code>CollisionTable</code> (cross-floor rule), <code>PoseGraph</code> (VRC up or down), cost model and action graph (via floor z)</td>
+      <td><code>GetEdge</code>, <code>CollisionTable</code> (cross-floor rule), <code>PoseGraph</code> (VRC up or down), cost model and action graph (via floor z), safety checker (a BLift's patron floor, <code>IsBliftBayCommandSafe</code>)</td>
       <td>none (values above 255 wrap)</td>
     </tr>
     <tr>
@@ -266,7 +266,7 @@ collision_table_(motion_graph_, logger),               // which poses and edges 
       <td>list of <code>uint8</code></td>
       <td><code>[floor]</code>; <code>Bay</code> and <code>BLift</code> only</td>
       <td>Floors the bay opens to the system; the first is the retrieve floor</td>
-      <td><code>Scheduler::GetFirstSystemFloor</code>, <code>Layout::GetBayRetrieveFloor</code>, <code>Dispatch</code>, launcher</td>
+      <td><code>GetBayRetrieveFloorOrError</code> (scheduler, <code>bays.cpp</code>), <code>Layout::GetBayRetrieveFloor</code>, <code>Dispatch</code>, launcher</td>
       <td>none</td>
     </tr>
   </tbody>
@@ -309,7 +309,7 @@ collision_table_(motion_graph_, logger),               // which poses and edges 
     </tr>
     <tr>
       <td><code>BLift</code></td><td><code>TYPE_BLIFT</code></td><td>yes</td><td>0</td>
-      <td>A bay that is also a VRC stop. Same bay keys as <code>Bay</code> and counted by <code>GetBayLikeNodeIds</code>, but the collision table builds <code>BAY_ODP</code> only for <code>TYPE_BAY</code></td>
+      <td>A bay that is also a VRC stop. Same bay keys as <code>Bay</code> and counted by <code>GetBayLikeNodeIds</code>, but the collision table builds <code>BAY_ODP</code> only for <code>TYPE_BAY</code>. Its VRC moves only while the bay is ready to retrieve (<code>IsVrcMovableInBayState</code>): the safety checker blocks a VRC command otherwise, and the planner keeps AGVs off the VRC's other stops and floor changes. The node's <code>floor</code> is where the bay meets patrons: the safety checker holds the bay's <code>TRANSITION_TO_INSERT</code> and <code>PROCESS_RETRIEVE</code> commands until the VRC is settled there, that is idle, at that floor and stopped with <code>at_floor</code> set (<code>IsBliftBayCommandSafe</code>, through <code>IsVrcSettledAt</code>)</td>
     </tr>
     <tr>
       <td><code>AgvCharge</code></td><td><code>TYPE_AGV_CHARGE</code></td><td>yes</td><td>3</td>
@@ -354,8 +354,8 @@ collision_table_(motion_graph_, logger),               // which poses and edges 
 <p>The parser reads these three keys only on <code>Bay</code> and <code>BLift</code> nodes.</p>
 <ul>
   <li><strong><code>prioritization_value</code></strong> sorts the bays, highest first, into <code>bay_prioritization_</code> (<code>GetBayPrioritization</code>). The first bay is the one most preferred to be ready for insert, the last the one most preferred to be ready for retrieve. Ties go to the <em>higher bay id first</em>, because the parser uses a <code>std::priority_queue&lt;std::pair&lt;int, uint16_t&gt;&gt;</code>; <code>LayoutTests.MissingBayPrioritization</code> pins this. Pecos gives bay 7 the value 1 and bay 21 none (0), so the order is <code>[7, 21]</code>: B7 is preferred insert-ready, and B21 is tried first for a retrieve and sets the retrieval-heading cache. Readers: <code>ComputeBayRebalancingActions</code> (through <code>ExpandRebalanceGarageJob</code>), <code>FindBayForRetrieve</code> (walks the order in reverse) and <code>StoreRetrievalHeadings</code> (uses the last bay; renamed from <code>StorePreferredPayloadHeadingsForRetrieval</code> when it moved to <code>task_planning/tray_assignment/headings.cpp</code>). How these use the order is in <a href="#doc-task-planning">Task planning</a>. The C++ parser does not copy the value into <code>GarageNode.bay_prioritization</code>, which stays 0.</li>
-  <li><strong><code>insert_floor</code></strong> is stored in the node message and <code>bay_insert_floors_</code>. No code in the scheduler or central reads it. The launcher (<code>bay_nodes.py</code>) uses it, through the Python loader, to decide whether a bay is multi-floor, and the bay sim compares door reports with it.</li>
-  <li><strong><code>system_floors</code></strong>: the first entry is the floor a bay opens on for a retrieve. <code>Scheduler::GetFirstSystemFloor</code> fails the job when the list is missing or empty; <code>Layout::GetBayRetrieveFloor</code> (used by job expansion and <code>Dispatch</code>) returns <code>std::nullopt</code> instead, and its callers fall back to floor 0.</li>
+  <li><strong><code>insert_floor</code></strong> is stored in the node message and <code>bay_insert_floors_</code>. No code in the scheduler or central reads it; the safety checker takes a BLift's insert floor from the node's <code>floor</code> instead (<code>IsBliftBayCommandSafe</code>). The launcher (<code>bay_nodes.py</code>) uses it, through the Python loader, to decide whether a bay is multi-floor, and the bay sim compares door reports with it.</li>
+  <li><strong><code>system_floors</code></strong>: the first entry is the floor a bay opens on for a retrieve. <code>GetBayRetrieveFloorOrError</code> (scheduler, <code>bays.cpp</code>; renamed from <code>Scheduler::GetFirstSystemFloor</code>) fails the job when the list is missing or empty; <code>Layout::GetBayRetrieveFloor</code> (used by job expansion and <code>Dispatch</code>) returns <code>std::nullopt</code> instead, and its callers fall back to floor 0.</li>
 </ul>
 
 <h2 data-num id="ly-edges">Edge keys</h2>
@@ -423,7 +423,7 @@ collision_table_(motion_graph_, logger),               // which poses and edges 
     <tr><td><code>CollisionTable::BuildEntityTable</code></td><td>One payload footprint per window, from the unbuffered size (<code>GetResourceWindow</code>)</td></tr>
     <tr><td><code>GetSmallestEnclosingResourceSizeIndex</code></td><td>A payload's size class: the first window it fits in length, width and, where both are set, height</td></tr>
     <tr><td>Motion planner (<code>TraversabilityMask</code>, <code>SafeIntervalEnvironment</code>, <code>tray_path_search</code>)</td><td>Node size limits by index; window height against payload height</td></tr>
-    <tr><td><code>Scheduler::IsPayloadWithinBaySizeLimits</code></td><td>Bay fit for a retrieve: length, width, height</td></tr>
+    <tr><td><code>IsPayloadWithinBaySizeLimits</code> (<code>task_planning/job_expansion/job_expansion.cpp</code>)</td><td>Bay fit for a retrieve: length, width, height</td></tr>
     <tr><td>vis (<code>GetBufferedResourceWindow</code>)</td><td>Draws stall and VRC outlines with the buffer added</td></tr>
   </tbody>
 </table>
@@ -432,7 +432,7 @@ collision_table_(motion_graph_, logger),               // which poses and edges 
   <figcaption><strong>Resource windows.</strong> The parser adds <code>TRAY</code> to the four Pecos windows, sorts all five by area into indices 0 to 4, throws unless each fits inside the next, and gives each a collision entity id <code>PAYLOAD</code> (4) + index. A node's <code>max_resource_size</code> admits sizes 0 up to its own index: XL everywhere except chargers 10, 14 and 16, which are TRAY. The buffer (+0.1524 m length, +0.0762 m width) reaches only the visualizer; planning uses the unbuffered windows. In Pecos the unbuffered XL windows of neighbouring stalls clear by 0.2 mm in x and 76 mm in y; buffered, they would overlap by 152.2 mm in x and 0.2 mm in y.</figcaption>
 </figure>
 <ul>
-  <li><strong>Indices are positional.</strong> Adding a window between two existing ones renumbers every larger one, and with it the collision entity ids and the collision-table cache (the md5 changes too). Names are the stable identifiers.</li>
+  <li><strong>Indices are positional.</strong> Adding a window between two existing ones renumbers every larger one, and with it the collision entity ids; the placed footprints change, so the collision table's identity changes and the table is built again (the md5 changes too). Names are the stable identifiers.</li>
   <li><strong>The buffer affects no plan.</strong> Only the visualizer calls <code>GetBufferedResourceWindow</code>, and <code>GetGarageLayout</code> copies the buffer into the message. The sized-pose overlap table that once used it was removed from <code>PoseGraph</code> on 2026-11-13 (<code>e78266f01</code>).</li>
   <li><strong><code>height_m</code></strong> is set in <code>multisize_height</code> and <code>varheight_parking</code> only. <code>TRAY</code> always carries <code>kTrayHeight</code>; the buffer drops the height (the buffered window has <code>height_m</code> 0).</li>
 </ul>
@@ -481,12 +481,12 @@ collision_table_(motion_graph_, logger),               // which poses and edges 
       <td>list of <code>uint32</code> node ids</td>
       <td>required</td>
       <td>One stop per floor</td>
-      <td><code>PoseGraph</code>, <code>CollisionTable</code>, <code>GarageGraph</code>, action graph, central, safety checker</td>
+      <td><code>PoseGraph</code>, <code>CollisionTable</code>, <code>GarageGraph</code>, action graph, motion planner (<code>CollectBayVrcs</code>: a BLift VRC's other stops and floor changes), central, safety checker</td>
       <td>an unknown id throws; nothing else (<a class="ref" href="#ly-empty-vrc-underflow">section 9.3</a>)</td>
     </tr>
   </tbody>
 </table>
-<p>What the parser does with a VRC: it sorts the stops by floor and adds a layout edge between each pair of adjacent floors. <code>PoseGraph</code> files those edges as <code>VRC_UP</code> or <code>VRC_DOWN</code> by floor, not by bearing, because the stops share x and y; the garage graph types them <code>VRC_TRANSITION</code> with length <code>|Δz|</code> and throws if a stop's floor has no entry in <code>floors</code>; the collision table lets nodes on different floors collide only when both belong to a VRC. <code>GetEdge</code> throws for a segment between floors unless both ends are lift nodes, but the planners never call it; only the tape layout does.</p>
+<p>What the parser does with a VRC: it sorts the stops by floor and adds a layout edge between each pair of adjacent floors. <code>PoseGraph</code> files those edges as <code>VRC_UP</code> or <code>VRC_DOWN</code> by floor, not by bearing, because the stops share x and y; the garage graph types them <code>VRC_TRANSITION</code> with length <code>|Δz|</code> and throws if a stop's floor has no entry in <code>floors</code>; the collision table lets locations on different floors collide only when both are on a VRC (any VRC; an edge counts when either end is a stop). <code>GetEdge</code> throws for a segment between floors unless both ends are lift nodes, but the planners never call it; only the tape layout does.</p>
 
 <h2 data-num id="ly-validation">What the parser checks, and what it accepts silently</h2>
 <p>The parser checks types, window sizes and the names that nodes and VRCs refer to. It does not check references from edges, duplicates, or ranges. <code>PoseGraph</code> and <code>GarageGraph</code>, built right after it in the scheduler, catch a few geometric errors.</p>

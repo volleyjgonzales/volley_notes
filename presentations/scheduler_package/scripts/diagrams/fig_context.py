@@ -1,6 +1,6 @@
 """PlanContext figures for doc 01: anatomy (fields, groups, related types) and lifecycle
 (which Plan() stage creates, reads or writes each field). Code: include/scheduler/plan_context.hpp and
-src/*.cpp at main 86310aafb."""
+src/*.cpp at main 067f83ae5."""
 from __future__ import annotations
 
 from components import chip, connect, frame, label_pill, note, uml_class
@@ -20,7 +20,7 @@ GROUPS = [
     ("fixed inputs", INP, "set at the start of Plan(), then only read", [
         ("initial_state", "DiscreteGarageState", "the garage at request time; base of every replay"),
         ("keep_out_masks", "unordered_map<CollisionEntityId_t, TraversabilityMask>",
-         "where each footprint may never go; read through FindKeepOutMask"),
+         "where each footprint may never go; FindKeepOutMask, or by key"),
         ("unassignable_agvs", "unordered_set<uint16_t>", "from the request; AssignAgvs skips them"),
         ("unevictable_agvs", "unordered_set<uint16_t>", "from the request; tray assignment never evicts them"),
     ]),
@@ -32,6 +32,8 @@ GROUPS = [
         ("last_event_by_entity", "unordered_map<GarageEntityId, ScheduleEventSPtr>", "written by ChainAfterLastEntityEvent, read by OrderAfterBayAndChargerEvents"),
         ("first_event_by_tray", "unordered_map<uint16_t, ScheduleEventSPtr>", "tray assignment -> AGV assignment"),
         ("agv_evictions", "unordered_set<ScheduleEventSPtr>", "tray assignment's AGV evictions -> AGV assignment"),
+        ("parallel_fill_job_indices", "unordered_set<size_t>",
+         "rebalances short of AGVs; their bay fills wait only for their own bay"),
     ]),
 ]
 
@@ -48,22 +50,25 @@ METHODS = [
 @figure("61_schedule_context_anatomy", "PlanContext anatomy", DOC1)
 def schedule_context_anatomy():
     d = Doc("61_schedule_context_anatomy", "PlanContext: fields, groups and related types",
-            "One object per Plan() call. Eight public fields in four groups, five helper methods, and the types "
+            "One object per Plan() call. Twelve public fields in four groups, five helper methods, and the types "
             "its fields hold.")
     # ---- left: who holds the pointer ----
     lw = 290
     d.rect(0, 0, lw, 330, rx=10, fill=T.card, stroke=T.sky, sw=1.5)
     d.text(16, 20, "Plan()", size=14, family="mono", weight=700, fill=T.sky)
-    d.text(16, 42, "ctx : PlanContextSPtr", size=11.5, family="mono", fill=T.fg)
-    d.text(16, 60, "= std::make_shared<PlanContext>(...)", size=10.5, family="mono", fill=T.muted)
-    d.text(16, 92, "the same pointer is passed to:", size=S.small, fill=T.muted)
-    for i, nm in enumerate(["ExpandJob(ctx, job)", "  -> one Expand<Type>Job", "AssignTrays(ctx)", "AssignAgvs(ctx)",
-                            "ValidateEventSequence(ctx)", "PlanMotions(ctx)", "BuildActionGraph(ctx, ...)"]):
-        d.text(28, 116 + i * 22, nm, size=11.5, family="mono", fill=T.fg2)
-        if not nm.startswith(" "):
-            d.circle(19, 116 + i * 22, 2.5, fill=T.sky)
-    d.text(16, 278, "freed when Plan() returns", size=S.small, fill=T.muted)
-    d.text(16, 298, "(last shared_ptr goes away)", size=S.small, fill=T.muted)
+    d.text(16, 42, "expansion_ctx : unique_ptr", size=11.5, family="mono", fill=T.fg)
+    d.text(16, 60, "ExpandJob(services_, *expansion_ctx, job)", size=10.5, family="mono", fill=T.muted)
+    d.text(16, 76, "returns a copy; kept if the job expands", size=S.small, fill=T.muted)
+    d.text(16, 104, "ctx : PlanContextSPtr (after the loop)", size=11.5, family="mono", fill=T.fg)
+    d.text(16, 124, "then passed to:", size=S.small, fill=T.muted)
+    for i, nm in enumerate(["AssignTrays(..., MakeInput(*ctx))", "AssignAgvs(..., MakeInput(*ctx))",
+                            "StoreAssignedPlan(plan, *ctx), twice",
+                            "CheckRetrievedTrays...(*ctx)", "ValidateEventSequence(*ctx)", "PlanMotions(*ctx)",
+                            "BuildActionGraph(ctx, ...)"]):
+        d.text(28, 146 + i * 20, nm, size=11.5, family="mono", fill=T.fg2)
+        d.circle(19, 146 + i * 20, 2.5, fill=T.sky)
+    d.text(16, 296, "freed when Plan() returns", size=S.small, fill=T.muted)
+    d.text(16, 314, "(last shared_ptr goes away)", size=S.small, fill=T.muted)
     left = BBox(0, 0, lw, 330)
 
     # ---- centre: the class ----
@@ -140,12 +145,13 @@ def schedule_context_anatomy():
               "Every event stores a job_index. scheduled_jobs[k] is the job whose events have GetJobIndex() == k; "
               "the action graph uses it to label each ActionNode with its job's guid.", title="How events find their job")
     note(d, 0, n1.y1 + 24, lw,
-         "Only Plan() and the methods it calls ever see the context. Plan() copies *ctx before each job and "
-         "restores the copy if the expansion fails, so a failed job leaves no events. Nothing outlives the call "
-         "except the PlanResponse built from it.", title="Scope")
+         "Only Plan() and the functions it calls ever see the context. ExpandJob expands each job on a copy "
+         "and Plan() drops the copy if the expansion fails, so a failed job leaves no events. Nothing outlives "
+         "the call except the PlanResponse built from it.", title="Scope")
     frame(d, title="PlanContext: fields, groups and related types",
           subtitle="Everything a single Plan() call knows and builds lives in this one object. Plan() creates it, "
-                   "every later stage receives the same shared_ptr, and it is freed when Plan() returns.",
+                   "job expansion works on one copy per job, every later stage receives the same shared_ptr, and it "
+                   "is freed when Plan() returns.",
           badge_key="as-built",
           legend=[("box", ID, "identity"), ("box", INP, "fixed inputs"), ("box", PLAN, "the plan being built"),
                   ("box", BOOK, "bookkeeping maps"), ("comp", T.fg2, "holds by value"),
@@ -160,9 +166,9 @@ def schedule_context_anatomy():
 # 62 — lifecycle matrix
 # --------------------------------------------------------------------------------------
 
-STAGES = [("construct", "make_shared"), ("masks +\nAGV lists", "BuildKeep-\nOutMasks"),
-          ("job\nexpansion", "ExpandJob,\nExpand<Type>Job"), ("tray\nassignment", "AssignTrays"),
-          ("AGV\nassignment", "AssignAgvs"), ("put-away\ncheck", "CheckRetrieved-\nTraysCanLeave-\nBays"),
+STAGES = [("construct", "make_unique"), ("masks +\nAGV lists", "BuildKeep-\nOutMasks"),
+          ("job\nexpansion", "ExpandJob,\nExpand<Type>Job"), ("tray\nassignment", "AssignTrays,\nStoreAssigned-\nPlan"),
+          ("AGV\nassignment", "AssignAgvs,\nStoreAssigned-\nPlan"), ("repark\ncheck", "CheckRetrieved-\nTraysCanBe-\nReparked"),
           ("reduce +\nvalidate", "RemoveRedundant-\nEdges, Validate-\nEventSequence"),
           ("motion\nplanning", "PlanMotions"), ("action\ngraph", "BuildAction-\nGraph"),
           ("fill\nresponse", "end of Plan()")]
@@ -172,14 +178,15 @@ LIFE = [
     ("request_id", ID, ["C", "", "", "D", "", "", "D", "", "D", ""]),
     ("start_time", ID, ["C", "", "", "", "", "", "", "R", "", ""]),
     ("initial_state", INP, ["C", "R", "R", "R", "R", "R", "R", "R", "R", ""]),
-    ("keep_out_masks", INP, ["E", "W", "R", "", "", "", "R", "", "", ""]),
+    ("keep_out_masks", INP, ["E", "W", "R", "R", "R", "", "R", "", "", ""]),
     ("unassignable_agvs", INP, ["E", "W", "R", "", "R", "", "", "", "", ""]),
     ("unevictable_agvs", INP, ["E", "W", "", "R", "", "", "", "", "", ""]),
     ("event_dag", PLAN, ["E", "", "RW", "RW", "RW", "R", "RW", "R", "R", ""]),
-    ("scheduled_jobs", PLAN, ["E", "", "RW", "", "", "R", "", "", "RW", "RW"]),
-    ("last_event_by_entity", BOOK, ["E", "", "RW", "RW", "", "", "", "", "", ""]),
-    ("first_event_by_tray", BOOK, ["E", "", "", "W", "R", "", "", "", "", ""]),
-    ("agv_evictions", BOOK, ["E", "", "", "W", "R", "", "", "", "", ""]),
+    ("scheduled_jobs", PLAN, ["E", "", "RW", "", "R", "R", "", "", "RW", "RW"]),
+    ("last_event_by_entity", BOOK, ["E", "", "RW", "RW", "RW", "", "", "", "", ""]),
+    ("first_event_by_tray", BOOK, ["E", "", "", "RW", "RW", "", "", "", "", ""]),
+    ("agv_evictions", BOOK, ["E", "", "", "RW", "RW", "", "", "", "", ""]),
+    ("parallel_fill_job_indices", BOOK, ["E", "", "RW", "", "", "", "", "", "", ""]),
 ]
 
 CODE = {"C": ("created", T.violet), "E": ("created empty", T.faint), "R": ("read", T.sky), "W": ("written", T.red),
@@ -228,11 +235,13 @@ def schedule_context_lifecycle():
     nw = (tot - 2 * 20) / 3
     note(d, 0, yb + 28, nw,
          "last_event_by_entity is maintained while jobs are expanded (AddChainedEvent, "
-         "ChainAfterLastEntityEvent); tray assignment updates it only for AGV evictions. Tray and AGV assignment "
-         "keep their own last-event maps, so after stage 3 it is stale.", title="Stale after job expansion")
+         "ChainAfterLastEntityEvent); tray assignment adds only its AGV evictions, and both StoreAssignedPlan "
+         "calls swap entries for their stage's copies of the same events. Tray and AGV assignment keep their own "
+         "last-event maps, so after stage 3 it is stale.", title="Stale after job expansion")
     note(d, nw + 20, yb + 28, nw,
          "first_event_by_tray is empty until tray assignment fills it (ChainTrayEvent), and only AGV assignment "
-         "reads it: it is the hand-off between those two stages.", title="A hand-off map")
+         "reads it: it is the hand-off between those two stages. Each StoreAssignedPlan replaces it with its "
+         "stage's map, which points at that stage's copies of the tray moves.", title="A hand-off map")
     note(d, 2 * (nw + 20), yb + 28, nw,
          "Stage 9 reads each event's job through scheduled_jobs[job_index] and WriteJobActionIndices appends "
          "the action positions to node_indices in place; stage 10 sets each job's state. The entries keep "
@@ -243,9 +252,13 @@ def schedule_context_lifecycle():
           badge_key="as-built",
           legend=[("box", CODE[k][1], f"{k}  {CODE[k][0]}") for k in ("C", "E", "R", "W", "RW", "D")],
           footnote="From src/*.cpp: accesses through ctx-> and the PlanContext methods, grouped by the stage whose "
-                   "function contains them. Stage 3 also copies the whole context before each job and restores it "
-                   "when the job fails. Stage 7 reads keep_out_masks through FindKeepOutMask in "
-                   "ValidateMoveDestinationAndPath. D: PrintDagIfEnabled names its dumps after request_id.")
+                   "function contains them. In stage 3 ExpandJob copies the whole context for each job, and Plan() "
+                   "keeps the copy only if the job expands. Stage 7 reads keep_out_masks through FindKeepOutMask in "
+                   "ValidateMoveDestinationAndPath. Stages 4 and 5 read through their MakeInput (stage 4: "
+                   "keep_out_masks for the eviction charger search, last_event_by_entity to chain evictions; stage 5: "
+                   "keep_out_masks for the standby charger search, scheduled_jobs for rebalances) and write only through "
+                   "their StoreAssignedPlan, which first checks the plan. D: PrintDagIfEnabled names its dumps after "
+                   "request_id.")
     return d
 
 
@@ -269,8 +282,8 @@ def _cells(d: Doc, x, y, items, *, w=40, h=26, gap=4):
 @figure("69_scheduled_jobs", "scheduled_jobs through one Plan() call", DOC1)
 def scheduled_jobs_flow():
     d = Doc("69_scheduled_jobs", "How scheduled_jobs is built and used",
-            "Plan() routes each pending job either into ctx->scheduled_jobs (expanded) or straight into "
-            "response.scheduled_jobs (failed, with the context restored); at the end the planned ones get their "
+            "Plan() routes each pending job either into the plan's scheduled_jobs (expanded) or straight into "
+            "response.scheduled_jobs (failed, its expanded copy dropped); at the end the planned ones get their "
             "action indices and state and are appended to the response in request order.")
     OK, BAD, IDX = T.green, T.red, T.amber
     W = 1340
@@ -278,7 +291,7 @@ def scheduled_jobs_flow():
     objs = [
         ("request_data", "const interfaces::msg::PlanRequest&  (parameter)", T.sky,
          ["pending_jobs: SchedulerJob[]   <- what to plan", "(also id, base_state, base_schedule, ...)"]),
-        ("ctx", "PlanContextSPtr = std::shared_ptr<PlanContext>", T.violet,
+        ("expansion_ctx, then ctx", "unique_ptr<PlanContext>, then PlanContextSPtr", T.violet,
          ["scheduled_jobs: vector<ScheduledJobData>", "event_dag: EventDag  (every event has a job_index)"]),
         ("response", "interfaces::msg::PlanResponse  (local, returned)", OK,
          ["scheduled_jobs: ScheduledJobData[]  <- sent to Dispatch", "(also success, message, id, schedule)"]),
@@ -293,19 +306,19 @@ def scheduled_jobs_flow():
         for j, ln in enumerate(lines):
             d.text(x + 14, 62 + j * 18, ln, size=11, family="mono", fill=T.muted if ln.startswith("(") else T.fg)
         ob.append(BBox(x, 0, x + ow, 96))
-    d.text(0, 122, "Created at the top of Plan():  interfaces::msg::PlanResponse response;  ...  const auto ctx = "
-                   "std::make_shared<PlanContext>(request_data.id, std::move(initial_state), now);",
+    d.text(0, 122, "Created at the top of Plan():  PlanResponse response;  ...  auto expansion_ctx = "
+                   "std::make_unique<PlanContext>(request_data.id, std::move(initial_state), now);",
            size=11, family="mono", fill=T.muted)
     # ---- the job loop ----
     y0 = 160
-    d.text(0, y0, "The job loop:  for(const SchedulerJob& job : request_data.pending_jobs) { const auto "
-                  "context_before_job = *ctx;  ExpandJob(ctx, job) ... }",
+    d.text(0, y0, "The job loop:  for(const SchedulerJob& job : request_data.pending_jobs) { "
+                  "ExpandJob(services_, *expansion_ctx, job, ...) returns an expanded copy or a JobFailure }",
            size=13, weight=600, fill=T.fg)
     cols = [(0, "request_data.pending_jobs[i]", "SchedulerJob"),
-            (225, "job_index (in ExpandJob)", "= ctx->scheduled_jobs.size()"),
-            (470, "expansion (dispatched by ExpandJob)", "Expand<Type>Job(ctx, ..., job_index)"),
+            (225, "job_index (in ExpandJob)", "= scheduled_jobs.size()"),
+            (470, "expansion (on ExpandJob's copy)", "Expand<Type>Job(..., job_index)"),
             (760, "then", "which list gets the job"),
-            (985, "ctx->scheduled_jobs", "after this step"),
+            (985, "plan's scheduled_jobs", "after this step"),
             (1175, "response.scheduled_jobs", "after this step")]
     hy = y0 + 22
     d.rect(-8, hy - 4, W + 16, 42, rx=6, fill=T.muted_bg, layer="under")
@@ -314,14 +327,14 @@ def scheduled_jobs_flow():
         if sub:
             d.text(x, hy + 26, sub, size=10, family="mono", fill=T.muted)
     rows = [("A  RETRIEVE", "0", True, "ExpandRetrieveJob: adds its events (bay", "transitions, tray moves), all job_index 0",
-             "ctx->AddScheduledJob(job)", [("A", OK)], []),
-            ("B  INSERT", "1", False, "ExpandInsertJob: adds 2 events (idx 1),", "then fails; restoring *ctx drops them",
-             "*ctx = context_before_job;\nresponse.scheduled_jobs.push_back(\n  MakeFailedJob(job, ...))",
+             "keep the copy, then\nAddScheduledJob(job)", [("A", OK)], []),
+            ("B  INSERT", "1", False, "ExpandInsertJob: adds 2 events (idx 1),", "then fails; the copy holding them is dropped",
+             "plan unchanged;\nresponse.scheduled_jobs.push_back(\n  MakeFailedJob(job, ...))",
              [("A", OK)], [("B", BAD)]),
             ("C  REPARK_TRAY", "1", True, "ExpandReparkTrayJob: 1 event (idx 1)", "the only events with index 1",
-             "ctx->AddScheduledJob(job)", [("A", OK), ("C", OK)], [("B", BAD)]),
+             "keep the copy, then\nAddScheduledJob(job)", [("A", OK), ("C", OK)], [("B", BAD)]),
             ("D  MOVE_AGV", "2", True, "ExpandAgvMoveJob: adds 1 event (idx 2)", "returns success",
-             "ctx->AddScheduledJob(job)", [("A", OK), ("C", OK), ("D", OK)], [("B", BAD)])]
+             "keep the copy, then\nAddScheduledJob(job)", [("A", OK), ("C", OK), ("D", OK)], [("B", BAD)])]
     y = hy + 50
     for i, (job, idx, ok, m1, m2, act, sj, res) in enumerate(rows):
         nl = len(act.split("\n"))
@@ -340,8 +353,8 @@ def scheduled_jobs_flow():
         y += rh
     # ---- end of Plan() ----
     y2 = y + 30
-    d.text(0, y2, "After the loop: tray and AGV assignment, validation, motion planning, then the action graph and "
-                  "the response", size=13, weight=600, fill=T.fg)
+    d.text(0, y2, "After the loop: ctx = std::move(expansion_ctx); tray and AGV assignment, validation, motion "
+                  "planning, then the action graph and the response", size=13, weight=600, fill=T.fg)
     steps = [
         ("BuildActionDagFromMotions", "for each motion: ToActionNode(motion, ctx->scheduled_jobs[event->GetJobIndex()]"
          ".job.guid, *event)", None),
@@ -364,13 +377,14 @@ def scheduled_jobs_flow():
     _cells(d, 440, yy + 9, [("B  STATE_ERROR", BAD), ("A  EXECUTING", OK), ("C  EXECUTING", OK), ("D  EXECUTING", OK)])
     d.text(960, yy + 22, "failures first, then planned jobs in request order", size=11, fill=T.muted)
     frame(d, title="How scheduled_jobs is built and used",
-          subtitle="Each pending job goes to exactly one list during the loop: ctx->scheduled_jobs if its expansion "
-                   "succeeds, response.scheduled_jobs (as a MakeFailedJob entry) if it fails, after *ctx is restored "
-                   "to its copy from before the job. Planned jobs reach the response only at the very end.",
+          subtitle="Each pending job goes to exactly one list during the loop: the plan's scheduled_jobs if its expansion "
+                   "succeeds, response.scheduled_jobs (as a MakeFailedJob entry) if it fails, in which case the "
+                   "copy ExpandJob expanded it on is dropped. Planned jobs reach the response only at the very end.",
           badge_key="as-built",
           legend=[("box", OK, "planned job"), ("box", BAD, "failed job"), ("box", IDX, "job_index"),
                   ("box", T.violet, "ctx (PlanContext)"), ("box", T.sky, "request_data")],
-          footnote="Event counts are illustrative. A failed INSERT also calls the clean-garage request callback. If a "
+          footnote="Event counts are illustrative. An INSERT that expands sends the bay-to-insert request; a failed INSERT "
+                   "sends the clean-garage request. If a "
                    "later stage (tray or AGV assignment, validation, motion planning, the action graph) fails, Plan() returns early "
                    "through fail_all_jobs, which appends a MakeFailedJob entry for every job in ctx->scheduled_jobs.")
     return d
@@ -442,7 +456,8 @@ def last_entity_event_flow():
     note(d, 520, gy0 - 30, 500,
          "ChainAfterLastEntityEvent links events on the same garage asset across jobs (e -> f). "
          "OrderAfterJobLeafEvents only links events of one job. OrderAfterBayAndChargerEvents reads the map for a bay or VECS but never writes it. After job "
-         "expansion nothing updates the map again, so later stages keep their own (TrayAssignmentState::"
+         "expansion only tray assignment's AGV evictions add to the map (both StoreAssignedPlan calls otherwise only "
+         "swap entries for their stage's copies), so later stages keep their own (TrayAssignmentState::"
          "last_event_by_tray, AgvAssignmentState::last_event_by_agv).",
          title="What the map is for", accent=T.green)
     frame(d, title="last_event_by_entity while jobs are expanded",
@@ -492,16 +507,16 @@ def first_tray_event_flow():
         y += 32
     code = ["if(const auto it = state.last_event_by_tray.find(tray_id);",
             "   it != state.last_event_by_tray.end())",
-            "  ctx.event_dag.AddDependency(it->second, event);",
+            "  state.plan.event_dag.AddDependency(it->second, event);",
             "else",
-            "  ctx.first_event_by_tray[tray_id] = event;  // first move",
+            "  state.plan.first_event_by_tray[tray_id] = event;  // first move",
             "state.last_event_by_tray[tray_id] = event;"]
     from components import code_panel
     cp = code_panel(d, 0, y + 10, 520, code, title="ChainTrayEvent (tray_assignment.cpp): every tray move",
                     size=11.5)
     # ---- right: using ----
     rx = 700
-    d.text(rx, 0, "2  AGV assignment reads it (OrderAfterTraysOnPath)", size=13, weight=600, fill=T.fg)
+    d.text(rx, 0, "2  AGV assignment reads it (OrderPickupAfterBlockingTrays)", size=13, weight=600, fill=T.fg)
     d.text(rx, 24, "AGV-1's chain: moves T15 out, then fetches X via P15, later moves T15 again",
            size=S.small, fill=T.muted)
     nodes = [("m1", "AGV-1 carries T15 out (m1)", T.amber), ("ap", "AGV-1 approaches X via P15", T.green),
@@ -531,11 +546,11 @@ def first_tray_event_flow():
     d.text(rx, yy + 26, "red: with the LAST move, approach -> ... -> m3 -> approach is a cycle",
            size=S.small, fill=T.red)
     note(d, rx, yy + 46, 360,
-         "Called by ScheduleAgvMoveToPickup. For each node on the AGV's path to the tray it is fetching (except "
-         "the tray's node), look up the tray that started there in ctx.initial_state, then add "
-         "first_event_by_tray[tray] -> move_to_tray unless WouldCreateCycle(first, root_event) says it would loop. "
-         "A tray that never moves has no entry, so no edge.",
-         title="The rule in OrderAfterTraysOnPath", accent=T.sky)
+         "Called by AddAgvPickupMove. For each node on the AGV's path to the tray it is fetching (except "
+         "the tray's node), look up the tray that started there in initial_state, then add "
+         "first_event_by_tray[tray] -> pickup_move unless WouldCreateCycle says the edge to the pickup move or to "
+         "its tray move would loop. A tray that never moves has no entry, so no edge.",
+         title="The rule in OrderPickupAfterBlockingTrays", accent=T.sky)
     frame(d, title="first_event_by_tray: written by tray assignment, read by AGV assignment",
           subtitle="The map answers one question: when has this tray left the node it started on? The first move "
                    "is the answer, and the only safe one: later moves of the same tray may come after the very AGV "
@@ -543,8 +558,10 @@ def first_tray_event_flow():
           badge_key="illustrative",
           legend=[("box", T.green, "map entry written by this move"), ("arrow", T.green, "edge the code adds"),
                   ("dasharrow", T.red, "edge it must not add (cycle)")],
-          footnote="Tray ids, nodes and the AGV chain are illustrative. The rule is from agv_assignment.cpp "
-                   "(OrderAfterTraysOnPath, called by ScheduleAgvMoveToPickup) and tray_assignment.cpp (ChainTrayEvent).")
+          footnote="Tray ids, nodes and the AGV chain are illustrative. The rule is from "
+                   "task_planning/agv_assignment/move_ordering.cpp (OrderPickupAfterBlockingTrays, called by "
+                   "AddAgvPickupMove on AGV assignment's copy of the plan) and task_planning/tray_assignment/"
+                   "tray_assignment.cpp (ChainTrayEvent, on tray assignment's copy of the plan), main 067f83ae5.")
     return d
 
 

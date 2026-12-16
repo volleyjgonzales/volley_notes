@@ -50,8 +50,8 @@ def working_state():
                 "replay all three events. ApplyTo() is discrete: no paths, AGVs or timing yet.")
     size = 11.5
     cp = code_panel(d, 0, 0, W, [
-        "// Inside Scheduler::ExpandRetrieveJob(PlanContextSPtr ctx, const Guid& payload_id, size_t job_index) const",
-        "// `this` is the Scheduler (const); ctx is the per-call PlanContext. ComputeStateAfterPlannedEvents(*ctx) does:",
+        "// Inside ExpandRetrieveJob(const GarageServices& services, PlanContext& ctx, const Guid& payload_id, size_t job_index)",
+        "// ctx is ExpandJob's copy of the plan. ComputeStateAfterPlannedEvents(ctx) does:",
         "auto state = ctx.initial_state;             // (1) copy the request's snapshot",
         "ctx.event_dag.ApplyEventsTo(state);         // (2) replay every event planned so far; a failure fails the job",
         "auto payload_opt = working_state.GetPayload(payload_id);  // (3) back in the job: read the garage as it WILL be",
@@ -294,9 +294,9 @@ def retrieve_walkthrough():
                 "T17's move into the bay now waits for it.")
     S4 = d.step("AGV assignment wraps every TrayMove in move -> lift -> carry -> lower. In this order AGV-1 first "
                 "drives to P15 and moves the blocker T15 to P19. The dashed arrow previews its first drive.")
-    S5 = d.step("Next AGV-1 drives to B21 and moves T21 to P23. An OrderTransitionAroundAgvLifts edge makes lifting T21 wait for "
+    S5 = d.step("Next AGV-1 drives to B21 and moves T21 to P23. An OrderTransitionsAroundAgvLifts edge makes lifting T21 wait for "
                 "the bay's TO_RETRIEVE transition (event 0).")
-    S6 = d.step("Finally AGV-1 fetches T17 at P17 and carries it into B21; after the lower, OrderTransitionAroundAgvLifts "
+    S6 = d.step("Finally AGV-1 fetches T17 at P17 and carries it into B21; after the lower, OrderTransitionsAroundAgvLifts "
                 "lets PROCESS_RETRIEVE (event 3) start. The DAG is now ready for RemoveRedundantEdges() and "
                 "ValidateEventSequence().")
     P1 = d.step("Playing the plan: AGV-1 drives from W26 to P15 and stops under the blocker T15 (first row of band 3).")
@@ -360,7 +360,7 @@ def retrieve_walkthrough():
         d.rect(px - 10, -6, pw + 16, yy - 4, rx=10, fill="none", stroke=T.sky, sw=1.6, layer="over")
     note(d, px, yy + 6, pw,
          "Destinations P23 and P19 and the AGV order are one plausible outcome of the searches, chosen to "
-         "illustrate the mechanics. The real choices come from FindPathToOpenSpace and BottleneckAssignment.",
+         "illustrate the mechanics. The real choices come from FindPathToOpenSpace and SolveBottleneckAssignment.",
          title="Illustrative choices")
     # bands
     y = mb.y1 + 60
@@ -429,7 +429,7 @@ def retrieve_walkthrough():
         with d.at(k):
             connect(d, [(a.cx, a.y1), (a.cx, a.y1 + 11), (b.cx, a.y1 + 11), (b.cx, b.y0)], kind="flow", color=AGV,
                     size=8, sw=1.5)
-    # bay transition must precede lifting T21 inside the bay (OrderTransitionAroundAgvLifts)
+    # bay transition must precede lifting T21 inside the bay (OrderTransitionsAroundAgvLifts)
     with d.at(S5):
         connect(d, [(e0b.x1, e0b.cy), (rb[1][1].x0 - 8, e0b.cy), (rb[1][1].x0 - 8, rb[1][1].cy - 30),
                     (rb[1][1].cx, rb[1][1].cy - 30), (rb[1][1].cx, rb[1][1].y0)], kind="flow", color=BAYC, size=8,
@@ -440,5 +440,5 @@ def retrieve_walkthrough():
                    "path, AGV assignment adds who does it. The last six steps play the plan on the map.",
           badge_key="yaml+hyp",
           legend=[("box", TRAY, "TrayMove"), ("box", AGV, "AgvMove"), ("box", BAYC, "BayTransition"),
-                  ("ring", T.muted, "added in this pass"), ("dasharrow", BAYC, "OrderTransitionAroundAgvLifts edge")])
+                  ("ring", T.muted, "added in this pass"), ("dasharrow", BAYC, "OrderTransitionsAroundAgvLifts edge")])
     return d

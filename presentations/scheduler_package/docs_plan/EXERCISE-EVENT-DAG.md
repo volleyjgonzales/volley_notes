@@ -224,7 +224,9 @@ window.EXERCISE = {
     ...
   },
   tables: [ { id: "ctx.first_event_by_tray", scope: "PlanContext", note: "..." },
-            { id: "state.last_event_by_tray", scope: "tray assignment", note: "..." }, ... ],
+            { id: "state.last_event_by_tray", scope: "tray assignment", note: "..." },
+            { id: "tray.state.plan.first_event_by_tray", label: "state.plan.first_event_by_tray",
+              scope: "tray assignment", note: "..." }, ... ],   // label: optional, shown instead of the id
   map: {
     nodes: [ { id: 2150, x: 79.943, y: 40.776, type: "Parking" }, ... ],   // layout coordinates, metres
     edges: [ [2150, 2135], ... ],
@@ -258,7 +260,7 @@ window.EXERCISE = {
            mark: [ { node: 2119, label: "blocker" } ] },                           // this step only
     inferred: "...",                             // optional: what in this step is inferred, in one sentence
     check: { name: "tray_assignment output.dag", events: ["..."], edges: [["...", "..."]],
-             first_event_by_tray: { "10": "..." } }                                 // optional, see below
+             "ctx.first_event_by_tray": { "10": "..." } }                           // optional, see below
   } ]
 };
 ```
@@ -272,9 +274,12 @@ Rules of the contract:
   pickup, raise, tray move, lower). E4 E5 E2 E6 in column 0, E7 E8 E3 E9 in column 1, E10 E11 E1 E12 in
   column 2. The tray moves share row 2, so stages 1 and 2 read as one horizontal chain.
 - `check`: `events` are the recording's strings without the trailing ` #n`; `edges` are pairs of those
-  strings. The engine builds every visible node's string from `to_string` and its current fields, compares the
-  two multisets (events, and edges as string pairs) and the `first_event_by_tray` table, and shows the result.
+  strings. Any other key of `check` is the exact id of a table to compare (here `ctx.first_event_by_tray`).
+  The engine builds every visible node's string from `to_string` and its current fields, compares the
+  two multisets (events, and edges as string pairs) and that table, and shows the result.
   The page proves its own end states.
+- A table's id is unique; its optional `label` is the name the tables pane shows instead (two stages may hold a
+  table of the same name, such as `state.plan.first_event_by_tray`).
 - Text style: PLAN.md section 6. Plain words, full sentences, no line numbers, current names, no "simply".
 
 **Added 2026-12-06: the map to scale.** `map.offmap` is gone: `map.nodes` holds every node of 275_sunrise_b in
@@ -341,6 +346,110 @@ The page is built and `exercises/event_dag/steps.js` is now the source; where it
 Other differences from this plan: the file has 71 steps; the page switches to one column below 1240 px, not
 1000 px, and the step pane takes a share of the width (it is not a fixed 400 px) with code lines that wrap; `check.js` (the replay check) and `steps.fixture.js` (the engine's test data) live in the folder;
 `site/scripts/sync-exercises.mjs` copies the folder into the built site, and tabs 04 and 05 link to it.
+
+## 8b. Update to `main` at `8fa0cf517` (2026-12-08)
+
+The page now describes `8fa0cf517`; where sections 3 and 4 name `86310aafb`, its paths or `Scheduler::Expand*`
+members, read the following. The test's two scenario recordings, its initial state and the layout are
+unchanged, so the DAG, the map and the three checks stand; the test itself changed only in its motion-planning
+call after the recorded stages (`PlanMotions` is a free function). Still 71 steps, still 13 arrows added and 2
+removed. Changes in the steps:
+
+- **Job expansion** lives in `src/task_planning/job_expansion/job_expansion.cpp`, namespace
+  `volley::scheduler::task_planning`. `ExpandJob` takes the plan as const, expands the job into a copy through
+  the file-local `ExpandJobInto` and returns the copy, which `Plan()` adopts (`expansion_ctx`, then the shared
+  `ctx`); the copy-and-restore in `Plan()` is gone. A `MOVE_TRAY` job reaches `ExpandReparkTrayJob` as a
+  `TrayMoveRequest`. After `OrderAfterBayAndChargerEvents`, a fill move (destination without a tray) has its
+  own ordering; this move names a tray, so `OrderAfterJobLeafEvents` runs as before.
+- **AGV assignment** (`ad15b7cb4`): `AssignAgvs` records `assignable_agv_ids` and also runs for a rebalance that
+  opens a bay; a round matches only the root tray moves; `ApplyNonTrayRootEvents` can hold a bay's transition to
+  insert while an AGV stands in that bay, and `ChainAgvEvent` releases it after that AGV's departure;
+  `OrderAfterTraysOnPath` also skips the arrow when it would reach back to the drive itself. None of these adds
+  an arrow here: no transition exists, and at step 17 of section 4 the first cycle test already skips, while at
+  step 23 neither test finds a cycle (E7 has no arrow out yet).
+- **Names:** `ComputeTravelDuration` is a free function taking the `GarageServices`;
+  `CheckRetrievedTraysCanLeaveBays` is `CheckRetrievedTraysCanBeReparked`; `ValidateEventSequence` and
+  `PlanMotions` are free functions.
+
+## 8c. Update to `main` at `b9654263d` (2026-12-14)
+
+The page now describes `b9654263d`; where sections 3, 4 and 8b name `src/agv_assignment.cpp`, `Scheduler::`
+members of AGV assignment or their old names, read the following. The test's two scenario recordings, its
+initial state and the layout are unchanged (`diff` of the two exports), so the twelve events, the 13 arrows
+added and the 2 removed, the map and the three checks stand; the test now runs AGV assignment through the helper
+`AssignAgvsAndStore`, so its AGV recording is the context after `StoreAssignedPlan`. The page has **74 steps**
+(71 before): three are new, and the order in which arrows are added and removed is the code's, unchanged.
+
+- **AGV assignment is a module** (`f34aff56f`, `898c0b1d3`, `c47648933`, `1da9adf7e`):
+  `src/task_planning/agv_assignment/{agv_assignment,costs,matching,move_ordering,bottleneck_assignment}.cpp`,
+  free functions in `volley::scheduler::task_planning::agv_assignment`. Every AGV step cites its new file and
+  function, with re-copied excerpts. Renames the steps use: `ScheduleAgvMoveToPickup` to `AddAgvPickupMove`,
+  `ScheduleAgvLiftChange` to `AddAgvLiftChange` (with `LiftDirection`), `OrderAfterTraysOnPath` to
+  `OrderPickupAfterBlockingTrays` (in `move_ordering.cpp`, given the route), `ComputeAgvAssignmentEdgeCosts` to
+  the file-local `ComputeAssignmentEdgeCosts`, `ComputeAgvPickupDuration` to `ComputeApproachAndLiftDuration`,
+  `MatchAgvsToTrayMoves` to `MatchReadyTrayMoves` (with `MatchAgvsOnTrayNodes` and
+  `SolveBottleneckAssignment`), `OrderAllTransitionsAroundAgvLifts` to `OrderTransitionsAroundAgvLifts`; the
+  round is `AssignReadyTrayMoves` and `AssignMatchedTrayMoves`; the three closing passes run in
+  `OrderAssignedEvents`. Side tables renamed: `last_agv_by_node` to `last_occupying_agv_by_node`,
+  `last_move_to_tray_event_by_agv` to `last_pickup_move_by_agv`; `pending_events` is now the table id
+  `state.pending_events`.
+- **The stage works on a copy.** New step 33: `Plan()` passes `MakeInput(*ctx)`, const references, and
+  `AssignAgvs` classifies the AGVs and decides to run. New step 34: `CopyInputPlan` copies the DAG into an
+  `AssignedPlan` and replaces each tray move by a copy; from there the cards E1, E2, E3 stand for the copies,
+  and a new table `state.plan.first_event_by_tray` shows the copy that `OrderPickupAfterBlockingTrays` reads.
+  Step 35 (the AGVs' start, formerly part of step 33) is `MakeAgvAssignmentState`. New step 72:
+  `StoreAssignedPlan` re-points `last_event_by_entity` and moves the plan's DAG, `first_event_by_tray` and
+  evictions into the context; the AGV stage's `check` moved there from the transition pass (now step 71).
+- **Timing fix** (`e7e220098`): the pickup drive is timed on the route to the pickup pose
+  (`ComputePathDuration`), and the loaded drive to the pose the AGV ends in (`ComputeTrayCarryDuration`). Only
+  durations change; the matching here is recorded.
+- **Other commits.** `b8cc62244` adds `route` to `TrayParkingPlan` (step 18 re-copied); clearing the root path
+  does not use it, and the occupancy it adds is recorded only when tray assignment chooses where a tray without
+  a destination parks, which this job does not do: no arrow changes. `9169604f3` (`Dag` holds its graph behind a
+  `unique_ptr`): the `RemoveRedundantEdges` excerpt reads `*graph_`. `a2f1fc4a8` (a lift ordering that would
+  cycle fails) adds a clause to step 71; `7bb987146` (32-bit node ids, `FindBayAtNode`) changes no step here. `plan_context.hpp` did
+  not change.
+
+## 8d. Update to `main` at `067f83ae5` (2026-12-16)
+
+The page now describes `067f83ae5`; where sections 3, 4, 8b and 8c name `src/tray_assignment.cpp` or
+`Scheduler::AssignTrays`, read the following. The test's two scenario recordings, its initial state and the
+layout are unchanged (`diff` of the two exports), so the twelve events, the 13 arrows added and the 2 removed,
+the map and the three checks stand; the test now runs tray assignment through the helper `AssignTraysAndStore`
+(`test/include/scheduler/test/task_planning/tray_assignment.hpp`), so its tray recording is the context after
+the tray stage's `StoreAssignedPlan`. The page has **76 steps** (74 before): two are new, and the order in
+which arrows are added and removed is the code's, unchanged.
+
+- **Tray assignment is a module** (`0933348fe`, `ca33bb5ec`, `2af0f1fc9`):
+  `src/task_planning/tray_assignment/tray_assignment.cpp`, free functions in
+  `volley::scheduler::task_planning::tray_assignment`; `TrayAssignmentState`, `CopyInputPlan`, `TrayDagWriter`
+  and `ChainTrayEvent` are local to the file. Every tray step that cited `src/tray_assignment.cpp` cites the new
+  file, with re-copied excerpts (`state.plan.event_dag` where the old code wrote `ctx.event_dag`,
+  `ChainTrayEvent(state, tray_id, event)`, no `occupancy.has_value()` in `CommitRootMove`).
+- **The stage works on a copy, as the AGV stage does.** Step 12 (formerly 12, the stage's state) now starts
+  from `MakeInput(*ctx)` and names the state's `plan`. New step 13: `CopyInputPlan` copies the DAG into an
+  `AssignedPlan`, replaces E1 by a clone and resolves `first_event_by_tray`, the evictions and
+  `last_event_by_entity` to the clones; from there the card E1 stands for the clone. `ChainTrayEvent` writes the
+  plan's `first_event_by_tray`, shown in a new table `tray.state.plan.first_event_by_tray` (label
+  `state.plan.first_event_by_tray`, scope tray assignment; tables may now carry `label`, shown instead of the
+  id, because the AGV stage has a table of the same name). Step 33 (formerly 32) returns the plan; new step 34:
+  `StoreAssignedPlan` checks it (`ValidateAssignedPlan`) and moves the plan's DAG, `first_event_by_tray`,
+  evictions and `last_event_by_entity` into the context. The tray stage's `check` moved there, and the tray
+  stage's tables are cleared there (no longer in the first AGV step).
+- **The AGV stage's first steps** (35, 36, 49, 74, formerly 33, 34, 47, 72): the context now holds the tray
+  stage's clones, so the AGV stage copies those, and its `StoreAssignedPlan` re-points tray 13's
+  `last_event_by_entity` entry from the tray stage's clone, not from the original E1.
+- **`1dc2d2f49`**: `OrderAfterPriorOccupants` takes a pose's prior occupants in the order of their vertices
+  (`SortEventsByVertex`). In this example every call finds at most one occupant other than the move itself (E2
+  for E3; E3 for E1), so the order of the arrows does not change; step 27 (formerly 26) says so and shows the new loop.
+- `Plan()` calls `AssignTrays`, then `StoreAssignedPlan`, and fails all jobs with "Failed tray assignments: …"
+  if either fails (step 11 re-copied). Job expansion and the AGV module did not change: every other excerpt is
+  verbatim at `067f83ae5` (checked line by line with `grep -F`).
+- **After review:** a `check` names the table it compares by its exact id (`"ctx.first_event_by_tray"`, read by
+  `check.js` and the engine's `findTable`, which no longer matches an id by its ending: with two tables ending
+  in `.first_event_by_tray`, the match depended on the order of the table list). The fixture's `?broken` line
+  runs only in a browser, so `node check.js steps.fixture.js` replays the fixture (and reports its deliberate
+  failures).
 
 ## 9. Rules for every agent
 

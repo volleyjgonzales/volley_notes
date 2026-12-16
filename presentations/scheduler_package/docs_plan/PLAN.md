@@ -2,6 +2,15 @@
 
 > **2026-12-03:** the site was updated to `main` at `86310aafb`; that delta update followed
 > `docs_plan/UPDATE-2026-12-03.md`, which replaces the commit and export path named below.
+>
+> **2026-12-08:** the site, the deck and the event DAG exercise were updated to `main` at `8fa0cf517`,
+> following `docs_plan/UPDATE-2026-12-08.md`.
+>
+> **2026-12-14:** the site, the deck and the exercise were updated to `main` at `b9654263d`, following
+> `docs_plan/UPDATE-2026-12-14.md`.
+>
+> **2026-12-16:** the site, the deck and the exercise were updated to `main` at `067f83ae5`, following
+> `docs_plan/UPDATE-2026-12-16.md`.
 
 This is the shared brief for every agent working on the site in `presentations/scheduler_package/`.
 Read all of it before you touch a file. Your own task message says which part is yours.

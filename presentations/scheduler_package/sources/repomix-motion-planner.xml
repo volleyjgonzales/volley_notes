@@ -533,6 +533,7 @@ private:
   SafeIntervalTable safe_interval_table_;
   std::unordered_map<size_t, EventGoal> event_goals_;
   std::set<CollisionEntityId_t> collision_ids_;
+  std::unordered_map<uint32_t, BayVrc> bay_vrc_by_bay_id_;
 
   void AvoidMotionIn(const Motion& motion, SafeIntervalTable& safe_interval_table) const;
   void BlockLocation(CollisionEntityId_t collision_id, const CollisionTable::PoseOrEdge& location,
@@ -815,7 +816,8 @@ bool IsRestrictedEdge(const GarageGraph& graph, const GarageGraph::Edge& edge);
 
 /// @return The RunEdge for the graph edge from @p src to @p dst.
 /// @throws std::invalid_argument if there is no such edge or it has no Transition.
-cost::RunEdge MakeRunEdge(const GarageGraph& graph, const GaragePoseMsg& src, const GaragePoseMsg& dst);
+cost::RunEdge MakeRunEdge(
+    const GarageGraph& graph, const interfaces::msg::GaragePose& src, const interfaces::msg::GaragePose& dst);
 
 // Each edge's duration with a trapezoid speed profile from rest.
 EdgeDurations ComputeEdgeDurations(const GarageGraph& garage_graph, const cost::MotionCostModel& cost_model);
@@ -829,7 +831,7 @@ std::vector<interfaces::msg::GaragePose> FindPosePath(const GarageGraph& graph,
 
 // The time to drive `pose_path`, including wheel turns and each VRC ride's gate close and open.
 Interval::Duration ComputePathDuration(const std::vector<interfaces::msg::GaragePose>& pose_path,
-    const GarageGraph& graph, const cost::MotionCostModel& cost_model, bool is_agv_loaded,
+    const GarageGraph& graph, const cost::MotionCostModel& cost_model, bool is_agv_carrying_tray,
     TransitionType initial_wheel_mode = TransitionType::LOCOMOTE);
 
 }  // namespace volley::motion_planner
@@ -977,6 +979,7 @@ struct std::formatter<volley::motion_planner::Motion> {
 #include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "motion_planner/collision_ids.hpp"
 
@@ -1002,6 +1005,13 @@ private:
 };
 
 using TraversabilityMasks = std::unordered_map<CollisionEntityId_t, TraversabilityMask>;
+
+struct BayVrc {
+  std::vector<GarageGraph::Edge> floor_change_edges;
+  std::vector<GarageGraph::Vertex> non_bay_stops;
+};
+
+std::unordered_map<uint32_t, BayVrc> CollectBayVrcs(const GarageGraph& motion_graph);
 
 struct IgnoredObstacles {
   std::unordered_set<uint16_t> trays {};
@@ -1228,6 +1238,7 @@ std::optional<AgvArrangement> FindAgvArrangementUnderTrays(const DiscreteGarageS
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -1586,6 +1597,66 @@ BayCommandOutcome GetBayCommandOutcome(
   }
 }
 
+std::optional<std::string> FindVrcOccupant(
+    const GarageGraph& motion_graph, const BayVrc& bay_vrc, const DiscreteGarageState& state) {
+  const auto is_on_vrc = [&](const interfaces::msg::GaragePose& pose) {
+    const auto vertex = motion_graph.GetVertexFromPose(pose);
+    return vertex.has_value() &&
+           std::ranges::find(bay_vrc.non_bay_stops, vertex.value()) != bay_vrc.non_bay_stops.end();
+  };
+  for(const auto& [agv_id, agv] : state.GetAgvs()) {
+    if(is_on_vrc(agv.pose)) {
+      return std::format("a{} on {}", agv_id, agv.pose.node_id);
+    }
+  }
+  for(const auto& [tray_id, tray] : state.GetTrays()) {
+    if(tray.agv_id == 0 && is_on_vrc(tray.pose)) {
+      return std::format("t{} on {}", tray_id, tray.pose.node_id);
+    }
+  }
+  return std::nullopt;
+}
+
+Interval::Timepoint GetVrcFreeTime(
+    const GarageGraph& motion_graph, const BayVrc& bay_vrc, const TrajectoryMap& trajectories) {
+  auto vrc_free_time = Interval::Timepoint::min();
+  for(const auto& [entity, trajectory] : trajectories) {
+    if(!IsAgv(entity)) {
+      continue;
+    }
+    for(const auto& motion : trajectory.GetMotions()) {
+      const auto end = motion.GetInterval().GetEnd();
+      if(end == Interval::Timepoint::max() || end <= vrc_free_time) {
+        continue;
+      }
+      const auto is_stop = [&](const CollisionTable::Pose& pose) {
+        const auto vertex = motion_graph.GetVertexFromPose(pose);
+        return vertex.has_value() &&
+               std::ranges::find(bay_vrc.non_bay_stops, vertex.value()) != bay_vrc.non_bay_stops.end();
+      };
+      const bool is_on_vrc = std::visit(
+          [&](const auto& cell) {
+            using Cell = std::decay_t<decltype(cell)>;
+            if constexpr(std::is_same_v<Cell, CollisionTable::Pose>) {
+              return is_stop(cell);
+            }
+            else {
+              const auto edge = motion_graph.GetEdgeFromPoses(cell[0], cell[1]);
+              const bool is_floor_change_edge =
+                  edge.has_value() && std::ranges::find(bay_vrc.floor_change_edges, edge.value()) !=
+                                          bay_vrc.floor_change_edges.end();
+              return is_floor_change_edge || is_stop(cell[0]) || is_stop(cell[1]);
+            }
+          },
+          motion.GetOccupiedCell());
+      if(is_on_vrc) {
+        vrc_free_time = end;
+      }
+    }
+  }
+  return vrc_free_time;
+}
+
 bool IsClosingCommand(const interfaces::msg::BayCommand& command) {
   return command.command_type == interfaces::msg::BayCommand::COMMAND_TYPE_TRANSITION_TO_INSERT ||
          command.command_type == interfaces::msg::BayCommand::COMMAND_TYPE_PROCESS_RETRIEVE;
@@ -1638,6 +1709,7 @@ private:
   DiscreteGarageState garage_state_;
   TrajectoryMap planned_trajectories_;
   AgvPlanners agv_planners_;
+  std::unordered_map<uint32_t, BayVrc> bay_vrc_by_bay_id_;
 
   const Layout& GetLayout() const { return *inputs_.motion_graph->GetLayout(); }
 
@@ -1688,7 +1760,8 @@ EventTrajectoryPlanner::EventTrajectoryPlanner(const PlanningInputs& inputs, con
     traversability_masks_(BuildMasksAroundMovingEntities(
         inputs, initial_timeline, start_state_, event_dag, event_order_, movable_agvs_, planning_start_)),
     moving_entities_(GetMovingEntities(event_dag, event_order_, movable_agvs_)),
-    audit_(audit) {
+    audit_(audit),
+    bay_vrc_by_bay_id_(CollectBayVrcs(*inputs.motion_graph)) {
 }
 
 void EventTrajectoryPlanner::Commit(const Motion& motion) {
@@ -1915,14 +1988,25 @@ stdx::Result EventTrajectoryPlanner::PlanBayTransition(
   const MotionTags tags {bay_entity, kBayCollisionId, event_id};
   auto& bay_trajectory = planned_trajectories_.at(bay_entity);
   auto transition_start = start;
+  if(const auto bay_vrc_it = bay_vrc_by_bay_id_.find(bay_id);
+      bay_vrc_it != bay_vrc_by_bay_id_.end() && !IsVrcMovableInBayState(outcome.state)) {
+    const auto& bay_vrc = bay_vrc_it->second;
+    if(const auto occupant = FindVrcOccupant(*inputs_.motion_graph, bay_vrc, garage_state_)) {
+      return stdx::Unexpected(
+          "{} cannot change state while its VRC holds {}", std::to_string(bay_entity), occupant.value());
+    }
+    transition_start = std::max({transition_start,
+        GetVrcFreeTime(*inputs_.motion_graph, bay_vrc, initial_timeline_.GetTrajectories()),
+        GetVrcFreeTime(*inputs_.motion_graph, bay_vrc, planned_trajectories_)});
+  }
   if(IsClosingCommand(command)) {
     // A closing bay waits until nothing is in its way.
-    const auto earliest_transition = Motion::OperateBay(tags, Interval(start, duration), change);
+    const auto earliest_transition = Motion::OperateBay(tags, Interval(transition_start, duration), change);
     transition_start =
         GetCollisionFreeStart(earliest_transition, planned_trajectories_, *inputs_.collision_table);
-    if(transition_start > start) {
-      bay_trajectory.Append(Motion::Wait(tags, Interval(start, transition_start), bay));
-    }
+  }
+  if(transition_start > start) {
+    bay_trajectory.Append(Motion::Wait(tags, Interval(start, transition_start), bay));
   }
 
   const Motion transition = Motion::OperateBay(tags, Interval(transition_start, duration), change);
@@ -2309,11 +2393,13 @@ std::format_context::iterator std::formatter<volley::motion_planner::Interval>::
 <file path="src/safe_interval_agv_planner.cpp">
 #include "motion_planner/safe_interval_agv_planner.hpp"
 
+#include <common_ros/discrete_garage_state_utils.hpp>
 #include <common_ros/pose_utils.hpp>
 #include <common_ros/print_utils.hpp>
 #include <format>
 #include <interfaces/msg/agv_lift_changed.hpp>
 #include <interfaces/msg/agv_pose_changed.hpp>
+#include <interfaces/msg/bay_state_changed.hpp>
 #include <stdexcept>
 #include <utility>
 #include <variant>
@@ -2322,7 +2408,18 @@ std::format_context::iterator std::formatter<volley::motion_planner::Interval>::
 
 namespace volley::motion_planner::safe_interval_path_planning {
 
-AgvPlanner::AgvPlanner(uint16_t agv_id, const PlanningInputs& inputs) : agv_id_(agv_id), inputs_(inputs) {
+namespace {
+
+bool IsVrcMovableDuring(const Motion& motion) {
+  const auto* bay_change = motion.FindStateChange<interfaces::msg::BayStateChanged>();
+  return bay_change != nullptr && bay_change->state_curr == bay_change->state_next &&
+         IsVrcMovableInBayState(bay_change->state_curr);
+}
+
+}  // namespace
+
+AgvPlanner::AgvPlanner(uint16_t agv_id, const PlanningInputs& inputs) :
+    agv_id_(agv_id), inputs_(inputs), bay_vrc_by_bay_id_(CollectBayVrcs(*inputs.motion_graph)) {
 }
 
 std::optional<Trajectory> AgvPlanner::PlanTrajectory(size_t event_id,
@@ -2442,6 +2539,17 @@ void AgvPlanner::AvoidMotionIn(const Motion& motion, SafeIntervalTable& safe_int
   const CollisionEntityId_t motion_collision_id = motion.GetCollisionId();
   if(IsBay(entity)) {
     location = GetBayPose(*inputs_.motion_graph->GetLayout(), entity.id);
+    const auto bay_vrc_it = bay_vrc_by_bay_id_.find(entity.id);
+    if(bay_vrc_it != bay_vrc_by_bay_id_.end() && !IsVrcMovableDuring(motion)) {
+      for(const CollisionEntityId_t collision_id : collision_ids_) {
+        for(const auto& edge : bay_vrc_it->second.floor_change_edges) {
+          safe_interval_table.BlockInterval(collision_id, edge, interval);
+        }
+        for(const auto& vertex : bay_vrc_it->second.non_bay_stops) {
+          safe_interval_table.BlockInterval(collision_id, vertex, interval);
+        }
+      }
+    }
   }
 
   for(const CollisionEntityId_t collision_id : collision_ids_) {
@@ -2735,16 +2843,16 @@ void SafeIntervalEnvironment::AddTraversalNeighbors(
           .length = transition.length, .is_restricted = IsRestrictedEdge(motion_graph_, edge)};
       const std::array run_edges {previous, current};
       const float parent_entry = parent.GetEntrySpeed();
-      const auto with_edge =
-          cost_model_.RunEdgeEndTimes(transition.type, run_edges, /*is_agv_loaded=*/false, parent_entry);
+      const auto with_edge = cost_model_.RunEdgeEndTimes(
+          transition.type, run_edges, /*is_agv_carrying_tray=*/false, parent_entry);
       const auto without_edge = cost_model_.RunEdgeEndTimes(
-          transition.type, std::span(run_edges).first(1), /*is_agv_loaded=*/false, parent_entry);
+          transition.type, std::span(run_edges).first(1), /*is_agv_carrying_tray=*/false, parent_entry);
       edge_cost = ToIntervalDuration(with_edge[1] - without_edge[0]);
 
       const auto previous_limits = cost::VelocityLimitsFor(
-          cost_model_.Params(), transition.type, /*is_agv_loaded=*/false, previous.is_restricted);
+          cost_model_.Params(), transition.type, /*is_agv_carrying_tray=*/false, previous.is_restricted);
       const float current_speed = cost::VelocityLimitsFor(
-          cost_model_.Params(), transition.type, /*is_agv_loaded=*/false, current.is_restricted)
+          cost_model_.Params(), transition.type, /*is_agv_carrying_tray=*/false, current.is_restricted)
                                       .speed;
       const float reachable = std::sqrt(
           parent_entry * parent_entry + 2.0f * previous_limits.accel * static_cast<float>(previous.length));
@@ -2860,6 +2968,12 @@ std::optional<std::vector<State>> FindSafeIntervalPath(const PlanningInputs& inp
 
 namespace volley::motion_planner {
 
+namespace {
+
+using GaragePoseMsg = interfaces::msg::GaragePose;
+
+}  // namespace
+
 bool IsRestrictedVertex(const GarageGraph& graph, const GarageGraph::Vertex& vertex) {
   const auto node_opt = graph.GarageNodeFromVertex(vertex);
   return node_opt.has_value() && IsRestrictedNode(node_opt.value());
@@ -2907,7 +3021,7 @@ public:
         continue;
       }
       const auto duration = ToIntervalDuration(cost_model_->Duration(
-          transition.value(), /*is_agv_loaded=*/false, IsRestrictedEdge(*graph_, edge)));
+          transition.value(), /*is_agv_carrying_tray=*/false, IsRestrictedEdge(*graph_, edge)));
       neighbors.emplace_back(target_vertex, duration);
     }
     return neighbors;
@@ -2930,7 +3044,7 @@ EdgeDurations ComputeEdgeDurations(const GarageGraph& garage_graph, const cost::
       throw std::invalid_argument("Input garage graph does not have Transition defined for all edges");
     }
     edge_durations[edge] = ToIntervalDuration(cost_model.Duration(
-        transition.value(), /*is_agv_loaded=*/false, IsRestrictedEdge(garage_graph, edge)));
+        transition.value(), /*is_agv_carrying_tray=*/false, IsRestrictedEdge(garage_graph, edge)));
   }
   return edge_durations;
 }
@@ -2965,7 +3079,7 @@ std::vector<interfaces::msg::GaragePose> FindPosePath(const GarageGraph& graph,
 }
 
 Interval::Duration ComputePathDuration(const std::vector<interfaces::msg::GaragePose>& pose_path,
-    const GarageGraph& graph, const cost::MotionCostModel& cost_model, bool is_agv_loaded,
+    const GarageGraph& graph, const cost::MotionCostModel& cost_model, bool is_agv_carrying_tray,
     TransitionType initial_wheel_mode) {
   auto run_start = Interval::Duration::zero();
   auto end = Interval::Duration::zero();
@@ -2988,7 +3102,8 @@ Interval::Duration ComputePathDuration(const std::vector<interfaces::msg::Garage
     for(size_t i = 0; i + 1 < run.poses.size(); ++i) {
       run_edges.push_back(MakeRunEdge(graph, run.poses[i], run.poses[i + 1]));
     }
-    const cost::SecondsF run_duration = cost_model.RunEdgeEndTimes(run.type, run_edges, is_agv_loaded).back();
+    const cost::SecondsF run_duration =
+        cost_model.RunEdgeEndTimes(run.type, run_edges, is_agv_carrying_tray).back();
     // Rounded part by part, like the end of the run's last motion in a trajectory.
     end = run_start + ToIntervalDuration(run_duration) + ToIntervalDuration(gate_open);
     run_start += ToIntervalDuration(run_duration + gate_open);
@@ -3142,15 +3257,21 @@ std::format_context::iterator std::formatter<volley::motion_planner::Motion>::fo
 <file path="src/traversability_mask.cpp">
 #include "motion_planner/traversability_mask.hpp"
 
+#include <algorithm>
 #include <common_ros/discrete_garage_state_utils.hpp>
+#include <common_ros/pose_utils.hpp>
 #include <format>
 #include <interfaces/msg/bay_report.hpp>
 #include <interfaces/msg/garage_node.hpp>
+#include <iterator>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace volley::motion_planner {
 
@@ -3174,6 +3295,44 @@ TraversabilityMask::TraversabilityMask(const GarageGraph& motion_graph,
     }
     vertex_enabled_[vertex.value()] = false;
   }
+}
+
+std::unordered_map<uint32_t, BayVrc> CollectBayVrcs(const GarageGraph& motion_graph) {
+  const auto& layout = *motion_graph.GetLayout();
+  std::unordered_map<uint32_t, uint32_t> bay_id_by_vrc_id;
+  std::unordered_map<uint32_t, BayVrc> bay_vrc_by_bay_id;
+  for(const auto& vrc : layout.GetVrcs()) {
+    const auto bay_node = std::ranges::find(vrc.nodes, interfaces::msg::GarageNode::TYPE_BLIFT,
+        [](const interfaces::msg::GarageNode& node) { return node.type; });
+    if(bay_node == vrc.nodes.end()) {
+      continue;
+    }
+    bay_id_by_vrc_id[vrc.id] = bay_node->id;
+    auto& bay_vrc = bay_vrc_by_bay_id[bay_node->id];
+    for(const auto& node : vrc.nodes) {
+      if(node.id == bay_node->id) {
+        continue;
+      }
+      std::ranges::copy(
+          motion_graph.GetVerticesAtGarageNode(node), std::back_inserter(bay_vrc.non_bay_stops));
+    }
+  }
+  for(const auto& edge : motion_graph.GetEdges()) {
+    const auto transition = motion_graph.GetTransition(edge);
+    if(!transition.has_value() || transition.value().type != TransitionType::VRC_TRANSITION) {
+      continue;
+    }
+    const auto source_pose = motion_graph.GetFromGraphRep(motion_graph.GetSource(edge));
+    const auto vrc = layout.GetVrcForNodeId(source_pose.node_id);
+    if(!vrc.has_value()) {
+      continue;
+    }
+    const auto bay_id_it = bay_id_by_vrc_id.find(vrc.value().id);
+    if(bay_id_it != bay_id_by_vrc_id.end()) {
+      bay_vrc_by_bay_id[bay_id_it->second].floor_change_edges.push_back(edge);
+    }
+  }
+  return bay_vrc_by_bay_id;
 }
 
 namespace {
@@ -3249,12 +3408,31 @@ public:
       if(ignored_bays.contains(bay_id) || is_ready_to_retrieve) {
         continue;
       }
+      if(!IsVrcMovableInBayState(bay_state.state)) {
+        BlockVrc(bay_id);
+      }
       const auto bay_inbound_heading = motion_graph_->GetLayout()->GetBayInboundHeading(bay_id);
       if(!bay_inbound_heading) {
         throw std::invalid_argument(std::format("Bay {} has no inbound heading in the layout", bay_id));
       }
       const auto bay_pose = ConstructGaragePose(bay_id, static_cast<int16_t>(bay_inbound_heading.value()));
       Block(collision_table_->Query(kBayCollisionId, collision_id_, bay_pose));
+    }
+  }
+
+  void BlockVrc(uint16_t bay_id) {
+    if(!bay_vrc_by_bay_id_.has_value()) {
+      bay_vrc_by_bay_id_ = CollectBayVrcs(*motion_graph_);
+    }
+    const auto bay_vrc_it = bay_vrc_by_bay_id_.value().find(bay_id);
+    if(bay_vrc_it == bay_vrc_by_bay_id_.value().end()) {
+      return;
+    }
+    for(const auto& edge : bay_vrc_it->second.floor_change_edges) {
+      blocked_edges_.insert(motion_graph_->GetFromGraphRep(edge));
+    }
+    for(const auto& vertex : bay_vrc_it->second.non_bay_stops) {
+      blocked_poses_.insert(motion_graph_->GetFromGraphRep(vertex));
     }
   }
 
@@ -3307,7 +3485,7 @@ public:
   TraversabilityMask Build() const { return {*motion_graph_, blocked_poses_, blocked_edges_}; }
 
 private:
-  void Block(const std::tuple<const CollisionTable::PoseSet, const CollisionTable::EdgeSet>& query) {
+  void Block(const CollisionTable::CollisionLocations& query) {
     const auto& [query_poses, query_edges] = query;
     blocked_poses_.insert(query_poses.begin(), query_poses.end());
     blocked_edges_.insert(query_edges.begin(), query_edges.end());
@@ -3319,6 +3497,7 @@ private:
   const GarageGraph* motion_graph_;
   std::unordered_set<CollisionTable::Pose> blocked_poses_;
   std::unordered_set<CollisionTable::Edge> blocked_edges_;
+  std::optional<std::unordered_map<uint32_t, BayVrc>> bay_vrc_by_bay_id_;
 };
 
 }  // namespace
@@ -3443,7 +3622,7 @@ public:
 
       SearchState neighbor {graph.GetTarget(edge), state.blocking_trays_so_far};
       auto cost = ToIntervalDuration(inputs_->cost_model.Duration(
-          transition.value(), /*is_agv_loaded=*/false, IsRestrictedEdge(graph, edge)));
+          transition.value(), /*is_agv_carrying_tray=*/false, IsRestrictedEdge(graph, edge)));
       const auto garage_edge = graph.GetPosesFromEdge(edge).value();
       for(const auto& [tray_id, tray] : inputs_->state.GetTrays()) {
         if(tray_id == moved_tray_id_) {

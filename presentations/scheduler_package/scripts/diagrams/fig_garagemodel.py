@@ -111,44 +111,44 @@ def garage_model_classes():
             "and the queries the scheduler makes of them.")
     M = 11
     lay = uml_class(d, 0, 0, "Layout", accent=LAY, stereo="common_ros/layout.hpp · places", size=M, attrs=[
-        "- nodes_: std::vector<GarageNodeMsg>          // sorted by id",
+        "- nodes_: std::vector<GarageNode>          // sorted by id",
         "- node_id_to_index_: std::map<uint32_t, uint32_t>",
         "- node_ids_by_type_: std::map<type, std::vector<uint32_t>>",
         "- graph_: adjacency_list<listS, vecS, undirectedS>",
         "      // vertex = index into nodes_, not the node id",
         "- disallowed_edge_orientations_: std::map<pair<u32,u32>, int16_t>",
-        "- resource_windows_: std::vector<ParkingWindowMsg>  // by area",
+        "- resource_windows_: std::vector<ParkingWindow>  // by area",
         "- floors_, bay_prioritization_, bay_*_floors_, vrcs_",
         "- name_, md5sum_: std::string"], methods=[
-        "+ GetNodeById(id): optional<GarageNodeMsg>    // a copy",
-        "+ GetNodes(): const vector<GarageNodeMsg>&",
+        "+ GetNodeById(id): optional<GarageNode>    // a copy",
+        "+ GetNodes(): const vector<GarageNode>&",
         "+ GetNodeIdsOfType(type): const vector<uint32_t>&",
-        "+ GetNeighboringNodes(id): vector<GarageNodeMsg>",
+        "+ GetNeighboringNodes(id): vector<GarageNode>",
         "+ HasEdge(a, b), GetDisallowedEdgeOrientation(a, b)",
         "+ GetGeometricPoseAtPose(pose): optional<GeometricPose>",
         "+ GetResourceWindow(i), GetBayInboundHeading(bay)"])
     pg = uml_class(d, lay.x1 + 150, 0, "PoseGraph", accent=PG, stereo="common_ros/pose_graph.hpp · poses", size=M,
                    attrs=[
                        "- layout_: LayoutSPtr",
-                       "- poses_: std::vector<GaragePoseMsg>   // by node id, then heading",
-                       "- pose_indices_: std::map<GaragePoseMsg, int, GaragePoseComparator>",
+                       "- poses_: std::vector<GaragePose>   // by node id, then heading",
+                       "- pose_indices_: std::map<GaragePose, int, GaragePoseComparator>",
                        "- pose_neighbors_: std::vector<int>    // 8 slots per pose, -1 = none"], methods=[
                        "+ PoseGraph(LayoutSPtr)                 // expands nodes into poses",
-                       "+ GetPoses(): const vector<GaragePoseMsg>&",
+                       "+ GetPoses(): const vector<GaragePose>&",
                        "+ GetPoseIndex(pose): int               // kInvalidIndex = -1",
-                       "+ GetNeighborPose(pose, PoseNeighbor): optional<GaragePoseMsg>",
+                       "+ GetNeighborPose(pose, PoseNeighbor): optional<GaragePose>",
                        "+ GetBayOutboundPose(bay)"])
     gy = max(lay.y1, pg.y1) + 70
     gg = uml_class(d, 0, gy, "GarageGraph", accent=GG, stereo="common_ros/garage_graph.hpp · motion", size=M, attrs=[
         "- layout_: LayoutSPtr",
         "- base_graph_: BoostPoseGraph",
-        "      // adjacency_list<vecS, vecS, bidirectionalS, GaragePoseMsg, {edge_index, Transition}>",
-        "- pose_to_vertex_: std::unordered_map<GaragePoseMsg, Vertex>",
+        "      // adjacency_list<vecS, vecS, bidirectionalS, GaragePose, {edge_index, Transition}>",
+        "- pose_to_vertex_: std::unordered_map<GaragePose, Vertex>",
         "- edge_index_to_vertices_: std::vector<std::pair<Vertex, Vertex>>",
         "- node_retrieval_heading_: std::unordered_map<uint32_t, int16_t>"], methods=[
         "+ GetVertexFromPose(pose): optional<Vertex>   // exact hash lookup",
-        "+ GetPoseFromVertex(v): optional<GaragePoseMsg>",
-        "+ GarageNodeFromVertex(v): optional<GarageNodeMsg>",
+        "+ GetPoseFromVertex(v): optional<GaragePose>",
+        "+ GarageNodeFromVertex(v): optional<GarageNode>",
         "+ GetOutEdges(v), GetInEdges(v): subrange      // throw if v is invalid",
         "+ GetSource(e), GetTarget(e): Vertex",
         "+ EdgeFromPoses(a, b), GetTransition(e): optional<...>",
@@ -157,15 +157,15 @@ def garage_model_classes():
         "+ SetRetrievalHeading(node, h), GetRetrievalHeading(node)"])
     ct = uml_class(d, gg.x1 + 150, gy, "CollisionTable", accent=CT, stereo="common_ros/collision_geometry.hpp · space",
                    size=M, attrs=[
-                       "- gg_: const GarageGraph&",
-                       "- ppmap_: ResMap<Pose, Pose>    // pose vs pose",
-                       "- pemap_: ResMap<Pose, Edge>    // pose vs edge",
-                       "- epmap_: ResMap<Edge, Pose>",
-                       "- eemap_: ResMap<Edge, Edge>",
-                       "- cache_file_path_: ~/.cache/volley/<layout>_collision_table_<md5>.json"], methods=[
+                       "- graph_: const GarageGraph&",
+                       "- poses_, edges_: vector<Pose>, vector<Edge>   // numbered",
+                       "- pose_indices_, edge_indices_: unordered_map<..., uint16_t>",
+                       "- list_offsets_: vector<uint32_t>",
+                       "- collision_indices_: vector<uint16_t>   // sorted lists",
+                       "- cache_file_path_: ~/.cache/volley/<layout>_collision_table_<identity>.bin"], methods=[
                        "+ CollisionTable(gg, logger)     // load cache, else build + save",
-                       "+ Query(fixed_id, queried_id, loc): tuple<PoseSet, EdgeSet>",
-                       "+ Query(fixed_id, queried_id, loc, queried_loc): bool"])
+                       "+ Query(ref_id, cand_id, loc): CollisionLocations {PoseView, EdgeView}",
+                       "+ Query(ref_id, cand_id, loc, cand_loc): bool   // binary search"])
     # relations
     connect(d, [(pg.x0, pg.y0 + 70), (lay.x1, pg.y0 + 70)], kind="assoc", color=PG, label="layout_ (shared_ptr)",
             label_at=((pg.x0 + lay.x1) / 2, pg.y0 + 56))
@@ -173,34 +173,34 @@ def garage_model_classes():
             label_at=(gg.cx - 96, (gg.y0 + lay.y1) / 2), label_anchor="end")
     connect(d, [(gg.cx + 60, gg.y0), (gg.cx + 60, gy - 34), (pg.cx, gy - 34), (pg.cx, pg.y1)], kind="dep",
             color=GG, label="built from (constructor only)", label_at=((gg.cx + pg.cx) / 2 + 40, gy - 46))
-    connect(d, [(ct.x0, ct.y0 + 70), (gg.x1, ct.y0 + 70)], kind="assoc", color=CT, label="gg_ (reference)",
+    connect(d, [(ct.x0, ct.y0 + 70), (gg.x1, ct.y0 + 70)], kind="assoc", color=CT, label="graph_ (reference)",
             label_at=((ct.x0 + gg.x1) / 2, ct.y0 + 56))
     # ---- the value types the four classes are made of ----
     VT = T.violet
     vy = max(gg.y1, ct.y1) + 64
     d.text(0, vy - 24, "The value types inside them", size=14, weight=600, fill=T.fg)
-    d.text(260, vy - 24, "ROS messages (interfaces/msg, alias ...Msg) and plain C++ types; 'in:' names the members that hold them",
+    d.text(260, vy - 24, "ROS messages (interfaces::msg) and plain C++ types; 'in:' names the members that hold them",
            size=11, fill=T.muted)
     vts = [
-        ("GaragePoseMsg", "msg · a pose: in poses_, pose_to_vertex_, table keys", T.green, [
+        ("GaragePose", "msg · a pose: in poses_, pose_to_vertex_, table keys", T.green, [
             "+ node_id: uint32", "+ heading: int16   // degrees [-179, 180]; 0 = +y, CCW+, 90 = west"]),
-        ("GarageNodeMsg", "msg · a place: in Layout::nodes_", LAY, [
+        ("GarageNode", "msg · a place: in Layout::nodes_", LAY, [
             "TYPE_UNKNOWN 0, PARKING 1, WAYPOINT 2, LIFT 3,", "BAY 4, AGV_CHARGE 5, EV_CHARGE 6, BLIFT 7",
             "+ id: uint32", "+ x, y: float32       // metres, east-north-up", "+ floor: uint8", "+ type: uint8",
             "+ max_resource_size: string", "+ max_resource_size_index: uint8",
             "+ bay_prioritization: int16   // bays", "+ rotation_allowed: bool",
             "+ headings: int16[]   // 0..179, ascending", "+ faces_reciprocal: bool",
             "+ insert_floor: uint8, system_floors: uint8[]   // bays"]),
-        ("GeometricPoseMsg", "msg · metres + radians: GetGeometricPoseAtPose", T.sky, [
+        ("GeometricPose", "msg · metres + radians: GetGeometricPoseAtPose", T.sky, [
             "+ x, y: float32   // metres", "+ yaw: float32     // radians, same zero and sense as heading"]),
-        ("SizedPoseMsg", "msg · pose + footprint size: pose_utils helpers only", PG, [
+        ("SizedPose", "msg · pose + footprint size: pose_utils helpers only", PG, [
             "+ resource_size_index: uint8   // into resource_windows_", "+ pose: GaragePose"]),
-        ("ParkingWindowMsg", "msg · a size class: Layout::resource_windows_", LAY, [
+        ("ParkingWindow", "msg · a size class: Layout::resource_windows_", LAY, [
             "+ name: string   // COMPACT, ..., XL, TRAY", "+ length_m: float32   // along the heading",
             "+ width_m: float32    // across it", "+ height_m: float32"]),
-        ("GarageFloorMsg", "msg · Layout::floors_", LAY, ["+ id: uint8", "+ z: float32   // metres, arbitrary origin"]),
+        ("GarageFloor", "msg · Layout::floors_", LAY, ["+ id: uint8", "+ z: float32   // metres, arbitrary origin"]),
         ("Vrc", "struct (layout.hpp) · Layout::vrcs_", LAY, [
-            "+ id, root_node_id: uint32", "+ nodes: vector<GarageNodeMsg>   // by floor"]),
+            "+ id, root_node_id: uint32", "+ nodes: vector<GarageNode>   // by floor"]),
         ("Transition", "struct (garage_graph.hpp) · every GarageGraph edge", GG, [
             "+ length: double   // m, rad, or floor height", "+ type: TransitionType",
             "  LOCOMOTE | STRAFE | ROTATION | VRC_TRANSITION"]),
@@ -209,7 +209,7 @@ def garage_model_classes():
         ("GarageGraph::Vertex / Edge", "aliases · Boost descriptors", GG, [
             "Vertex = std::size_t   // index of a pose", "Edge = {m_source, m_target, property*}"]),
         ("CollisionTable::Pose / Edge", "aliases · table keys", CT, [
-            "Pose = GaragePoseMsg", "Edge = std::array<Pose, 2>   // a move",
+            "Pose = interfaces::msg::GaragePose", "Edge = std::array<Pose, 2>   // a move",
             "PoseOrEdge = std::variant<Pose, Edge>"]),
         ("CollisionEntityId", "enum (collision_geometry.hpp) · table ids", CT, [
             "BAY_ODP = 0, TRAY_LEGS, TRAY, AGV,", "PAYLOAD (+ window index)"]),
@@ -259,7 +259,7 @@ def garage_graph_vertex():
         "    boost::vecS,            // 1 OutEdgeList: each vertex's out-edges in a std::vector",
         "    boost::vecS,            // 2 VertexList: vertices in a std::vector -> Vertex = index",
         "    boost::bidirectionalS,  // 3 Directed: also keep in-edges (GetInEdges)",
-        "    GaragePoseMsg,          // 4 VertexProperties: data stored WITH each vertex",
+        "    interfaces::msg::GaragePose,  // 4 VertexProperties: data stored WITH each vertex",
         "    boost::property<boost::edge_index_t, std::size_t, Transition>>;",
         "                            // 5 EdgeProperties: edge index, then the Transition bundle",
         "",
@@ -267,7 +267,7 @@ def garage_graph_vertex():
         "  using Vertex = BoostPoseGraph::vertex_descriptor;  // std::size_t, 0 .. NumVertices()-1",
         "  using Edge   = BoostPoseGraph::edge_descriptor;    // {m_source, m_target, property pointer}",
         "  BoostPoseGraph base_graph_;",
-        "  std::unordered_map<GaragePoseMsg, Vertex> pose_to_vertex_;  // hash of (node_id, heading)",
+        "  std::unordered_map<interfaces::msg::GaragePose, Vertex> pose_to_vertex_;  // hash of (node_id, heading)",
         "};",
         "struct Transition { double length;  TransitionType type; };  // LOCOMOTE, STRAFE, ROTATION, VRC_TRANSITION",
     ], title="The definition (parameters 6 and 7 are Boost's defaults: no_property, listS)", size=11.5)
@@ -305,7 +305,7 @@ def garage_graph_vertex():
     top = max(code.y1, mb.y1 + 40) + 40
     hrows = [(f"{{node_id: {n}, heading: {h}}}", str(VERT[(n, h)])) for n, h in ((18, -90), (18, 90), (22, -90), (22, 0), (22, 90),
                                                                  (22, 180), (23, 90))] + [None, ("{node_id: 41, heading: 90}", str(VERT[(41, 90)]))]
-    t1 = _table(d, 0, top, 300, "pose_to_vertex_", "unordered_map<GaragePoseMsg, Vertex>",
+    t1 = _table(d, 0, top, 300, "pose_to_vertex_", "unordered_map<GaragePose, Vertex>",
                 hrows, [("key: {node_id, heading}", 10), ("Vertex", 220)], GG, hl=(4,))
     v43 = out_edges((22, 90))
     vrows = []
@@ -317,7 +317,7 @@ def garage_graph_vertex():
                       ", ".join(str(VERT[q]) for q in ins)))
     vrows.insert(1, None)
     t2 = _table(d, t1.x1 + 40, top, 680, "base_graph_ vertices", "std::vector: index = Vertex; stored per vertex",
-                vrows, [("Vertex", 10), ("bundle: GaragePoseMsg", 70), ("out_edges -> target Vertex", 290),
+                vrows, [("Vertex", 10), ("bundle: GaragePose", 70), ("out_edges -> target Vertex", 290),
                         ("in_edges <- source Vertex", 480)],
                 GG, hl=(4,))
     erows = []
@@ -397,7 +397,7 @@ def boost_pose_graph():
          "container for the vertices: a std::vector, so a vertex is named by its index (std::size_t)"),
         ("Directed", ["boost::bidirectionalS"], DR, False,
          "edges are one-way; each vertex also keeps an in-edge list (GetInEdges)"),
-        ("VertexProperties", ["GaragePoseMsg"], VX, False,
+        ("VertexProperties", ["GaragePose"], VX, False,
          "data stored WITH each vertex (the bundle), read as base_graph_[v]. Not the vertex itself"),
         ("EdgeProperties", ["property<edge_index_t,", "  std::size_t, Transition>"], EV, False,
          "data stored with each edge: an edge index, then the Transition bundle, read as base_graph_[e]"),
@@ -456,7 +456,7 @@ def boost_pose_graph():
     outs = out_edges((22, 90))
     ins = [q for q in POSES if any(t == (22, 90) for t, _ in out_edges(q))]
     rows = [
-        ("m_property", "GaragePoseMsg", "{node_id: 22, heading: 90}"),
+        ("m_property", "GaragePose", "{node_id: 22, heading: 90}"),
         ("m_out_edges", "std::vector<stored_edge_iter>", "  ".join(f"->{VERT[t]}" for t, _ in outs)),
         ("m_in_edges", "std::vector<stored_edge_iter>", "  ".join(f"<-{VERT[q]}" for q in ins)),
     ]
@@ -526,7 +526,7 @@ def boost_pose_graph():
     d.text(0, y3, "3  Reading it through the public API", size=15, weight=600, fill=T.fg)
     code = code_panel(d, 0, y3 + 20, 880, [
         "// a vertex is a number; the pose is its bundle",
-        "GaragePoseMsg& p = base_graph_[44];              // {node_id: 22, heading: 90}",
+        "GaragePose& p = base_graph_[44];                 // {node_id: 22, heading: 90}",
         "auto [it, end] = boost::out_edges(44, base_graph_);   // walks m_out_edges",
         "",
         "// an edge is a descriptor, not a number:",
@@ -541,9 +541,9 @@ def boost_pose_graph():
          "That index is what every Boost algorithm takes, and it makes per-vertex arrays plain vectors "
          "(dist[v], MakeVertexVectorPropertyMap<T>). Finding a vertex from a pose needs a hash, so GarageGraph "
          "adds pose_to_vertex_. Dag<T> (planner_core) uses the same shape with std::shared_ptr<T> as its bundle.",
-         title="Why Vertex is not a GaragePoseMsg", accent=VX, size=12)
+         title="Why Vertex is not a GaragePose", accent=VX, size=12)
     frame(d, title="Inside BoostPoseGraph: template parameters and storage",
-          subtitle="using BoostPoseGraph = boost::adjacency_list<vecS, vecS, bidirectionalS, GaragePoseMsg, "
+          subtitle="using BoostPoseGraph = boost::adjacency_list<vecS, vecS, bidirectionalS, interfaces::msg::GaragePose, "
                    "boost::property<boost::edge_index_t, std::size_t, Transition>>. Vertex 44 is an index; the pose "
                    "is stored in that vector entry; each edge's index and Transition are stored once in the edge list.",
           badge_key="as-built",
@@ -563,79 +563,88 @@ def boost_pose_graph():
 @figure("77_collision_table_storage", "CollisionTable storage", DOC1)
 def collision_table_storage():
     d = Doc("77_collision_table_storage", "CollisionTable storage",
-            "Four nested hash maps keyed fixed entity id -> fixed location -> queried entity id -> set of "
-            "conflicting locations, built once from the GarageGraph and cached on disk.")
+            "Numbered poses and edges, and one flat array of sorted index lists, two per reference footprint, "
+            "reference location and candidate footprint; built once from the GarageGraph and cached in a binary file.")
     code = code_panel(d, 0, 0, 700, [
         "// common_ros/collision_geometry.hpp (abridged)",
-        "using Pose = GaragePoseMsg;",
-        "using Edge = std::array<Pose, 2>;",
-        "using PoseOrEdge = std::variant<Pose, Edge>;",
-        "template <typename FixedState, typename QueriedState>",
-        "using ResMap = std::unordered_map<size_t,                // fixed entity id",
-        "    std::unordered_map<FixedState,                       // where it is",
-        "        std::unordered_map<size_t,                       // queried entity id",
-        "            std::unordered_set<QueriedState>>>>;         // where that one may NOT be",
-        "ResMap<Pose, Pose> ppmap_;  ResMap<Pose, Edge> pemap_;",
-        "ResMap<Edge, Pose> epmap_;  ResMap<Edge, Edge> eemap_;",
-    ], title="The definition", size=11.5)
+        "using Pose = interfaces::msg::GaragePose;",
+        "using Edge = std::array<Pose, 2u>;",
+        "using LocationIndex = uint16_t;               // a pose's or an edge's number",
+        "std::vector<Pose> poses_;                     // every pose of the graph",
+        "std::vector<Edge> edges_;                     // every edge of the graph",
+        "std::unordered_map<Pose, LocationIndex> pose_indices_;",
+        "std::unordered_map<Edge, LocationIndex> edge_indices_;",
+        "// List i is collision_indices_[list_offsets_[i], list_offsets_[i + 1])",
+        "std::vector<uint32_t> list_offsets_;",
+        "std::vector<LocationIndex> collision_indices_;  // all lists, back to back",
+    ], title="The members", size=11.5)
     # entity ids
     ents = [("0", "BAY_ODP", "overdrive-plate area (bay poses only)"), ("1", "TRAY_LEGS", "tray on the floor"),
             ("2", "TRAY", "tray"), ("3", "AGV", "AGV"), ("4, 5, ...", "PAYLOAD", "one per parking window (+ index)")]
     ex = code.x1 + 40
-    d.text(ex, 8, "Entity ids (CollisionEntityId; table index)", size=13, weight=600, fill=CT)
+    d.text(ex, 8, "Footprint types (CollisionEntityId; the resource number)", size=13, weight=600, fill=CT)
     for i, (n, name, what) in enumerate(ents):
         y = 36 + i * 26
         d.rect(ex, y - 11, 430, 22, rx=4, fill=T.card if i % 2 else T.tint(T.card, 0.6, T.bg))
         d.text(ex + 10, y, n, size=11.5, family="mono", fill=T.fg)
         d.text(ex + 90, y, name, size=11.5, family="mono", fill=CT)
         d.text(ex + 200, y, what, size=11.5, fill=T.fg2)
-    # nested lookup chain
+    d.text(ex, 36 + 5 * 26 + 6, "List number for (reference r, location a, candidate c):", size=11.5, fill=T.fg2)
+    d.text(ex, 36 + 5 * 26 + 24, "2 x ((r x locations + a) x resources + c); + 1 for the edge list", size=11.5,
+           family="mono", fill=T.fg)
+    d.text(ex, 36 + 5 * 26 + 42, "a = pose number, or pose count + edge number", size=11, family="mono", fill=T.muted)
+    # pair query chain
     top = code.y1 + 50
-    d.text(0, top, "One lookup: Query(TRAY, AGV, {node_id: 18, heading: 90}, {node_id: 22, heading: 90})", size=13, weight=600, fill=T.fg)
-    levels = [("ppmap_", "ResMap<Pose, Pose>", "4 maps: pick by location kinds"),
-              ("[2]", "fixed id = TRAY", "unordered_map<Pose, ...>"),
-              ("[{node_id: 18, heading: 90}]", "fixed pose", "unordered_map<size_t, ...>"),
-              ("[3]", "queried id = AGV", "unordered_set<Pose>"),
-              ("contains {node_id: 22, heading: 90}?", "queried pose", "true = conflict")]
+    d.text(0, top, "One pair query: Query(TRAY, AGV, {node_id: 18, heading: 90}, {node_id: 22, heading: 90})",
+           size=13, weight=600, fill=T.fg)
+    levels = [("pose_indices_[a]", "reference pose -> number", "hash lookup"),
+              ("pose_indices_[b]", "candidate pose -> number", "hash lookup"),
+              ("list number", "from TRAY, a, AGV", "pose list (b is a pose)"),
+              ("list_offsets_[i], [i + 1]", "where the list starts, ends", "a span of collision_indices_"),
+              ("binary_search(list, b)", "candidate number in list?", "true = conflict")]
     x = 0
     bw, gap = 222, 30
     for i, (k, a, b) in enumerate(levels):
         bx = x + i * (bw + gap)
         col = CT if i < 4 else T.red
         d.rect(bx, top + 20, bw, 70, rx=8, fill=T.tint(col, 0.08, T.bg), stroke=T.tint(col, 0.6, T.bg), sw=1.3)
-        d.text(bx + 12, top + 42, k, size=12.5, family="mono", weight=700, fill=col)
+        d.text(bx + 12, top + 42, k, size=12, family="mono", weight=700, fill=col)
         d.text(bx + 12, top + 62, a, size=11, fill=T.fg2)
         d.text(bx + 12, top + 79, b, size=10.5, family="mono", fill=T.muted)
         if i:
             connect(d, [(bx - gap, top + 55), (bx, top + 55)], kind="flow", color=T.faint, size=8)
     by = top + 120
     build = code_panel(d, 0, by, 700, [
-        "// CollisionTable::BuildTable(gg): every pair, once per layout",
-        "for v in gg.GetVertices():                         // fixed pose",
-        "  for fixed in entity ids:                         // BAY_ODP only at bay nodes",
-        "    for queried in entity ids (from 1):",
-        "      for w in gg.GetVertices():                   // queried pose, same floor (or VRC)",
-        "        if circles overlap && polygons intersect:",
-        "          ppmap_[fixed][pose(v)][queried].insert(pose(w))",
-        "          ppmap_[queried][pose(w)][fixed].insert(pose(v))   // and the reverse",
-        "      for e in gg.GetEdges(): ... pemap_ / epmap_  // edge = convex hull of both ends",
-        "    ... eemap_ for edge vs edge",
+        "// collision_table.cpp (abridged): once per layout",
+        "PlaceFootprints: every footprint at every pose and edge, once",
+        "  (circle + polygon; BAY_ODP only at bay poses, never on edges;",
+        "   edge = convex hull of both ends, rotation = a circle)",
+        "  enclosing circle per location = the largest of its circles",
+        "BuildLists: for reference r, location a:",
+        "  near = locations with a shared floor (or both on a VRC)",
+        "         whose enclosing circle meets a's",
+        "  for candidate c: pose list, then edge list, sorted",
+        "    keep b in near if circles meet && polygons intersect",
+        "    (edge vs edge also with r and c exchanged; never BAY_ODP vs BAY_ODP)",
     ], title="How it is filled", size=11.5)
     nb = note(d, build.x1 + 40, by, 520,
-              "The constructor first tries LoadTable() from ~/.cache/volley/<layout name>_collision_table_<md5>.json; "
-              "only when that fails does it run BuildTable() (vertices x vertices x entity pairs) and SaveTable(). "
-              "The key is the layout's name and md5, so editing the YAML forces a rebuild, but a change to the "
-              "footprint code alone does not: delete the cache file after changing collision geometry. "
-              "Keys are poses and edges, not Vertex numbers, and a pose and its reciprocal are stored separately "
-              "(a TODO in BuildTable).", title="Built once, cached on disk", accent=CT)
-    frame(d, title="CollisionTable: precomputed conflict sets",
-          subtitle="Nothing is computed geometrically during planning. Query looks up, for a fixed entity type at a "
-                   "fixed pose or edge, the set of poses (or edges) where an entity of the queried type would "
-                   "overlap it. The bool overloads test one location; the others return the whole set.",
+              "The constructor numbers the poses and edges, places the footprints and hashes them into an "
+              "identity (with the cache format, kCollisionRulesVersion and the Boost version). It then loads "
+              "~/.cache/volley/<layout>_collision_table_<identity>.bin if that file matches (header, size, "
+              "checksum, well-formed lists); otherwise it builds the lists and saves them under a temporary name "
+              "that is then renamed. Prune keeps one file per layout and deletes old JSON tables. A comment in "
+              "the YAML reuses the file; a footprint change builds a new one; a rule change alone needs "
+              "kCollisionRulesVersion raised.", title="Built once, cached on disk", accent=CT)
+    frame(d, title="CollisionTable: precomputed conflict lists",
+          subtitle="Nothing is computed geometrically during planning. For a reference footprint type at a pose or "
+                   "edge and a candidate footprint type, two sorted lists name the poses and edges where the "
+                   "candidate would overlap. A pair query binary-searches one list; a list query returns views "
+                   "over both.",
           badge_key="as-built",
-          legend=[("box", CT, "map level"), ("box", T.red, "answer")],
-          footnote="From collision_geometry.hpp/.cpp. The lookup example shows the path through the maps; whether "
-                   "that particular pair conflicts depends on the footprint sizes in `common`, not in the snapshots.")
+          legend=[("box", CT, "lookup step"), ("box", T.red, "answer")],
+          footnote="From collision_geometry.hpp, collision_table.cpp and collision_table_cache.cpp, main at "
+                   "067f83ae5. The lookup example shows the path through the members; whether that particular pair "
+                   "conflicts depends on the footprint sizes in `common`, not in the snapshots.")
     return d
 
 
@@ -686,7 +695,7 @@ def heading_convention():
     d.path(f"M{cx + 46:.1f} {cy - 38:.1f} A 60 60 0 0 0 {cx - 38:.1f} {cy - 46:.1f}", stroke=T.pink, sw=1.8)
     d.arrowhead((cx - 40, cy - 45), (cx - 20, cy - 58), kind="filled", color=T.pink, size=8)
     d.text(cx + 50, cy - 64, "CCW +", size=11, family="mono", fill=T.pink)
-    d.text(cx, cy + R + 52, "GaragePoseMsg.heading: int16, degrees in [-179, 180]", size=12, family="mono", fill=T.fg2, anchor="middle")
+    d.text(cx, cy + R + 52, "GaragePose.heading: int16, degrees in [-179, 180]", size=12, family="mono", fill=T.fg2, anchor="middle")
     d.text(cx, cy + R + 70, "270 is never stored: Wrap(270) = -90.  yaw = heading x pi / 180", size=11, family="mono",
            fill=T.muted, anchor="middle")
 
@@ -722,8 +731,8 @@ def heading_convention():
         d.text(px + 450, y, note_, size=11.5, fill=T.muted)
     frame(d, title="Headings: what the number means",
           subtitle="A heading is the direction a pose faces, in whole degrees: 0 along +y, counter-clockwise positive, "
-                   "so 90 faces -x (west) and -90 faces +x. It is an int16 in [-179, 180] in GaragePoseMsg; "
-                   "GeometricPoseMsg carries the same angle as yaw in radians.",
+                   "so 90 faces -x (west) and -90 faces +x. It is an int16 in [-179, 180] in GaragePose; "
+                   "GeometricPose carries the same angle as yaw in radians.",
           badge_key="as-built",
           legend=[("box", T.green, "heading arrow"), ("box", T.amber, "tray footprint"), ("box", LAY, "YAML node")],
           footnote="Convention from GaragePose.msg's comment and LocomoteOrStrafe in garage_graph.cpp; yaw from "
@@ -739,8 +748,8 @@ def heading_convention():
 def node_pose_vertex():
     d = Doc("79_node_pose_vertex", "Node, pose, vertex: one place, several names",
             "W22 as a Layout node, as four poses, as four GarageGraph vertices, and as the keys other structures use.")
-    cols = [("node", "a place", "GarageNodeMsg  (Layout::nodes_)", LAY),
-            ("pose", "a place + a heading", "GaragePoseMsg  {node_id, heading}", PG),
+    cols = [("node", "a place", "GarageNode  (Layout::nodes_)", LAY),
+            ("pose", "a place + a heading", "GaragePose  {node_id, heading}", PG),
             ("vertex", "a pose's index in motion_graph_", "GarageGraph::Vertex  (std::size_t)", GG)]
     cw, gap = 400, 70
     top = 0
@@ -762,7 +771,7 @@ def node_pose_vertex():
     ncx, ncy = x0 + cw / 2, py + 70
     d.circle(ncx, ncy, 9, fill=LAY)
     d.text(ncx, ncy + 26, "W22", size=13, family="mono", weight=700, fill=LAY, anchor="middle")
-    for ln_i, ln in enumerate(["GarageNodeMsg {id: 22,", "  x: 30.88, y: 21.74,   // metres",
+    for ln_i, ln in enumerate(["GarageNode {id: 22,", "  x: 30.88, y: 21.74,   // metres",
                                 "  type: TYPE_WAYPOINT, headings: [0, 90],", "  rotation_allowed: true, ...}"]):
         d.text(x0 + 24, py + 150 + ln_i * 18, ln, size=11, family="mono", fill=T.fg2)
     # poses
@@ -795,8 +804,8 @@ def node_pose_vertex():
     # other names for the same place
     oy = py + 270
     d.text(0, oy, "The same place under other names", size=14, weight=600, fill=T.fg)
-    others = [("GeometricPoseMsg", "{x: 30.88, y: 21.74, yaw: 1.571}   // yaw of heading 90", "metres and radians, for geometry and motion", T.sky),
-              ("SizedPoseMsg", "{resource_size_index: 4, pose: {node_id: 22, heading: 90}}", "a pose plus a footprint size", PG),
+    others = [("GeometricPose", "{x: 30.88, y: 21.74, yaw: 1.571}   // yaw of heading 90", "metres and radians, for geometry and motion", T.sky),
+              ("SizedPose", "{resource_size_index: 4, pose: {node_id: 22, heading: 90}}", "a pose plus a footprint size", PG),
               ("CollisionTable location", "Pose {node_id: 22, heading: 90}  or  Edge {pose, pose} (a move)", "a pose, or a move between two", CT),
               ("layout graph_ vertex", "20  (W22's position in Layout::nodes_)", "not the node id and not a GarageGraph vertex", LAY),
               ("pose index", "PoseGraph::GetPoseIndex({node_id: 22, heading: 90}) = 44", "equals the GarageGraph Vertex by construction", PG)]

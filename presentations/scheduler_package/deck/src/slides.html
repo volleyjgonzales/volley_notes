@@ -16,9 +16,9 @@
   <h1>Scheduler Core Refactor: testable and replaceable planning components</h1>
   <p class="lede">An overview of the scheduler, the limitations of its current structure, the proposed changes, and the work they enable.</p>
   <div class="meta">
-    <span class="pill">SW2-1353 job expansion module</span>
-    <span class="pill">SW2-1205 AGV assignment module</span>
-    <span class="pill">SW2-484 tray solver interface</span>
+    <span class="pill green">SW2-1205 AGV assignment module · merged</span>
+    <span class="pill green">SW2-484 tray assignment returns its plan · merged</span>
+    <span class="pill amber">SW2-1461 solver interfaces · in progress</span>
     <span class="pill">SW2-487 tray benchmark set</span>
     <span class="pill">December 2026</span>
   </div>
@@ -127,7 +127,7 @@
   </div>
   <div class="swap" style="margin-top:18px">
     <div class="fragment fade-out" data-fragment-index="0">
-      <p class="callout" style="margin:0">Task planning (stages 1-3) accounts for <strong>about 70% of the <code>scheduler</code> package</strong>. Motion planning is a separate library (<code>motion_planner</code>). Stage 1 has been extracted; the refactor now addresses stages 2 and 3.</p>
+      <p class="callout" style="margin:0">Task planning (stages 1-3) accounts for <strong>about 70% of the <code>scheduler</code> package</strong>. Motion planning is a separate library (<code>motion_planner</code>). All three task planning stages have been extracted; the refactor now addresses their solver interfaces.</p>
     </div>
     <div class="p1 fragment fade-in-then-out" data-fragment-index="0">
       <div class="steplab">A smaller example for this slide: one retrieve job, two AGVs</div>
@@ -181,8 +181,8 @@
   <aside class="notes">
     The event DAG is the central data structure: a graph of planned events (tray moves, AGV moves, and bay,
     charger and lift transitions) with must-happen-before edges. Job expansion returns an expanded copy of the plan
-    for each job; tray and AGV assignment still modify the event DAG in place, which is the coupling the refactor
-    addresses.
+    for each job, and tray and AGV assignment each return an assigned copy (PR #1153, merged on 2026-12-16, and
+    PR #1143), which Plan() checks and stores: no task planning stage edits the plan it is given.
     Step 2 introduces one small retrieve on the map. Steps 3 to 6 follow it: the event DAG read as a motion
     problem; the routes in space; the timed motions; and the action DAG. In short: the event DAG (order, no times) read as a
     motion problem; the timed motions the event trajectory planner returns (AGV-2 waits at W18 for AGV-1); and the action DAG, where that
@@ -228,14 +228,15 @@
       <ul class="small tight">
         <li>Task planning turns two jobs into <strong>six events</strong>; one, the move of tray T15, appears only because of the chosen route.</li>
         <li>The <strong>edges</strong> record the required order. Events not connected by a path may execute in parallel.</li>
-        <li>Stage 1 returns an expanded copy; stages 2 and 3 still <strong>edit the same event DAG</strong>, and the refactor separates them from it.</li>
+        <li>Each stage <strong>returns a new copy</strong> of the plan and leaves its input as it was; <code>Plan()</code> passes the copy on (stage 2 since PR #1153).</li>
       </ul>
     </div>
   </div>
   <aside class="notes">
     Steps 1 to 3 build the event DAG: expansion, tray assignment, AGV assignment. Steps 4 to 6 execute it, in the
     order the DAG allows: the two jobs proceed in parallel on different AGVs. The detailed text in each box is secondary;
-    the relevant points are that the event set grows at each stage and that every stage writes into the same graph.
+    the relevant points are that the event set grows at each stage and that every stage returns a new copy of
+    the graph, which Plan() carries forward to the next stage.
   </aside>
 </section>
 
@@ -271,14 +272,15 @@
       <ul class="small tight">
         <li>A <strong>cost</strong> for each pair of AGV and tray move: the time until the AGV is free, plus the time to reach and lift the tray.</li>
         <li>A <strong>bottleneck matching</strong> minimises the largest chosen cost, not the total.</li>
-        <li>Both the cost and the matching rule are <strong>policies</strong>. Both currently reside in <code>AssignAgvs</code> and the 21 other <code>Scheduler</code> methods of <code>agv_assignment.cpp</code>, which the second interface of the ticket replaces.</li>
+        <li>Both the cost and the matching rule are <strong>policies</strong>. Since PR #1143 both are free functions in the AGV assignment module (<code>ComputeAgvAssignmentCost</code>, <code>MatchReadyTrayMoves</code>), which the second interface of the ticket can wrap.</li>
       </ul>
     </div>
   </div>
   <aside class="notes">
     The values are illustrative. The real implementation iterates over the tray moves that can start next and repeats
-    until every tray move has an AGV. Whether minimising the worst case is the right objective is a question for the
-    benchmark set.
+    until every tray move has an AGV. The matching is SolveBottleneckAssignment, which PR #1145 moved into the
+    module from the former task_planner package. Whether minimising the worst case is the right objective is a
+    question for the benchmark set.
   </aside>
 </section>
 
@@ -348,46 +350,60 @@
     </div>
     <table style="font-size:17px">
       <tr><th>Ticket</th><th>Delivers</th><th>State</th></tr>
-      <tr><td class="mono">SW2-1126</td><td>Planning tests as scenario files with recorded outputs</td><td><span class="pill green">PR #1007</span></td></tr>
-      <tr><td class="mono">SW2-1135</td><td>Renames, one source file per stage, one error type</td><td><span class="pill green">PR #1018</span></td></tr>
-      <tr><td class="mono">SW2-1203</td><td>Tray assignment's decisions as a module of pure functions</td><td><span class="pill green">PR #1099</span></td></tr>
-      <tr><td class="mono">SW2-1353</td><td>Job expansion as free functions in its own library</td><td><span class="pill amber">in review</span></td></tr>
-      <tr><td class="mono">SW2-1205</td><td>AGV assignment as a module that returns its plan</td><td><span class="pill accent">next</span></td></tr>
+      <tr><td class="mono">SW2-1126</td><td>Planning tests as recorded scenario files</td><td><span class="pill green">PR #1007</span></td></tr>
+      <tr><td class="mono">SW2-1135</td><td>Renames, a file per stage, one error type</td><td><span class="pill green">PR #1018</span></td></tr>
+      <tr><td class="mono">SW2-1203</td><td>Tray assignment's decisions as pure functions</td><td><span class="pill green">PR #1099</span></td></tr>
+      <tr><td class="mono">SW2-1353</td><td>Job expansion as a library of free functions</td><td><span class="pill green">PR #1130</span></td></tr>
+      <tr><td class="mono">SW2-1205</td><td>AGV assignment as a module that returns its plan</td><td><span class="pill green">PR #1143</span></td></tr>
+      <tr><td class="mono">SW2-484</td><td>Tray assignment as a module that returns its plan</td><td><span class="pill green">PR #1153</span></td></tr>
+      <tr><td class="mono">SW2-1461</td><td>Solver interfaces for tray and AGV assignment</td><td><span class="pill amber">in progress</span></td></tr>
       <tr><td class="mono">SW2-1204</td><td>One library per planning stage, with an include check</td><td><span class="pill">to do</span></td></tr>
-      <tr><td class="mono">SW2-484</td><td>Tray assignment behind a solver interface</td><td><span class="pill">to do</span></td></tr>
       <tr><td class="mono">SW2-487</td><td>Benchmark set for the tray solver</td><td><span class="pill">to do</span></td></tr>
     </table>
   </div>
   <aside class="notes">
     The scope is deliberately narrow: no new algorithm and no change to motion planning. It is an enabling refactor.
     Its value is that future tray or AGV solvers can be introduced behind an interface and evaluated quantitatively.
-    Three stages are merged: every planning test runs from a scenario file with a recorded output, the scheduler
-    has today's names, one source file per pipeline stage and one error type, and tray assignment's searches and
-    decisions are pure functions in their own library. Job expansion (PR #1130) is in review. SW2-769 (package
-    reorganization) is also marked done. Ticket states read from Jira on 2026-12-08.
+    Six steps are merged: every planning test runs from a scenario file with a recorded output, the scheduler
+    has today's names, one source file per pipeline stage and one error type, tray assignment's searches and
+    decisions are pure functions in their own library, job expansion is a library of free functions
+    (PR #1130, merged on 2026-12-08), AGV assignment is a library that returns its plan (PR #1143, merged on
+    2026-12-10), and so is tray assignment (SW2-484, PR #1153, merged on 2026-12-16, six commits). SW2-1445
+    (PR #1145, 2026-12-11) moved the bottleneck solver into the AGV library and deleted the task_planner package.
+    SW2-1461 is in progress, not merged, on two branches, each one commit on main: the pushed
+    jmg/SW2-1461/assignment-solver-interface runs tray and AGV assignment through injectable solvers, and the
+    local jmg/SW2-1461/assignment-cleanup validates assigned plans and the AGV matching (commit subjects).
+    SW2-769 (package
+    reorganization) is also marked done. Merge dates are from the volley history; the SW2-1461 state is from its
+    branches; the other ticket states were read from Jira on 2026-12-08.
   </aside>
 </section>
 
 <section>
   <div class="kicker">Code distribution</div>
-  <h2>Task planning dominates the scheduler; AGV assignment is the largest part still in the class</h2>
+  <h2>Task planning dominates the scheduler; none of it is left in the class</h2>
   <div class="bars" style="margin-top:20px">
-    <div class="lab">scheduler package</div><div class="track"><div class="bar go" style="--w:100%;--c:var(--slate)"></div></div><div class="val">5,447</div>
-    <div class="lab">task planning (stages 1-3)</div><div class="track"><div class="bar go" style="--w:70%;--c:var(--slate)"></div></div><div class="val">3,796</div>
+    <div class="lab">scheduler package</div><div class="track"><div class="bar go" style="--w:100%;--c:var(--slate)"></div></div><div class="val">6,122</div>
+    <div class="lab">task planning (stages 1-3)</div><div class="track"><div class="bar go" style="--w:73%;--c:var(--slate)"></div></div><div class="val">4,442</div>
   </div>
-  <h3 style="margin-top:30px">Task planning, by where the code lives</h3>
+  <h3 style="margin-top:30px">By where the code lives</h3>
   <div class="bars" style="margin-top:10px">
-    <div class="lab">job expansion module</div><div class="track"><div class="bar go" style="--w:100%;--c:var(--green)"></div></div><div class="val">1,277</div>
-    <div class="lab">tray assignment module</div><div class="track"><div class="bar go" style="--w:79%;--c:var(--green)"></div></div><div class="val">1,015</div>
-    <div class="lab"><code>tray_assignment.cpp</code></div><div class="track"><div class="bar go" style="--w:32%;--c:var(--accent)"></div></div><div class="val">411</div>
-    <div class="lab"><code>agv_assignment.cpp</code></div><div class="track"><div class="bar go" style="--w:86%;--c:var(--accent)"></div></div><div class="val">1,093</div>
+    <div class="lab">job expansion module</div><div class="track"><div class="bar go" style="--w:80%;--c:var(--green)"></div></div><div class="val">1,277</div>
+    <div class="lab">tray assignment module</div><div class="track"><div class="bar go" style="--w:100%;--c:var(--green)"></div></div><div class="val">1,599</div>
+    <div class="lab">AGV assignment module</div><div class="track"><div class="bar go" style="--w:98%;--c:var(--green)"></div></div><div class="val">1,566</div>
+    <div class="lab"><code>action_graph.cpp</code></div><div class="track"><div class="bar go" style="--w:40%;--c:var(--accent)"></div></div><div class="val">635</div>
   </div>
-  <p class="small" style="margin-top:16px"><span class="key" style="--c:var(--green)"></span> free functions in their own library &nbsp;&nbsp; <span class="key" style="--c:var(--accent)"></span> <code>Scheduler</code> methods, in scope of the next tickets &nbsp;&nbsp; <span class="key" style="--c:var(--slate)"></span> context</p>
-  <p class="callout" style="margin-top:18px">Job expansion and tray assignment's decisions no longer need a <code>Scheduler</code>. What remains in the class is the tray assignment loop that writes the plan, and all of AGV assignment: <code>AssignAgvs</code> and 21 helpers that read and modify the shared plan directly.</p>
-  <p class="source">source lines (whole files, <code>src/</code> only) in the scheduler package with PR #1130, 714d05a8 (2026-12-05). The earlier version of this slide counted lines of function code at main a468657f (3,799), so the totals are not comparable.</p>
+  <p class="small" style="margin-top:16px"><span class="key" style="--c:var(--green)"></span> free functions in their own library &nbsp;&nbsp; <span class="key" style="--c:var(--accent)"></span> <code>Scheduler</code> member: stage 5, outside task planning &nbsp;&nbsp; <span class="key" style="--c:var(--slate)"></span> context</p>
+  <p class="callout" style="margin-top:18px">Job expansion, tray assignment and AGV assignment no longer need a <code>Scheduler</code>. Since PR #1153 the tray module also holds the loop that builds the plan (<code>tray_assignment.cpp</code>, 573 lines); the action graph is the only stage left in the class.</p>
+  <p class="source">source lines (whole files, <code>src/</code> only) in the scheduler package on <code>main</code> at 067f83ae (2026-12-16, PR #1153 merged). The AGV module includes the bottleneck solver (236 lines); the package had 5,957 at b9654263 and 5,447 at 8fa0cf51.</p>
   <aside class="notes">
-    Size is a symptom rather than the cause. The entry points themselves are short now: Plan is 128 lines,
-    AssignTrays 113 and AssignAgvs 109. The following slide describes the structural issues that are left.
+    Size is a symptom rather than the cause. The entry points themselves are short now: Plan is 143 lines,
+    AssignTrays 118 and AssignAgvs 28 (its loop is split into named functions in the module). The tray module's
+    seven source files are tray_assignment.cpp (entry point, loop, MakeInput and StoreAssignedPlan, 573 lines;
+    it replaced the 417-line src/tray_assignment.cpp) and the six files of searches and decisions. The AGV
+    module's five are agv_assignment.cpp (entry point and loop, 679 lines), costs.cpp, matching.cpp,
+    move_ordering.cpp and bottleneck_assignment.cpp. The following slide describes the structural issues that
+    are left.
   </aside>
 </section>
 
@@ -395,32 +411,36 @@
   <div class="kicker">Issues</div>
   <h2>Structural limitations of the planning core</h2>
   <div class="cols c3">
-    <div class="card"><h3>Implicit inputs and outputs <span class="pill amber">Two stages left</span></h3><p><code>AssignTrays</code> and <code>AssignAgvs</code> take the shared plan and edit it in place, including fields of existing events. Job expansion now takes a const plan and returns an expanded copy.</p></div>
-    <div class="card"><h3>No isolated testing <span class="pill amber">AGV left</span></h3><p>Job expansion and tray assignment's decisions are tested without a <code>Scheduler</code>. AGV assignment and the tray loop still need a complete one.</p></div>
+    <div class="card"><h3>Implicit inputs and outputs <span class="pill green">Fixed in task planning</span></h3><p>Since PR #1153 all three task planning stages take a const input and return a new plan; none edits the context. The action graph still takes it as a shared pointer.</p></div>
+    <div class="card"><h3>No isolated testing <span class="pill green">Fixed in task planning</span></h3><p>Job expansion, tray assignment and AGV assignment are tested without a <code>Scheduler</code>, tray assignment on hand-built plans. The action graph still needs a complete one.</p></div>
     <div class="card"><h3>Shared helpers <span class="pill green">Fixed</span></h3><p>Headings, blockers and empty-tray selection are in the tray assignment library; chargers, bays and travel time in a utilities library. Both are free functions over <code>GarageServices</code>.</p></div>
-    <div class="card"><h3>Inconsistent error handling <span class="pill green">Mostly fixed</span></h3><p>Since PR #1018 the scheduler returns <code>stdx::Expected</code> and reports its failures. Four <code>throw</code> statements remain in the planning code, all in AGV assignment.</p></div>
+    <div class="card"><h3>Inconsistent error handling <span class="pill green">Fixed in the scheduler</span></h3><p>Since PR #1018 the scheduler returns <code>stdx::Expected</code>. The scheduler package's stages have no <code>throw</code> statement left (PR #1143); stage 4's motion planner still throws.</p></div>
     <div class="card"><h3>Inconsistent naming <span class="pill green">Mostly fixed</span></h3><p>PR #1018 renamed <code>gg_</code>, <code>table_</code>, the per-call context and the stage methods. <code>common_ros</code> names such as <code>CollisionEntityId</code> and "disabled" remain.</p></div>
     <div class="card"><h3>No performance baseline</h3><p>Recorded outputs now catch a changed plan, but without a benchmark set the effect on plan quality or planning time cannot be measured.</p></div>
   </div>
   <aside class="notes">
     The first three are addressed by moving each stage out of the class and giving it a signature that states its
-    inputs and outputs. The last three make the work safe and reviewable: a single error type and descriptive
-    names (both delivered in PR #1018 for the scheduler), and measurable baselines (parity recordings delivered in
-    PR #1007; benchmarks still to do).
+    inputs and outputs; for task planning this is done (tray assignment, the last one, in PR #1153). The last
+    three make the work safe and reviewable: a single error type and descriptive names (both delivered in
+    PR #1018 for the scheduler), and measurable baselines (parity recordings delivered in PR #1007; benchmarks
+    still to do). The one throw statement in the scheduler package's src is the ROS node's parameter load
+    (scheduler_ros.cpp), outside the stages. PR #1153 also turned a tray assignment failure that threw (a bay or
+    VECS transition the layout does not have) into a returned error.
   </aside>
 </section>
 
 <section>
   <div class="kicker">Current structure</div>
-  <h2>The two assignment stages still share the class and the plan</h2>
+  <h2>Only the action graph still shares the class</h2>
   <div class="fig h540" data-fig="a02_current_structure"></div>
   <aside class="notes">
-    The red arrows are reads and writes that the method signatures do not declare. Job expansion and the shared
-    helpers have left the class: ExpandJob takes a const plan and returns an expanded copy, and the helpers are
-    free functions over GarageServices. The two assignment stages are what is left. Both take the plan as a
-    shared pointer and edit it in place: they add events and edges, and they set fields on events that already
-    exist (tray id and destination in tray assignment, the AGV id and an eviction's source pose in AGV
-    assignment). A failure halfway leaves the plan half-edited.
+    Job expansion, tray assignment, AGV assignment and the shared helpers have left the class: ExpandJob takes a
+    const plan and returns an expanded copy; AssignTrays (PR #1153) and AssignAgvs (PR #1143) take a const Input
+    built by MakeInput and return an AssignedPlan that StoreAssignedPlan checks and puts into the context; the
+    helpers are free functions over GarageServices. Tray assignment's StoreAssignedPlan checks that every input
+    event and dependency is still in the plan and that its maps point at events in the plan; a failed assignment
+    or a rejected plan fails every job and leaves the context untouched. The action graph is the only stage still
+    a member: it receives the context as a shared pointer, reads the plan and builds the response.
   </aside>
 </section>
 
@@ -448,15 +468,17 @@
 
 <section>
   <div class="kicker">Architecture · current</div>
-  <h2>Scheduler today: AGV assignment is most of what is left</h2>
+  <h2>Scheduler today: the action graph is the stage logic that is left</h2>
   <div class="fig h500" data-fig="a03_scheduler_today"></div>
-  <p class="tiny" style="margin-top:4px">Counts from <code>scheduler.hpp</code> with PR #1130 (<code>714d05a8</code>), constructor included; 74 was main <code>a468657f</code>. Accent: the two responsibilities the next tickets extract.</p>
+  <p class="tiny" style="margin-top:4px">Counts from <code>scheduler.hpp</code> on <code>main</code> at <code>067f83ae</code>, the constructor and the named member functions, not the defaulted destructor or the deleted copy and move members; 74 was main <code>a468657f</code>, 37 main <code>8fa0cf51</code>, 15 main <code>b9654263</code>. Accent: the stage still in the class.</p>
   <aside class="notes">
-    A month ago the class had 74 methods in six groups. Job expansion, validation and motion planning have left it;
-    tray assignment keeps its loop and two helpers, with the decisions in the module. AGV assignment is untouched:
-    22 of the 37 member functions. Every one of them can reach the layout, the graphs, the collision table and the
-    shared context. Per-call state is already separated from the long-lived members: Plan() is const and builds a
-    fresh context each call, and GarageServices bundles the long-lived ones for the free functions.
+    A month ago the class had 74 methods in six groups. Job expansion, validation, motion planning, AGV
+    assignment (PR #1143) and, since PR #1153, tray assignment have left it: AssignTrays and its two helpers are
+    free functions in the tray_assignment module. Of the 12 member functions left, two are orchestration (Plan,
+    PrintDagIfEnabled), one the action graph, and nine the constructor, configuration and accessors.
+    scheduler.hpp went from 194 to 101 lines (112 before PR #1153) and scheduler.cpp is 280 lines. Per-call
+    state is separated from the long-lived members: Plan() is const and builds a fresh context each call, and
+    GarageServices bundles the long-lived ones for the free functions.
   </aside>
 </section>
 
@@ -464,12 +486,13 @@
   <div class="kicker">Architecture · target</div>
   <h2><code style="font-size:.8em">Plan()</code> as an orchestrator of replaceable stages</h2>
   <div class="fig h500" data-fig="a04_target_pipeline"></div>
-  <p class="tiny" style="margin-top:6px">Green: already a free function. Accent: the two stages still to extract. Component view; the folders that hold these parts are on the module layout slide.</p>
+  <p class="tiny" style="margin-top:6px">Green: a free function on <code>main</code>. Grey: still a <code>Scheduler</code> member. Component view; the folders that hold these parts are on the module layout slide.</p>
   <aside class="notes">
-    The orchestrator defines the order of the stages. Stages 1 and 4 already have this form in PR #1130: free
-    functions over GarageServices that take a const plan. The proposal gives the two assignment stages the same
-    form: one entry point that reads its input and returns its plan. The virtual Solver interface of the Jira
-    objective wraps that same signature once a second solver exists; until then a free function is enough.
+    The orchestrator defines the order of the stages. Stages 1 and 4 have this form on main since PR #1130: free
+    functions over GarageServices that take a const plan. Stage 3 has it since PR #1143 (2026-12-10) and stage 2
+    since PR #1153 (2026-12-16): AssignAgvs and AssignTrays take a const Input and return an AssignedPlan. Stage
+    5 is still a Scheduler member. The solver interface of the Jira objective wraps that same signature; a commit
+    on the SW2-1461 branch runs tray and AGV assignment through injectable solvers (in progress, not merged).
   </aside>
 </section>
 
@@ -492,7 +515,7 @@
   SchedulerConfig config_;    // insert-ready bay fraction, audit
 };</code></pre>
     <div class="stack">
-      <div class="card"><h3>One responsibility left</h3><p>The class sequences the stages and owns the solver objects. The stage logic moves out: 74 methods a month ago, 37 with PR #1130, a handful at the end.</p></div>
+      <div class="card"><h3>One responsibility left</h3><p>The class sequences the stages and owns the solver objects. The stage logic moves out: 74 methods a month ago, 37 after PR #1130, 15 after PR #1143, 12 on <code>main</code> since PR #1153.</p></div>
       <div class="card"><h3>Dependencies passed in</h3><p>Services, solvers and configuration arrive through the constructor. A test builds a <code>Scheduler</code> with a fake or candidate solver, or calls a solver with no <code>Scheduler</code> at all.</p></div>
       <div class="card"><h3>Three lifetimes, three types</h3><p>Immutable site services, runtime configuration and the per-call <code>PlanContext</code> replace today's members and shared context pointer.</p></div>
     </div>
@@ -511,131 +534,151 @@
   <div class="cols w40" style="align-items:center">
 <pre data-lang="cpp"><code>PlanResponse Scheduler::Plan(const PlanRequest&amp; req) const {
   auto plan = NewPlanContext(req, services_);
-
   for(const auto&amp; job : req.pending_jobs) {           // stage 1
     auto expanded = ExpandJob(services_, *plan, job);
     if(expanded) plan = std::move(*expanded);
   }
 
-  auto trays = AssignTrays(services_, TrayInput(*plan));   // stage 2
+  auto trays = AssignTrays(services_, MakeInput(*plan));   // stage 2
   if(!trays) return FailAll(*plan, trays.error());
+  StoreAssignedPlan(std::move(*trays), *plan);
 
-  auto agvs = AssignAgvs(services_, AgvInput(*plan, *trays)); // 3
+  auto agvs = AssignAgvs(services_, MakeInput(*plan));     // stage 3
   if(!agvs) return FailAll(*plan, agvs.error());
+  StoreAssignedPlan(std::move(*agvs), *plan);
 
-  auto motions = PlanMotions(services_, *plan, agvs-&gt;event_dag); // 4
-  return BuildResponse(*plan, BuildActionGraph(*agvs, motions)); // 5
+  auto motions = PlanMotions(services_, *plan);                // 4
+  return BuildResponse(*plan, BuildActionGraph(*plan, motions)); // 5
 }</code></pre>
     <div class="stack">
       <div class="card"><h3>The pipeline is readable in one place</h3><p>Each stage is one call, in the order of the pipeline slide. A stage's inputs are its arguments and its output is its return value.</p></div>
-      <div class="card"><h3>Errors stop the pipeline</h3><p>Already true since PR #1018: a stage failure fails every job once, with its cause. New: a failed stage leaves its input as it found it.</p></div>
-      <div class="card"><h3>Same order, same behaviour</h3><p>The stages run exactly as today. Stage 1 and stage 4 already have this form in PR #1130; stages 2 and 3 are the proposal.</p></div>
+      <div class="card"><h3>Errors stop the pipeline</h3><p>Already true since PR #1018: a stage failure fails every job once, with its cause. A failed tray or AGV assignment, or a plan <code>StoreAssignedPlan</code> rejects, leaves the plan as it found it.</p></div>
+      <div class="card"><h3>Same order, same behaviour</h3><p>The stages run exactly as today. Stages 1 to 4 have this form on <code>main</code> (PRs #1130, #1143 and #1153); stage 5 is still a member that takes the context.</p></div>
     </div>
   </div>
   <aside class="notes">
-    The code is a sketch: names follow the proposal, and the input structs are on the next slides. Per-job failures
-    inside job expansion are still reported per job, as today; FailAll covers a failure of a whole stage. Today
-    stages 2 and 3 are AssignTrays(ctx) and AssignAgvs(ctx) on a shared pointer.
+    The code is a sketch: namespaces are left out (each assignment stage has its own MakeInput and
+    StoreAssignedPlan), and the input structs are on the next slides. Per-job failures inside job expansion are
+    still reported per job, as today; FailAll covers a failure of a whole stage. On main, stages 2 and 3 are the
+    three calls shown; AssignTrays and AssignAgvs also take the logger, and a failure of StoreAssignedPlan fails
+    every job too ("Failed tray assignments: ..." for stage 2). Stage 5 on main is BuildActionGraph(ctx, timeline).
   </aside>
 </section>
 
 
 <section>
   <div class="kicker">Tray assignment interface</div>
-  <h2>Read-only input, returned plan <span class="pill accent">proposal · revised</span></h2>
+  <h2>Read-only input, returned plan <span class="pill green">merged · PR #1153</span></h2>
   <div class="cols w40" style="align-items:center">
 <div class="code-sm"><pre data-lang="cpp"><code>namespace volley::scheduler::task_planning::tray_assignment {
-
+// abridged: type names shortened, assignment operators left out
 struct Input {              // borrowed, never written
-  const DiscreteGarageState* initial_state;
-  const EventDag* event_dag;         // from job expansion
-  const LastEventByEntity* last_event_by_entity;
-  const KeepOutMasks* keep_out_masks;
-  const AgvIdSet* unevictable_agvs;
+  const DiscreteGarageState&amp; initial_state;
+  const EventDag&amp; event_dag;         // from job expansion
+  const FirstEventByTray&amp; first_event_by_tray;
+  const EventSet&amp; agv_evictions;
+  const LastEventByEntity&amp; last_event_by_entity;
+  const AgvIdSet&amp; unevictable_agvs;
+  const KeepOutMasks&amp; keep_out_masks;
 };
-
 struct AssignedPlan {       // a new value
-  EventDag event_dag;       // trays and destinations set,
-                            // blocker and eviction moves added
-  FirstEventByTray first_event_by_tray;  // for stage 3
-  EventSet agv_evictions;                // for stage 3
+  EventDag event_dag;       // trays and destinations set
+  FirstEventByTray first_event_by_tray;
+  EventSet agv_evictions;
+  LastEventByEntity last_event_by_entity;
+  CloneMap cloned_event_by_input_event;  // ResolveEvent()
 };
-
 [[nodiscard]] stdx::Expected&lt;AssignedPlan&gt; AssignTrays(
     const GarageServices&amp; services, const Input&amp; input,
     const rclcpp::Logger&amp; logger);
-
+[[nodiscard]] Input MakeInput(const PlanContext&amp; ctx);
+Input MakeInput(const PlanContext&amp;&amp;) = delete;
+[[nodiscard]] stdx::Result StoreAssignedPlan(
+    AssignedPlan&amp;&amp;, PlanContext&amp;);
 }  // namespace</code></pre></div>
     <div class="stack">
-      <div class="card"><h3>Copy on entry</h3><p>The stage copies the DAG and replaces each tray move it may change with a clone. Today's loop then runs unchanged on that private copy, and the copy is returned.</p></div>
-      <div class="card"><h3>What is already there</h3><p>Since PR #1099 the searches and decisions are pure functions in the module. Only the loop that writes the plan is still a <code>Scheduler</code> method on the shared context.</p></div>
-      <div class="card"><h3>Why not the edit log</h3><p>The earlier plan returned fills and edits for an apply function to replay. Tray assignment now also adds AGV eviction moves and asks the DAG whether an edge would close a cycle, so an edit log would need a second graph of its own.</p></div>
-      <p class="tiny">Not yet checked for tray assignment: whether any ordering depends on event addresses (the occupancy history is keyed by event). It was checked for AGV assignment.</p>
+      <div class="card"><h3>Copy on entry</h3><p>As in AGV assignment: <code>AssignTrays</code> copies the DAG and replaces every tray move with a clone. The loop sets trays and destinations on the clones and adds blocker and eviction moves; the caller's DAG and events stay as they were.</p></div>
+      <div class="card"><h3><code>StoreAssignedPlan</code> checks first</h3><p>Every input event and dependency must still be in the plan, and the maps must point at events in it. A failed or rejected plan leaves the context untouched.</p></div>
+      <div class="card"><h3>Merged on 2026-12-16</h3><p>Six commits: an ordering fix, free functions, the returned plan, the library <code>scheduler_tray_assignment</code>, tests on hand-built plans, a stale recording fixed.</p></div>
     </div>
   </div>
   <aside class="notes">
-    This is the central design decision, revised on 2026-12-07. The goal is unchanged: a stage that reads its input
-    and returns its result, so it can be tested and replaced. The mechanism is simpler. Instead of recording every
-    edit as data and replaying it, the stage works on a private copy of the DAG and returns that copy. The existing
-    code moves almost verbatim, which keeps the parity risk low. What is given up: the compiler no longer enforces
-    that input events are untouched (the DAG holds pointers to non-const events), so a test checks it; and a test
-    with a hand-built input still constructs an EventDag. A virtual Solver with this same signature can be added
-    when a second solver exists (SW2-484).
+    The central design decision, revised on 2026-12-07 and merged as PR #1153 on 2026-12-16. The stage reads its
+    input and returns its result, so it can be tested and replaced. Instead of recording every edit as data and
+    replaying it (the earlier plan), the stage works on a private copy of the DAG and returns that copy; the
+    existing loop moved almost verbatim. What is given up: the compiler does not enforce that input events are
+    untouched (the DAG holds pointers to non-const events), so tests check it; and a test with a hand-built input
+    still constructs an EventDag. The six commits: a move is ordered after its prior occupants in the order of
+    their vertices in the event graph, where it followed pointer hashes and could differ between runs; AssignTrays
+    and its helpers as free functions over the garage services; the returned plan with MakeInput and
+    StoreAssignedPlan; the stage moved into src/task_planning/tray_assignment/tray_assignment.cpp in the static
+    library scheduler_tray_assignment (src/tray_assignment.cpp deleted); tray_assignment_plan_tests.cpp, 22 TEST
+    cases on hand-built plans without a Scheduler; a stale MoveJob recording fixed. StoreAssignedPlan also rejects
+    a plan that merges two input events, or lists an eviction that is not an AGV pose move. Returned tray moves
+    are new objects, so a pointer taken before the stage no longer points into the plan. A bay or VECS transition
+    the layout does not have now returns an error; it threw before. The Input holds const references to standard
+    containers; the slide shortens their type names. A temporary context passed to MakeInput is rejected at
+    compile time.
   </aside>
 </section>
 
 <section>
   <div class="kicker">Tray assignment interface · data flow</div>
-  <h2>Current and proposed data flow</h2>
+  <h2>Data flow before and after PR #1153</h2>
   <div class="fig h580" data-fig="a07_tray_dataflow"></div>
 </section>
 
 <section>
   <div class="kicker">AGV assignment interface</div>
-  <h2>AGV assignment: the same shape, without the in-place step <span class="pill accent">proposal · SW2-1205</span></h2>
+  <h2>AGV assignment: the same shape, merged first <span class="pill green">merged · PR #1143</span></h2>
   <div class="cols w40" style="align-items:center">
 <div class="code-sm"><pre data-lang="cpp"><code>namespace volley::scheduler::task_planning::agv_assignment {
-
+// abridged: type names shortened
 struct Input {              // borrowed, never written
-  const DiscreteGarageState* initial_state;
-  const EventDag* event_dag;         // from tray assignment
-  const FirstEventByTray* first_event_by_tray;
-  const EventSet* agv_evictions;
-  const AgvIdSet* unassignable_agvs;
-  const ScheduledJobs* scheduled_jobs;
-  const KeepOutMasks* keep_out_masks;
+  const DiscreteGarageState&amp; initial_state;
+  const EventDag&amp; event_dag;         // from tray assignment
+  const FirstEventByTray&amp; first_event_by_tray;
+  const EventSet&amp; agv_evictions;
+  const AgvIdSet&amp; unassignable_agvs;
+  const ScheduledJobs&amp; scheduled_jobs;
+  const KeepOutMasks&amp; keep_out_masks;
 };
 
 struct AssignedPlan {       // a new value
-  EventDag event_dag;       // an AGV on every tray move;
-                            // approach, lift, lower and
-                            // standby moves added
-  FirstEventByTray first_event_by_tray;  // same trays,
-  EventSet agv_evictions;                // new event objects
+  EventDag event_dag;       // an AGV on every tray move
+  FirstEventByTray first_event_by_tray;  // the copies
+  EventSet agv_evictions;                // the copies
+  CloneMap cloned_event_by_input_event;  // ResolveEvent()
 };
-
 [[nodiscard]] stdx::Expected&lt;AssignedPlan&gt; AssignAgvs(
     const GarageServices&amp; services, const Input&amp; input,
     const rclcpp::Logger&amp; logger);
-
+[[nodiscard]] Input MakeInput(const PlanContext&amp; ctx);
+Input MakeInput(const PlanContext&amp;&amp;) = delete;
+[[nodiscard]] stdx::Result StoreAssignedPlan(
+    AssignedPlan&amp;&amp;, PlanContext&amp;);
 }  // namespace</code></pre></div>
     <div class="stack">
-      <div class="card"><h3>The loop reads back what it writes, on its own copy</h3><p>The earlier plan kept <code>SolveInPlace(Input, EventDag&amp;)</code> for that reason. The read-back needs a DAG the stage owns, not the caller's: the stage already copies the DAG once.</p></div>
-      <div class="card"><h3>Two setters were the real obstacle</h3><p><code>SetAgvId</code> on a tray move and <code>SetSourcePose</code> on an eviction write through shared pointers. Cloning those events into the private DAG removes the aliasing; the vertex numbers, and so every ordering, stay the same.</p></div>
-      <div class="card"><h3>Checked, not yet built</h3><p>A read-only review found no dependence on event addresses, and no later stage that reads the old pointers. Parity and planning time are to be confirmed by a prototype.</p></div>
+      <div class="card"><h3>The loop reads back what it writes, on its own copy</h3><p><code>AssignAgvs</code> copies the DAG once and replaces the tray moves and AGV evictions, the only events it changes, with copies. The caller's DAG and events stay as they were.</p></div>
+      <div class="card"><h3><code>Plan()</code> stores the result</h3><p><code>MakeInput</code> builds the input from the context; <code>StoreAssignedPlan</code> moves the plan in and re-points the context's last event of each entity to its copy.</p></div>
+      <div class="card"><h3>Merged on 2026-12-10</h3><p>Eight commits: free functions that return their failures, a <code>Dag</code> that moves without copying, the returned plan, the library <code>scheduler_agv_assignment</code> with its tests, and four fixes.</p></div>
     </div>
   </div>
   <aside class="notes">
-    Revised on 2026-12-07; the ticket text still says SolveInPlace and lists a solver interface as out of scope.
-    What the review found (agv_assignment.cpp with PR #1130): the two setters are at lines 490 and 601; topological
-    order sorts by job index and vertex; the matching runs on positions, not pointers; validation, motion planning
-    and the action graph read only the DAG, the initial state, the scheduled jobs and the keep-out masks. What the
-    change needs with it: the remapped first_event_by_tray is returned, because the stage recorder looks it up
-    in the DAG, and agv_evictions with it for consistency; the remap is done in one place, because AddDependency and WouldCreateCycle
-    return false silently for an unknown event; the stage tests read AGV ids from the returned DAG. The matching
-    is already a free function; the cost functions and the AGV order DAG are pure and become free functions; the four throw
-    statements become returned errors. A failed assignment leaves its input untouched, where today it can leave
-    the context half-written.
+    Revised on 2026-12-07 and merged as PR #1143 on 2026-12-10, eight commits: AGV assignment as free functions
+    that return their failures (the four throw statements are gone); a Dag moves its graph without copying it
+    (planner_core); the returned plan; the module as the static library scheduler_agv_assignment, which links only
+    scheduler_utils, split into agv_assignment.cpp, costs.cpp, matching.cpp and move_ordering.cpp; and four fixes
+    (32-bit node ids; an AGV's legs timed to the poses they end at; ordering a lift around a bay transition fails
+    with an error where it would close a cycle; in tray assignment, a move onto a parked tray's route waits for the
+    tray). The last fix changed one recording, QueuedRetrievesWithAgvUnderEmptyTrayInBay (12 fewer actions).
+    PR #1145 (SW2-1445, 2026-12-11) moved the bottleneck solver in as bottleneck_assignment.cpp, so the module has
+    five source files, and deleted the task_planner package. Type names on the slide are abridged; the real fields
+    are const references to standard containers. A temporary context passed to MakeInput is rejected at compile
+    time. Tests in test/src/task_planning/agv_assignment link the module, not the scheduler: four files, 32 TEST
+    cases (the returned plan, including the input left untouched on success and on failure; the costs; move
+    ordering; the bottleneck solver). The author's PR notes report the recorded outputs unchanged by the move
+    and no measurable difference in planning time or peak memory over 105 recorded tests.
   </aside>
 </section>
 
@@ -651,19 +694,18 @@ struct AssignedPlan {       // a new value
 │   ├── <span class="d">scheduler.cpp</span>      <span class="cm"># Plan()</span>
 │   ├── <span class="d">task_planning/</span>
 │   │   ├── <span class="d">job_expansion/</span>   <span class="cm"># stage 1 · own library</span>
-│   │   └── <span class="d">tray_assignment/</span> <span class="cm"># stage 2 decisions · own library</span>
-│   ├── <span class="d c-red">tray_assignment.cpp</span> <span class="cm"># stage 2 loop · Scheduler</span>
-│   ├── <span class="d c-red">agv_assignment.cpp</span>  <span class="cm"># stage 3 · Scheduler</span>
+│   │   ├── <span class="d">tray_assignment/</span> <span class="cm"># stage 2 · own library, 7 files</span>
+│   │   └── <span class="d">agv_assignment/</span>  <span class="cm"># stage 3 · own library, 5 files</span>
 │   ├── <span class="d">motion_planning.cpp</span> <span class="cm"># stage 4 · free function</span>
-│   ├── <span class="d">action_graph.cpp</span>    <span class="cm"># stage 5 · Scheduler</span>
+│   ├── <span class="d c-red">action_graph.cpp</span>    <span class="cm"># stage 5 · Scheduler</span>
 │   └── <span class="d">agv_chargers.cpp …</span>  <span class="cm"># utilities library</span>
-└── <span class="d">test/</span>                  <span class="cm"># 39 test binaries</span>
+└── <span class="d">test/</span>                  <span class="cm"># 43 test source files</span>
     ├── <span class="d">src/task_planning/</span> <span class="cm"># module tests, no Scheduler</span>
-    └── <span class="d">scenarios/</span>         <span class="cm"># 207 YAML files</span></div>
+    └── <span class="d">scenarios/</span>         <span class="cm"># 211 YAML files</span></div>
       <div class="stack">
-        <div class="card"><h3>Two stage folders exist</h3><p>Job expansion (PR #1130) and tray assignment's decisions (PR #1099) are static libraries of free functions, each with tests that do not link the scheduler library.</p></div>
-        <div class="card"><h3>Two stage files are still class members</h3><p>The tray assignment loop and all of AGV assignment are <code>Scheduler</code> methods in the main library, tested through a complete <code>Scheduler</code>.</p></div>
-        <p class="tiny">Layout with PR #1130, <code>714d05a8</code> (2026-12-05); on <code>main</code> job expansion, validation and motion planning are still <code>Scheduler</code> methods.</p>
+        <div class="card"><h3>Three stage folders exist</h3><p>Job expansion (PR #1130), tray assignment (decisions PR #1099, the loop PR #1153) and AGV assignment (PR #1143) are static libraries of free functions, each with tests that do not link the scheduler library.</p></div>
+        <div class="card"><h3>One stage is still in the class</h3><p>The action graph is a <code>Scheduler</code> method in the main library, tested through a complete <code>Scheduler</code>.</p></div>
+        <p class="tiny">Layout on <code>main</code> at <code>067f83ae</code> (2026-12-16), with PR #1153 merged; <code>src/tray_assignment.cpp</code> is gone.</p>
       </div>
     </div>
     <div class="cols w60 fragment fade-in" data-fragment-index="0">
@@ -675,11 +717,11 @@ struct AssignedPlan {       // a new value
 │   ├── <span class="d">ros/</span>               <span class="cm"># messages ↔ internal types</span>
 │   ├── <span class="d">task_planning/</span>
 │   │   ├── <span class="d">job_expansion/</span>    <span class="cm"># done · PR #1130</span>
-│   │   ├── <span class="d c-accent">tray_assignment/</span>  <span class="cm"># + the loop · SW2-484</span>
-│   │   ├── <span class="d c-accent">agv_assignment/</span>   <span class="cm"># new · SW2-1205</span>
+│   │   ├── <span class="d">tray_assignment/</span>  <span class="cm"># done · PR #1153</span>
+│   │   ├── <span class="d">agv_assignment/</span>   <span class="cm"># done · PR #1143</span>
 │   │   └── <span class="d">validation/</span>
 │   ├── <span class="d">motion_planning/</span>   <span class="cm"># PlanEventTrajectories</span>
-│   └── <span class="d">action_graph/</span>      <span class="cm"># BuildActionGraph</span>
+│   └── <span class="d c-accent">action_graph/</span>      <span class="cm"># BuildActionGraph</span>
 └── <span class="d">test/</span>                  <span class="cm"># mirrors src/</span></div>
     <div class="stack">
       <div class="card"><h3>Stage files become stage folders</h3><p>Each stage file moves into its own folder and leaves the <code>Scheduler</code> class; <code>scheduler.cpp</code> keeps <code>Plan()</code>, which calls the stages in order.</p></div>
@@ -689,11 +731,14 @@ struct AssignedPlan {       // a new value
     </div>
   </div>
   <aside class="notes">
-    PR #1018 split scheduler.cpp into one file per stage. Two of the stage folders now exist with their own
-    library and tests: tray assignment's decisions (PR #1099) and job expansion (PR #1130). What remains is the
-    AGV assignment folder (SW2-1205), moving the tray loop into its folder, and a target per remaining stage
-    (SW2-1204). The test tree mirrors the folders, so each stage's tests link only that stage. The check on the
-    retrieved trays' repark currently lives in the job expansion library.
+    PR #1018 split scheduler.cpp into one file per stage. Three of the stage folders now exist with their own
+    library and tests: tray assignment (the decisions since PR #1099; the loop, tray_assignment.cpp, since
+    PR #1153), job expansion (PR #1130) and AGV assignment (PR #1143: agv_assignment.cpp, costs.cpp,
+    matching.cpp, move_ordering.cpp, and bottleneck_assignment.cpp, moved in from the task_planner package by
+    PR #1145). What remains is the action graph, motion planning and validation in their folders, and a target per
+    remaining stage (SW2-1204).
+    The test tree mirrors the folders, so each stage's tests link only that stage. The check on the retrieved
+    trays' repark currently lives in the job expansion library.
   </aside>
 </section>
 
@@ -711,9 +756,9 @@ struct AssignedPlan {       // a new value
   <aside class="notes">
     This is a layered (ports-and-adapters style) arrangement: ros/ is the adapter to the outside world, the stages
     are the domain logic, core/ holds what they share. The code is partway there: a utilities library holds the
-    shared helpers; the tray assignment library links only it, and job expansion links it and tray assignment (it
-    uses the heading, empty-tray and parking-plan functions, an exception to the rule to settle in SW2-1204). The
-    rest is still one target. Stages may call the external libraries directly (the tray solver uses the
+    shared helpers; the tray assignment and AGV assignment libraries link only it, and job expansion links it and
+    tray assignment (it uses the heading, empty-tray and parking-plan functions, an exception to the rule to
+    settle in SW2-1204). The rest is still one target. Stages may call the external libraries directly (the tray solver uses the
     motion_planner searches), which is allowed because those sit at the bottom.
   </aside>
 </section>
@@ -724,17 +769,19 @@ struct AssignedPlan {       // a new value
   <table style="font-size:14.5px">
     <tr><th>Stage</th><th>Reads</th><th>Writes today</th><th>Contract</th></tr>
     <tr><td>Job expansion</td><td>jobs, <code>initial_state</code>, the plan so far</td><td>nothing shared: it returns an expanded copy with its events and <code>last_event_by_entity</code>; <code>Plan()</code> then appends to <code>scheduled_jobs</code></td><td><span class="pill green">PR #1130</span> <code>ExpandJob(const plan, job)</code> returns the next plan</td></tr>
-    <tr><td>Tray assignment</td><td>event DAG, <code>initial_state</code>, <code>last_event_by_entity</code>, <code>unevictable_agvs</code>, keep-out masks</td><td>in place: tray ids and destinations on existing moves, blocker and AGV eviction moves, edges, <code>first_event_by_tray</code>, <code>agv_evictions</code>, <code>last_event_by_entity</code></td><td><span class="pill accent">proposed</span> <code>AssignTrays(Input)</code> returns an <code>AssignedPlan</code>; the input is untouched</td></tr>
-    <tr><td>AGV assignment</td><td>event DAG, <code>initial_state</code>, <code>first_event_by_tray</code>, <code>agv_evictions</code>, <code>unassignable_agvs</code>, <code>scheduled_jobs</code>, keep-out masks</td><td>in place: AGV ids on tray moves, source poses on evictions, approach, lift, lower and standby moves, edges</td><td><span class="pill accent">proposed</span> <code>AssignAgvs(Input)</code> returns an <code>AssignedPlan</code>; the input is untouched</td></tr>
+    <tr><td>Tray assignment</td><td>event DAG and the three maps beside it, <code>initial_state</code>, <code>unevictable_agvs</code>, keep-out masks</td><td>nothing shared: it returns copied tray moves with trays and destinations, blocker and eviction moves, edges, <code>first_event_by_tray</code>, <code>agv_evictions</code>, <code>last_event_by_entity</code>; <code>StoreAssignedPlan</code> checks and stores them</td><td><span class="pill green">PR #1153</span> <code>AssignTrays(const Input&amp;)</code> returns an <code>AssignedPlan</code>; the input is untouched</td></tr>
+    <tr><td>AGV assignment</td><td>event DAG, <code>initial_state</code>, <code>first_event_by_tray</code>, <code>agv_evictions</code>, <code>unassignable_agvs</code>, <code>scheduled_jobs</code>, keep-out masks</td><td>nothing shared: it returns AGV ids on copied tray moves, source poses on copied evictions, the new moves and edges; <code>StoreAssignedPlan</code> puts them in the context</td><td><span class="pill green">PR #1143</span> <code>AssignAgvs(const Input&amp;)</code> returns an <code>AssignedPlan</code>; the input is untouched</td></tr>
     <tr><td>Motion planning</td><td>event DAG, <code>initial_state</code>, <code>start_time</code></td><td>nothing shared: it returns the trajectories</td><td><span class="pill green">PR #1130</span> <code>PlanMotions(const plan)</code>; a solver interface is future work</td></tr>
     <tr><td>Action graph</td><td>trajectories, event DAG, <code>scheduled_jobs</code></td><td>the response; action indices in <code>scheduled_jobs</code></td><td><code>BuildActionGraph</code> as a function of its inputs</td></tr>
   </table>
-  <p class="callout" style="margin-top:10px">Two stages still write the shared context in place. With the proposal every stage reads its arguments and returns a value, so <code>Plan()</code> is the only place where one stage's output becomes the next stage's input.</p>
+  <p class="callout" style="margin-top:10px">Since PR #1153 no task planning stage writes the shared context: each reads its arguments and returns a value, and <code>Plan()</code> is the only place where one stage's output becomes the next stage's input.</p>
   <aside class="notes">
     The direction is from implicit shared state to explicit data flow, one stage at a time. Job expansion and motion
-    planning are there with PR #1130. The earlier plan took tray assignment all the way with an edit log and an
-    apply function, and AGV assignment halfway with a named mutable argument. The revised proposal gives both the
-    same contract as job expansion: const input, returned value. After AGV assignment nothing reads
+    planning are there on main since PR #1130, AGV assignment since PR #1143, tray assignment since PR #1153.
+    The earlier plan took tray assignment all the way with an edit log and an apply function, and AGV assignment
+    halfway with a named mutable argument. The revised proposal gave both the same contract as job expansion:
+    const input, returned value, and both were merged that way. The action graph still writes the response and
+    the action indices in scheduled_jobs through the shared context. After AGV assignment nothing reads
     first_event_by_tray, agv_evictions or last_event_by_entity; the later stages use only the DAG, the initial
     state, the scheduled jobs and the keep-out masks.
   </aside>
@@ -745,9 +792,9 @@ struct AssignedPlan {       // a new value
   <h2>Where new behaviour plugs in</h2>
   <table style="font-size:17px">
     <tr><th>Extension point</th><th>Mechanism</th><th>Today</th><th>After this refactor</th></tr>
-    <tr><td>Tray assignment rule</td><td>Strategy: <code>tray_assignment::Solver</code></td><td>Edit <code>AssignTrays</code> or a module function</td><td>A function with the stage's signature; a solver class chosen at construction once there are two</td></tr>
-    <tr><td>AGV assignment rule</td><td>Strategy: <code>agv_assignment::Solver</code></td><td>Edit <code>AssignAgvs</code></td><td>A function with the stage's signature; a solver class chosen at construction once there are two</td></tr>
-    <tr><td>Cost estimates</td><td>Pure functions</td><td>AGV costs: <code>Scheduler</code> member functions. Travel time: a free function (PR #1130)</td><td>Free functions, tested and benchmarked alone</td></tr>
+    <tr><td>Tray assignment rule</td><td>Strategy: <code>tray_assignment::Solver</code></td><td>Edit <code>AssignTrays</code> or a module function (PR #1153)</td><td>A function with the stage's signature; a solver class chosen at construction once there are two</td></tr>
+    <tr><td>AGV assignment rule</td><td>Strategy: <code>agv_assignment::Solver</code></td><td>Edit <code>AssignAgvs</code> or a module function (PR #1143)</td><td>A function with the stage's signature; a solver class chosen at construction once there are two</td></tr>
+    <tr><td>Cost estimates</td><td>Pure functions</td><td>Free functions: AGV costs since PR #1143, travel time since PR #1130; the AGV costs have their own tests</td><td>Benchmarked alone</td></tr>
     <tr><td>Job types</td><td>One function per job type</td><td>Free functions in <code>job_expansion/</code>, chosen by a switch in <code>ExpandJob</code> (PR #1130)</td><td>Unchanged; a registry by job type is possible later</td></tr>
     <tr><td>Search problems</td><td>Strategy: <code>SearchEnvironment</code> subclass</td><td>Already in place in <code>motion_planner</code></td><td>Unchanged</td></tr>
     <tr><td>Motion planner</td><td>Interface: <code>MotionProblem</code> / <code>MotionPlan</code></td><td><code>PlanEventTrajectories</code> called directly</td><td>Future work (Part 4)</td></tr>
@@ -776,10 +823,10 @@ if (!r.first) { /* r.second: message */ }
 stdx::Result r = AssignTrays(ctx);
 if (!r) { return fail_all_jobs(r.error()); }
 
-// proposed
+// since PR #1153
 stdx::Expected&lt;AssignedPlan&gt; r =
-    AssignTrays(services, input);</code></pre>
-      <p class="small muted">Values and errors are returned together; <code>[[nodiscard]]</code> prevents failures from being ignored. <code>BoolStringPair</code> is gone from the planner packages; it remains in <code>common</code>, <code>common_ros</code> and the bay, central and VECS packages. AGV assignment's four <code>throw</code> statements become returned errors in SW2-1205.</p>
+    AssignTrays(services, input, logger);</code></pre>
+      <p class="small muted">Values and errors are returned together; <code>[[nodiscard]]</code> on the task planning stages and <code>PlanMotions</code> keeps a failure from being ignored. <code>BoolStringPair</code> is gone from the planner packages (still in <code>common</code>, <code>common_ros</code>, bay, central, VECS). AGV assignment's four <code>throw</code> statements (PR #1143) and tray assignment's unknown-bay failure (PR #1153) are now returned errors; the motion planner's input checks still throw.</p>
     </div>
     <div>
       <h3>Headline renames <span class="pill">scheduler · planner_core</span></h3>
@@ -801,8 +848,8 @@ stdx::Expected&lt;AssignedPlan&gt; r =
     limited to the choice of name; the recorded scenario outputs confirmed that no plan changed by accident. Some
     planner_core names changed with it (DagBase to Dag, Reduce to RemoveRedundantEdges), and ScheduleEventDag became
     EventDag in a follow-up, without aliases. The filter name changed twice and is keep_out_masks today. The
-    common_ros name in the last row is still a proposal; the scheduler itself now says collision_id for a footprint
-    kind, so the earlier FootprintType proposal is dropped.
+    common_ros name in the last row is still a proposal, and so is CollisionEntityId to FootprintType (the study
+    site's refactor tab lists it); neither is started.
   </aside>
 </section>
 
@@ -812,18 +859,23 @@ stdx::Expected&lt;AssignedPlan&gt; r =
   <div class="phases">
     <div class="card edge-accent"><div class="ph-n">1 · Baseline</div><p>Every planning test became a scenario file with a recorded output; the comparison is run by hand on each refactor step.</p><span class="pill green">Done · PR #1007</span></div>
     <div class="card edge-accent"><div class="ph-n">2 · Prepare</div><p>Names, one file per stage, a single error type and bug fixes.</p><span class="pill green">Done · PR #1018</span></div>
-    <div class="card edge-accent"><div class="ph-n">3 · Stage modules</div><p>Tray decisions (PR #1099) and job expansion (PR #1130, in review) are libraries of free functions. AGV assignment follows.</p><span class="pill amber">SW2-1205 next</span></div>
-    <div class="card edge-accent"><div class="ph-n">4 · Returned plans</div><p><code>AssignAgvs</code> returns its plan, in the same ticket. <code>AssignTrays</code> takes the same shape; a solver interface wraps it.</p><span class="pill">SW2-1205 · SW2-484</span></div>
+    <div class="card edge-accent"><div class="ph-n">3 · Stage modules</div><p>Tray assignment (PRs #1099, #1153), job expansion (PR #1130) and AGV assignment (PR #1143) are merged libraries.</p><span class="pill green">Done · PR #1153</span></div>
+    <div class="card edge-accent"><div class="ph-n">4 · Returned plans</div><p><code>AssignAgvs</code> (PR #1143) and <code>AssignTrays</code> (PR #1153) return their plans. A solver interface to wrap both is on a branch.</p><span class="pill amber">SW2-1461 in progress</span></div>
     <div class="card edge-accent"><div class="ph-n">5 · Measure</div><p>At least ten real-site scenarios per solver, and a naming check in CI.</p><span class="pill">SW2-487</span></div>
   </div>
   <p class="small muted" style="margin-top:14px">Alongside: one library per remaining stage and the include check (SW2-1204). Afterwards: a first stage package.</p>
   <p class="callout green" style="margin-top:14px">Exit criterion for every phase: all tests pass, and every recorded scenario output is unchanged except where a deliberate fix re-records it.</p>
   <aside class="notes">
     Phase 1 is SW2-1126 (PR #1007). Phase 2 is SW2-1135 (PR #1018); it also fixed known bugs on purpose, with new
-    tests; only two recorded outputs (error messages) changed. Phase 3 is SW2-1203 (done), SW2-1353 (in review) and
-    SW2-1205. Phase 4 is the revised proposal: for AGV assignment the copy on entry is a small addition to the
-    module move, so it fits in SW2-1205 if the ticket text is revised; for tray assignment it replaces the edit
-    log planned in SW2-484. Phases 1 to 5 are the Definition of Done of the Jira initiative.
+    tests; only two recorded outputs (error messages) changed. Phase 3 is SW2-1203 (done), SW2-1353 (merged on
+    2026-12-08 as PR #1130) and SW2-1205 (merged on 2026-12-10 as PR #1143, with the module move and the returned
+    plan together; SW2-1445, PR #1145, then folded the bottleneck solver into the module). Phase 4 is the revised
+    proposal: done for AGV assignment (PR #1143) and for tray assignment (SW2-484, PR #1153, merged on
+    2026-12-16, six commits), where it replaced the edit log first planned in SW2-484. Phase 3 is complete with
+    it: all three task planning stages are libraries. In progress, not merged: SW2-1461 on the pushed branch
+    jmg/SW2-1461/assignment-solver-interface (injectable solvers for tray and AGV assignment) and the local
+    branch jmg/SW2-1461/assignment-cleanup (validating assigned plans and the AGV matching), one commit each on
+    main. Local work on a third branch builds on the cleanup commit. Phases 1 to 5 are the Definition of Done of the Jira initiative.
   </aside>
 </section>
 
@@ -832,8 +884,8 @@ stdx::Expected&lt;AssignedPlan&gt; r =
   <h2>Verifying behavioural parity</h2>
   <div class="fig h220" data-fig="a06_parity"></div>
   <div class="cols c3" style="margin-top:6px">
-    <div class="card"><h3>Parity <span class="pill green">in place</span></h3><p>39 test binaries, 104 scenario files and 103 initial states; every planning test runs from a scenario file whose recorded output is compared with <code>SCHEDULER_CHECK_RECORDINGS=1</code>. Every refactor step must reproduce them; no simulator required.</p></div>
-    <div class="card"><h3>Returned plans <span class="pill accent">to add</span></h3><p>One test over the scenarios: snapshot a stage's input, run the stage, and require the input to be unchanged. Planning time on the largest scenarios is compared before and after.</p></div>
+    <div class="card"><h3>Parity <span class="pill green">in place</span></h3><p>43 test source files, 106 scenario files and 105 initial states. Most <code>Plan()</code> tests and the tray and AGV stage tests run from a scenario file whose recorded output is compared with <code>SCHEDULER_CHECK_RECORDINGS=1</code>; the module tests build their inputs in code. No simulator required.</p></div>
+    <div class="card"><h3>Returned plans <span class="pill green">in place</span></h3><p>The tray and AGV module tests require the input DAG and events unchanged after the stage, on success and on failure (PRs #1153, #1143), and check what <code>StoreAssignedPlan</code> rejects.</p></div>
     <div class="card"><h3>Benchmarks (SW2-487)</h3><p>≥10 real-site scenarios per solver, timed in a pinned environment, results stored with metadata. This is the reference for any future solver.</p></div>
   </div>
   <aside class="notes">
@@ -842,8 +894,13 @@ stdx::Expected&lt;AssignedPlan&gt; r =
     opt-in, because a change to a cost, a speed or a layout moves every recording. Benchmarks need further real-site
     scenarios with timing, which the scenario files do not provide. There is no scheduler benchmark in the
     repository today, so the planning-time comparison for the returned plans is repeated runs of Plan() on the
-    recorded scenarios; a difference inside run-to-run noise passes. The extra work is one copy of the DAG and one
-    small clone per tray move, next to the path searches and mask builds that dominate both stages.
+    recorded scenarios; a difference inside run-to-run noise passes. For AGV assignment the author's PR notes
+    report no measurable difference in planning time or peak memory over 105 recorded tests. For tray assignment
+    the PR #1153 notes report the recordings unchanged with SCHEDULER_CHECK_RECORDINGS=1, apart from one
+    recording that was already out of date on main and was fixed, and give no planning-time comparison. The
+    extra work is one copy of the DAG and one small clone per tray move, next to the path searches and mask
+    builds that dominate both stages. Counts on main at 067f83ae: 352 TEST cases in 43 test source files; the
+    tray module's tests are 69 TEST cases in seven files, 22 of them in tray_assignment_plan_tests.cpp.
   </aside>
 </section>
 
@@ -853,12 +910,19 @@ stdx::Expected&lt;AssignedPlan&gt; r =
   <table>
     <tr><th>Decision</th><th>Recommendation</th></tr>
     <tr><td>File layout</td><td>One folder per pipeline stage under <code>include/</code>, <code>src/</code> and <code>test/</code>, each a separate build target; shared types and services in <code>core/</code>.</td></tr>
-    <tr><td>Input and output style <span class="pill accent">revised</span></td><td>Both assignment stages: read-only input, returned plan, on a private copy of the DAG. This replaces the edit log and apply function (tray) and the in-place first version (AGV).</td></tr>
-    <tr><td>Interface mechanism <span class="pill accent">revised</span></td><td>A free function per stage now. A virtual <code>Solve</code> with the same signature, owned by <code>Scheduler</code>, when a second solver exists. To settle: whether that meets the epic's "two generic interfaces", or the virtual interface stays in SW2-484.</td></tr>
+    <tr><td>Input and output style <span class="pill green">done</span></td><td>Read-only input, returned plan, on a private copy of the DAG: merged for AGV assignment (PR #1143) and tray assignment (PR #1153).</td></tr>
+    <tr><td>Interface mechanism</td><td>A free function per stage today. Injectable solvers with the same signature (SW2-1461, in progress). To settle: whether that meets the epic's "two generic interfaces".</td></tr>
     <tr><td>Renaming scope</td><td>Rename in <code>scheduler</code> and <code>planner_core</code>; translate <code>common_ros</code> names at the edge.</td></tr>
-    <tr><td>Tickets <span class="pill accent">revised</span></td><td>SW2-1205: <code>AssignAgvs</code> returns its plan (today: <code>SolveInPlace</code>, interface out of scope). SW2-484: the same shape for <code>AssignTrays</code>, in place of the edit log.</td></tr>
-    <tr><td>Proof before the tickets change</td><td>A prototype of AGV assignment on the PR #1130 branch: recordings identical, planning time unchanged.</td></tr>
+    <tr><td>Proof for the solver interface</td><td>Recordings identical except deliberate fixes, as reported for PRs #1143 and #1153, and planning time within run-to-run noise, shown on the SW2-1461 branch before it merges.</td></tr>
   </table>
+  <aside class="notes">
+    SW2-1205 and SW2-484 settled the earlier asks about the stages' input and output: both return their plan
+    (PRs #1143 and #1153), and the revised scope of SW2-484 (the returned plan, without the edit log) is merged,
+    so its row is removed. Proof: for PR #1143 the author's PR notes report the recordings unchanged and no
+    measurable difference in planning time; for PR #1153 they report the recordings unchanged except one that
+    was already out of date on main, and no planning-time figure. The interface question is open: a commit on the
+    SW2-1461 branch runs tray and AGV assignment through injectable solvers (in progress, not merged).
+  </aside>
 </section>
 
 <!-- ===================================================================== PART 4 -->
@@ -916,8 +980,8 @@ stdx::Expected&lt;AssignedPlan&gt; r =
   <div class="kicker">Roadmap</div>
   <h2>Roadmap</h2>
   <div class="cols c4">
-    <div class="card edge-accent"><h3>Current</h3><p class="small"><span class="pill">SW2-1353</span> <span class="pill">SW2-1205</span><br>Baseline, renames and the tray module merged (PRs #1007, #1018, #1099); job expansion in review (PR #1130); AGV assignment module next.</p></div>
-    <div class="card"><h3>Next</h3><p class="small"><span class="pill">SW2-1204</span> <span class="pill">SW2-484</span> <span class="pill">SW2-487</span><br>One library per stage, the tray stage with a returned plan and a solver interface, the benchmark set.</p></div>
+    <div class="card edge-accent"><h3>Current</h3><p class="small"><span class="pill">SW2-1461</span><br>Merged: baseline, renames, job expansion and the tray and AGV modules with returned plans (PRs #1007, #1018, #1099, #1130, #1143, #1153). In progress: solver interfaces.</p></div>
+    <div class="card"><h3>Next</h3><p class="small"><span class="pill">SW2-1204</span> <span class="pill">SW2-487</span><br>One library per remaining stage with the include check, and the benchmark set.</p></div>
     <div class="card"><h3>Subsequent</h3><p class="small">First stage package (J), naming catalogue, typed event edges and performance instrumentation.</p></div>
     <div class="card"><h3>Longer term</h3><p class="small">Improved tray and AGV solvers, PBS-PC ordering, concurrent planning with Dispatch and replaceable motion planners.</p></div>
   </div>
@@ -930,14 +994,14 @@ stdx::Expected&lt;AssignedPlan&gt; r =
   <div class="cols" style="margin-top:34px;max-width:1080px">
     <ul class="small">
       <li>Agreement on the guiding principles, in particular behavioural parity</li>
-      <li>Read-only input and a returned plan for both assignment stages, on a private copy of the DAG</li>
+      <li>Solver interfaces over the merged tray and AGV stage functions (SW2-1461)</li>
       <li>File layout: one folder per pipeline stage</li>
     </ul>
     <ul class="small">
       <li>Renaming limited to <code>scheduler</code> and <code>planner_core</code></li>
-      <li>Revised scope for SW2-1205 and SW2-484, after a prototype shows identical recordings</li>
+      <li>Whether those solvers meet the epic's "two generic interfaces"</li>
       <li>Owners and real-site layouts for the benchmark set</li>
     </ul>
   </div>
-  <p class="tiny" style="margin-top:36px">Full detail, code references and all figures are available on the Scheduler Refactor Study site (tabs 01-09).</p>
+  <p class="tiny" style="margin-top:36px">Full detail, code references and all figures are available on the Scheduler Refactor Study site (tabs 01-12).</p>
 </section>

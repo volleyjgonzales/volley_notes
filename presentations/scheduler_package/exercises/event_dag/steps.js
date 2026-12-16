@@ -3,14 +3,14 @@ window.EXERCISE = {
   "title": "Watch the event DAG get built",
   "intro": "<p>One job, <code>MOVE_TRAY</code> tray 13 to bay B2068, followed through <code>Scheduler::Plan()</code>: job expansion creates the tray move, tray assignment adds the moves that clear its path, and AGV assignment adds the drives and lifts around each tray move. Each step shows one call: the node, field or arrow it adds, the data it read and wrote, and the garage as that stage sees it.</p><p>The example is the stage test <code>TrayAssignment.ResolvesManyBlockersThenAssignsAgvs</code>, which records the DAG before and after tray assignment and after AGV assignment. Steps that depend on a search result the recording does not show are marked as inferred.</p>",
   "checked": {
-   "sha": "86310aafb",
-   "date": "2026-12-03"
+   "sha": "067f83ae5",
+   "date": "2026-12-16"
   },
   "test": "TrayAssignment.ResolvesManyBlockersThenAssignsAgvs",
   "legend": {
    "tray": "Tray assignment: a chain of blocker moves, or a round's last move before the root move",
    "agv-chain": "ChainAgvEvent: each AGV's events in order",
-   "agv-route": "OrderAfterTraysOnPath: a drive to pickup waits for the first move of a tray on its route"
+   "agv-route": "OrderPickupAfterBlockingTrays: a drive to pickup waits for the first move of a tray on its route"
   }
  },
  "job": [
@@ -393,12 +393,12 @@ window.EXERCISE = {
   {
    "id": "ctx.first_event_by_tray",
    "scope": "PlanContext",
-   "note": "Each tray's first event, written by tray assignment; AGV assignment reads it to order drives after trays on their route."
+   "note": "Each tray's first event. Tray assignment's StoreAssignedPlan puts its plan's table here; AGV assignment reads a copy of it in its AssignedPlan, and its StoreAssignedPlan puts that copy here."
   },
   {
    "id": "ctx.last_event_by_entity",
    "scope": "PlanContext",
-   "note": "Each tray, AGV, bay or charger's last event in job expansion; the next event of the same entity is ordered after it."
+   "note": "Each tray, AGV, bay or charger's last event; the next event of the same entity is ordered after it. Each stage's StoreAssignedPlan points it at that stage's copies."
   },
   {
    "id": "state.last_event_by_tray",
@@ -411,24 +411,35 @@ window.EXERCISE = {
    "note": "Which move occupied which poses. AddOccupant also marks every pose that would collide; the rows list the poses passed in."
   },
   {
+   "id": "tray.state.plan.first_event_by_tray",
+   "label": "state.plan.first_event_by_tray",
+   "scope": "tray assignment",
+   "note": "The AssignedPlan's first_event_by_tray: ChainTrayEvent records each tray's first move of this stage here, and StoreAssignedPlan moves it into the context."
+  },
+  {
+   "id": "state.plan.first_event_by_tray",
+   "scope": "AGV assignment",
+   "note": "The AssignedPlan's copy of first_event_by_tray: it names the copied tray moves. OrderPickupAfterBlockingTrays reads it."
+  },
+  {
    "id": "state.last_event_by_agv",
    "scope": "AGV assignment",
    "note": "Each AGV's last event; ChainAgvEvent orders the AGV's next event after it."
   },
   {
-   "id": "state.last_agv_by_node",
+   "id": "state.last_occupying_agv_by_node",
    "scope": "AGV assignment",
    "note": "The last AGV to arrive at each node; another AGV arriving there waits for that AGV's last event."
   },
   {
-   "id": "state.last_move_to_tray_event_by_agv",
+   "id": "state.last_pickup_move_by_agv",
    "scope": "AGV assignment",
-   "note": "Each AGV's last drive to a tray; mirrored onto AGVs that the AGV order DAG puts after it."
+   "note": "Each AGV's last drive to a pickup; mirrored onto AGVs that the AGV order DAG puts after it."
   },
   {
-   "id": "pending_events",
+   "id": "state.pending_events",
    "scope": "AGV assignment",
-   "note": "The roots of the copy of the DAG that the rounds consume."
+   "note": "The roots of the second copy of the DAG, which the rounds consume."
   }
  ],
  "map": {
@@ -1620,7 +1631,7 @@ window.EXERCISE = {
     "goal of a new move"
    ]
   ],
-  "caption": "275_sunrise_b around the job, to scale: x and y in metres from src/config/site_config/layouts/275_sunrise_b.yaml at 86310aafb, y up as in the planner's plan viewer. Stalls are their parking window (MIDSIZE 5.03 x 2.21 m, XL 5.79 x 2.21 m); trays are kTrayLength x kTrayWidth (4.27 x 2.13 m) and AGVs kAgvLength x kAgvWidth (4.00 x 1.87 m), from src/common/include/common/constants.hpp. Heading 90 lies along x and faces -x, heading 0 faces +y; the chevron marks the front. Curved arrows join each move event's start and goal; they show which move a card stands for, not the route.",
+  "caption": "275_sunrise_b around the job, to scale: x and y in metres from src/config/site_config/layouts/275_sunrise_b.yaml at 067f83ae5, y up as in the planner's plan viewer. Stalls are their parking window (MIDSIZE 5.03 x 2.21 m, XL 5.79 x 2.21 m); trays are kTrayLength x kTrayWidth (4.27 x 2.13 m) and AGVs kAgvLength x kAgvWidth (4.00 x 1.87 m), from src/common/include/common/constants.hpp. Heading 90 lies along x and faces -x, heading 0 faces +y; the chevron marks the front. Curved arrows join each move event's start and goal; they show which move a card stands for, not the route.",
   "initial": {
    "trays": {
     "6": 2118,
@@ -1646,8 +1657,8 @@ window.EXERCISE = {
     "fn": "Scheduler::Plan",
     "file": "src/planner/scheduler/src/scheduler.cpp"
    },
-   "text": "<p><code>Plan()</code> checks the base state against the layout and disables the AGVs, nodes, bays and chargers that committed actions use (here none: no committed actions). It then creates the <code>PlanContext</code>: the initial state, an empty <code>event_dag</code> and empty side tables, and builds the keep-out masks. The map shows that initial state. It never changes; every stage below copies it and works on the copy.</p>",
-   "code": "  const auto validated_state = ValidateBaseState(request_data.base_state, *layout_);\n  // ...\n  const auto& committed_actions = request_data.base_schedule.nodes;\n  auto initial_state = ExcludeCommittedResources(validated_state.value(), committed_actions);\n  // ...\n  const auto ctx = std::make_shared<PlanContext>(request_data.id, std::move(initial_state), now);\n  // ...\n  ctx->keep_out_masks = motion_planner::BuildKeepOutMasks(ctx->initial_state, collision_table_);",
+   "text": "<p><code>Plan()</code> checks the base state against the layout and disables the AGVs, nodes, bays and chargers that committed actions use (here none: no committed actions). It then creates the <code>PlanContext</code> that job expansion starts from, <code>expansion_ctx</code>: the initial state, an empty <code>event_dag</code> and empty side tables, and builds the keep-out masks. The map shows that initial state. It never changes; every stage below copies it and works on the copy.</p>",
+   "code": "  const auto validated_state = ValidateBaseState(request_data.base_state, *layout_);\n  // ...\n  const auto& committed_actions = request_data.base_schedule.nodes;\n  auto initial_state = ExcludeCommittedResources(validated_state.value(), committed_actions);\n  // ...\n  auto expansion_ctx = std::make_unique<PlanContext>(request_data.id, std::move(initial_state), now);\n  // ...\n  expansion_ctx->keep_out_masks =\n      motion_planner::BuildKeepOutMasks(expansion_ctx->initial_state, collision_table_);",
    "reads": [
     [
      "base state",
@@ -1686,13 +1697,13 @@ window.EXERCISE = {
   },
   {
    "stage": "request",
-   "title": "Plan() hands the job to ExpandJob, keeping a copy of the context",
+   "title": "Plan() hands the job to ExpandJob, which expands a copy of the context",
    "where": {
     "fn": "Scheduler::Plan",
     "file": "src/planner/scheduler/src/scheduler.cpp"
    },
-   "text": "<p>For each pending job, <code>Plan()</code> copies the context, then calls <code>ExpandJob</code>. If expansion fails, the copy is put back, so a failed job leaves no event behind. The copy shares the event objects, which is safe because expansion never changes an existing event. This request has one job.</p>",
-   "code": "  for(const interfaces::msg::SchedulerJob& job : request_data.pending_jobs) {\n    // ...\n    const auto context_before_job = *ctx;\n    if(const auto expansion = ExpandJob(ctx, job)) {\n      ctx->AddScheduledJob(job);\n    }\n    else {\n      *ctx = context_before_job;",
+   "text": "<p>For each pending job, <code>Plan()</code> calls <code>task_planning::ExpandJob</code> with the current context. <code>ExpandJob</code> takes it as const, expands the job into a copy and returns the copy. If expansion fails, it returns no context: the job is reported as failed and <code>Plan()</code> keeps the context it had, so a failed job leaves no event behind. The copy shares the event objects with the original. This request has one job.</p>",
+   "code": "  for(const interfaces::msg::SchedulerJob& job : request_data.pending_jobs) {\n    if(auto expanded_ctx_or = task_planning::ExpandJob(\n           services_, *expansion_ctx, job, target_insert_ready_bay_fraction_, logger_)) {\n    // ...\n    else {\n      const auto& [message, is_retryable] = expanded_ctx_or.error();\n      response.scheduled_jobs.push_back(MakeFailedJob(job, message, is_retryable, logger_));",
    "reads": [
     [
      "job",
@@ -1701,20 +1712,20 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "context_before_job",
-     "copy of ctx (no events)"
+     "call",
+     "task_planning::ExpandJob(services_, *expansion_ctx, job, …)"
     ]
    ]
   },
   {
    "stage": "expansion",
-   "title": "ExpandJob picks the expansion method for MOVE_TRAY",
+   "title": "ExpandJob copies the context; ExpandJobInto picks the method for MOVE_TRAY",
    "where": {
-    "fn": "Scheduler::ExpandJob",
-    "file": "src/planner/scheduler/src/scheduler.cpp"
+    "fn": "task_planning::ExpandJob → ExpandJobInto",
+    "file": "src/planner/scheduler/src/task_planning/job_expansion/job_expansion.cpp"
    },
-   "text": "<p>The job index is the number of jobs already scheduled: 0. A <code>MOVE_TRAY</code> job, like <code>REPARK_TRAY</code>, goes to <code>ExpandReparkTrayJob</code> with the tray, the job index, <code>allow_reciprocal</code> and the destination.</p><p><em>The test builds this stage's one event by hand, so the job-expansion steps come from reading the code, not from the recording. Their result is compared with the recording at the end of the stage.</em></p>",
-   "code": "  const auto job_index = ctx->scheduled_jobs.size();\n  switch(job.type) {\n  // ...\n  case interfaces::msg::SchedulerJob::TYPE_REPARK_TRAY:\n  case interfaces::msg::SchedulerJob::TYPE_MOVE_TRAY:\n    return ExpandReparkTrayJob(ctx, job.tray_id, job_index, job.allow_reciprocal, job.destination);",
+   "text": "<p><code>ExpandJob</code> copies the context into <code>expanded_ctx</code> and calls the file-local <code>ExpandJobInto</code> on the copy; the steps of this stage write to that copy. The job index is the number of jobs already scheduled: 0. A <code>MOVE_TRAY</code> job, like <code>REPARK_TRAY</code>, becomes a <code>TrayMoveRequest</code> for <code>ExpandReparkTrayJob</code>.</p><p><em>The test builds this stage's one event by hand, so the job-expansion steps come from reading the code, not from the recording. Their result is compared with the recording at the end of the stage.</em></p>",
+   "code": "  const auto job_index = ctx.scheduled_jobs.size();\n  switch(job.type) {\n  // ...\n  case interfaces::msg::SchedulerJob::TYPE_REPARK_TRAY:\n  case interfaces::msg::SchedulerJob::TYPE_MOVE_TRAY: {\n    const TrayMoveRequest request {\n        .tray_id = job.tray_id,\n        .dest = job.destination,\n        .is_reciprocal_heading_allowed = job.allow_reciprocal,\n    };\n    return ExpandReparkTrayJob(services, ctx, request, job_index);",
    "reads": [
     [
      "ctx.scheduled_jobs.size()",
@@ -1727,8 +1738,16 @@ window.EXERCISE = {
    ],
    "writes": [
     [
+     "expanded_ctx",
+     "copy of the context (no events)"
+    ],
+    [
+     "request",
+     "{tray_id 13, dest 2068@0, is_reciprocal_heading_allowed false}"
+    ],
+    [
      "call",
-     "ExpandReparkTrayJob(ctx, 13, 0, false, 2068@0)"
+     "ExpandReparkTrayJob(services, ctx, request, 0)"
     ]
    ],
    "map": {
@@ -1739,11 +1758,11 @@ window.EXERCISE = {
    "stage": "expansion",
    "title": "ExpandReparkTrayJob checks tray 13 in the planned state",
    "where": {
-    "fn": "Scheduler::ExpandReparkTrayJob",
-    "file": "src/planner/scheduler/src/job_expansion.cpp"
+    "fn": "ExpandReparkTrayJob",
+    "file": "src/planner/scheduler/src/task_planning/job_expansion/job_expansion.cpp"
    },
    "text": "<p>The method rebuilds its <code>working_state</code>: the initial state with every event planned so far applied. No event exists yet, so it equals the initial state. Tray 13 is in it, at P2150, and is not disabled. P2150 is not an EV charger, so no charging stop is needed before the move.</p>",
-   "code": "  auto working_state_or = ComputeStateAfterPlannedEvents(*ctx);\n    // ...\n    tray_opt = working_state.GetTray(*tray_id);\n    // ...\n    if(tray_opt->disabled) {\n    // ...\n    if(const auto ev_charger_opt = working_state.GetVecs(tray_opt->pose.node_id)) {",
+   "code": "  auto working_state_or = ComputeStateAfterPlannedEvents(ctx);\n    // ...\n    tray_opt = working_state.GetTray(*tray_id);\n    // ...\n    if(tray_opt->disabled) {\n    // ...\n    if(const auto ev_charger_opt = working_state.GetVecs(tray_opt->pose.node_id)) {",
    "reads": [
     [
      "planned events",
@@ -1769,14 +1788,14 @@ window.EXERCISE = {
    "stage": "expansion",
    "title": "The destination is used as given",
    "where": {
-    "fn": "Scheduler::ExpandReparkTrayJob",
-    "file": "src/planner/scheduler/src/job_expansion.cpp"
+    "fn": "ExpandReparkTrayJob",
+    "file": "src/planner/scheduler/src/task_planning/job_expansion/job_expansion.cpp"
    },
    "text": "<p><code>allow_reciprocal</code> is false, so <code>ResolveTrayParkingPose</code> is not called and the destination stays 2068@0. The tray is not there already (it stands on 2150@90), so the job is not a no-op. The destination is then checked by <code>CheckReparkDestination</code>.</p>",
-   "code": "  if(dest) {\n    if(tray_opt) {\n      if(is_reciprocal_heading_allowed) {\n      // ...\n      if(tray_opt->pose == *dest) {\n        return {};\n      }\n    }\n    if(const auto usable = CheckReparkDestination(*ctx, working_state, tray_opt, *dest); !usable) {",
+   "code": "  if(dest) {\n    if(tray_opt) {\n      if(request.is_reciprocal_heading_allowed) {\n      // ...\n      if(tray_opt->pose == *dest) {\n        return {};\n      }\n    }\n    if(const auto usable = CheckReparkDestination(services, ctx, working_state, tray_opt, *dest); !usable) {",
    "reads": [
     [
-     "is_reciprocal_heading_allowed",
+     "request.is_reciprocal_heading_allowed",
      "false"
     ],
     [
@@ -1799,11 +1818,11 @@ window.EXERCISE = {
    "stage": "expansion",
    "title": "CheckReparkDestination accepts B2068 @ 0°",
    "where": {
-    "fn": "Scheduler::CheckReparkDestination",
-    "file": "src/planner/scheduler/src/job_expansion.cpp"
+    "fn": "CheckReparkDestination",
+    "file": "src/planner/scheduler/src/task_planning/job_expansion/job_expansion.cpp"
    },
-   "text": "<p>Four checks, all passed: B2068 is not an EV charger; the pose 2068@0 is a vertex of the motion graph; the keep-out mask for tray 13's collision id allows that vertex; and the bay is not disabled. A failure here would fail the job, and <code>Plan()</code> would restore the copy.</p>",
-   "code": "  const auto dest_vertex_opt = motion_graph_.GetVertexFromPose(dest);\n  // ...\n  const auto keep_out_mask_or = ctx.FindKeepOutMask(collision_id);\n  // ...\n  const auto& keep_out_mask = keep_out_mask_or->get();\n  if(!keep_out_mask.IsEnabled(*dest_vertex_opt)) {\n  // ...\n  if(const auto bay_opt = working_state.GetBay(dest.node_id); bay_opt && bay_opt->disabled) {",
+   "text": "<p>Four checks, all passed: B2068 is not an EV charger; the pose 2068@0 is a vertex of the motion graph; the keep-out mask for tray 13's collision id allows that vertex; and the bay is not disabled. A failure here would fail the job: <code>ExpandJob</code> would return no context, and <code>Plan()</code> would keep the one it had.</p>",
+   "code": "  const auto dest_vertex_opt = services.motion_graph.GetVertexFromPose(dest);\n  // ...\n  const auto keep_out_mask_or = ctx.FindKeepOutMask(collision_id);\n  // ...\n  const auto& keep_out_mask = keep_out_mask_or->get();\n  if(!keep_out_mask.IsEnabled(*dest_vertex_opt)) {\n  // ...\n  if(const auto bay_opt = working_state.GetBay(dest.node_id); bay_opt && bay_opt->disabled) {",
    "reads": [
     [
      "EV charger at 2068",
@@ -1833,11 +1852,11 @@ window.EXERCISE = {
    "stage": "expansion",
    "title": "MakeTrayMove creates E1 and AddChainedEvent adds it",
    "where": {
-    "fn": "Scheduler::ExpandReparkTrayJob",
-    "file": "src/planner/scheduler/src/job_expansion.cpp"
+    "fn": "ExpandReparkTrayJob",
+    "file": "src/planner/scheduler/src/task_planning/job_expansion/job_expansion.cpp"
    },
-   "text": "<p><code>MakeTrayMove(0, 13, 2068@0)</code> creates E1, a <code>TRAY_MOVE</code> with job index 0, tray 13 and destination 2068@0. No AGV is chosen yet: <code>Agv ID</code> is Unassigned until AGV assignment. <code>AddChainedEvent</code> first calls <code>event_dag.AddEvent(E1)</code>: E1 is the first node of the DAG. The two ordering calls below come next.</p>",
-   "code": "  const auto tray_move = MakeTrayMove(job_index, tray_id, dest);\n  ctx->AddChainedEvent(tray_move);\n  if(dest) {\n    OrderAfterBayAndChargerEvents(*ctx, working_state, *dest, tray_move);\n  }\n  ctx->OrderAfterJobLeafEvents(tray_move);",
+   "text": "<p><code>MakeTrayMove(0, 13, 2068@0)</code> creates E1, a <code>TRAY_MOVE</code> with job index 0, tray 13 and destination 2068@0. No AGV is chosen yet: <code>Agv ID</code> is Unassigned until AGV assignment. <code>AddChainedEvent</code> first calls <code>event_dag.AddEvent(E1)</code>: E1 is the first node of the DAG. The ordering calls below come next. The job names a tray, so E1 is not a fill move (a destination without a tray), and the fill-move orderings are skipped.</p>",
+   "code": "  const auto tray_move = MakeTrayMove(job_index, tray_id, dest);\n  ctx.AddChainedEvent(tray_move);\n  if(dest) {\n    OrderAfterBayAndChargerEvents(ctx, working_state, *dest, tray_move);\n  }\n  const bool is_fill_move = !tray_id && dest;\n  // ...\n  if(is_fill_move && ctx.parallel_fill_job_indices.contains(job_index)) {\n  // ...\n  else {\n    ctx.OrderAfterJobLeafEvents(tray_move);\n  }",
    "reads": [
     [
      "job_index",
@@ -1850,6 +1869,10 @@ window.EXERCISE = {
     [
      "dest",
      "2068@0"
+    ],
+    [
+     "is_fill_move",
+     "false (tray 13 given)"
     ]
    ],
    "writes": [
@@ -1907,7 +1930,7 @@ window.EXERCISE = {
    "title": "OrderAfterBayAndChargerEvents finds no earlier bay event",
    "where": {
     "fn": "OrderAfterBayAndChargerEvents",
-    "file": "src/planner/scheduler/src/job_expansion.cpp"
+    "file": "src/planner/scheduler/src/task_planning/job_expansion/job_expansion.cpp"
    },
    "text": "<p>The destination node 2068 is a bay, so the function looks for B2068's last event in <code>last_event_by_entity</code>. No job has used the bay in this plan, so there is none and no arrow is added. 2068 is not an EV charger, so the second check finds nothing either.</p>",
    "code": "  if(const auto bay_opt = working_state.GetBay(dest.node_id)) {\n    if(const auto it = last_event_by_entity.find(BayId(bay_opt->id)); it != last_event_by_entity.end()) {\n      ctx.event_dag.AddDependency(it->second, tray_move);\n    }\n  }\n  if(const auto ev_charger_opt = working_state.GetVecs(dest.node_id)) {",
@@ -1944,7 +1967,7 @@ window.EXERCISE = {
     "fn": "PlanContext::OrderAfterJobLeafEvents",
     "file": "src/planner/scheduler/include/scheduler/plan_context.hpp"
    },
-   "text": "<p>Every leaf of the DAG that belongs to the same job would get an arrow to E1, so a job's events run in the order the job method created them. The only leaf is E1 itself, which is skipped. No arrow.</p>",
+   "text": "<p>E1 is not a fill move, so <code>OrderAfterJobLeafEvents</code> runs. Every leaf of the DAG that belongs to the same job would get an arrow to E1, so a job's events run in the order the job method created them. The only leaf is E1 itself, which is skipped. No arrow.</p>",
    "code": "    for(const auto& leaf : event_dag.GetLeafEvents()) {\n      if(leaf != event && leaf->GetJobIndex() == event->GetJobIndex()) {\n        event_dag.AddDependency(leaf, event);",
    "reads": [
     [
@@ -1966,13 +1989,13 @@ window.EXERCISE = {
   },
   {
    "stage": "expansion",
-   "title": "Back in Plan(): the job is scheduled; the DAG is the tray stage's input",
+   "title": "Back in Plan(): the copy is adopted and the job scheduled; the DAG is the tray stage's input",
    "where": {
     "fn": "Scheduler::Plan",
     "file": "src/planner/scheduler/src/scheduler.cpp"
    },
-   "text": "<p>Expansion succeeded, so <code>AddScheduledJob</code> records the job. The loop ends and <code>Plan()</code> calls <code>AssignTrays</code>. The DAG, one event and no arrow, equals the tray stage's recorded <code>input.dag</code>.</p><p><em>Not part of this example:</em> a <code>RETRIEVE</code> job expands to the same kind of tray move, into the bay, and then adds a <code>BayTransition</code> with <code>PROCESS_RETRIEVE</code>, chained after the bay's last event and after the job's tray move.</p>",
-   "code": "    if(const auto expansion = ExpandJob(ctx, job)) {\n      ctx->AddScheduledJob(job);\n  // ...\n  if(ctx->scheduled_jobs.empty()) {\n  // ...\n  if(const auto tray_assignment = AssignTrays(ctx); !tray_assignment) {",
+   "text": "<p>Expansion succeeded, so <code>Plan()</code> adopts the returned copy as its context and <code>AddScheduledJob</code> records the job. After the loop the context becomes the shared <code>ctx</code> of the stages, and <code>Plan()</code> calls <code>task_planning::tray_assignment::AssignTrays</code>. The DAG, one event and no arrow, equals the tray stage's recorded <code>input.dag</code>.</p><p><em>Not part of this example:</em> a <code>RETRIEVE</code> job expands to the same kind of tray move, into the bay, and then adds a <code>BayTransition</code> with <code>PROCESS_RETRIEVE</code>, chained after the bay's last event and after the job's tray move.</p>",
+   "code": "    if(auto expanded_ctx_or = task_planning::ExpandJob(\n           services_, *expansion_ctx, job, target_insert_ready_bay_fraction_, logger_)) {\n      expansion_ctx = std::move(expanded_ctx_or).value();\n      // ...\n      expansion_ctx->AddScheduledJob(job);\n  // ...\n  const PlanContextSPtr ctx = std::move(expansion_ctx);\n  // ...\n  if(ctx->scheduled_jobs.empty()) {\n  // ...\n  auto tray_assignment_or = task_planning::tray_assignment::AssignTrays(\n      services_, task_planning::tray_assignment::MakeInput(*ctx), logger_);",
    "reads": [
     [
      "expansion",
@@ -1981,8 +2004,16 @@ window.EXERCISE = {
    ],
    "writes": [
     [
+     "expansion_ctx",
+     "the expanded copy (E1)"
+    ],
+    [
      "ctx.scheduled_jobs",
      "[job 0: MOVE_TRAY tray 13]"
+    ],
+    [
+     "ctx",
+     "shared pointer to that context"
     ]
    ],
    "check": {
@@ -1991,19 +2022,23 @@ window.EXERCISE = {
      "Task ID: 0 TRAY_MOVE Tray ID: 13 Dest: 2068@0 Agv ID: Unassigned"
     ],
     "edges": [],
-    "first_event_by_tray": {}
+    "ctx.first_event_by_tray": {}
    }
   },
   {
    "stage": "trays",
-   "title": "AssignTrays starts from the initial state",
+   "title": "AssignTrays gets a read-only input and starts from the initial state",
    "where": {
-    "fn": "Scheduler::AssignTrays",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "fn": "task_planning::tray_assignment::AssignTrays",
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
-   "text": "<p>The stage keeps its own state, local to this call: a <code>working_state</code> copied from the initial state, an empty <code>last_event_by_tray</code> and an empty <code>occupancy_history</code>. It takes the events in topological order, [E1], and counts the AGV moves per AGV (none here). The context's tables from job expansion stay.</p>",
-   "code": "  TrayAssignmentState state {\n      .working_state = ctx->initial_state, .occupancy_history = {collision_table_, motion_graph_}};\n\n  const auto events = ctx->event_dag.GetEventsInTopologicalOrder();\n  // ...\n  for(const auto& event : *events) {\n    if(event->GetType() == ScheduleEventType::AGV_MOVE) {\n      ++state.pending_move_count_by_agv[dynamic_cast<const AgvMove&>(*event).GetAgvId()];",
+   "text": "<p><code>Plan()</code> passes <code>MakeInput(*ctx)</code>: const references to what the stage reads, among them the initial state, the DAG, <code>first_event_by_tray</code>, the AGV evictions and <code>last_event_by_entity</code>. The stage cannot change the context; it returns an <code>AssignedPlan</code>. Its state, local to this file, is built first: the plan, from <code>CopyInputPlan</code> (next step), a <code>working_state</code> copied from the initial state, an empty <code>last_event_by_tray</code> and an empty <code>occupancy_history</code>. Then it takes the events of the plan's copied DAG in topological order, [E1], and counts the AGV moves per AGV (none here).</p>",
+   "code": "  TrayAssignmentState state {\n      .plan = CopyInputPlan(input),\n      .working_state = input.initial_state,\n      .occupancy_history = {services.collision_table, services.motion_graph},\n  };\n\n  const auto events = state.plan.event_dag.GetEventsInTopologicalOrder();\n  // ...\n  for(const auto& event : events.value()) {\n    if(event->GetType() == ScheduleEventType::AGV_MOVE) {\n      ++state.pending_move_count_by_agv[dynamic_cast<const AgvMove&>(*event).GetAgvId()];",
    "reads": [
+    [
+     "input",
+     "const references into ctx"
+    ],
     [
      "events in topological order",
      "[E1]"
@@ -2014,6 +2049,10 @@ window.EXERCISE = {
     ]
    ],
    "writes": [
+    [
+     "state.plan",
+     "CopyInputPlan(input)"
+    ],
     [
      "state.working_state",
      "= initial state"
@@ -2033,13 +2072,60 @@ window.EXERCISE = {
   },
   {
    "stage": "trays",
+   "title": "CopyInputPlan: the stage extends a copy of the DAG, with a clone of the tray move",
+   "where": {
+    "fn": "CopyInputPlan",
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
+   },
+   "text": "<p>The plan gets a copy of the DAG in which each tray move, here E1, is replaced by a clone, recorded in <code>cloned_event_by_input_event</code>. <code>first_event_by_tray</code> (empty), the AGV evictions (none) and <code>last_event_by_entity</code> are copied with each event resolved to its clone: tray 13's last event is E1's clone. From here on the card E1 stands for the clone, and every event and arrow of this stage goes into the plan's DAG. The context keeps the original E1, unchanged, until <code>StoreAssignedPlan</code>.</p>",
+   "code": "  AssignedPlan plan {.event_dag = input.event_dag};\n  // ...\n    const auto* tray_move = dynamic_cast<const TrayMove*>(event.get());\n    // ...\n    ScheduleEventSPtr clone = std::make_shared<TrayMove>(*tray_move);\n    plan.event_dag.Replace(event, clone);\n    plan.cloned_event_by_input_event.emplace(event, std::move(clone));\n  // ...\n  for(const auto& [entity, event] : input.last_event_by_entity) {\n    plan.last_event_by_entity.emplace(entity, plan.ResolveEvent(event));\n  }",
+   "reads": [
+    [
+     "ctx.event_dag",
+     "E1, no arrow"
+    ],
+    [
+     "ctx.first_event_by_tray",
+     "empty"
+    ],
+    [
+     "ctx.agv_evictions",
+     "none"
+    ],
+    [
+     "ctx.last_event_by_entity",
+     "t13: E1"
+    ]
+   ],
+   "writes": [
+    [
+     "state.plan.event_dag",
+     "a copy: E1's clone, no arrow"
+    ],
+    [
+     "state.plan.cloned_event_by_input_event",
+     "E1 to its clone"
+    ],
+    [
+     "state.plan.last_event_by_entity",
+     "t13: E1's clone"
+    ]
+   ],
+   "dag": {
+    "focus": [
+     "E1"
+    ]
+   }
+  },
+  {
+   "stage": "trays",
    "title": "E1 has a tray and a destination: the root-move branch",
    "where": {
-    "fn": "Scheduler::AssignTrays",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "fn": "task_planning::tray_assignment::AssignTrays",
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
    "text": "<p>E1 is a <code>TRAY_MOVE</code>. Its tray is set, so <code>ChooseEmptyTray</code> is not needed; its destination is set, so <code>AssignDestinationAndUnblockingMoves</code> is not needed either. E1 is a <b>root move</b>: a tray going to a given pose, whose path may have to be cleared first. <code>PlanRootMove</code> plans that path.</p>",
-   "code": "    case ScheduleEventType::TRAY_MOVE:\n      break;\n    // ...\n    auto move = dynamic_cast<TrayMove*>(event.get());\n    if(!move->GetTrayId()) {\n    // ...\n    if(!move->GetDestination()) {\n    // ...\n    const uint16_t tray_id = move->GetTrayId().value();\n    const auto root_tray_path_or = tray_assignment::PlanRootMove(\n        services_, state.working_state, tray_id, move->GetDestination().value());",
+   "code": "    case ScheduleEventType::TRAY_MOVE:\n      break;\n    // ...\n    const auto move = std::dynamic_pointer_cast<TrayMove>(event);\n    // ...\n    if(!move->GetTrayId().has_value()) {\n    // ...\n    if(!move->GetDestination().has_value()) {\n    // ...\n    const uint16_t tray_id = move->GetTrayId().value();\n    const auto root_tray_path_or =\n        PlanRootMove(services, state.working_state, tray_id, move->GetDestination().value());",
    "reads": [
     [
      "E1 Tray ID",
@@ -2200,7 +2286,7 @@ window.EXERCISE = {
     "fn": "FindTrayParkingPlan",
     "file": "src/planner/scheduler/src/task_planning/tray_assignment/blocking_trays.cpp"
    },
-   "text": "<p>The search for open space (an empty stall that overlaps no illegal pose) lets tray 11 pass through other trays at a cost per tray. Its cheapest stall, P2087, lies behind tray 10, so tray 10 must move first. <code>FindBlockingTrayResolution</code> searches for tray 10 with tray 11's path made illegal, all but its end. Tray 10 reaches that end, P2087, with nothing in its way, along 2119, 2103, 2087. The move is applied to the plan's copy of the state and kept.</p>",
+   "text": "<p>The search for open space (an empty stall that overlaps no illegal pose) lets tray 11 pass through other trays at a cost per tray. Its cheapest stall, P2087, lies behind tray 10, so tray 10 must move first. <code>FindBlockingTrayResolution</code> searches for tray 10 with tray 11's path made illegal, all but its end. Tray 10 reaches that end, P2087, with nothing in its way, along 2119, 2103, 2087. The move is applied to the search's own copy of the state and kept.</p>",
    "code": "    const auto search_result_opt =\n        FindDestinationForRootTray(services, working_state, resolve_request, collision_id);\n    // ...\n    for(const auto& blocking_tray_id : target.blocking_trays_so_far) {\n      resolution_opt = FindBlockingTrayResolution(services, working_state, resolve_request, blocking_tray_id,\n          search_result.blocking_tray_illegal_poses);\n    // ...\n    if(const auto applied = ApplyTrayMove(working_state, blocker_move); !applied) {\n    // ...\n    required_moves.push_back(std::move(blocker_move));",
    "reads": [
     [
@@ -2251,12 +2337,12 @@ window.EXERCISE = {
     "fn": "FindTrayParkingPlan",
     "file": "src/planner/scheduler/src/task_planning/tray_assignment/blocking_trays.cpp"
    },
-   "text": "<p>The loop searches again for tray 11, now with tray 10 on P2087. The search takes the stall with the shortest drive. P2087 is taken. P2086 would be next, but the root path runs through it, so it overlaps an illegal pose. Then comes P2117, along 2119, 2103, 2102, 2101, with no tray in the way. The plan is that destination and the required moves, [tray 10 to 2087@90].</p>",
-   "code": "    const auto search_result_opt =\n        FindDestinationForRootTray(services, working_state, resolve_request, collision_id);\n    // ...\n    if(target.blocking_trays_so_far.empty()) {\n      // A waypoint stash is reparked by a later plan; a repark here would run before this move.\n      return TrayParkingPlan {.destination = services.motion_graph.GetPoseFromVertex(target.vertex).value(),\n          .tray_moves = std::move(required_moves)};",
+   "text": "<p>The loop searches again for tray 11, now with tray 10 on P2087. The search takes the stall with the shortest drive. P2087 is taken. P2086 would be next, but the root path runs through it, so it overlaps an illegal pose. Then comes P2117, along 2119, 2103, 2102, 2101, with no tray in the way. The plan is that destination, the route the search found and the required moves, [tray 10 to 2087@90]. Clearing the root path does not use the route.</p>",
+   "code": "    const auto search_result_opt =\n        FindDestinationForRootTray(services, working_state, resolve_request, collision_id);\n    // ...\n    if(target.blocking_trays_so_far.empty()) {\n      // A waypoint stash is reparked by a later plan; a repark here would run before this move.\n      return TrayParkingPlan {\n          .destination = services.motion_graph.GetPoseFromVertex(target.vertex).value(),\n          .route = search_result.route,\n          .tray_moves = std::move(required_moves),\n      };",
    "reads": [
     [
      "tray 10",
-     "2087@90 in the plan's copy"
+     "2087@90 in the search's copy of the state"
     ],
     [
      "P2086",
@@ -2267,6 +2353,10 @@ window.EXERCISE = {
     [
      "plan.destination",
      "2117@90"
+    ],
+    [
+     "plan.route",
+     "tray 11's search path, ending at 2117@90"
     ],
     [
      "plan.tray_moves",
@@ -2322,10 +2412,10 @@ window.EXERCISE = {
    "title": "EmitMoveChain, move 1: E2, tray 10 to 2087@90",
    "where": {
     "fn": "TrayDagWriter::EmitMoveChain",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
-   "text": "<p>Back in <code>AssignTrays</code>, the round goes to <code>EmitMoveChain</code>. For tray 10 it creates E2 with <code>MakeTrayMove(0, 10, 2087@90)</code>, reads the source pose 2119@90, applies E2 to the stage's <code>working_state</code> (tray 10 now stands on P2087) and adds E2 to the DAG. There are no predecessors and no earlier move in this chain, so no arrow.</p>",
-   "code": "    std::shared_ptr<TrayMove> last_move;\n    for(const auto& planned_move : moves) {\n      const auto tray_move = MakeTrayMove(job_index, planned_move.tray_id, planned_move.destination);\n      const auto source_pose = state.working_state.GetTray(planned_move.tray_id).value().pose;\n      if(const auto applied = ApplyToWorkingState(*tray_move, state.working_state); !applied) {\n      // ...\n      ctx.event_dag.AddEvent(tray_move);\n      for(const auto& predecessor : predecessors) {\n        ctx.event_dag.AddDependency(predecessor, tray_move);\n      }",
+   "text": "<p>Back in <code>AssignTrays</code>, the round goes to <code>EmitMoveChain</code>. For tray 10 it creates E2 with <code>MakeTrayMove(0, 10, 2087@90)</code>, reads the source pose 2119@90, applies E2 to the stage's <code>working_state</code> (tray 10 now stands on P2087) and adds E2 to the plan's DAG. There are no predecessors and no earlier move in this chain, so no arrow.</p>",
+   "code": "    std::shared_ptr<TrayMove> last_move;\n    for(const auto& planned_move : moves) {\n      const auto tray_move = MakeTrayMove(job_index, planned_move.tray_id, planned_move.destination);\n      const auto source_pose = state.working_state.GetTray(planned_move.tray_id).value().pose;\n      if(const auto applied = ApplyToWorkingState(*tray_move, state.working_state); !applied) {\n      // ...\n      state.plan.event_dag.AddEvent(tray_move);\n      for(const auto& predecessor : predecessors) {\n        state.plan.event_dag.AddDependency(predecessor, tray_move);\n      }",
    "reads": [
     [
      "planned move",
@@ -2338,7 +2428,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "ctx.event_dag",
+     "state.plan.event_dag",
      "+ E2"
     ],
     [
@@ -2365,10 +2455,10 @@ window.EXERCISE = {
    "title": "ChainTrayEvent: E2 is tray 10's first event",
    "where": {
     "fn": "ChainTrayEvent",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
-   "text": "<p>Tray 10 has no earlier event in <code>last_event_by_tray</code>, so no arrow, and E2 is recorded as its first event in the context's <code>first_event_by_tray</code>. AGV assignment reads that table later. E2 also becomes tray 10's last event in this stage.</p>",
-   "code": "  if(const auto it = state.last_event_by_tray.find(tray_id); it != state.last_event_by_tray.end()) {\n    ctx.event_dag.AddDependency(it->second, event);\n  }\n  else {\n    ctx.first_event_by_tray[tray_id] = event;\n  }\n  state.last_event_by_tray[tray_id] = event;",
+   "text": "<p>Tray 10 has no earlier event in <code>last_event_by_tray</code>, so no arrow, and E2 is recorded as its first event in the plan's <code>first_event_by_tray</code>. <code>StoreAssignedPlan</code> moves that table into the context, where AGV assignment reads it. E2 also becomes tray 10's last event in this stage.</p>",
+   "code": "  if(const auto it = state.last_event_by_tray.find(tray_id); it != state.last_event_by_tray.end()) {\n    state.plan.event_dag.AddDependency(it->second, event);\n  }\n  else {\n    state.plan.first_event_by_tray[tray_id] = event;\n  }\n  state.last_event_by_tray[tray_id] = event;",
    "reads": [
     [
      "state.last_event_by_tray[10]",
@@ -2377,7 +2467,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "ctx.first_event_by_tray[10]",
+     "state.plan.first_event_by_tray[10]",
      "E2"
     ],
     [
@@ -2392,7 +2482,7 @@ window.EXERCISE = {
    },
    "tables": [
     {
-     "table": "ctx.first_event_by_tray",
+     "table": "tray.state.plan.first_event_by_tray",
      "key": "10",
      "value": "E2"
     },
@@ -2408,7 +2498,7 @@ window.EXERCISE = {
    "title": "E2 is registered on its path and its source",
    "where": {
     "fn": "TrayDagWriter::EmitMoveChain",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
    "text": "<p>For each pose tray 10's move occupies, <code>OrderAfterPriorOccupants</code> asks the history who was there before. No other move is in the history, so nothing is ordered, and E2 is registered on the pose. At the destination the only occupant is E2 itself, which is skipped. Last, the source 2119@90 is registered with the collision id of any tray, so any later tray move through it waits for E2.</p>",
    "code": "      for(const auto& pose : planned_move.occupied_poses) {\n        if(const auto ordered = OrderAfterPriorOccupants(pose, collision_id, tray_move); !ordered) {\n        // ...\n        if(const auto registered = state.occupancy_history.AddOccupant(pose, collision_id, tray_move, true);\n      // ...\n      if(kind == ChainKind::ROOT_PATH_CLEARING) {\n        if(const auto ordered = OrderAfterPriorOccupants(planned_move.destination, collision_id, tray_move);\n      // ...\n      const auto source_collision_id =\n          kind == ChainKind::ROOT_PATH_CLEARING ? common::EnumInteger(CollisionEntityId::TRAY) : collision_id;\n      if(const auto registered =\n              state.occupancy_history.AddOccupant(source_pose, source_collision_id, tray_move, true);",
@@ -2447,10 +2537,10 @@ window.EXERCISE = {
    "title": "EmitMoveChain, move 2: E3, tray 11 to 2117@90",
    "where": {
     "fn": "TrayDagWriter::EmitMoveChain",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
-   "text": "<p>The second move of the round: <code>MakeTrayMove(0, 11, 2117@90)</code> creates E3. Its source is 2135@90. E3 is applied (tray 11 now stands on P2117) and added to the DAG.</p>",
-   "code": "      const auto tray_move = MakeTrayMove(job_index, planned_move.tray_id, planned_move.destination);\n      const auto source_pose = state.working_state.GetTray(planned_move.tray_id).value().pose;\n      if(const auto applied = ApplyToWorkingState(*tray_move, state.working_state); !applied) {\n      // ...\n      ctx.event_dag.AddEvent(tray_move);",
+   "text": "<p>The second move of the round: <code>MakeTrayMove(0, 11, 2117@90)</code> creates E3. Its source is 2135@90. E3 is applied (tray 11 now stands on P2117) and added to the plan's DAG.</p>",
+   "code": "      const auto tray_move = MakeTrayMove(job_index, planned_move.tray_id, planned_move.destination);\n      const auto source_pose = state.working_state.GetTray(planned_move.tray_id).value().pose;\n      if(const auto applied = ApplyToWorkingState(*tray_move, state.working_state); !applied) {\n      // ...\n      state.plan.event_dag.AddEvent(tray_move);",
    "reads": [
     [
      "planned move",
@@ -2463,7 +2553,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "ctx.event_dag",
+     "state.plan.event_dag",
      "+ E3"
     ],
     [
@@ -2490,10 +2580,10 @@ window.EXERCISE = {
    "title": "The chain inside the round: E2 → E3",
    "where": {
     "fn": "TrayDagWriter::EmitMoveChain",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
    "text": "<p>E3 is not the first move of the chain, so it is ordered after the previous one: <code>AddDependency(E2, E3)</code>. Tray 11 can leave only once tray 10 has cleared its way.</p>",
-   "code": "      if(last_move) {\n        ctx.event_dag.AddDependency(last_move, tray_move);\n      }",
+   "code": "      if(last_move) {\n        state.plan.event_dag.AddDependency(last_move, tray_move);\n      }",
    "reads": [
     [
      "last_move",
@@ -2522,10 +2612,10 @@ window.EXERCISE = {
    "title": "ChainTrayEvent: E3 is tray 11's first event",
    "where": {
     "fn": "ChainTrayEvent",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
-   "text": "<p>Tray 11 has no earlier event either: no arrow, and E3 becomes its first event in the context and its last event in the stage.</p>",
-   "code": "  if(const auto it = state.last_event_by_tray.find(tray_id); it != state.last_event_by_tray.end()) {\n    ctx.event_dag.AddDependency(it->second, event);\n  }\n  else {\n    ctx.first_event_by_tray[tray_id] = event;\n  }\n  state.last_event_by_tray[tray_id] = event;",
+   "text": "<p>Tray 11 has no earlier event either: no arrow, and E3 becomes its first event in the plan and its last event in the stage.</p>",
+   "code": "  if(const auto it = state.last_event_by_tray.find(tray_id); it != state.last_event_by_tray.end()) {\n    state.plan.event_dag.AddDependency(it->second, event);\n  }\n  else {\n    state.plan.first_event_by_tray[tray_id] = event;\n  }\n  state.last_event_by_tray[tray_id] = event;",
    "reads": [
     [
      "state.last_event_by_tray[11]",
@@ -2534,7 +2624,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "ctx.first_event_by_tray[11]",
+     "state.plan.first_event_by_tray[11]",
      "E3"
     ],
     [
@@ -2549,7 +2639,7 @@ window.EXERCISE = {
    },
    "tables": [
     {
-     "table": "ctx.first_event_by_tray",
+     "table": "tray.state.plan.first_event_by_tray",
      "key": "11",
      "value": "E3"
     },
@@ -2565,10 +2655,10 @@ window.EXERCISE = {
    "title": "E3 meets E2 on the root path: the arrow is already there",
    "where": {
     "fn": "TrayDagWriter::OrderAfterPriorOccupants",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
-   "text": "<p>E3's occupied poses are the root path's. On 2119@90 and 2103@90 the history holds E2, so <code>AddDependency(E2, E3)</code> is called again and returns false: the arrow exists. E3 is registered on every root path pose, from 2150@90 to 2068@0. No other move occupies its destination 2117@90, so that check adds nothing, and its source 2135@90 is registered for any tray.</p>",
-   "code": "    const auto blockers_or = state.occupancy_history.GetBlockers(pose, collision_id);\n    // ...\n    for(const auto& blocker : blockers_or.value()) {\n      if(blocker == event) {\n        continue;\n      }\n      const auto is_dependency_added = ctx.event_dag.AddDependency(blocker, event);",
+   "text": "<p>E3's occupied poses are the root path's. On 2119@90 and 2103@90 the history holds E2, so <code>AddDependency(E2, E3)</code> is called again and returns false: the arrow exists. The prior occupants are taken in the order of their vertices in the DAG; here E2 is the only one. E3 is registered on every root path pose, from 2150@90 to 2068@0. No other move occupies its destination 2117@90, so that check adds nothing, and its source 2135@90 is registered for any tray.</p>",
+   "code": "    const auto blockers_or = state.occupancy_history.GetBlockers(pose, collision_id);\n    // ...\n    for(const auto& blocker : SortEventsByVertex(state.plan.event_dag, blockers_or.value())) {\n      if(blocker == event) {\n        continue;\n      }\n      const auto is_dependency_added = state.plan.event_dag.AddDependency(blocker, event);",
    "reads": [
     [
      "occupied poses",
@@ -2609,11 +2699,11 @@ window.EXERCISE = {
    "stage": "trays",
    "title": "The round's last move precedes the root move: E3 → E1",
    "where": {
-    "fn": "Scheduler::AssignTrays",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "fn": "task_planning::tray_assignment::AssignTrays",
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
    "text": "<p>After each round, <code>AssignTrays</code> orders the root move after the round's last move. The round's last move is E3, so <code>AddDependency(E3, E1)</code> adds the arrow. With one round, this is the only such arrow.</p>",
-   "code": "    for(const auto& round : clearing_or.value().rounds) {\n      const auto last_move_or =\n          writer.EmitMoveChain(round, move->GetJobIndex(), {}, ChainKind::ROOT_PATH_CLEARING);\n      // ...\n      ctx->event_dag.AddDependency(last_move_or.value(), event);",
+   "code": "    for(const auto& round : clearing_or.value().rounds) {\n      const auto last_move_or =\n          writer.EmitMoveChain(round, move->GetJobIndex(), {}, ChainKind::ROOT_PATH_CLEARING);\n      // ...\n      state.plan.event_dag.AddDependency(last_move_or.value(), event);",
    "reads": [
     [
      "last move of the round",
@@ -2641,11 +2731,11 @@ window.EXERCISE = {
    "stage": "trays",
    "title": "The root move's occupancy: the whole path, from the start",
    "where": {
-    "fn": "Scheduler::AssignTrays",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "fn": "task_planning::tray_assignment::AssignTrays",
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
    "text": "<p>The root tray did not advance, so the remaining path is the whole root path, start included. The source is read from the stage's <code>working_state</code>: tray 13 still stands on 2150@90. <code>CommitRootMove</code> receives the source, the destination 2068@0, the remaining path and tray 13's collision id.</p>",
-   "code": "    const auto remaining_path =\n        std::span(root_tray_path.steps).subspan(clearing_or.value().advanced_step_count);\n    const RootOccupancy root_occupancy {.source = state.working_state.GetTray(tray_id).value().pose,\n        .destination = move->GetDestination().value(),\n        .remaining_path = remaining_path,\n        .collision_id = root_tray_path.tray.collision_id};\n    if(const auto committed = writer.CommitRootMove(event, tray_id, root_occupancy, {}); !committed) {",
+   "code": "    const auto remaining_path =\n        std::span(root_tray_path.steps).subspan(clearing_or.value().advanced_step_count);\n    const RootOccupancy root_occupancy {\n        .source = state.working_state.GetTray(tray_id).value().pose,\n        .destination = move->GetDestination().value(),\n        .remaining_path = remaining_path,\n        .collision_id = root_tray_path.tray.collision_id,\n    };\n    if(const auto committed = writer.CommitRootMove(event, tray_id, root_occupancy, {}); !committed) {",
    "reads": [
     [
      "advanced_step_count",
@@ -2673,10 +2763,10 @@ window.EXERCISE = {
    "title": "CommitRootMove orders E1 after the occupants of its ends: already done",
    "where": {
     "fn": "TrayDagWriter::CommitRootMove",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
    "text": "<p>Before registering E1, the method asks who occupied its destination and its source. E3 is registered on both, 2068@0 and 2150@90, because they are root path poses. Both calls to <code>AddDependency(E3, E1)</code> return false. E2 occupies neither pose, so no arrow E2 → E1 appears, which matches the recording.</p>",
-   "code": "    if(occupancy.has_value()) {\n      const auto& [source, destination, remaining_path, collision_id] = occupancy.value();\n      const auto any_tray_id = common::EnumInteger(CollisionEntityId::TRAY);\n      if(const auto ordered = OrderAfterPriorOccupants(destination, any_tray_id, event); !ordered) {\n      // ...\n      if(const auto ordered = OrderAfterPriorOccupants(source, any_tray_id, event); !ordered) {",
+   "code": "    const auto& [source, destination, remaining_path, collision_id] = occupancy;\n    const auto any_tray_id = common::EnumInteger(CollisionEntityId::TRAY);\n    if(const auto ordered = OrderAfterPriorOccupants(destination, any_tray_id, event); !ordered) {\n    // ...\n    // A move out of a bay waits for the bay's last transition.\n    if(const auto ordered = OrderAfterPriorOccupants(source, any_tray_id, event); !ordered) {",
    "reads": [
     [
      "occupants of 2068@0",
@@ -2711,10 +2801,10 @@ window.EXERCISE = {
    "title": "E1 is registered and applied: tray 13 is in the bay",
    "where": {
     "fn": "TrayDagWriter::CommitRootMove",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
    "text": "<p>E1 is registered at its source for any tray and on every pose of the remaining path. Then E1 is applied to the stage's <code>working_state</code>: tray 13 stands in B2068. A later move of this stage whose source, destination or occupied poses collide with these would be ordered after E1.</p>",
-   "code": "      if(const auto registered = state.occupancy_history.AddOccupant(source, any_tray_id, event, true);\n      // ...\n      for(const auto& step : remaining_path) {\n        const auto pose = services.motion_graph.GetPoseFromVertex(step.vertex).value();\n        if(const auto registered = state.occupancy_history.AddOccupant(pose, collision_id, event, true);\n    // ...\n    if(const auto applied = ApplyToWorkingState(*event, state.working_state); !applied) {",
+   "code": "    if(const auto registered = state.occupancy_history.AddOccupant(source, any_tray_id, event, true);\n    // ...\n    for(const auto& step : remaining_path) {\n      const auto pose = services.motion_graph.GetPoseFromVertex(step.vertex).value();\n      if(const auto registered = state.occupancy_history.AddOccupant(pose, collision_id, event, true);\n    // ...\n    if(const auto applied = ApplyToWorkingState(*event, state.working_state); !applied) {",
    "reads": [
     [
      "remaining path",
@@ -2757,10 +2847,10 @@ window.EXERCISE = {
    "title": "ChainTrayEvent: E1 is tray 13's first event",
    "where": {
     "fn": "TrayDagWriter::CommitRootMove",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
-   "text": "<p>A root move has no extra predecessors here. <code>ChainTrayEvent(13, E1)</code> finds no earlier event of tray 13 in this stage, so E1 becomes tray 13's first event. The context now knows the first event of each tray that moves: 10, 11 and 13.</p>",
-   "code": "    for(const auto& predecessor : predecessors) {\n      ctx.event_dag.AddDependency(predecessor, event);\n    }\n    ChainTrayEvent(ctx, state, tray_id, event);\n    return {};",
+   "text": "<p>A root move has no extra predecessors here. <code>ChainTrayEvent(13, E1)</code> finds no earlier event of tray 13 in this stage, so E1 becomes tray 13's first event. The plan now names the first event of each tray that moves: 10, 11 and 13.</p>",
+   "code": "    for(const auto& predecessor : predecessors) {\n      state.plan.event_dag.AddDependency(predecessor, event);\n    }\n    ChainTrayEvent(state, tray_id, event);\n    return {};",
    "reads": [
     [
      "state.last_event_by_tray[13]",
@@ -2769,7 +2859,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "ctx.first_event_by_tray[13]",
+     "state.plan.first_event_by_tray[13]",
      "E1"
     ],
     [
@@ -2784,7 +2874,7 @@ window.EXERCISE = {
    },
    "tables": [
     {
-     "table": "ctx.first_event_by_tray",
+     "table": "tray.state.plan.first_event_by_tray",
      "key": "13",
      "value": "E1"
     },
@@ -2797,28 +2887,107 @@ window.EXERCISE = {
   },
   {
    "stage": "trays",
-   "title": "No cycle: tray assignment succeeds",
+   "title": "No cycle: AssignTrays returns the plan",
    "where": {
-    "fn": "Scheduler::AssignTrays",
-    "file": "src/planner/scheduler/src/tray_assignment.cpp"
+    "fn": "task_planning::tray_assignment::AssignTrays",
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
-   "text": "<p>All events are handled. <code>GetTopologicalOrdering</code> succeeds, so no arrow closed a cycle. The DAG is three tray moves in a chain, E2 → E3 → E1, none with an AGV yet. It equals the recorded <code>output.dag</code> of the tray stage, and so does <code>first_event_by_tray</code>.</p>",
-   "code": "  auto new_total_ordering_opt = ctx->event_dag.GetTopologicalOrdering();\n  if(!new_total_ordering_opt.has_value()) {\n  // ...\n  return {};",
+   "text": "<p>All events are handled. <code>GetTopologicalOrdering</code> succeeds on the plan's DAG, so no arrow closed a cycle. The plan's DAG is three tray moves in a chain, E2 → E3 → E1, none with an AGV yet. <code>AssignTrays</code> returns the plan. The context has not changed: its DAG still holds the original E1 alone.</p>",
+   "code": "  const auto new_total_ordering_opt = state.plan.event_dag.GetTopologicalOrdering();\n  if(!new_total_ordering_opt.has_value()) {\n  // ...\n  return std::move(state.plan);",
    "reads": [
     [
-     "ctx.event_dag",
+     "state.plan.event_dag",
      "E2, E3, E1; E2 → E3, E3 → E1"
     ]
    ],
    "writes": [
     [
      "result",
-     "success"
+     "the AssignedPlan"
     ]
    ],
    "map": {
     "path": null
+   }
+  },
+  {
+   "stage": "trays",
+   "title": "StoreAssignedPlan: the tray plan's DAG and its clone replace the context's",
+   "where": {
+    "fn": "task_planning::tray_assignment::StoreAssignedPlan",
+    "file": "src/planner/scheduler/src/task_planning/tray_assignment/tray_assignment.cpp"
    },
+   "text": "<p><code>AssignTrays</code> has returned; its state is gone. In <code>Plan()</code>, <code>StoreAssignedPlan</code> first checks the plan against the context's DAG: each input event, resolved to its clone, is in the plan, no two merged, every input arrow is kept, and the plan's tables name events of its DAG. Then the plan's DAG, <code>first_event_by_tray</code>, AGV evictions and <code>last_event_by_entity</code> replace the context's: tray 13's entry names E1's clone, and the original E1 is gone. Both equal the tray stage's recording.</p>",
+   "code": "  if(const auto validated = ValidateAssignedPlan(assigned_plan, ctx.event_dag); !validated.has_value()) {\n  // ...\n  auto&& [event_dag, first_event_by_tray, agv_evictions, last_event_by_entity, cloned_event_by_input_event] =\n      std::move(assigned_plan);\n  ctx.event_dag = std::move(event_dag);\n  ctx.first_event_by_tray = std::move(first_event_by_tray);\n  ctx.agv_evictions = std::move(agv_evictions);\n  ctx.last_event_by_entity = std::move(last_event_by_entity);",
+   "reads": [
+    [
+     "assigned plan",
+     "3 events, 2 arrows; first_event_by_tray 10: E2, 11: E3, 13: E1"
+    ],
+    [
+     "ctx.event_dag",
+     "the original E1, no arrow"
+    ]
+   ],
+   "writes": [
+    [
+     "ctx.event_dag",
+     "the plan's DAG"
+    ],
+    [
+     "ctx.first_event_by_tray",
+     "10: E2, 11: E3, 13: E1"
+    ],
+    [
+     "ctx.agv_evictions",
+     "none"
+    ],
+    [
+     "ctx.last_event_by_entity[t13]",
+     "E1's clone"
+    ]
+   ],
+   "dag": {
+    "focus": [
+     "E1",
+     "E2",
+     "E3"
+    ]
+   },
+   "tables": [
+    {
+     "table": "ctx.last_event_by_entity",
+     "key": "t13",
+     "value": "E1"
+    },
+    {
+     "table": "ctx.first_event_by_tray",
+     "key": "10",
+     "value": "E2"
+    },
+    {
+     "table": "ctx.first_event_by_tray",
+     "key": "11",
+     "value": "E3"
+    },
+    {
+     "table": "ctx.first_event_by_tray",
+     "key": "13",
+     "value": "E1"
+    },
+    {
+     "table": "tray.state.plan.first_event_by_tray",
+     "clear": true
+    },
+    {
+     "table": "state.last_event_by_tray",
+     "clear": true
+    },
+    {
+     "table": "state.occupancy_history",
+     "clear": true
+    }
+   ],
    "check": {
     "name": "tray_assignment output.dag",
     "events": [
@@ -2836,7 +3005,7 @@ window.EXERCISE = {
       "Task ID: 0 TRAY_MOVE Tray ID: 13 Dest: 2068@0 Agv ID: Unassigned"
      ]
     ],
-    "first_event_by_tray": {
+    "ctx.first_event_by_tray": {
      "10": "Task ID: 0 TRAY_MOVE Tray ID: 10 Dest: 2087@90 Agv ID: Unassigned",
      "11": "Task ID: 0 TRAY_MOVE Tray ID: 11 Dest: 2117@90 Agv ID: Unassigned",
      "13": "Task ID: 0 TRAY_MOVE Tray ID: 13 Dest: 2068@0 Agv ID: Unassigned"
@@ -2845,20 +3014,124 @@ window.EXERCISE = {
   },
   {
    "stage": "agvs",
-   "title": "AssignAgvs starts again from the initial state",
+   "title": "AssignAgvs gets a read-only input and starts again from the initial state",
    "where": {
-    "fn": "Scheduler::AssignAgvs",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "task_planning::agv_assignment::AssignAgvs",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p>The tray stage's tables were local to it and are gone. AGV assignment builds its own state from the <b>initial</b> state: the trays are back on their stalls. The DAG has tray moves, so the stage runs. AGVs 1 and 2 are enabled and assignable; each gets a busy duration of zero and is recorded on its node in <code>last_agv_by_node</code>.</p>",
-   "code": "  AgvAssignmentState state {.working_state = ctx->initial_state};\n  // ...\n  if(!HasTrayMoveEvents(ctx->event_dag)) {\n  // ...\n  for(const auto& [agv_id, agv_state] : state.working_state.GetAgvs()) {\n    // ...\n    state.busy_duration_by_agv[agv_id] = motion_planner::Interval::Duration::zero();\n    available_agv_ids.push_back(agv_id);\n    state.last_agv_by_node[agv_state.pose.node_id] = agv_id;",
+   "text": "<p><code>Plan()</code> calls <code>AssignAgvs(services_, MakeInput(*ctx), logger_)</code>. <code>MakeInput</code> gathers const references to what the stage reads: the initial state, the DAG, <code>first_event_by_tray</code>, the AGV evictions, the jobs. The stage cannot change the context; it returns its result. The context holds the tray stage's plan: its clone of E1 and the two moves it created. AGVs 1 and 2 are enabled and assignable. The DAG has tray moves, so the stage runs; no rebalance opens a bay here.</p>",
+   "code": "  const auto agv_ids = ClassifyAgvs(input);\n  const bool is_tray_move_planned = IsAnyTrayMovePlanned(input.event_dag);\n  const bool is_standby_possible = !agv_ids.assignable.empty() && IsAnyBayOpenedByRebalance(input);\n  if(!is_tray_move_planned && !is_standby_possible) {\n  // ...\n  const AssignmentContext context {\n      .services = services,\n      .input = input,\n      .assignable_agv_ids = agv_ids.assignable,\n      .logger = logger,\n  };\n  auto state = MakeAgvAssignmentState(context);",
    "reads": [
     [
      "AGVs",
      "a1 2134@90, a2 2147@90, both enabled, none unassignable"
+    ],
+    [
+     "tray moves in the DAG",
+     "E1, E2, E3"
+    ],
+    [
+     "rebalance event opening a bay",
+     "none"
     ]
    ],
    "writes": [
+    [
+     "context.assignable_agv_ids",
+     "1, 2"
+    ],
+    [
+     "context.input",
+     "const references into ctx"
+    ]
+   ],
+   "map": {
+    "reset": true,
+    "path": null
+   }
+  },
+  {
+   "stage": "agvs",
+   "title": "CopyInputPlan: the stage extends a copy of the DAG, with copies of the tray moves",
+   "where": {
+    "fn": "CopyInputPlan",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
+   },
+   "text": "<p><code>MakeAgvAssignmentState</code> starts with <code>CopyInputPlan</code>. The <code>AssignedPlan</code> gets a copy of the DAG in which each tray move (and each AGV eviction, none here) is replaced by a copy of the event, and a <code>first_event_by_tray</code> that names the copies. From here on the cards E1, E2 and E3 stand for those copies, and every event and arrow of this stage goes into the plan's DAG. The context keeps the tray stage's moves (its clone of E1, and E2 and E3, which it created), unchanged until <code>StoreAssignedPlan</code>.</p>",
+   "code": "  AssignedPlan plan {.event_dag = input.event_dag};\n  // ...\n    if(const auto* tray_move = dynamic_cast<const TrayMove*>(event.get())) {\n      clone = std::make_shared<TrayMove>(*tray_move);\n    // ...\n    plan.event_dag.Replace(event, clone);\n    plan.cloned_event_by_input_event.emplace(event, std::move(clone));\n  }\n  for(const auto& [tray_id, event] : input.first_event_by_tray) {\n    plan.first_event_by_tray.emplace(tray_id, plan.ResolveEvent(event));\n  }",
+   "reads": [
+    [
+     "ctx.event_dag",
+     "E2 → E3 → E1"
+    ],
+    [
+     "ctx.first_event_by_tray",
+     "10: E2, 11: E3, 13: E1"
+    ],
+    [
+     "ctx.agv_evictions",
+     "none"
+    ]
+   ],
+   "writes": [
+    [
+     "state.plan.event_dag",
+     "a copy: the copies of E2, E3, E1; E2 → E3, E3 → E1"
+    ],
+    [
+     "state.plan.cloned_event_by_input_event",
+     "each tray move to its copy"
+    ],
+    [
+     "state.plan.first_event_by_tray",
+     "10: E2, 11: E3, 13: E1 (the copies)"
+    ]
+   ],
+   "dag": {
+    "focus": [
+     "E1",
+     "E2",
+     "E3"
+    ]
+   },
+   "tables": [
+    {
+     "table": "state.plan.first_event_by_tray",
+     "key": "10",
+     "value": "E2"
+    },
+    {
+     "table": "state.plan.first_event_by_tray",
+     "key": "11",
+     "value": "E3"
+    },
+    {
+     "table": "state.plan.first_event_by_tray",
+     "key": "13",
+     "value": "E1"
+    }
+   ]
+  },
+  {
+   "stage": "agvs",
+   "title": "MakeAgvAssignmentState: a second copy to consume, and the AGVs at the initial state",
+   "where": {
+    "fn": "MakeAgvAssignmentState",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
+   },
+   "text": "<p><code>pending_events</code> is a copy of the plan's DAG that shares its event objects, so an AGV set on a copied tray move shows in both. The stage's <code>working_state</code> is the <b>initial</b> state: the trays are back on their stalls. Each assignable AGV gets a busy duration of zero, joins <code>assignable_agv_ids</code> and is recorded on its node in <code>last_occupying_agv_by_node</code> (renamed from <code>last_agv_by_node</code>).</p>",
+   "code": "  auto pending_events(plan.event_dag);\n  AgvAssignmentState state {\n      .plan = std::move(plan),\n      .pending_events = std::move(pending_events),\n      .working_state = context.input.initial_state,\n  };\n  for(const auto agv_id : context.assignable_agv_ids) {\n    state.busy_duration_by_agv[agv_id] = motion_planner::Interval::Duration::zero();\n    state.assignable_agv_ids.insert(agv_id);\n    state.last_occupying_agv_by_node[state.working_state.GetAgv(agv_id).value().pose.node_id] = agv_id;\n  }",
+   "reads": [
+    [
+     "AGVs",
+     "a1 2134@90, a2 2147@90"
+    ]
+   ],
+   "writes": [
+    [
+     "state.pending_events",
+     "a copy of state.plan.event_dag"
+    ],
     [
      "state.working_state",
      "= initial state"
@@ -2868,53 +3141,45 @@ window.EXERCISE = {
      "a1 0, a2 0"
     ],
     [
-     "state.last_agv_by_node",
+     "state.last_occupying_agv_by_node",
      "2134: a1, 2147: a2"
+    ],
+    [
+     "state.assignable_agv_ids",
+     "1, 2"
     ]
    ],
    "tables": [
     {
-     "table": "state.last_event_by_tray",
-     "clear": true
-    },
-    {
-     "table": "state.occupancy_history",
-     "clear": true
-    },
-    {
-     "table": "state.last_agv_by_node",
+     "table": "state.last_occupying_agv_by_node",
      "key": "2134",
      "value": "a1"
     },
     {
-     "table": "state.last_agv_by_node",
+     "table": "state.last_occupying_agv_by_node",
      "key": "2147",
      "value": "a2"
     }
-   ],
-   "map": {
-    "reset": true,
-    "path": null
-   }
+   ]
   },
   {
    "stage": "agvs",
-   "title": "pending_events: a copy of the DAG to consume, root by root",
+   "title": "Round 1: AssignReadyTrayMoves takes the root tray moves, only E2",
    "where": {
-    "fn": "Scheduler::AssignAgvs",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AssignReadyTrayMoves",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p><code>pending_events</code> is a copy of the DAG that shares the event objects, so an AGV set on an event shows in both. The loop runs while the copy has roots. Each round first applies root events that are not tray moves (none in this plan), then matches AGVs to the root tray moves. The only root now is E2.</p>",
-   "code": "  auto pending_events(ctx->event_dag);\n  // ...\n  while(!pending_events.GetRootEvents().empty()) {\n    // ...\n    if(const auto non_tray_events = ApplyNonTrayRootEvents(ctx, state, pending_events); !non_tray_events) {\n    // ...\n    std::vector<ScheduleEventSPtr> root_events = pending_events.GetRootEvents();",
+   "text": "<p>The loop in <code>AssignAgvs</code> runs while <code>pending_events</code> has roots. Each round is <code>AssignReadyTrayMoves</code>, which takes the state and returns the next one. It first applies the roots that are not tray moves; a bay's transition to insert would wait while an assignable AGV stands in that bay. This plan has neither, so <code>ApplyNonTrayRootEvents</code> returns at once. Then AGVs are matched to the root tray moves: only E2 now.</p>",
+   "code": "  if(const auto non_tray_events = ApplyNonTrayRootEvents(context, state); !non_tray_events) {\n  // ...\n  std::vector<std::shared_ptr<TrayMove>> ready_tray_moves;\n  for(const auto& event : state.pending_events.GetRootEvents()) {\n    if(auto tray_move = std::dynamic_pointer_cast<TrayMove>(event)) {\n      ready_tray_moves.push_back(std::move(tray_move));\n    }\n  }",
    "reads": [
     [
-     "ctx.event_dag",
+     "state.pending_events",
      "E2 → E3 → E1"
     ]
    ],
    "writes": [
     [
-     "pending_events roots",
+     "ready_tray_moves",
      "[E2]"
     ]
    ],
@@ -2925,7 +3190,7 @@ window.EXERCISE = {
    },
    "tables": [
     {
-     "table": "pending_events",
+     "table": "state.pending_events",
      "key": "roots",
      "value": "E2"
     }
@@ -2935,11 +3200,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "Round 1: a cost for each AGV and E2",
    "where": {
-    "fn": "Scheduler::ComputeAgvAssignmentEdgeCosts",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "ComputeAssignmentEdgeCosts",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/matching.cpp"
    },
-   "text": "<p>For each root tray move and each AGV the cost is the AGV's wait plus its pickup duration. The wait is how much longer the AGV is busy than the event's earliest start: both are 0 here. Neither AGV stands in a bay. <code>ComputeAgvAssignmentCost</code> also refuses an AGV that carries another tray; neither carries one.</p>",
-   "code": "    const auto earliest_start_it = state.earliest_start_by_event.find(root_event);\n    const auto event_earliest_start = earliest_start_it == state.earliest_start_by_event.end()\n                                          ? motion_planner::Interval::Duration::zero()\n                                          : earliest_start_it->second;\n    for(const auto& agv_id : agvs_to_assign) {\n      // ...\n      auto agv_wait = max(state.busy_duration_by_agv.at(agv_id) - event_earliest_start,\n          motion_planner::Interval::Duration::zero());\n      auto cost_opt =\n          ComputeAgvAssignmentCost(agv_id, *tray_move, working_state, agv_wait, &traversability_mask);",
+   "text": "<p><code>MatchReadyTrayMoves</code> first computes a cost for each AGV and each ready tray move. <code>FindAgvsNotHeldByBays</code> leaves out an AGV that stands in a bay not ready to retrieve; neither AGV stands in a bay. The cost is the AGV's wait plus its pickup duration. The wait is how much longer the AGV is busy than the event's earliest start: both are 0 here. <code>ComputeAgvAssignmentCost</code> also refuses an AGV that carries another tray; neither carries one.</p>",
+   "code": "  const auto free_agv_ids = FindAgvsNotHeldByBays(working_state, assignable_agv_ids);\n  AssignmentEdgeCosts edge_costs;\n  for(const auto& tray_move : ready_tray_moves) {\n    const auto earliest_start_it = state.earliest_start_by_event.find(tray_move);\n    const auto earliest_start = earliest_start_it == state.earliest_start_by_event.end()\n                                    ? motion_planner::Interval::Duration::zero()\n                                    : earliest_start_it->second;\n    for(const auto agv_id : free_agv_ids) {\n      const auto wait_for_agv_duration = std::max(\n          state.busy_duration_by_agv.at(agv_id) - earliest_start, motion_planner::Interval::Duration::zero());\n      if(const auto assignment_cost = ComputeAgvAssignmentCost(\n             services, agv_id, *tray_move, working_state, wait_for_agv_duration, &traversability_mask);",
    "reads": [
     [
      "root",
@@ -2970,11 +3235,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "The pickup duration: drive to the tray, then raise",
    "where": {
-    "fn": "Scheduler::ComputeAgvPickupDuration",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "ComputeApproachAndLiftDuration",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/costs.cpp"
    },
-   "text": "<p>The pickup pose is the tray's node with a heading the AGV can lift from: the AGV's heading if it is the tray's or the opposite one, else the tray's. The cost is the travel time to that pose, on a mask that ignores the AGVs and blocks only where tray legs stand (a lowered AGV drives under trays), plus one lift. Here: a1 from 2134@90 and a2 from 2147@90 to 2119@90.</p>",
-   "code": "  auto tray = working_state.GetTray(move.GetTrayId().value()).value();\n  auto agv = working_state.GetAgv(agv_id).value();\n  auto tray_pose = ConstructGaragePose(tray.pose.node_id, ChoosePickupHeading(agv, tray));\n  auto moving_cost_opt = ComputeTravelDuration(agv.pose, tray_pose, IsCarryingTray(agv), traversability_mask);\n  if(!moving_cost_opt.has_value()) {\n    return std::nullopt;\n  }\n  const auto lift_cost = agv.tray_id != tray.id ? ComputeAgvLiftDuration(/*is_raising=*/true)\n                                                : motion_planner::Interval::Duration::zero();\n  return moving_cost_opt.value() + lift_cost;",
+   "text": "<p><code>ChoosePickupPose</code> gives the tray's node with a heading the AGV can lift from: the AGV's heading if it is the tray's or the opposite one, else the tray's. The cost is the travel time to that pose, on a mask that ignores the assignable AGVs (here both) and blocks tray legs (a lowered AGV drives under trays), bays and disabled nodes (none here), plus one raise, whose duration comes from the cost model's parameters. Here: a1 from 2134@90 and a2 from 2147@90 to 2119@90.</p>",
+   "code": "  const auto approach_duration_opt = ComputeTravelDuration(\n      services, agv.pose, ChoosePickupPose(agv, tray), IsCarryingTray(agv), traversability_mask);\n  if(!approach_duration_opt.has_value()) {\n    return std::nullopt;\n  }\n  const auto lift_duration = agv.tray_id != tray.id ? ComputeAgvLiftDuration(services, LiftDirection::RAISE)\n                                                    : motion_planner::Interval::Duration::zero();\n  return approach_duration_opt.value() + lift_duration;",
    "reads": [
     [
      "tray 10",
@@ -2998,13 +3263,13 @@ window.EXERCISE = {
   },
   {
    "stage": "agvs",
-   "title": "BottleneckAssignment gives E2 to a1",
+   "title": "SolveBottleneckAssignment gives E2 to a1",
    "where": {
-    "fn": "MatchAgvsToTrayMoves",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "MatchReadyTrayMoves",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/matching.cpp"
    },
-   "text": "<p>No AGV stands on tray 10's node, so <code>AssignAgvsOnTrayNodes</code> assigns nothing and the bottleneck matching decides. It minimises the largest cost in the matching; with one tray move that is the cheaper AGV. The recording shows a1. a2 gets no event this round.</p>",
-   "code": "  auto tray_move_by_agv = AssignAgvsOnTrayNodes(working_state, agv_ids, tray_moves, edge_costs);\n  // ...\n  const auto matching = BottleneckAssignment(remaining_edge_costs, remaining_agv_ids, remaining_tray_moves,\n      motion_planner::Interval::Duration::max());\n  if(matching.has_value()) {\n    for(const auto& [agv_id, index] : matching->first) {\n      tray_move_by_agv.emplace(agv_id, index ? std::optional(tray_moves[index->value]) : std::nullopt);\n    }",
+   "text": "<p>No AGV stands on tray 10's node, so <code>MatchAgvsOnTrayNodes</code> matches nothing and the bottleneck solver decides (it moved here from the removed <code>task_planner</code> package). It minimises the largest cost in the matching; with one tray move that is the cheaper AGV. The recording shows a1. a2 is matched to no tray move this round.</p>",
+   "code": "  auto tray_move_by_agv =\n      MatchAgvsOnTrayNodes(state.working_state, context.assignable_agv_ids, ready_tray_moves, edge_costs);\n  // ...\n    const auto matching_or = SolveBottleneckAssignment({\n        .agv_ids = remaining_agv_ids,\n        .tray_move_indices = remaining_tray_move_indices,\n        .edge_costs = remaining_edge_costs,\n    });\n    if(matching_or.has_value()) {\n      for(const auto& [agv_id, index_opt] : matching_or.value()) {\n        tray_move_by_agv.emplace(\n            agv_id, index_opt.has_value() ? ready_tray_moves[index_opt.value().value] : nullptr);",
    "reads": [
     [
      "AGVs on node 2119",
@@ -3017,7 +3282,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "root_event_by_agv",
+     "tray_move_by_agv",
      "a1: E2, a2: none"
     ]
    ],
@@ -3029,13 +3294,13 @@ window.EXERCISE = {
   },
   {
    "stage": "agvs",
-   "title": "The AGV order DAG has no arrow; a1 goes first",
+   "title": "The AGV order DAG has no arrow; a1 is assigned to E2",
    "where": {
-    "fn": "Scheduler::AssignAgvs",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AssignMatchedTrayMoves",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p><code>BuildAgvOrderDag</code> orders an AGV after any other matched AGV whose body stands on its pickup pose. a2 at 2147 does not touch 2119@90, so the order DAG has no arrow. In its order, a2 has no event and is skipped; a1 is assigned to E2 by <code>AssignAgvToTrayMove</code>.</p>",
-   "code": "    auto agv_order_dag = BuildAgvOrderDag(root_event_by_agv, state.working_state);\n    // ...\n    for(const auto& vertex : agv_assignment_order_opt.value()) {\n      const uint16_t agv_id = *agv_order_dag.GetNode(vertex);\n      const auto& root_event_opt = root_event_by_agv.at(agv_id);\n      // ...\n      if(!root_event_opt.has_value()) {\n        continue;\n      // ...\n      const auto assignment_duration_or = AssignAgvToTrayMove(ctx, state, agv_id, root_event, agv_order_dag);",
+   "text": "<p>Back in <code>AssignReadyTrayMoves</code>, <code>BuildAgvOrderDag</code> orders an AGV after any other matched AGV whose body stands on its pickup pose. a2 at 2147 does not touch 2119@90, so the order DAG has no arrow and fixes no order between them; its vertices come in the iteration order of the matching's map. <code>AssignMatchedTrayMoves</code> walks its topological ordering, and the order does not matter here: a2 has no tray move and is skipped, and a1 is assigned to E2 by <code>AssignAgvToTrayMove</code>.</p>",
+   "code": "  for(const auto& vertex : agv_assignment_order) {\n    const uint16_t agv_id = *agv_order_dag.GetNode(vertex);\n    const auto& tray_move = tray_move_by_agv.at(agv_id);\n    // No event matched to this AGV (more AGVs than root events).\n    if(tray_move == nullptr) {\n      continue;\n    }\n    const auto assignment_duration_or = AssignAgvToTrayMove(context, state, agv_id, tray_move, agv_order_dag);",
    "reads": [
     [
      "a2 pose",
@@ -3062,11 +3327,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "a1 is not under tray 10: a move to pickup is needed",
    "where": {
-    "fn": "Scheduler::AssignAgvToTrayMove",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AssignAgvToTrayMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p>a1 does not carry tray 10, and it is not on tray 10's node (it stands at 2134, under tray 12, lift down). So <code>ScheduleAgvMoveToPickup</code> plans the drive, then a raise follows.</p>",
-   "code": "  const auto agv = state.working_state.GetAgv(agv_id).value();\n  // ...\n  if(agv.tray_id != tray.id) {\n    if(tray.pose.node_id != agv.pose.node_id ||\n        !IsSameOrOppositeHeading(agv.pose.heading, tray.pose.heading)) {\n      const auto agv_move_to_tray = ScheduleAgvMoveToPickup(ctx, state, agv_id, root_event, agv_order_dag);",
+   "text": "<p>a1 does not carry tray 10, and it is not on tray 10's node (it stands at 2134, under tray 12, lift down). So <code>AddAgvPickupMove</code> (renamed from <code>ScheduleAgvMoveToPickup</code>) plans the drive, then a raise follows.</p>",
+   "code": "  const auto agv = state.working_state.GetAgv(agv_id).value();\n  // The cost functions never assign an AGV carrying a different tray, so it holds this tray or none.\n  if(agv.tray_id != tray.id) {\n    if(tray.pose.node_id != agv.pose.node_id ||\n        !IsSameOrOppositeHeading(agv.pose.heading, tray.pose.heading)) {\n      const auto pickup_travel_duration_or =\n          AddAgvPickupMove(context, state, agv, tray, tray_move, agv_order_dag);",
    "reads": [
     [
      "a1",
@@ -3080,7 +3345,7 @@ window.EXERCISE = {
    "writes": [
     [
      "call",
-     "ScheduleAgvMoveToPickup(a1, E2)"
+     "AddAgvPickupMove(a1, E2)"
     ]
    ],
    "dag": {
@@ -3091,13 +3356,13 @@ window.EXERCISE = {
   },
   {
    "stage": "agvs",
-   "title": "ScheduleAgvMoveToPickup creates E4: a1 2134@90 → 2119@90",
+   "title": "AddAgvPickupMove creates E4: a1 2134@90 → 2119@90",
    "where": {
-    "fn": "Scheduler::ScheduleAgvMoveToPickup",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AddAgvPickupMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p>a1's heading, 90, is the tray's, so <code>ChoosePickupHeading</code> keeps 90. <code>MakeAgvPoseMove</code> creates E4, an <code>AGV_MOVE</code> from a1's pose to 2119@90, and <code>AddEvent</code> puts it in the DAG.</p>",
-   "code": "  const auto agv = state.working_state.GetAgv(agv_id).value();\n  const auto tray =\n      state.working_state.GetTray(dynamic_cast<TrayMove*>(root_event.get())->GetTrayId().value()).value();\n  const auto pickup_heading = ChoosePickupHeading(agv, tray);\n  const auto move_to_tray = MakeAgvPoseMove(\n      root_event->GetJobIndex(), agv_id, agv.pose, ConstructGaragePose(tray.pose.node_id, pickup_heading));\n  ctx->event_dag.AddEvent(move_to_tray);",
+   "text": "<p>a1's heading, 90, is the tray's, so <code>ChoosePickupPose</code> keeps it: the pickup pose is 2119@90. <code>MakeAgvPoseMove</code> creates E4, an <code>AGV_MOVE</code> from a1's pose to that pose, and <code>AddEvent</code> puts it in the plan's DAG. The context's DAG does not get it.</p>",
+   "code": "  const auto agv_id = agv.id;\n  const auto pickup_pose = ChoosePickupPose(agv, tray);\n  const auto pickup_move = MakeAgvPoseMove(tray_move->GetJobIndex(), agv_id, agv.pose, pickup_pose);\n  state.plan.event_dag.AddEvent(pickup_move);",
    "reads": [
     [
      "a1 pose",
@@ -3110,7 +3375,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "ctx.event_dag",
+     "state.plan.event_dag",
      "+ E4"
     ]
    ],
@@ -3124,11 +3389,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "E4 is a1's first event; nobody arrived at 2119 before",
    "where": {
-    "fn": "Scheduler::ScheduleAgvMoveToPickup",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AddAgvPickupMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p><code>ChainAgvEvent</code> finds no earlier event of a1: no arrow; E4 becomes a1's last event. a1 has no parent in the AGV order DAG, so no move is mirrored. <code>OrderArrivalAfterPriorOccupant</code> finds no AGV recorded at node 2119 and records a1 there.</p>",
-   "code": "  ChainAgvEvent(*ctx, state, agv_id, move_to_tray);\n  // ...\n  for(const auto& parent_agv_id : agv_order_dag.GetParents(*agv_vertex)) {\n    if(const auto it = state.last_move_to_tray_event_by_agv.find(*parent_agv_id);\n        it != state.last_move_to_tray_event_by_agv.end()) {\n      ctx->event_dag.AddDependency(it->second, move_to_tray);\n  // ...\n  if(const auto arrival_order =\n          OrderArrivalAfterPriorOccupant(ctx, state, tray.pose.node_id, agv_id, move_to_tray);",
+   "text": "<p><code>ChainAgvEvent</code> finds no earlier event of a1: no arrow; E4 becomes a1's last event. No bay transition is held for a1, so none is released. a1 has no parent in the AGV order DAG, so no move is mirrored. <code>OrderArrivalAfterPriorOccupant</code> finds no AGV recorded at node 2119 and records a1 there.</p>",
+   "code": "  ChainAgvEvent(state, agv_id, pickup_move);\n  // ...\n  for(const auto& parent_agv_id : agv_order_dag.GetParents(*agv_vertex)) {\n    if(const auto pickup_move_it = state.last_pickup_move_by_agv.find(*parent_agv_id);\n        pickup_move_it != state.last_pickup_move_by_agv.end()) {\n      state.plan.event_dag.AddDependency(pickup_move_it->second, pickup_move);\n    // ...\n  if(const auto arrival_order =\n          OrderArrivalAfterPriorOccupant(state, pickup_pose.node_id, agv_id, pickup_move);",
    "reads": [
     [
      "state.last_event_by_agv[1]",
@@ -3139,7 +3404,7 @@ window.EXERCISE = {
      "none"
     ],
     [
-     "state.last_agv_by_node[2119]",
+     "state.last_occupying_agv_by_node[2119]",
      "none"
     ]
    ],
@@ -3149,7 +3414,7 @@ window.EXERCISE = {
      "E4"
     ],
     [
-     "state.last_agv_by_node[2119]",
+     "state.last_occupying_agv_by_node[2119]",
      "a1"
     ]
    ],
@@ -3165,7 +3430,7 @@ window.EXERCISE = {
      "value": "E4"
     },
     {
-     "table": "state.last_agv_by_node",
+     "table": "state.last_occupying_agv_by_node",
      "key": "2119",
      "value": "a1"
     }
@@ -3173,13 +3438,13 @@ window.EXERCISE = {
   },
   {
    "stage": "agvs",
-   "title": "OrderAfterTraysOnPath: the route passes a tray, but no arrow",
+   "title": "OrderPickupAfterBlockingTrays: the route passes a tray, but no arrow",
    "where": {
-    "fn": "Scheduler::OrderAfterTraysOnPath",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "OrderPickupAfterBlockingTrays",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/move_ordering.cpp"
    },
-   "text": "<p>The function finds a1's shortest route to the tray and, for each node on it except the start and the tray's own node, the tray that stood there in the <b>initial</b> state. The route passes either P2135 (tray 11) or P2118 (tray 6). Tray 6 has no event. Tray 11's first event is E3. E2 already reaches E3, and E4 will come before E2, so an arrow E3 → E4 would close a cycle: <code>WouldCreateCycle(E3, E2)</code> is true and the arrow is skipped.</p>",
-   "code": "  auto nav_path = motion_planner::FindPosePath(motion_graph_, agv.pose, tray.pose, cost_model_);\n  for(size_t path_index = 1; path_index < nav_path.size(); ++path_index) {\n    const uint16_t path_node = nav_path[path_index].node_id;\n    // ...\n    for(const auto& [blocker_tray_id, blocker_tray] : ctx.initial_state.GetTrays()) {\n      // ...\n      auto it = ctx.first_event_by_tray.find(blocker_tray_id);\n      if(it == ctx.first_event_by_tray.end()) {\n        break;\n      // ...\n      if(!ctx.event_dag.WouldCreateCycle(it->second, root_event)) {\n        ctx.event_dag.AddDependency(it->second, move_to_tray);",
+   "text": "<p><code>AddAgvPickupMove</code> passes in a1's shortest route to the pickup pose. For each node after the start, except the pickup node, the function takes the tray that stood there in the <b>initial</b> state. The route passes P2135 (tray 11) or P2118 (tray 6). Tray 6 has no event; tray 11's first event, in the plan's copy of the table, is E3. The first test asks whether E3 can precede the tray move E2; E2 reaches E3, so <code>WouldCreateCycle(E3, E2)</code> is true and the arrow is skipped.</p>",
+   "code": "  for(size_t position = 1; position < pickup_path.size(); ++position) {\n    const auto node_id = pickup_path[position].node_id;\n    // ...\n    const auto blocking_tray_opt = initial_state.GetTrayOnNode(node_id);\n    // ...\n    const auto first_event_it = plan.first_event_by_tray.find(blocking_tray_opt.value().id);\n    // ...\n    const auto& blocking_tray_move = first_event_it->second;\n    if(!plan.event_dag.WouldCreateCycle(blocking_tray_move, tray_move) &&\n        !plan.event_dag.WouldCreateCycle(blocking_tray_move, pickup_move)) {\n      plan.event_dag.AddDependency(blocking_tray_move, pickup_move);",
    "reads": [
     [
      "route",
@@ -3187,7 +3452,7 @@ window.EXERCISE = {
     ],
     [
      "initial trays on it",
-     "tray 11 (first event E3) or tray 6 (none)"
+     "tray 11 (state.plan.first_event_by_tray: E3) or tray 6 (none)"
     ],
     [
      "WouldCreateCycle(E3, E2)",
@@ -3224,11 +3489,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "E4 is applied: a1 is under tray 10",
    "where": {
-    "fn": "Scheduler::ScheduleAgvMoveToPickup",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AddAgvPickupMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p>E4 becomes a1's last move to a tray, which a later round's mirroring would read. Its travel time is computed and E4 is applied to the stage's <code>working_state</code>: a1 now stands at 2119, lift down, under tray 10.</p>",
-   "code": "  state.last_move_to_tray_event_by_agv[agv_id] = move_to_tray;\n  // ...\n  auto move_to_tray_cost_opt = ComputeTravelDuration(agv.pose, tray.pose, IsCarryingTray(agv));\n  // ...\n  if(const auto applied = move_to_tray->ApplyTo(state.working_state); !applied) {",
+   "text": "<p>E4 becomes a1's last pickup move, which a later round's mirroring would read. E4 is applied to the stage's <code>working_state</code>: a1 now stands at 2119, lift down, under tray 10. The drive's duration is that of the route found in the previous step, which ends at the pickup pose with its chosen heading.</p>",
+   "code": "  state.last_pickup_move_by_agv[agv_id] = pickup_move;\n  // ...\n  if(const auto applied = pickup_move->ApplyTo(state.working_state); !applied) {\n  // ...\n  return motion_planner::ComputePathDuration(\n      pickup_path, context.services.motion_graph, context.services.cost_model, IsCarryingTray(agv));",
    "reads": [
     [
      "E4",
@@ -3237,7 +3502,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "state.last_move_to_tray_event_by_agv[1]",
+     "state.last_pickup_move_by_agv[1]",
      "E4"
     ],
     [
@@ -3252,7 +3517,7 @@ window.EXERCISE = {
    },
    "tables": [
     {
-     "table": "state.last_move_to_tray_event_by_agv",
+     "table": "state.last_pickup_move_by_agv",
      "key": "1",
      "value": "E4"
     }
@@ -3268,13 +3533,13 @@ window.EXERCISE = {
   },
   {
    "stage": "agvs",
-   "title": "ScheduleAgvLiftChange (raise) creates E5: E4 → E5",
+   "title": "AddAgvLiftChange (raise) creates E5: E4 → E5",
    "where": {
-    "fn": "Scheduler::ScheduleAgvLiftChange",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AddAgvLiftChange",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p>The raise is a second <code>AGV_MOVE</code>, E5, with a lift change instead of a pose change. <code>ChainAgvEvent</code> orders it after a1's last event, E4. Applied, it lifts tray 10 onto a1.</p>",
-   "code": "  interfaces::msg::AgvLiftChanged lift_change;\n  lift_change.agv_id = agv_id;\n  lift_change.raised = is_raising;\n  auto lift_event = std::make_shared<AgvMove>(job_index, lift_change);\n  ctx->event_dag.AddEvent(lift_event);\n  ChainAgvEvent(*ctx, state, agv_id, lift_event);\n  // ...\n  if(const auto applied = lift_event->ApplyTo(state.working_state); !applied) {",
+   "text": "<p>The raise is a second <code>AGV_MOVE</code>, E5, with a lift change instead of a pose change; a <code>LiftDirection</code> says whether it raises or lowers. <code>ChainAgvEvent</code> orders it after a1's last event, E4. Applied, it lifts tray 10 onto a1.</p>",
+   "code": "  interfaces::msg::AgvLiftChanged lift_changed;\n  lift_changed.agv_id = lift_change.agv_id;\n  lift_changed.raised = lift_change.direction == LiftDirection::RAISE;\n  auto lift_event = std::make_shared<AgvMove>(lift_change.job_index, lift_changed);\n  state.plan.event_dag.AddEvent(lift_event);\n  ChainAgvEvent(state, lift_change.agv_id, lift_event);\n  // ...\n  if(const auto applied = lift_event->ApplyTo(state.working_state); !applied) {",
    "reads": [
     [
      "state.last_event_by_agv[1]",
@@ -3283,7 +3548,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "ctx.event_dag",
+     "state.plan.event_dag",
      "+ E5"
     ],
     [
@@ -3332,11 +3597,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "E2 gets its AGV: Agv ID 1",
    "where": {
-    "fn": "Scheduler::AssignAgvToTrayMove",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AssignAgvToTrayMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p><code>SetAgvId(1)</code> writes the AGV into the tray move. This is the first field of an existing event that changes in the whole exercise. Because <code>pending_events</code> shares the event objects, the copy sees it too.</p>",
-   "code": "  tray_move->SetAgvId(agv.id);",
+   "text": "<p><code>SetAgvId(1)</code> writes the AGV into E2's copy, which the plan's DAG and <code>pending_events</code> share. The context's E2, the event the tray stage created, still says Unassigned; <code>StoreAssignedPlan</code> replaces it with this copy at the end of the stage. This is the first field of an existing event that changes in the whole exercise.</p>",
+   "code": "  tray_move->SetAgvId(agv_id);",
    "reads": [
     [
      "matched AGV",
@@ -3345,7 +3610,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "E2 Agv ID",
+     "E2 (copy) Agv ID",
      "1"
     ]
    ],
@@ -3363,18 +3628,18 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "ChainAgvEvent: E5 → E2; a1 will arrive at 2087",
    "where": {
-    "fn": "Scheduler::AssignAgvToTrayMove",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AssignAgvToTrayMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
    "text": "<p>The tray move joins a1's chain after the raise: arrow E5 → E2. The tray move takes a1 to the tray's destination, so it counts as an arrival there: no AGV is recorded at 2087, and a1 is recorded.</p>",
-   "code": "  ChainAgvEvent(*ctx, state, agv_id, root_event);\n    // ...\n    const auto arrival_order = OrderArrivalAfterPriorOccupant(\n        ctx, state, tray_move->GetDestination().value().node_id, agv_id, root_event);",
+   "code": "  ChainAgvEvent(state, agv_id, tray_move);\n  // The tray move relocates the AGV to its destination; treat it as an arrival there.\n  if(const auto arrival_order = OrderArrivalAfterPriorOccupant(state, destination.node_id, agv_id, tray_move);",
    "reads": [
     [
      "state.last_event_by_agv[1]",
      "E5"
     ],
     [
-     "state.last_agv_by_node[2087]",
+     "state.last_occupying_agv_by_node[2087]",
      "none"
     ]
    ],
@@ -3388,7 +3653,7 @@ window.EXERCISE = {
      "E2"
     ],
     [
-     "state.last_agv_by_node[2087]",
+     "state.last_occupying_agv_by_node[2087]",
      "a1"
     ]
    ],
@@ -3409,7 +3674,7 @@ window.EXERCISE = {
      "value": "E2"
     },
     {
-     "table": "state.last_agv_by_node",
+     "table": "state.last_occupying_agv_by_node",
      "key": "2087",
      "value": "a1"
     }
@@ -3419,11 +3684,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "E2 is applied: a1 carries tray 10 to 2087",
    "where": {
-    "fn": "Scheduler::AssignAgvToTrayMove",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AssignAgvToTrayMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p>The travel time of the tray move is added to this assignment's duration and E2 is applied. With an AGV set, applying a tray move moves the AGV and the tray it carries: a1 and tray 10 are now at 2087@90.</p>",
-   "code": "  auto root_event_cost_opt = ComputeTravelDuration(\n      agv_for_cost.pose, tray_move->GetDestination().value(), IsCarryingTray(agv_for_cost));\n    // ...\n    if(const auto applied = root_event->ApplyTo(state.working_state); !applied) {",
+   "text": "<p><code>ComputeTrayCarryDuration</code> times the loaded drive to the pose a1 ends in: the destination, turned by a1's 0 or 180 degree offset to the tray, here 0, so 2087@90. That time is added to this assignment's duration and E2 is applied. With an AGV set, applying a tray move moves the AGV and the tray it carries: a1 and tray 10 are now at 2087@90.</p>",
+   "code": "  const auto agv_at_pickup_opt = state.working_state.GetAgv(agv_id);\n  // ...\n  const auto tray_travel_duration_opt =\n      ComputeTrayCarryDuration(context.services, agv_at_pickup, tray, destination);\n  // ...\n  assignment_duration += tray_travel_duration_opt.value();\n  if(const auto applied = tray_move->ApplyTo(state.working_state); !applied.has_value()) {",
    "reads": [
     [
      "E2",
@@ -3456,13 +3721,13 @@ window.EXERCISE = {
   },
   {
    "stage": "agvs",
-   "title": "ScheduleAgvLiftChange (lower) creates E6: E2 → E6",
+   "title": "AddAgvLiftChange (lower) creates E6: E2 → E6",
    "where": {
-    "fn": "Scheduler::AssignAgvToTrayMove",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AssignAgvToTrayMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
    "text": "<p>The lower, E6, follows the tray move in a1's chain. Applied, it sets tray 10 down on P2087.</p>",
-   "code": "  const auto agv_lower = ScheduleAgvLiftChange(ctx, state, agv_id, false, root_event->GetJobIndex());",
+   "code": "  const auto lower_duration_or = AddAgvLiftChange(context, state,\n      {\n          .agv_id = agv_id,\n          .direction = LiftDirection::LOWER,\n          .job_index = job_index,\n      });",
    "reads": [
     [
      "state.last_event_by_agv[1]",
@@ -3471,7 +3736,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "ctx.event_dag",
+     "state.plan.event_dag",
      "+ E6"
     ],
     [
@@ -3520,11 +3785,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "E2 leaves pending_events; its children get an earliest start",
    "where": {
-    "fn": "Scheduler::AssignAgvs",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AssignMatchedTrayMoves",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p>E2 is removed from the copy, which makes E3 its root. The assignment's duration (drive, raise, tray move, lower) becomes the earliest start of E2's children in the DAG, E3 and E6, and is added to a1's busy duration.</p>",
-   "code": "      pending_events.Remove(root_event);\n\n      PropagateEarliestStartToChildren(root_event, *assignment_duration_or, ctx, state);\n      state.busy_duration_by_agv[agv_id] += *assignment_duration_or;",
+   "text": "<p>Back in <code>AssignMatchedTrayMoves</code>, E2 is removed from <code>pending_events</code>, which makes E3 its root. The assignment's duration (drive, raise, tray move, lower) becomes the earliest start of E2's children in the plan's DAG, E3 and E6, and is added to a1's busy duration.</p>",
+   "code": "    state.pending_events.Remove(tray_move);\n\n    const auto assignment_duration = assignment_duration_or.value();\n    if(const auto propagated = PropagateEarliestStartToChildren(state, tray_move, assignment_duration);\n    // ...\n    state.busy_duration_by_agv[agv_id] += assignment_duration;",
    "reads": [
     [
      "assignment duration",
@@ -3552,7 +3817,7 @@ window.EXERCISE = {
    },
    "tables": [
     {
-     "table": "pending_events",
+     "table": "state.pending_events",
      "key": "roots",
      "value": "E3"
     }
@@ -3562,11 +3827,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "Round 2: E3 goes to a1",
    "where": {
-    "fn": "Scheduler::ComputeAgvAssignmentEdgeCosts",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "ComputeAssignmentEdgeCosts",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/matching.cpp"
    },
-   "text": "<p>The only root is E3 (tray 11 at 2135@90). a1's wait is its busy duration minus E3's earliest start, d1 − d1 = 0; a2's is 0 too. So the costs are the pickup durations, from 2087@90 and 2147@90. No AGV stands on 2135, the order DAG has no arrow, and the matching gives E3 to a1, as recorded.</p>",
-   "code": "      auto agv_wait = max(state.busy_duration_by_agv.at(agv_id) - event_earliest_start,\n          motion_planner::Interval::Duration::zero());\n      auto cost_opt =\n          ComputeAgvAssignmentCost(agv_id, *tray_move, working_state, agv_wait, &traversability_mask);\n      if(cost_opt.has_value()) {\n        edge_costs[std::make_pair(agv_id, root_event)] = cost_opt.value();",
+   "text": "<p><code>AssignReadyTrayMoves</code> runs again. The only root is E3 (tray 11 at 2135@90). a1's wait is its busy duration minus E3's earliest start, d1 − d1 = 0; a2's is 0 too. So the costs are the pickup durations, from 2087@90 and 2147@90. No AGV stands on 2135, the order DAG has no arrow, and the matching gives E3 to a1, as recorded.</p>",
+   "code": "      const auto wait_for_agv_duration = std::max(\n          state.busy_duration_by_agv.at(agv_id) - earliest_start, motion_planner::Interval::Duration::zero());\n      if(const auto assignment_cost = ComputeAgvAssignmentCost(\n             services, agv_id, *tray_move, working_state, wait_for_agv_duration, &traversability_mask);\n          assignment_cost.has_value()) {\n        edge_costs.emplace(AgvTrayMoveEdge {agv_id, tray_move.get()}, assignment_cost.value());",
    "reads": [
     [
      "root",
@@ -3587,7 +3852,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "root_event_by_agv",
+     "tray_move_by_agv",
      "a1: E3, a2: none"
     ]
    ],
@@ -3601,11 +3866,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "E7: a1 2087@90 → 2135@90",
    "where": {
-    "fn": "Scheduler::ScheduleAgvMoveToPickup",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AddAgvPickupMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p>a1 is at 2087, not under tray 11, so a move to pickup is planned: E7, from 2087@90 to 2135@90.</p>",
-   "code": "  const auto pickup_heading = ChoosePickupHeading(agv, tray);\n  const auto move_to_tray = MakeAgvPoseMove(\n      root_event->GetJobIndex(), agv_id, agv.pose, ConstructGaragePose(tray.pose.node_id, pickup_heading));\n  ctx->event_dag.AddEvent(move_to_tray);",
+   "text": "<p>a1 is at 2087, not under tray 11, so <code>AddAgvPickupMove</code> plans a drive to the pickup pose: E7, from 2087@90 to 2135@90.</p>",
+   "code": "  const auto pickup_pose = ChoosePickupPose(agv, tray);\n  const auto pickup_move = MakeAgvPoseMove(tray_move->GetJobIndex(), agv_id, agv.pose, pickup_pose);\n  state.plan.event_dag.AddEvent(pickup_move);",
    "reads": [
     [
      "a1 pose",
@@ -3618,7 +3883,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "ctx.event_dag",
+     "state.plan.event_dag",
      "+ E7"
     ]
    ],
@@ -3633,17 +3898,21 @@ window.EXERCISE = {
    "title": "ChainAgvEvent: E6 → E7; a1 will arrive at 2135",
    "where": {
     "fn": "ChainAgvEvent",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p>a1's last event is the lower, E6, so the new move waits for it: arrow E6 → E7. No mirroring (no parent in the order DAG). No AGV is recorded at 2135; a1 is recorded there.</p>",
-   "code": "  if(const auto it = state.last_event_by_agv.find(agv_id); it != state.last_event_by_agv.end()) {\n    ctx.event_dag.AddDependency(it->second, event);\n  }\n  state.last_event_by_agv[agv_id] = event;",
+   "text": "<p>a1's last event is the lower, E6, so the new move waits for it: arrow E6 → E7. <code>ChainAgvEvent</code> then looks for a bay transition held for a1 that this move would release; no transition is held in this plan, so this check adds no arrow here or at any other call. No mirroring (no parent in the order DAG). No AGV is recorded at 2135; a1 is recorded there.</p>",
+   "code": "  if(const auto it = state.last_event_by_agv.find(agv_id); it != state.last_event_by_agv.end()) {\n    state.plan.event_dag.AddDependency(it->second, event);\n  }\n  state.last_event_by_agv[agv_id] = event;\n  if(const auto released_transition = FindTransitionReleasedBy(state, agv_id, *event)) {\n    state.plan.event_dag.AddDependency(event, released_transition);",
    "reads": [
     [
      "state.last_event_by_agv[1]",
      "E6"
     ],
     [
-     "state.last_agv_by_node[2135]",
+     "state.held_bay_transition_by_agv[1]",
+     "none"
+    ],
+    [
+     "state.last_occupying_agv_by_node[2135]",
      "none"
     ]
    ],
@@ -3657,7 +3926,7 @@ window.EXERCISE = {
      "E7"
     ],
     [
-     "state.last_agv_by_node[2135]",
+     "state.last_occupying_agv_by_node[2135]",
      "a1"
     ]
    ],
@@ -3678,7 +3947,7 @@ window.EXERCISE = {
      "value": "E7"
     },
     {
-     "table": "state.last_agv_by_node",
+     "table": "state.last_occupying_agv_by_node",
      "key": "2135",
      "value": "a1"
     }
@@ -3686,13 +3955,13 @@ window.EXERCISE = {
   },
   {
    "stage": "agvs",
-   "title": "OrderAfterTraysOnPath: E2 → E7",
+   "title": "OrderPickupAfterBlockingTrays: E2 → E7",
    "where": {
-    "fn": "Scheduler::OrderAfterTraysOnPath",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "OrderPickupAfterBlockingTrays",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/move_ordering.cpp"
    },
-   "text": "<p>a1's route from 2087 to 2135 runs along the P2150 row through W2103 and P2119. In the <b>initial</b> state tray 10 stood on P2119, and its first event is E2. E2 already precedes E3, so the arrow cannot close a cycle: <code>AddDependency(E2, E7)</code> adds it. It is not in the recording, because the reduction removes it later.</p>",
-   "code": "      auto it = ctx.first_event_by_tray.find(blocker_tray_id);\n      // ...\n      // Skipped when root_event already reaches the tray's first event: the edge would close a cycle.\n      if(!ctx.event_dag.WouldCreateCycle(it->second, root_event)) {\n        ctx.event_dag.AddDependency(it->second, move_to_tray);",
+   "text": "<p>a1's route from 2087 to 2135 runs along the P2150 row through W2103 and P2119. In the <b>initial</b> state tray 10 stood on P2119, and its first event in the plan's copy of the table is E2. E3 does not reach E2 (E2 precedes it), and E7 has no arrow out yet: neither test finds a cycle, so <code>AddDependency(E2, E7)</code> adds the arrow. It is not in the recording, because the reduction removes it later.</p>",
+   "code": "    const auto first_event_it = plan.first_event_by_tray.find(blocking_tray_opt.value().id);\n    // ...\n    const auto& blocking_tray_move = first_event_it->second;\n    if(!plan.event_dag.WouldCreateCycle(blocking_tray_move, tray_move) &&\n        !plan.event_dag.WouldCreateCycle(blocking_tray_move, pickup_move)) {\n      plan.event_dag.AddDependency(blocking_tray_move, pickup_move);",
    "reads": [
     [
      "route",
@@ -3703,11 +3972,15 @@ window.EXERCISE = {
      "tray 10"
     ],
     [
-     "ctx.first_event_by_tray[10]",
+     "state.plan.first_event_by_tray[10]",
      "E2"
     ],
     [
      "WouldCreateCycle(E2, E3)",
+     "false"
+    ],
+    [
+     "WouldCreateCycle(E2, E7)",
      "false"
     ]
    ],
@@ -3722,7 +3995,7 @@ window.EXERCISE = {
      {
       "from": "E2",
       "to": "E7",
-      "by": "OrderAfterTraysOnPath",
+      "by": "OrderPickupAfterBlockingTrays",
       "origin": "agv-route"
      }
     ]
@@ -3741,11 +4014,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "E7 is applied: a1 is under tray 11",
    "where": {
-    "fn": "Scheduler::ScheduleAgvMoveToPickup",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AddAgvPickupMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p>E7 becomes a1's last move to a tray and is applied: a1 stands at 2135, lift down, under tray 11.</p>",
-   "code": "  state.last_move_to_tray_event_by_agv[agv_id] = move_to_tray;\n  // ...\n  if(const auto applied = move_to_tray->ApplyTo(state.working_state); !applied) {",
+   "text": "<p>E7 becomes a1's last pickup move and is applied: a1 stands at 2135, lift down, under tray 11.</p>",
+   "code": "  state.last_pickup_move_by_agv[agv_id] = pickup_move;\n  // ...\n  if(const auto applied = pickup_move->ApplyTo(state.working_state); !applied) {",
    "reads": [
     [
      "E7",
@@ -3754,7 +4027,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "state.last_move_to_tray_event_by_agv[1]",
+     "state.last_pickup_move_by_agv[1]",
      "E7"
     ],
     [
@@ -3769,7 +4042,7 @@ window.EXERCISE = {
    },
    "tables": [
     {
-     "table": "state.last_move_to_tray_event_by_agv",
+     "table": "state.last_pickup_move_by_agv",
      "key": "1",
      "value": "E7"
     }
@@ -3788,11 +4061,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "Raise: E8, E7 → E8",
    "where": {
-    "fn": "Scheduler::ScheduleAgvLiftChange",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AddAgvLiftChange",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
    "text": "<p>a1 raises tray 11: E8, chained after E7.</p>",
-   "code": "  auto lift_event = std::make_shared<AgvMove>(job_index, lift_change);\n  ctx->event_dag.AddEvent(lift_event);\n  ChainAgvEvent(*ctx, state, agv_id, lift_event);",
+   "code": "  auto lift_event = std::make_shared<AgvMove>(lift_change.job_index, lift_changed);\n  state.plan.event_dag.AddEvent(lift_event);\n  ChainAgvEvent(state, lift_change.agv_id, lift_event);",
    "reads": [
     [
      "state.last_event_by_agv[1]",
@@ -3801,7 +4074,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "ctx.event_dag",
+     "state.plan.event_dag",
      "+ E8"
     ],
     [
@@ -3846,11 +4119,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "E3 gets Agv ID 1",
    "where": {
-    "fn": "Scheduler::AssignAgvToTrayMove",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AssignAgvToTrayMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p><code>SetAgvId(1)</code> on tray 11's move.</p>",
-   "code": "  tray_move->SetAgvId(agv.id);",
+   "text": "<p><code>SetAgvId(1)</code> on the copy of tray 11's move.</p>",
+   "code": "  tray_move->SetAgvId(agv_id);",
    "reads": [
     [
      "matched AGV",
@@ -3859,7 +4132,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "E3 Agv ID",
+     "E3 (copy) Agv ID",
      "1"
     ]
    ],
@@ -3877,18 +4150,18 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "E8 → E3; a1 carries tray 11 to 2117",
    "where": {
-    "fn": "Scheduler::AssignAgvToTrayMove",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AssignAgvToTrayMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
    "text": "<p>The tray move follows the raise in a1's chain: arrow E8 → E3. No AGV is recorded at 2117, so the arrival adds no arrow and records a1. E3 is applied: a1 and tray 11 are at 2117@90.</p>",
-   "code": "  ChainAgvEvent(*ctx, state, agv_id, root_event);\n    // ...\n    const auto arrival_order = OrderArrivalAfterPriorOccupant(\n        ctx, state, tray_move->GetDestination().value().node_id, agv_id, root_event);\n    // ...\n    if(const auto applied = root_event->ApplyTo(state.working_state); !applied) {",
+   "code": "  ChainAgvEvent(state, agv_id, tray_move);\n  // ...\n  if(const auto arrival_order = OrderArrivalAfterPriorOccupant(state, destination.node_id, agv_id, tray_move);\n  // ...\n  if(const auto applied = tray_move->ApplyTo(state.working_state); !applied.has_value()) {",
    "reads": [
     [
      "state.last_event_by_agv[1]",
      "E8"
     ],
     [
-     "state.last_agv_by_node[2117]",
+     "state.last_occupying_agv_by_node[2117]",
      "none"
     ]
    ],
@@ -3902,7 +4175,7 @@ window.EXERCISE = {
      "E3"
     ],
     [
-     "state.last_agv_by_node[2117]",
+     "state.last_occupying_agv_by_node[2117]",
      "a1"
     ],
     [
@@ -3927,7 +4200,7 @@ window.EXERCISE = {
      "value": "E3"
     },
     {
-     "table": "state.last_agv_by_node",
+     "table": "state.last_occupying_agv_by_node",
      "key": "2117",
      "value": "a1"
     }
@@ -3949,11 +4222,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "Lower: E9, E3 → E9; E3 leaves pending_events",
    "where": {
-    "fn": "Scheduler::AssignAgvToTrayMove",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AssignAgvToTrayMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p>a1 sets tray 11 down: E9 after E3. Back in the loop, E3 is removed from the copy, which makes E1 the root. E3's children, E1 and E9, get the earliest start d1 + d2, and a1's busy duration becomes d1 + d2.</p>",
-   "code": "  const auto agv_lower = ScheduleAgvLiftChange(ctx, state, agv_id, false, root_event->GetJobIndex());",
+   "text": "<p>a1 sets tray 11 down: E9 after E3. Back in <code>AssignMatchedTrayMoves</code>, E3 is removed from <code>pending_events</code>, which makes E1 the root. E3's children, E1 and E9, get the earliest start d1 + d2, and a1's busy duration becomes d1 + d2.</p>",
+   "code": "  const auto lower_duration_or = AddAgvLiftChange(context, state,\n      {\n          .agv_id = agv_id,\n          .direction = LiftDirection::LOWER,\n          .job_index = job_index,\n      });",
    "reads": [
     [
      "state.last_event_by_agv[1]",
@@ -3966,7 +4239,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "ctx.event_dag",
+     "state.plan.event_dag",
      "+ E9"
     ],
     [
@@ -4006,7 +4279,7 @@ window.EXERCISE = {
      "value": "E9"
     },
     {
-     "table": "pending_events",
+     "table": "state.pending_events",
      "key": "roots",
      "value": "E1"
     }
@@ -4024,11 +4297,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "Round 3: E1 goes to a2",
    "where": {
-    "fn": "MatchAgvsToTrayMoves",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "MatchReadyTrayMoves",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/matching.cpp"
    },
    "text": "<p>The root is E1 (tray 13 at 2150@90). Both waits are 0 again: a1's busy duration equals E1's earliest start, and a2 has done nothing. The pickup durations are from 2117@90 and 2147@90; the matching gives E1 to a2, as recorded. a1 at 2117 does not touch the pickup pose 2150@90, so the order DAG has no arrow.</p>",
-   "code": "  const auto matching = BottleneckAssignment(remaining_edge_costs, remaining_agv_ids, remaining_tray_moves,\n      motion_planner::Interval::Duration::max());\n  if(matching.has_value()) {\n    for(const auto& [agv_id, index] : matching->first) {\n      tray_move_by_agv.emplace(agv_id, index ? std::optional(tray_moves[index->value]) : std::nullopt);\n    }",
+   "code": "    const auto matching_or = SolveBottleneckAssignment({\n        .agv_ids = remaining_agv_ids,\n        .tray_move_indices = remaining_tray_move_indices,\n        .edge_costs = remaining_edge_costs,\n    });\n    if(matching_or.has_value()) {\n      for(const auto& [agv_id, index_opt] : matching_or.value()) {\n        tray_move_by_agv.emplace(\n            agv_id, index_opt.has_value() ? ready_tray_moves[index_opt.value().value] : nullptr);",
    "reads": [
     [
      "root",
@@ -4049,7 +4322,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "root_event_by_agv",
+     "tray_move_by_agv",
      "a1: none, a2: E1"
     ]
    ],
@@ -4063,11 +4336,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "E10: a2 2147@90 → 2150@90",
    "where": {
-    "fn": "Scheduler::ScheduleAgvMoveToPickup",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AddAgvPickupMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p>a2 is not under tray 13, so a move to pickup is planned: E10, from 2147@90 to 2150@90.</p>",
-   "code": "  const auto pickup_heading = ChoosePickupHeading(agv, tray);\n  const auto move_to_tray = MakeAgvPoseMove(\n      root_event->GetJobIndex(), agv_id, agv.pose, ConstructGaragePose(tray.pose.node_id, pickup_heading));\n  ctx->event_dag.AddEvent(move_to_tray);",
+   "text": "<p>a2 is not under tray 13, so <code>AddAgvPickupMove</code> plans a drive to the pickup pose: E10, from 2147@90 to 2150@90.</p>",
+   "code": "  const auto pickup_pose = ChoosePickupPose(agv, tray);\n  const auto pickup_move = MakeAgvPoseMove(tray_move->GetJobIndex(), agv_id, agv.pose, pickup_pose);\n  state.plan.event_dag.AddEvent(pickup_move);",
    "reads": [
     [
      "a2 pose",
@@ -4080,7 +4353,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "ctx.event_dag",
+     "state.plan.event_dag",
      "+ E10"
     ]
    ],
@@ -4094,18 +4367,18 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "E10 is a2's first event; its route passes trays with no event",
    "where": {
-    "fn": "Scheduler::ScheduleAgvMoveToPickup",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AddAgvPickupMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p>a2 has no earlier event: no arrow. No AGV is recorded at 2150; a2 is. The route along its column passes P2148 and P2149, where trays 7 and 14 stood; neither tray moves in this plan, so <code>OrderAfterTraysOnPath</code> adds no arrow. E10 is applied: a2 stands under tray 13.</p>",
-   "code": "  ChainAgvEvent(*ctx, state, agv_id, move_to_tray);\n  // ...\n  if(const auto arrival_order =\n          OrderArrivalAfterPriorOccupant(ctx, state, tray.pose.node_id, agv_id, move_to_tray);\n  // ...\n  OrderAfterTraysOnPath(*ctx, agv, tray, move_to_tray, root_event);\n  // ...\n  state.last_move_to_tray_event_by_agv[agv_id] = move_to_tray;\n  // ...\n  if(const auto applied = move_to_tray->ApplyTo(state.working_state); !applied) {",
+   "text": "<p>a2 has no earlier event: no arrow. No AGV is recorded at 2150; a2 is. The route along its column passes P2148 and P2149, where trays 7 and 14 stood; neither tray moves in this plan, so <code>OrderPickupAfterBlockingTrays</code> adds no arrow. E10 is applied: a2 stands under tray 13.</p>",
+   "code": "  ChainAgvEvent(state, agv_id, pickup_move);\n  // ...\n  if(const auto arrival_order =\n          OrderArrivalAfterPriorOccupant(state, pickup_pose.node_id, agv_id, pickup_move);\n  // ...\n  OrderPickupAfterBlockingTrays(context.input.initial_state, pickup_path, pickup_move, tray_move, state.plan);\n  state.last_pickup_move_by_agv[agv_id] = pickup_move;\n  // ...\n  if(const auto applied = pickup_move->ApplyTo(state.working_state); !applied) {",
    "reads": [
     [
      "state.last_event_by_agv[2]",
      "none"
     ],
     [
-     "state.last_agv_by_node[2150]",
+     "state.last_occupying_agv_by_node[2150]",
      "none"
     ],
     [
@@ -4113,7 +4386,7 @@ window.EXERCISE = {
      "2147 → 2148 → 2149 → 2150"
     ],
     [
-     "ctx.first_event_by_tray[7], [14]",
+     "state.plan.first_event_by_tray[7], [14]",
      "none"
     ]
    ],
@@ -4123,11 +4396,11 @@ window.EXERCISE = {
      "E10"
     ],
     [
-     "state.last_agv_by_node[2150]",
+     "state.last_occupying_agv_by_node[2150]",
      "a2"
     ],
     [
-     "state.last_move_to_tray_event_by_agv[2]",
+     "state.last_pickup_move_by_agv[2]",
      "E10"
     ],
     [
@@ -4147,12 +4420,12 @@ window.EXERCISE = {
      "value": "E10"
     },
     {
-     "table": "state.last_agv_by_node",
+     "table": "state.last_occupying_agv_by_node",
      "key": "2150",
      "value": "a2"
     },
     {
-     "table": "state.last_move_to_tray_event_by_agv",
+     "table": "state.last_pickup_move_by_agv",
      "key": "2",
      "value": "E10"
     }
@@ -4177,11 +4450,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "Raise: E11, E10 → E11",
    "where": {
-    "fn": "Scheduler::ScheduleAgvLiftChange",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AddAgvLiftChange",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
    "text": "<p>a2 raises tray 13: E11, chained after E10.</p>",
-   "code": "  auto lift_event = std::make_shared<AgvMove>(job_index, lift_change);\n  ctx->event_dag.AddEvent(lift_event);\n  ChainAgvEvent(*ctx, state, agv_id, lift_event);",
+   "code": "  auto lift_event = std::make_shared<AgvMove>(lift_change.job_index, lift_changed);\n  state.plan.event_dag.AddEvent(lift_event);\n  ChainAgvEvent(state, lift_change.agv_id, lift_event);",
    "reads": [
     [
      "state.last_event_by_agv[2]",
@@ -4190,7 +4463,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "ctx.event_dag",
+     "state.plan.event_dag",
      "+ E11"
     ],
     [
@@ -4236,11 +4509,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "E1 gets Agv ID 2",
    "where": {
-    "fn": "Scheduler::AssignAgvToTrayMove",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AssignAgvToTrayMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p><code>SetAgvId(2)</code> on the root move.</p>",
-   "code": "  tray_move->SetAgvId(agv.id);",
+   "text": "<p><code>SetAgvId(2)</code> on the copy of the root move.</p>",
+   "code": "  tray_move->SetAgvId(agv_id);",
    "reads": [
     [
      "matched AGV",
@@ -4249,7 +4522,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "E1 Agv ID",
+     "E1 (copy) Agv ID",
      "2"
     ]
    ],
@@ -4267,18 +4540,18 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "E11 → E1; a2 carries tray 13 into B2068",
    "where": {
-    "fn": "Scheduler::AssignAgvToTrayMove",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AssignAgvToTrayMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
    "text": "<p>Arrow E11 → E1 puts the root move after a2's raise. No AGV is recorded at 2068, so the arrival adds no arrow. E1 is applied: a2 and tray 13 are in the bay. E1 now has two parents: E3 from tray assignment and E11 from AGV assignment.</p>",
-   "code": "  ChainAgvEvent(*ctx, state, agv_id, root_event);\n    // ...\n    const auto arrival_order = OrderArrivalAfterPriorOccupant(\n        ctx, state, tray_move->GetDestination().value().node_id, agv_id, root_event);\n    // ...\n    if(const auto applied = root_event->ApplyTo(state.working_state); !applied) {",
+   "code": "  ChainAgvEvent(state, agv_id, tray_move);\n  // ...\n  if(const auto arrival_order = OrderArrivalAfterPriorOccupant(state, destination.node_id, agv_id, tray_move);\n  // ...\n  if(const auto applied = tray_move->ApplyTo(state.working_state); !applied.has_value()) {",
    "reads": [
     [
      "state.last_event_by_agv[2]",
      "E11"
     ],
     [
-     "state.last_agv_by_node[2068]",
+     "state.last_occupying_agv_by_node[2068]",
      "none"
     ]
    ],
@@ -4292,7 +4565,7 @@ window.EXERCISE = {
      "E1"
     ],
     [
-     "state.last_agv_by_node[2068]",
+     "state.last_occupying_agv_by_node[2068]",
      "a2"
     ],
     [
@@ -4317,7 +4590,7 @@ window.EXERCISE = {
      "value": "E1"
     },
     {
-     "table": "state.last_agv_by_node",
+     "table": "state.last_occupying_agv_by_node",
      "key": "2068",
      "value": "a2"
     }
@@ -4339,11 +4612,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "Lower: E12, E1 → E12; pending_events is empty",
    "where": {
-    "fn": "Scheduler::AssignAgvToTrayMove",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "AssignAgvToTrayMove",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
-   "text": "<p>a2 sets tray 13 down in the bay: E12 after E1. E1 is removed from the copy, which leaves it with no root, and the loop ends. Every tray move has an AGV.</p>",
-   "code": "  const auto agv_lower = ScheduleAgvLiftChange(ctx, state, agv_id, false, root_event->GetJobIndex());",
+   "text": "<p>a2 sets tray 13 down in the bay: E12 after E1. E1 is removed from <code>pending_events</code>, which leaves it with no root: <code>AssignReadyTrayMoves</code> returns the state and the loop in <code>AssignAgvs</code> ends. Every tray move has an AGV.</p>",
+   "code": "  const auto lower_duration_or = AddAgvLiftChange(context, state,\n      {\n          .agv_id = agv_id,\n          .direction = LiftDirection::LOWER,\n          .job_index = job_index,\n      });",
    "reads": [
     [
      "state.last_event_by_agv[2]",
@@ -4352,7 +4625,7 @@ window.EXERCISE = {
    ],
    "writes": [
     [
-     "ctx.event_dag",
+     "state.plan.event_dag",
      "+ E12"
     ],
     [
@@ -4384,7 +4657,7 @@ window.EXERCISE = {
      "value": "E12"
     },
     {
-     "table": "pending_events",
+     "table": "state.pending_events",
      "key": "roots",
      "remove": true
     }
@@ -4402,11 +4675,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "OrderAgvMovesAfterBlockingAgvs adds no arrow",
    "where": {
-    "fn": "Scheduler::OrderAgvMovesAfterBlockingAgvs",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "OrderAgvMovesAfterBlockingAgvs",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/move_ordering.cpp"
    },
-   "text": "<p>This pass replays the DAG in topological order from the initial state and asks, for each AGV pose move (E4, E7, E10), whether its path is blocked only by other AGVs' bodies. If so, it orders the move after the next departure of an AGV whose absence clears the path, unless that would close a cycle. Such an arrow runs from a later event in the order to an earlier one, so no other path replaces it. The recording has no such arrow, so no pass added one.</p>",
-   "code": "  for(size_t pass = 0; pass < kMaxAgvMoveOrderPasses; ++pass) {\n    const auto is_edge_added = AddNextMissingAgvMoveOrder(ctx);\n    // ...\n    if(!*is_edge_added) {\n      return {};\n    }",
+   "text": "<p><code>OrderAssignedEvents</code> runs three passes on the plan's DAG: this one and the last take the DAG and return it; the reduction between them works in place. This one replays the DAG from the initial state and asks, for each AGV pose move (E4, E7, E10), whether only other AGVs' bodies block its path. If so, it orders the move after the next departure of an AGV whose absence clears it, unless that would close a cycle. Such an arrow would survive the reduction; the recording has none.</p>",
+   "code": "  for(size_t pass = 0; pass < kMaxAgvMoveOrderingPasses; ++pass) {\n    const auto missing_dependency_or = FindNextMissingAgvMoveDependency(services, initial_state, event_dag);\n    // ...\n    const auto& missing_dependency_opt = missing_dependency_or.value();\n    if(!missing_dependency_opt.has_value()) {\n      return event_dag;\n    }",
    "reads": [
     [
      "AGV pose moves",
@@ -4434,8 +4707,8 @@ window.EXERCISE = {
     "fn": "Dag::RemoveRedundantEdges",
     "file": "src/planner/planner_core/include/planner_core/event_dag.hpp"
    },
-   "text": "<p><code>AssignAgvs</code> now reduces the DAG. An arrow u → v is redundant when another child of u, earlier in the topological order, reaches v: then another path from u to v exists. Two qualify: E2 → E3, implied by E2 → E6 → E7 → E8 → E3, and E2 → E7, implied by E2 → E6 → E7. The order they impose does not change.</p>",
-   "code": "  [[nodiscard]] stdx::Result RemoveRedundantEdges() {\n    // ...\n    std::vector<Edge> redundant_edges;\n    for(const auto& edge : boost::make_iterator_range(boost::edges(graph_))) {\n      const Vertex parent = boost::source(edge, graph_);\n      const Vertex child = boost::target(edge, graph_);\n      for(const auto& other_edge : boost::make_iterator_range(boost::out_edges(parent, graph_))) {\n        const Vertex sibling = boost::target(other_edge, graph_);\n        if(other_edge != edge && position[sibling] < position[child] && reachable[sibling][child]) {\n          redundant_edges.push_back(edge);\n          break;",
+   "text": "<p><code>OrderAssignedEvents</code> now reduces the plan's DAG. An arrow u → v is redundant when another child of u, earlier in the topological order, reaches v: then another path from u to v exists. Two qualify: E2 → E3, implied by E2 → E6 → E7 → E8 → E3, and E2 → E7, implied by E2 → E6 → E7. The order they impose does not change.</p>",
+   "code": "  [[nodiscard]] stdx::Result RemoveRedundantEdges() {\n    // ...\n    std::vector<Edge> redundant_edges;\n    for(const auto& edge : boost::make_iterator_range(boost::edges(*graph_))) {\n      const Vertex parent = boost::source(edge, *graph_);\n      const Vertex child = boost::target(edge, *graph_);\n      for(const auto& other_edge : boost::make_iterator_range(boost::out_edges(parent, *graph_))) {\n        const Vertex sibling = boost::target(other_edge, *graph_);\n        if(other_edge != edge && position[sibling] < position[child] && reachable[sibling][child]) {\n          redundant_edges.push_back(edge);\n          break;",
    "reads": [
     [
      "arrows",
@@ -4465,11 +4738,11 @@ window.EXERCISE = {
    "stage": "agvs",
    "title": "The two redundant arrows are removed",
    "where": {
-    "fn": "Scheduler::AssignAgvs",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "OrderAssignedEvents",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
    },
    "text": "<p>Eleven arrows remain. The tray stage's chain E2 → E3 is gone, but tray 11 still moves after tray 10, now through a1's chain.</p>",
-   "code": "  if(const auto reduced = ctx->event_dag.RemoveRedundantEdges(); !reduced) {\n    return reduced;\n  }",
+   "code": "  if(const auto reduced = plan.event_dag.RemoveRedundantEdges(); !reduced) {\n    return stdx::Unexpected(reduced.error());\n  }",
    "reads": [
     [
      "redundant",
@@ -4497,13 +4770,13 @@ window.EXERCISE = {
   },
   {
    "stage": "agvs",
-   "title": "No bay or charger transition: AGV assignment succeeds",
+   "title": "No bay or charger transition: AssignAgvs returns the assigned plan",
    "where": {
-    "fn": "Scheduler::OrderAllTransitionsAroundAgvLifts",
-    "file": "src/planner/scheduler/src/agv_assignment.cpp"
+    "fn": "OrderTransitionsAroundAgvLifts",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/move_ordering.cpp"
    },
-   "text": "<p>The last pass orders bay and charger transitions around the lifts of the AGVs that use them. This plan has no transition, so it changes nothing. The DAG, twelve events and eleven arrows, equals the AGV stage's recorded <code>output.dag</code>; <code>first_event_by_tray</code> is unchanged.</p>",
-   "code": "  auto new_total_ordering_opt = ctx->event_dag.GetTopologicalOrdering();\n  // ...\n  for(const auto& event_vertex : new_total_ordering_opt.value()) {\n    auto event = ctx->event_dag.GetEvent(event_vertex);\n    // ...\n    if(auto* bay_transition = dynamic_cast<BayTransition*>(event.get())) {\n    // ...\n    else if(auto* ev_charger_transition = dynamic_cast<VecsTransition*>(event.get())) {",
+   "text": "<p>The last pass (renamed from <code>OrderAllTransitionsAroundAgvLifts</code>) orders bay and charger transitions around the lifts of the AGVs that use them, and fails if an order would close a cycle. This plan has no transition, so it changes nothing. <code>AssignAgvs</code> returns the <code>AssignedPlan</code>: twelve events and eleven arrows. The context still holds the tray stage's DAG, three unassigned tray moves.</p>",
+   "code": "  const auto ordering_opt = event_dag.GetTopologicalOrdering();\n  // ...\n  for(const auto event_vertex : ordering_opt.value()) {\n    const auto event = event_dag.GetEvent(event_vertex);\n\n    if(const auto* bay_transition = dynamic_cast<const BayTransition*>(event.get())) {\n    // ...\n    else if(const auto* vecs_transition = dynamic_cast<const VecsTransition*>(event.get())) {",
    "reads": [
     [
      "transitions",
@@ -4513,8 +4786,95 @@ window.EXERCISE = {
    "writes": [
     [
      "result",
-     "success"
+     "the AssignedPlan"
     ]
+   ]
+  },
+  {
+   "stage": "agvs",
+   "title": "StoreAssignedPlan: the plan's DAG and its copies replace the context's",
+   "where": {
+    "fn": "task_planning::agv_assignment::StoreAssignedPlan",
+    "file": "src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp"
+   },
+   "text": "<p><code>AssignAgvs</code> has returned; its state is gone. In <code>Plan()</code>, <code>StoreAssignedPlan</code> checks that the plan's DAG holds <code>ResolveEvent</code> of each entity's last event still in the context's DAG: its copy, or the event itself if it was not copied. <code>last_event_by_entity</code> is pointed at those: tray 13's entry now names this stage's copy of E1. The plan's DAG, <code>first_event_by_tray</code> and AGV evictions then replace the context's, which no longer refers to the tray stage's moves (its clone of E1, E2 and E3). Both equal the AGV stage's recording.</p>",
+   "code": "  for(const auto& [entity, event] : ctx.last_event_by_entity) {\n    if(ctx.event_dag.Has(event) && !assigned_plan.event_dag.Has(assigned_plan.ResolveEvent(event))) {\n  // ...\n  for(auto& [entity, event] : ctx.last_event_by_entity) {\n    event = assigned_plan.ResolveEvent(event);\n  }\n  auto&& [event_dag, first_event_by_tray, agv_evictions, cloned_event_by_input_event] =\n      std::move(assigned_plan);\n  ctx.event_dag = std::move(event_dag);\n  ctx.first_event_by_tray = std::move(first_event_by_tray);\n  ctx.agv_evictions = std::move(agv_evictions);",
+   "reads": [
+    [
+     "assigned plan",
+     "12 events, 11 arrows; first_event_by_tray 10: E2, 11: E3, 13: E1 (copies)"
+    ],
+    [
+     "ctx.last_event_by_entity[t13]",
+     "E1 (the tray stage's clone)"
+    ]
+   ],
+   "writes": [
+    [
+     "ctx.last_event_by_entity[t13]",
+     "E1's copy"
+    ],
+    [
+     "ctx.event_dag",
+     "the plan's DAG"
+    ],
+    [
+     "ctx.first_event_by_tray",
+     "10: E2, 11: E3, 13: E1 (the copies)"
+    ],
+    [
+     "ctx.agv_evictions",
+     "none"
+    ]
+   ],
+   "dag": {
+    "focus": [
+     "E1",
+     "E2",
+     "E3"
+    ]
+   },
+   "tables": [
+    {
+     "table": "ctx.last_event_by_entity",
+     "key": "t13",
+     "value": "E1"
+    },
+    {
+     "table": "ctx.first_event_by_tray",
+     "key": "10",
+     "value": "E2"
+    },
+    {
+     "table": "ctx.first_event_by_tray",
+     "key": "11",
+     "value": "E3"
+    },
+    {
+     "table": "ctx.first_event_by_tray",
+     "key": "13",
+     "value": "E1"
+    },
+    {
+     "table": "state.plan.first_event_by_tray",
+     "clear": true
+    },
+    {
+     "table": "state.last_event_by_agv",
+     "clear": true
+    },
+    {
+     "table": "state.last_occupying_agv_by_node",
+     "clear": true
+    },
+    {
+     "table": "state.last_pickup_move_by_agv",
+     "clear": true
+    },
+    {
+     "table": "state.pending_events",
+     "clear": true
+    }
    ],
    "check": {
     "name": "agv_assignment output.dag",
@@ -4578,7 +4938,7 @@ window.EXERCISE = {
       "Task ID: 0 AGV_MOVE Agv ID: 2 Discrete Change: a2 Lower lift"
      ]
     ],
-    "first_event_by_tray": {
+    "ctx.first_event_by_tray": {
      "10": "Task ID: 0 TRAY_MOVE Tray ID: 10 Dest: 2087@90 Agv ID: 1",
      "11": "Task ID: 0 TRAY_MOVE Tray ID: 11 Dest: 2117@90 Agv ID: 1",
      "13": "Task ID: 0 TRAY_MOVE Tray ID: 13 Dest: 2068@0 Agv ID: 2"
@@ -4587,13 +4947,13 @@ window.EXERCISE = {
   },
   {
    "stage": "after",
-   "title": "Plan(): the put-away check and a second reduction change nothing",
+   "title": "Plan(): the repark check and a second reduction change nothing",
    "where": {
     "fn": "Scheduler::Plan",
     "file": "src/planner/scheduler/src/scheduler.cpp"
    },
-   "text": "<p>AGV assignment's tables were local to it and are gone. <code>CheckRetrievedTraysCanLeaveBays</code> looks only at <code>RETRIEVE</code> jobs; this plan has none. <code>RemoveRedundantEdges</code> runs again and finds nothing left to remove.</p>",
-   "code": "  if(const auto put_away = CheckRetrievedTraysCanLeaveBays(*this, *ctx, validated_state.value()); !put_away) {\n  // ...\n  if(const auto reduced = ctx->event_dag.RemoveRedundantEdges(); !reduced) {",
+   "text": "<p><code>CheckRetrievedTraysCanBeReparked</code> (renamed from <code>CheckRetrievedTraysCanLeaveBays</code>) looks only at <code>RETRIEVE</code> jobs; this plan has none. <code>RemoveRedundantEdges</code> runs again and finds nothing left to remove.</p>",
+   "code": "  if(const auto tray_repark_after_retrieve =\n          task_planning::CheckRetrievedTraysCanBeReparked(services_, *ctx, validated_state.value());\n      !tray_repark_after_retrieve) {\n  // ...\n  if(const auto redundant_edge_removal = ctx->event_dag.RemoveRedundantEdges(); !redundant_edge_removal) {",
    "reads": [
     [
      "RETRIEVE jobs",
@@ -4609,24 +4969,6 @@ window.EXERCISE = {
      "arrows",
      "11 (unchanged)"
     ]
-   ],
-   "tables": [
-    {
-     "table": "state.last_event_by_agv",
-     "clear": true
-    },
-    {
-     "table": "state.last_agv_by_node",
-     "clear": true
-    },
-    {
-     "table": "state.last_move_to_tray_event_by_agv",
-     "clear": true
-    },
-    {
-     "table": "pending_events",
-     "clear": true
-    }
    ]
   },
   {
@@ -4636,8 +4978,8 @@ window.EXERCISE = {
     "fn": "Scheduler::Plan",
     "file": "src/planner/scheduler/src/scheduler.cpp"
    },
-   "text": "<p><code>ValidateEventSequence</code> replays the events to catch bad orders before motion planning. <code>PlanMotions</code> then gives each event its timing and trajectory, and <code>BuildActionGraph</code> builds the action DAG, a different graph, from these twelve events and eleven arrows. The exercise ends here.</p>",
-   "code": "  if(const auto sanity_check = ValidateEventSequence(ctx); !sanity_check) {\n  // ...\n  const auto planned_timeline_or = PlanMotions(ctx);\n  // ...\n  auto action_graph = BuildActionGraph(ctx, planned_timeline);",
+   "text": "<p><code>ValidateEventSequence</code> replays the events to catch bad orders before motion planning. <code>PlanMotions</code> then gives each event its timing and trajectory, and <code>BuildActionGraph</code> builds the action DAG, a different graph, from these twelve events and eleven arrows. The first two are free functions (<code>validation.cpp</code>, <code>motion_planning.cpp</code>); <code>BuildActionGraph</code> is still a <code>Scheduler</code> member. The exercise ends here.</p>",
+   "code": "  if(const auto event_sequence_validation = ValidateEventSequence(services_, *ctx);\n      !event_sequence_validation) {\n  // ...\n  const auto planned_timeline_or = PlanMotions(services_, *ctx, is_cost_audit_enabled_, logger_);\n  // ...\n  auto action_graph = BuildActionGraph(ctx, planned_timeline);",
    "reads": [
     [
      "ctx.event_dag",

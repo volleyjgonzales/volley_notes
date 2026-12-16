@@ -5,8 +5,8 @@ step shows the DAG so far (every event as a card with all its fields), the funct
 its code, what it reads and what it writes, the garage as that stage's `working_state` sees it, and the side
 tables that carry information between steps (`first_event_by_tray`, `last_event_by_agv`, ...). The reader is
 the engineer the Scheduler Engineering Guide is written for; the page goes with tab 04 ("How the DAG grows
-during `Plan()`") and tab 05 (task planning), which link to it. It describes volley `main` at `86310aafb`
-(2026-12-03), the same commit as the guide.
+during `Plan()`") and tab 05 (task planning), which link to it. It describes volley `main` at `067f83ae5`
+(2026-12-16), the same commit as the guide.
 
 The plan the page was built from, with the full trace and the full data contract, is
 [`../../docs_plan/EXERCISE-EVENT-DAG.md`](../../docs_plan/EXERCISE-EVENT-DAG.md).
@@ -22,8 +22,9 @@ assignment), so the page can compare its own result with what the code produced 
 The test builds its one event by hand. The page starts one step earlier, with the job that produces that event:
 a MOVE_TRAY job for tray 13 to 2068 at heading 0, with `allow_reciprocal` false. The page then goes through five
 stages: the request, job expansion, tray assignment (two blocker moves and the root move), AGV assignment (two
-AGVs, nine AGV events, the redundant edges removed) and what `Plan()` does after the stages. It ends before
-motion planning.
+AGVs, nine AGV events, the redundant edges removed) and what `Plan()` does after the stages. Each of the two
+assignment stages works on a copy of the DAG that `Plan()` then stores in its context. It ends before motion
+planning, after 76 steps.
 
 ## What is recorded, read from the code, or inferred
 
@@ -32,7 +33,7 @@ Every statement on the page is one of three kinds, kept apart:
 | Kind | What it covers | Where it comes from |
 |---|---|---|
 | Recorded | The events, the edges and `first_event_by_tray` after each stage | The test's scenario recordings (`test/scenarios/task_planning/tray_assignment/` and `.../agv_assignment/ResolvesManyBlockersThenAssignsAgvs.yaml`) |
-| From the code | The order of the calls and what each call does | Reading the code at `86310aafb` |
+| From the code | The order of the calls and what each call does | Reading the code at `067f83ae5` |
 | Inferred | Anything that depends on a search result the recordings do not show, such as an AGV's route or the order inside the parking search | Reasoning from the code; every such step carries an `inferred` note, shown in its own style |
 
 Job expansion is not recorded at all (the test starts after it), so its steps come from the code only, and the
@@ -61,7 +62,8 @@ every step is shown.
 `steps.js` is one statement, `window.EXERCISE = { ... };`, JSON-compatible. `meta` holds the title, the intro,
 the commit and the test; `job` the job card; `stages` the five stages; `nodes` every event that will ever
 exist, with its fixed grid position, its fields and the `to_string` pattern of the recording; `tables` the side
-tables; `map` the garage to scale and the initial positions of its tokens (below). Each entry of `steps` names its stage, a title, the
+tables (`id`, `scope`, `note`, and an optional `label` shown instead of the id, for two tables of the same
+name in different stages); `map` the garage to scale and the initial positions of its tokens (below). Each entry of `steps` names its stage, a title, the
 function and file, up to 90 words of text, optional verbatim code (12 lines at most), what it reads and writes,
 and what it changes: `dag` (nodes and edges added, fields set, edges marked redundant or removed, repeated
 `AddDependency` calls), `tables`, `map`, an optional `inferred` sentence and an optional `check`. The state at a
@@ -133,21 +135,42 @@ The URL hash holds the step (`#step-17`). `?fixture` loads `steps.fixture.js` in
 
 ## When `main` moves
 
-The page is checked against `86310aafb` (2026-12-03). After the guide moves to a newer commit, re-read the
-diff of these sources and update the steps they affect, then `meta.checked`:
+The page is checked against `067f83ae5` (2026-12-16; before that `b9654263d`, 2026-12-14, `8fa0cf517`,
+2026-12-08, and `86310aafb`, 2026-12-03). After the guide moves to a newer commit, re-read the diff of these
+sources and update the steps they affect, then `meta.checked` and the commit in `map.caption`:
 
-- `planner/scheduler/src/scheduler.cpp` (`Plan`, `ExpandJob`) and `src/job_expansion.cpp`
-  (`ExpandReparkTrayJob`, `CheckReparkDestination`, `OrderAfterBayAndChargerEvents`);
+- `planner/scheduler/src/scheduler.cpp` (`Plan`) and `src/task_planning/job_expansion/job_expansion.cpp`
+  (`ExpandJob`, `ExpandJobInto`, `ExpandReparkTrayJob`, `CheckReparkDestination`,
+  `OrderAfterBayAndChargerEvents`, `CheckRetrievedTraysCanBeReparked`), all free functions in
+  `volley::scheduler::task_planning`;
 - `include/scheduler/plan_context.hpp` (`AddChainedEvent`, `ChainAfterLastEntityEvent`,
   `OrderAfterJobLeafEvents`);
-- `src/tray_assignment.cpp` (`AssignTrays`, `TrayDagWriter`, `ChainTrayEvent`) and
-  `src/task_planning/tray_assignment/` (`root_path.cpp`, `blocking_trays.cpp`);
-- `src/agv_assignment.cpp` and `src/move_events.cpp`;
+- `src/task_planning/tray_assignment/`, free functions in `volley::scheduler::task_planning::tray_assignment`:
+  `tray_assignment.cpp` (`MakeInput`, `AssignTrays`, `StoreAssignedPlan`, and the file-local `CopyInputPlan`,
+  `TrayAssignmentState`, `TrayDagWriter`, `ChainTrayEvent`, `SortEventsByVertex`, `ValidateAssignedPlan`),
+  `root_path.cpp` (`PlanRootMove`, `FindRootTrayPath`, `PlanRootPathClearing`), `blocking_trays.cpp`
+  (`FindTrayParkingPlan`), and the header `include/scheduler/task_planning/tray_assignment/tray_assignment.hpp`
+  (`Input`, `AssignedPlan`);
+- `src/task_planning/agv_assignment/`, all free functions in `volley::scheduler::task_planning::agv_assignment`:
+  `agv_assignment.cpp` (`MakeInput`, `AssignAgvs`, `CopyInputPlan`, `MakeAgvAssignmentState`,
+  `AssignReadyTrayMoves`, `AssignMatchedTrayMoves`, `AssignAgvToTrayMove`, `AddAgvPickupMove`,
+  `AddAgvLiftChange`, `ChainAgvEvent`, `OrderArrivalAfterPriorOccupant`, `OrderAssignedEvents`,
+  `StoreAssignedPlan`), `costs.cpp` (`ChoosePickupPose`, `ComputeAgvAssignmentCost`,
+  `ComputeTrayCarryDuration`), `matching.cpp` (`MatchReadyTrayMoves`, `BuildAgvOrderDag`),
+  `move_ordering.cpp` (`OrderPickupAfterBlockingTrays`, `OrderAgvMovesAfterBlockingAgvs`,
+  `OrderTransitionsAroundAgvLifts`), `bottleneck_assignment.cpp` (`SolveBottleneckAssignment`), and the headers
+  `include/scheduler/task_planning/agv_assignment/agv_assignment.hpp` (`Input`, `AssignedPlan`) and
+  `assignment_state.hpp`;
+- `src/move_events.cpp` and `src/travel_duration.cpp` (`ComputeTravelDuration`);
+- `src/validation.cpp` (`ValidateEventSequence`) and `src/motion_planning.cpp` (`PlanMotions`), which the last
+  step names;
 - `planner/planner_core/include/planner_core/schedule_events.hpp` and `event_dag.hpp`;
 - `common_ros/include/common_ros/garage_occupancy_checker.hpp`;
 - the test, its two scenario recordings, its initial state
-  (`test/scenarios/initial_states/275_sunrise_b/two_agvs_eight_empty_trays_tray_13_at_p2150.yaml`) and the
-  layout `src/config/site_config/layouts/275_sunrise_b.yaml`.
+  (`test/scenarios/initial_states/275_sunrise_b/two_agvs_eight_empty_trays_tray_13_at_p2150.yaml`), the test
+  helpers that run each assignment stage and store its plan (`test/include/scheduler/test/task_planning/`
+  `tray_assignment.hpp` and `agv_assignment.hpp`: the recordings are the context after `StoreAssignedPlan`) and
+  the layout `src/config/site_config/layouts/275_sunrise_b.yaml`.
 
 If a recording changed, copy its events, edges and `first_event_by_tray` into the matching `check` and run
 `node check.js`: a mismatch names the step and lists both sides. Code excerpts are verbatim, so re-copy any

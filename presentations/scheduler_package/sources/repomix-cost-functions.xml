@@ -188,7 +188,7 @@ struct MotionCostParams {
 // The speed and acceleration limits of a motion mode: the lowest of its speed, its loaded speed when loaded,
 // and its restricted speed on a restricted edge. A VRC ride has one speed.
 VelocityLimits VelocityLimitsFor(const MotionCostParams& params, volley::TransitionType type,
-    bool is_agv_loaded, bool is_restricted_edge = false);
+    bool is_agv_carrying_tray, bool is_restricted_edge = false);
 
 // Maps a graph Transition (length + type) to a Trapezoid-profile duration.
 //
@@ -202,20 +202,20 @@ public:
 
   const MotionCostParams& Params() const { return params_; }
 
-  SecondsF Duration(const volley::Transition& transition, bool is_agv_loaded = false,
+  SecondsF Duration(const volley::Transition& transition, bool is_agv_carrying_tray = false,
       bool is_restricted_edge = false) const;
   SecondsF Duration(const volley::Transition& transition, CostVector& audit, std::string label,
-      bool is_agv_loaded = false, bool is_restricted_edge = false) const;
+      bool is_agv_carrying_tray = false, bool is_restricted_edge = false) const;
 
   /// @return One Trapezoid over the run's total_length, assuming no edge is restricted.
   /// Use RunEdgeEndTimes when edges have different speed limits.
-  SecondsF Duration(const MotionRun& run, bool is_agv_loaded = false) const;
+  SecondsF Duration(const MotionRun& run, bool is_agv_carrying_tray = false) const;
 
   /// @param entry_speed Speed entering the first edge; 0 when the run starts from rest.
   /// @return Elapsed time at the end of each edge of a run driven without stopping, each edge
   /// at its own speed limit. The last entry is the run's duration.
   std::vector<SecondsF> RunEdgeEndTimes(volley::TransitionType type, std::span<const RunEdge> edges,
-      bool is_agv_loaded = false, float entry_speed = 0.0f) const;
+      bool is_agv_carrying_tray = false, float entry_speed = 0.0f) const;
 
   /// @return True when driving @p curr after @p prev turns the wheels between locomote and
   ///   strafe/rotate. Strafe <-> rotate (about 5 degrees) and VRC rides don't count.
@@ -229,7 +229,7 @@ public:
 
   // Returns the speed/accel pair driving Trapezoid math for the given transition type.
   VelocityLimits VelocityLimitsFor(
-      volley::TransitionType type, bool is_agv_loaded = false, bool is_restricted_edge = false) const;
+      volley::TransitionType type, bool is_agv_carrying_tray = false, bool is_restricted_edge = false) const;
 
   // Pushes a fixed-duration event into the audit and returns it. Used for non-graph events
   // (lift up/down, bay door open/close, VECS transition) so they show up in the audit alongside
@@ -264,21 +264,22 @@ namespace volley::cost {
 // poses[0] is the run's start; poses.back() is its end. For a run of N edges
 // poses.size() == N + 1.
 struct MotionRun {
-  std::vector<GaragePoseMsg> poses;
+  std::vector<interfaces::msg::GaragePose> poses;
   volley::TransitionType type = volley::TransitionType::LOCOMOTE;
   double total_length = 0.0;  // [m] for linear, [rad] for rotation
 };
 
 // Whether the edge `middle` -> `next` carries on the run of the edge `previous` -> `middle` without a stop,
 // both edges being of `type`. Throws std::invalid_argument for a linear move whose node is not in the layout.
-bool ContinuesRun(const volley::GarageGraph& graph, const GaragePoseMsg& previous,
-    const GaragePoseMsg& middle, const GaragePoseMsg& next, volley::TransitionType type);
+bool ContinuesRun(const volley::GarageGraph& graph, const interfaces::msg::GaragePose& previous,
+    const interfaces::msg::GaragePose& middle, const interfaces::msg::GaragePose& next,
+    volley::TransitionType type);
 
 // Walk a pose path and group consecutive edges into MotionRuns. The path must
 // have at least 2 poses and every consecutive pair must correspond to a graph
 // edge with a known Transition. Throws std::invalid_argument otherwise.
 std::vector<MotionRun> CoalesceMotionRuns(
-    const std::vector<GaragePoseMsg>& pose_path, const volley::GarageGraph& graph);
+    const std::vector<interfaces::msg::GaragePose>& pose_path, const volley::GarageGraph& graph);
 
 }  // namespace volley::cost
 </file>
@@ -415,35 +416,35 @@ std::vector<float> SegmentEndTimes(std::span<const SpeedLimitedSegment> segments
 namespace volley::cost {
 
 SecondsF MotionCostModel::Duration(
-    const volley::Transition& transition, bool is_agv_loaded, bool is_restricted_edge) const {
-  const auto limits = VelocityLimitsFor(transition.type, is_agv_loaded, is_restricted_edge);
+    const volley::Transition& transition, bool is_agv_carrying_tray, bool is_restricted_edge) const {
+  const auto limits = VelocityLimitsFor(transition.type, is_agv_carrying_tray, is_restricted_edge);
   return TrapezoidDuration(static_cast<float>(transition.length), limits.speed, limits.accel);
 }
 
 SecondsF MotionCostModel::Duration(const volley::Transition& transition, CostVector& audit, std::string label,
-    bool is_agv_loaded, bool is_restricted_edge) const {
-  auto d = Duration(transition, is_agv_loaded, is_restricted_edge);
+    bool is_agv_carrying_tray, bool is_restricted_edge) const {
+  auto d = Duration(transition, is_agv_carrying_tray, is_restricted_edge);
   audit.push({d, std::move(label)});
   return d;
 }
 
-SecondsF MotionCostModel::Duration(const MotionRun& run, bool is_agv_loaded) const {
+SecondsF MotionCostModel::Duration(const MotionRun& run, bool is_agv_carrying_tray) const {
   // Reuse the Transition overload by constructing a synthetic Transition that
   // represents the whole run's length and type. The Trapezoid math then folds
   // N edges into a single accel/cruise/decel curve.
-  return Duration(volley::Transition {run.total_length, run.type}, is_agv_loaded);
+  return Duration(volley::Transition {run.total_length, run.type}, is_agv_carrying_tray);
 }
 
 std::vector<SecondsF> MotionCostModel::RunEdgeEndTimes(volley::TransitionType type,
-    std::span<const RunEdge> edges, bool is_agv_loaded, float entry_speed) const {
+    std::span<const RunEdge> edges, bool is_agv_carrying_tray, float entry_speed) const {
   std::vector<SpeedLimitedSegment> segments;
   segments.reserve(edges.size());
   for(const auto& edge : edges) {
     segments.push_back({.length = static_cast<float>(edge.length),
-        .vmax = VelocityLimitsFor(type, is_agv_loaded, edge.is_restricted).speed});
+        .vmax = VelocityLimitsFor(type, is_agv_carrying_tray, edge.is_restricted).speed});
   }
   // Acceleration doesn't depend on load or restriction.
-  const float accel = VelocityLimitsFor(type, is_agv_loaded).accel;
+  const float accel = VelocityLimitsFor(type, is_agv_carrying_tray).accel;
   std::vector<SecondsF> end_times;
   end_times.reserve(edges.size());
   for(const float t : SegmentEndTimes(segments, accel, entry_speed)) {
@@ -453,12 +454,12 @@ std::vector<SecondsF> MotionCostModel::RunEdgeEndTimes(volley::TransitionType ty
 }
 
 VelocityLimits MotionCostModel::VelocityLimitsFor(
-    volley::TransitionType type, bool is_agv_loaded, bool is_restricted_edge) const {
-  return cost::VelocityLimitsFor(params_, type, is_agv_loaded, is_restricted_edge);
+    volley::TransitionType type, bool is_agv_carrying_tray, bool is_restricted_edge) const {
+  return cost::VelocityLimitsFor(params_, type, is_agv_carrying_tray, is_restricted_edge);
 }
 
 VelocityLimits VelocityLimitsFor(const MotionCostParams& params, volley::TransitionType type,
-    bool is_agv_loaded, bool is_restricted_edge) {
+    bool is_agv_carrying_tray, bool is_restricted_edge) {
   const VelocityLimits* mode = nullptr;
   switch(type) {
   case volley::TransitionType::LOCOMOTE:
@@ -479,7 +480,7 @@ VelocityLimits VelocityLimitsFor(const MotionCostParams& params, volley::Transit
 
   // Use the smallest applicable limit, as agvhito's MakeOrderEdge does.
   float speed = mode->speed;
-  if(is_agv_loaded) {
+  if(is_agv_carrying_tray) {
     speed = std::min(speed, mode->loaded_speed);
   }
   if(is_restricted_edge) {
@@ -529,6 +530,8 @@ SecondsF MotionCostModel::Event(SecondsF duration, CostVector& audit, std::strin
 namespace volley::cost {
 
 namespace {
+
+using GaragePoseMsg = interfaces::msg::GaragePose;
 
 // Displacement vector between two layout nodes referenced by a GaragePose.
 Eigen::Vector2d Displacement(

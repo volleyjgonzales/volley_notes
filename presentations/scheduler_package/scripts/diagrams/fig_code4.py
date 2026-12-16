@@ -295,60 +295,70 @@ def bay_logic():
 
 
 # --------------------------------------------------------------------------------------
-# 34 — coupling matrix for the two algorithms (doc 02)
+# 34 — coupling matrix for the tray assignment stage (tab 11)
 # --------------------------------------------------------------------------------------
 
-TRAY_FILE = "src/tray_assignment.cpp"
-AGV_FILE = "src/agv_assignment.cpp"
-COLS = [("layout_", "layout_", "member"), ("graph", "motion_graph_", "member"),
-        ("table", "collision_table_", "member"), ("cost_", "cost_model_", "member"), ("log", "logger_", "member"),
-        ("svc", "services_", "member"),
-        ("dag", "event_dag", "ctx"), ("init", "initial_state", "ctx"), ("first", "first_event_by_tray", "ctx"),
-        ("mask", "FindKeepOutMask|keep_out_masks", "ctx"),
+TRAY_FILE = "src/task_planning/tray_assignment/tray_assignment.cpp"
+# Since SW2-484 (PR #1153) the stage is a file of the tray_assignment module: AssignTrays reads the garage services, a
+# const Input and a logger, and returns an AssignedPlan. No Scheduler member is left to use, so the columns are the
+# services, the Input fields and the plan context. AGV assignment (SW2-1205) has the same shape and is not drawn.
+COLS = [("layout", r"services\.layout", "svc"), ("graph", r"services\.motion_graph", "svc"),
+        ("table", r"services\.collision_table", "svc"), ("cost", r"services\.cost_model", "svc"),
+        ("svc", r"services", "svc"), ("log", r"logger", "svc"),
+        ("dag", "event_dag", "in"), ("init", "initial_state", "in"), ("first", "first_event_by_tray", "in"),
+        ("evict", "agv_evictions", "in"), ("last", "last_event_by_entity", "in"),
+        ("unev", "unevictable_agvs", "in"), ("mask", "keep_out_masks", "in"), ("ctx", "ctx", "ctx"),
         ("Tray", "tray_path_search::FindPath|tray_path_search::FindPathToOpenSpace|tray_path_search::FindNearestEmptyTray",
          "ext"), ("Mask", "BuildTraversabilityMasks?", "ext"),
-        ("Path", "FindPosePath", "ext"), ("BA", "BottleneckAssignment", "ext")]
+        ("Path", "FindPosePath", "ext")]
+SHARED_NAMES = {"CopyInputPlan", "MakeInput", "StoreAssignedPlan", "AddChainedEvent"}  # also in agv_assignment.cpp
 
 
-def _stage_rows(path: str, entry: str) -> list[str]:
-    """Functions defined in one stage file: the entry point, then the others in file order (the stage files list
-    what the entry point calls in call order, after the file-local helpers)."""
-    fns = [f.name.split("::")[-1] for f in sorted(snapshot.functions().values(), key=lambda f: f.line)
-           if f.path == path]
-    return [entry] + [f for f in fns if f != entry]
+def _file_functions(path: str):
+    src = snapshot.source_files()[path]
+    clean = snapshot.blank_comments(src)
+    return [(f.name.split("::")[-1], clean[f.start:f.end]) for f in snapshot._scan(path, src)]
 
 
-@figure("34_coupling_matrix", "What the two algorithms touch", DOC2)
+@figure("34_coupling_matrix", "What the tray assignment stage touches", DOC2)
 def coupling_matrix():
-    d = Doc("34_coupling_matrix", "What AssignTrays and AssignAgvs touch",
-            "Matrix of Scheduler members, PlanContext fields and external functions used by each function in "
-            "tray_assignment.cpp and agv_assignment.cpp, plus callers outside those files. Computed from the snapshot.")
-    bodies = scheduler_method_bodies()
-    tray_rows, agv_rows = _stage_rows(TRAY_FILE, "AssignTrays"), _stage_rows(AGV_FILE, "AssignAgvs")
-    tree = set(tray_rows) | set(agv_rows)
-    members = {f.name.split("::")[-1] for f in snapshot.functions().values() if f.name.startswith("Scheduler::")}
-    names = list(bodies)
+    d = Doc("34_coupling_matrix", "What AssignTrays and its helpers touch",
+            "Matrix of the garage services, Input fields, plan-context uses and external functions used by each "
+            "function in the tray assignment stage file, plus callers outside that file. Computed from the snapshot.")
+    fns = _file_functions(TRAY_FILE)
+    bodies = dict(fns)
+    tray_rows = ["AssignTrays"] + [n for n, _ in fns if n != "AssignTrays"]
+    exported = {"AssignTrays", "MakeInput", "StoreAssignedPlan"}
+    others = []
+    for path, src in snapshot.source_files().items():
+        if path == TRAY_FILE or not (path.startswith("src/") and path.endswith(".cpp")):
+            continue
+        clean = snapshot.blank_comments(src)
+        for f in snapshot._scan(path, src):
+            others.append((f.name.split("::")[-1], clean[f.start:f.end]))
 
     def uses(name, token):
         return re.search(r"\b(?:" + token + r")\b", bodies.get(name, "")) is not None
 
     def outside_callers(name):
-        return [other for other in names
-                if other not in tree and other != name and re.search(r"\b" + name + r"\(", bodies[other])]
+        pat = (r"tray_assignment::" + name + r"\(") if name in SHARED_NAMES else (r"\b" + name + r"\(")
+        return sorted({other for other, body in others if re.search(pat, body)})
 
-    name_w = 300
-    cw = 50
-    TW = 1240
+    name_w = 330
+    cw = 44
+    TW = 1300
     callers_w = TW - name_w - cw * len(COLS)
     rh = 26
-    groups = [("Scheduler members", "member", T.sky), ("PlanContext", "ctx", T.green), ("other packages", "ext", T.violet)]
+    groups = [("GarageServices, logger", "svc", T.sky), ("Input fields", "in", T.green), ("", "ctx", T.teal),
+              ("other packages", "ext", T.violet)]
     x = name_w
     for gname, gkey, gcol in groups:
         n = sum(1 for c in COLS if c[2] == gkey)
         d.rect(x + 2, 0, n * cw - 4, 22, rx=6, fill=T.tint(gcol, 0.16, T.bg), stroke=T.tint(gcol, 0.6, T.bg), sw=1)
-        d.text(x + n * cw / 2, 11, gname, size=11, weight=600, fill=gcol, anchor="middle")
+        if gname:
+            d.text(x + n * cw / 2, 11, gname, size=11, weight=600, fill=gcol, anchor="middle")
         x += n * cw
-    d.text(x + 10, 11, "also called from outside these files", size=11, weight=600, fill=T.amber)
+    d.text(x + 10, 11, "called from outside this file", size=11, weight=600, fill=T.amber)
     hy = 30
     for i, (short, _, kind) in enumerate(COLS):
         cx = name_w + i * cw + cw / 2
@@ -362,14 +372,13 @@ def coupling_matrix():
         for r, name in enumerate(rows):
             if r % 2 == 0:
                 d.rect(0, y - 3, TW, rh, rx=4, fill=T.tint(T.card, 0.6, T.bg), layer="bg")
-            entry = r == 0
-            is_member = name in members
-            label = name + "()" + ("" if is_member else "  (free)")
-            d.text(0 if entry else 14, y + 10, label, size=11.5, family="mono",
-                   weight=700 if entry else 400, fill=T.fg if entry else (T.fg2 if is_member else T.muted))
+            is_exported = name in exported
+            label = name + "()" + ("" if is_exported else "  (file-local)")
+            d.text(0 if r == 0 else 14, y + 10, label, size=11.5, family="mono",
+                   weight=700 if r == 0 else 400, fill=T.fg if r == 0 else (T.fg2 if is_exported else T.muted))
             for i, (short, tok, kind) in enumerate(COLS):
                 cx = name_w + i * cw + cw / 2
-                gcol = {"member": T.sky, "ctx": T.green, "ext": T.violet}[kind]
+                gcol = {"svc": T.sky, "in": T.green, "ctx": T.teal, "ext": T.violet}[kind]
                 if uses(name, tok):
                     d.circle(cx, y + 10, 6.5, fill=gcol)
                 else:
@@ -382,26 +391,24 @@ def coupling_matrix():
             y += rh
         y += 14
 
-    section("tray assignment: src/tray_assignment.cpp", tray_rows, TRAY)
-    section("AGV assignment: src/agv_assignment.cpp", agv_rows, AGV)
-    d.text(0, y + 4, "Column key: graph = motion_graph_, table = collision_table_, cost_ = cost_model_, log = logger_, "
-                     "svc = services_ (GarageServices), dag = event_dag, init = initial_state, first = first_event_by_tray, mask = FindKeepOutMask,",
-           size=11, fill=T.muted)
-    d.text(0, y + 20, "Tray = tray_path_search::FindPath / FindPathToOpenSpace / FindNearestEmptyTray, "
-                      "Mask = BuildTraversabilityMask(s), Path = FindPosePath "
-                      "(motion_planner), BA = BottleneckAssignment (task_planner). (free) = file-local function.",
-           size=11, fill=T.muted)
-    frame(d, title="What AssignTrays and AssignAgvs touch",
-          subtitle="Each row is a function defined in one of the two stage files, entry point first. Filled dots mark "
-                   "what its body names. The right column lists callers outside the two files: helpers that cannot "
-                   "simply move into a solver. Tray assignment's decisions are free functions of the tray_assignment "
-                   "module (SW2-1203) and are not rows.",
+    section("tray assignment: " + TRAY_FILE, tray_rows, TRAY)
+    d.text(0, y + 4, "Column key: layout, graph, table, cost = the four members of services (GarageServices); svc = "
+                     "services passed on whole; log = the caller's logger; dag ... mask = Input fields (input.x or the "
+                     "copied plan's field); ctx = the PlanContext,", size=11, fill=T.muted)
+    d.text(0, y + 20, "read only by MakeInput and written only by StoreAssignedPlan. Tray = tray_path_search::FindPath / "
+                      "FindPathToOpenSpace / FindNearestEmptyTray, Mask = BuildTraversabilityMask(s), Path = FindPosePath "
+                      "(motion_planner).", size=11, fill=T.muted)
+    frame(d, title="What AssignTrays and its helpers touch",
+          subtitle="Each row is a function defined in the stage file of the tray_assignment module, entry point first. "
+                   "Filled dots mark what its body names. No row uses a Scheduler member: since SW2-484 the stage reads "
+                   "the garage services, a const Input and a logger, and only StoreAssignedPlan writes the plan "
+                   "context. The right column lists callers outside the file.",
           badge_key="as-built",
-          legend=[("dot", T.sky, "Scheduler member"), ("dot", T.green, "PlanContext field or helper"),
-                  ("dot", T.violet, "function from another package")],
-          footnote="Generated by scripts/diagrams/fig_code4.py from sources/repomix-scheduler.xml (main at 86310aafb; "
+          legend=[("dot", T.sky, "garage services or logger"), ("dot", T.green, "Input field"),
+                  ("dot", T.teal, "PlanContext"), ("dot", T.violet, "function from another package")],
+          footnote="Generated by scripts/diagrams/fig_code4.py from sources/repomix-scheduler.xml (main at 067f83ae5; "
                    "comments blanked, text match on the function body). Indirect use through a callee is not counted "
-                   "on the caller's row; state passed in as TrayAssignmentState / AgvAssignmentState is not a column.")
+                   "on the caller's row; the TrayDagWriter members, defined inside the struct, are not rows.")
     return d
 
 
@@ -410,24 +417,34 @@ def coupling_matrix():
 # --------------------------------------------------------------------------------------
 
 ENTRY = [
-    ("Plan() + scenario file", ["Plan", "ExpectDeterministic"], T.sky),
-    ("tray assignment", ["AssignTrays", "ChooseEmptyTray", "FindTrayParkingPlan", "ApplyTrayMove",
+    ("Plan()", ["Plan", "ExpectDeterministic"], T.sky),
+    ("job expansion", ["ExpandJob", "Expand", "CheckRetrievedTraysCanBeReparked", "ClassifyBay", "ClassifyBays",
+                       "ComputeBayRebalancingActions", "CalculateDesiredBaySplit"], T.yellow),
+    ("tray assignment", ["AssignTrays", "AssignTraysAndStore", "TrayStoreAssignedPlan", "ChooseEmptyTray", "FindTrayParkingPlan", "ApplyTrayMove",
                          "ChooseTrayParkingPlan", "FindParkingPlanByEvictingAgvs", "PlanRootMove",
                          "PlanRootPathClearing", "CollectTraysBlockingPath", "ResolveDestinationHeading",
                          "ResolveTrayParkingPose", "GetPreferredRetrievalHeading", "BuildImmobileTrayMask",
                          "GetTrayCollisionId", "CollectTraysHeldInBays", "CollectTraysHeldInBaysExcept",
                          "ListTraysHeldInBays"], TRAY),
-    ("AGV assignment", ["AssignAgvs", "ComputeTravelDuration", "ComputeAgvPickupDuration",
-                        "ComputeAgvAssignmentCost"], AGV),
+    ("AGV assignment", ["AssignAgvs", "AssignAgvsAndStore", "StoreAssignedPlan", "MatchReadyTrayMoves",
+                        "SolveBottleneckAssignment", "ComputeAgvAssignmentCost", "ComputeTrayCarryDuration",
+                        "ChoosePickupPose", "OrderPickupAfterBlockingTrays", "OrderAgvMovesAfterBlockingAgvs",
+                        "OrderTransitionsAroundAgvLifts"], AGV),
     ("validation / motion / action graph", ["ValidateEventSequence", "PlanMotions", "BuildActionGraph"], T.violet),
-    ("utils, context & YAML", ["ValidateBaseState", "ClassifyBay", "ClassifyBays", "ComputeBayRebalancingActions",
-                               "CalculateDesiredBaySplit", "CountEmptyTrays", "IsParkingNode", "IsWaypointNode",
+    ("utils, context & YAML", ["ValidateBaseState", "CountEmptyTrays", "IsParkingNode", "IsWaypointNode",
+                               "MakeBayInboundPose", "GetBayRetrieveFloorOrError", "IsBayOdpAreaClear",
+                               "FindUnoccupiedChargersByTravelTime", "FindNearestUnoccupiedCharger",
+                               "ComputeTravelDuration",
                                "SetBayReadinessRatioCallback",
                                "ChainAfterLastEntityEvent", "YAML::Load"], T.teal),
 ]
-CALL_PAT = {"Plan": r"(?:scenarios::|[.>])Plan\(", "YAML::Load": r"\bYAML::Load\("}
-FOLDER_COL = {"jobs": T.sky, "stages": T.pink, "tray_assignment": T.amber, "utils": T.teal}
-GAP_CANDIDATES = ["ExpandJob", "OrderAgvMovesAfterBlockingAgvs", "OrderAllTransitionsAroundAgvLifts",
+CALL_PAT = {"Plan": r"(?:scenarios::|[.>])Plan\(", "YAML::Load": r"\bYAML::Load\(",
+            # both modules have a StoreAssignedPlan; the tests call it qualified
+            "TrayStoreAssignedPlan": r"\btray_assignment::StoreAssignedPlan\(",
+            "StoreAssignedPlan": r"\bagv_assignment::StoreAssignedPlan\("}
+FOLDER_COL = {"jobs": T.sky, "stages": T.pink, "job_expansion": T.yellow, "tray_assignment": T.amber,
+              "agv_assignment": T.green, "utils": T.teal}
+GAP_CANDIDATES = ["ExpandJob", "OrderAgvMovesAfterBlockingAgvs", "OrderTransitionsAroundAgvLifts", "MatchReadyTrayMoves",
                   "ValidateMoveDestinationAndPath", "InsertVrcActionsIntoDag"]
 
 
@@ -436,13 +453,33 @@ def _test_files() -> dict[str, str]:
             if p.startswith("test/src/") and p.endswith("_tests.cpp")}
 
 
+def _top_level_blocks(src):
+    """{name: text} for every top-level function defined in a test file (a line ending in "{" up to the next "}"
+    in column 0), so a test that calls a file-local helper is placed by what the helper calls."""
+    out = {}
+    for m in re.finditer(r"^[^\s#}][^\n;]*?\b(\w+)\([^;{]*\{\s*$", src, re.M):
+        end = re.search(r"^}", src[m.end():], re.M)
+        out.setdefault(m.group(1), src[m.start():m.end() + (end.end() if end else 0)])
+    return out
+
+
+def _expand_helpers(body, helpers, depth=2):
+    for _ in range(depth):
+        called = set(re.findall(r"\b(\w+)\(", body))
+        body += "".join(helpers[n] for n in sorted(called) if n in helpers and helpers[n] not in body)
+    return body
+
+
 def _tests():
     """[(path, suite, name, [entry indices it calls])] for every TEST in the snapshot's test/src/*/*_tests.cpp."""
     out = []
     for path, src in sorted(_test_files().items()):
+        helpers = {n: t for n, t in _top_level_blocks(src).items() if not t.startswith("TEST")}
         heads = [(m.start(), m.group(1), m.group(2)) for m in re.finditer(r"^TEST\((\w+),\s*(\w+)\)", src, re.M)]
         for i, (p, suite, name) in enumerate(heads):
             body = src[p:heads[i + 1][0] if i + 1 < len(heads) else len(src)]
+            close = re.search(r"^}", body, re.M)
+            body = _expand_helpers(body[:close.end()] if close else body, helpers)
             idx = [k for k, (_, fns, _) in enumerate(ENTRY)
                    if any(re.search(CALL_PAT.get(fn, r"\b" + fn + r"\("), body) for fn in fns)]
             out.append((path, suite, name, idx))
@@ -468,7 +505,7 @@ def test_map():
             "Every TEST in the scheduler package placed under the earliest pipeline stage it calls directly, grouped "
             "by test file and coloured by folder. Computed from the test sources.")
     tests = _tests()
-    W = 1120
+    W = 1400
     ncol = len(ENTRY)
     gap = 14
     cw = (W - (ncol - 1) * gap) / ncol
@@ -484,7 +521,7 @@ def test_map():
         d.rect(x, top, cw, 44, rx=8, fill=T.tint(col, 0.15, T.bg), stroke=col, sw=1.3)
         d.text(x + 12, top + 17, title, size=12, weight=600, fill=col)
         d.text(x + 12, top + 34, f"{n} tests", size=11, fill=T.muted)
-        if i < 3:
+        if i < 4:
             connect(d, [(x + cw, top + 22), (x + cw + gap, top + 22)], kind="flow", color=T.faint, size=6)
         y = top + 58
         for path, rows in sorted(cols[i].items(), key=lambda kv: (Path(kv[0]).parent.name, kv[0])):
@@ -516,21 +553,25 @@ def test_map():
     files = len(_test_files())
     nx = 1 * (cw + gap)
     ny = max(bottoms[1:]) + 10
-    note(d, nx, ny, 3 * cw + 2 * gap,
+    note(d, nx, ny, 4 * cw + 3 * gap,
          ("No test calls " + ", ".join(untested) + " directly; they run only inside larger tests. " if untested else "")
-         + "Each Plan() test loads test/scenarios/plan/<suite>/<Name>.yaml; each job file's Deterministic test plans "
-           "every scenario of its suite twice and compares the responses. Stage tests load "
-           "test/scenarios/task_planning/<stage>/. The tray assignment module tests call the module's free functions "
-           "on initial states alone, with no scenario file and no recording. A recorded output is compared only with "
-           "SCHEDULER_CHECK_RECORDINGS=1.", title="Gaps worth knowing", accent=T.amber)
+         + "Each Plan() test in test/src/jobs/ loads test/scenarios/plan/<suite>/<Name>.yaml; each job file's "
+           "Deterministic test plans every scenario of its suite twice and compares the responses. Stage tests load "
+           "test/scenarios/task_planning/<stage>/. The job expansion, tray assignment and AGV assignment module tests call the "
+           "modules' free functions on initial states alone, with no Scheduler, no scenario file and no recording. "
+           "A recorded output is compared only with SCHEDULER_CHECK_RECORDINGS=1.",
+         title="Gaps worth knowing", accent=T.amber)
     frame(d, title="Where the scheduler's tests enter the pipeline",
           subtitle=f"{len(tests)} TEST cases in {files} files (one gtest binary each), placed under the earliest stage "
-                   "each calls. \"+n\" means it also calls n later stages. Job-level behaviour is tested end to end "
-                   "through Plan() with one scenario file per test.",
+                   "each calls. \"+n\" means it also calls n later stages. A job's events and expansion failures are "
+                   "tested in the job expansion module; job-level behaviour end to end through Plan(), mostly with one "
+                   "scenario file per test.",
           badge_key="as-built",
           legend=[("fill", FOLDER_COL["jobs"], "test/src/jobs/"),
                   ("fill", FOLDER_COL["stages"], "test/src/stages/"),
+                  ("fill", FOLDER_COL["job_expansion"], "test/src/task_planning/job_expansion/"),
                   ("fill", FOLDER_COL["tray_assignment"], "test/src/task_planning/tray_assignment/"),
+                  ("fill", FOLDER_COL["agv_assignment"], "test/src/task_planning/agv_assignment/"),
                   ("fill", FOLDER_COL["utils"], "test/src/utils/")],
-          footnote="Generated from sources/repomix-scheduler.xml (main at 86310aafb) by scripts/diagrams/fig_code4.py.")
+          footnote="Generated from sources/repomix-scheduler.xml (main at 067f83ae5) by scripts/diagrams/fig_code4.py.")
     return d

@@ -833,6 +833,7 @@ geometry_msgs::msg::Pose operator*(const geometry_msgs::msg::Pose& p1, const geo
 #include <common_ros/ros_utils.hpp>
 #include <cstdint>
 #include <filesystem>
+#include <interfaces/msg/guid.hpp>
 #include <optional>
 #include <std_msgs/msg/color_rgba.hpp>
 
@@ -871,9 +872,9 @@ struct CarModel {
   std::filesystem::path windows_filename;
 };
 
-CarModel GetCarModelFromGuid(const GuidMsg& guid);
+CarModel GetCarModelFromGuid(const interfaces::msg::Guid& guid);
 
-std_msgs::msg::ColorRGBA GetColorFromGuid(const GuidMsg& guid);
+std_msgs::msg::ColorRGBA GetColorFromGuid(const interfaces::msg::Guid& guid);
 
 }  // namespace volley::vis
 </file>
@@ -1196,8 +1197,10 @@ visualization_msgs::msg::Marker AgvVisualizer::CreateAgvMarker(
 #include "vis/visualizer/bay_visualizer.hpp"
 
 #include <bay_interfaces/srv/patron_light_control.hpp>
+#include <geometry_msgs/msg/pose.hpp>
 #include <interfaces/msg/bay_state.hpp>
 #include <interfaces/msg/door_report.hpp>
+#include <interfaces/msg/garage_snapshot.hpp>
 #include <visualization_msgs/msg/marker.hpp>
 
 #include "vis/math.hpp"
@@ -1253,7 +1256,7 @@ std::vector<visualization_msgs::msg::Marker> BayVisualizer::CreateBayMarkers(
   geometry_msgs::msg::Pose bay_pose;
   bay_pose.position = Point(node.x, node.y, layout->GetFloorZForFloorId(node.floor).value_or(0));
   bay_pose.orientation = Quaternion(0.0, 0.0, bay_heading_deg * kDeg2Rad);
-  const bool is_blift = (node.type == GarageNodeMsg::TYPE_BLIFT);
+  const bool is_blift = (node.type == interfaces::msg::GarageNode::TYPE_BLIFT);
 
   // Overdrive plate. Slides linearly between its in (offset 0) and out
   // (offset kModelOriginOffsetM) positions while the bay's door state machines report any
@@ -2557,6 +2560,9 @@ geometry_msgs::msg::Pose operator*(const geometry_msgs::msg::Pose& p1, const geo
 namespace volley::vis {
 
 namespace {
+
+using GuidMsg = interfaces::msg::Guid;
+
 // Initializes a static random value once per process
 uint64_t GetProcessSalt() {
   static const uint64_t salt = std::random_device {}();
