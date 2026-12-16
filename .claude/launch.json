@@ -24,6 +24,18 @@
       "runtimeExecutable": "python3",
       "runtimeArgs": ["-m", "http.server", "8012", "--directory", "presentations/scheduler_package/exercises"],
       "port": 8012
+    },
+    {
+      "name": "agv-motors",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "8013", "--directory", "investigations/agv_servo_motors"],
+      "port": 8013
+    },
+    {
+      "name": "sipp-tutorial",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "8014", "--directory", "research/sipp_tutorial"],
+      "port": 8014
     }
   ]
 }
