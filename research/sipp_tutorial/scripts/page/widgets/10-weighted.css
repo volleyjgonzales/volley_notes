@@ -1,0 +1,15 @@
+[data-widget="weighted"] .wg-edge { stroke: var(--tape); stroke-width: 2; }
+[data-widget="weighted"] svg text.wg-d { font: 600 14px var(--mono); fill: var(--muted); }
+[data-widget="weighted"] .wg-node { fill: var(--card); stroke: var(--ink); stroke-width: 1.6; }
+[data-widget="weighted"] .wg-node.seen { fill: color-mix(in srgb, var(--primary) 16%, var(--card)); }
+[data-widget="weighted"] .wg-node.exp { fill: color-mix(in srgb, var(--accent) 18%, var(--card)); stroke: var(--accent); stroke-width: 3; }
+[data-widget="weighted"] svg text.wg-name { font: 700 16px var(--sans); fill: var(--ink); }
+[data-widget="weighted"] svg text.wg-h { font: 13px var(--mono); fill: var(--muted); }
+[data-widget="weighted"] svg text.wg-safe { font: 600 13px var(--mono); fill: var(--safe-line); }
+[data-widget="weighted"] .wg-go { stroke-width: 4; stroke-linecap: round; opacity: .85; }
+[data-widget="weighted"] .wg-go.ok { stroke: var(--green); }
+[data-widget="weighted"] .wg-go.no { stroke: var(--red); stroke-dasharray: 6 4; }
+[data-widget="weighted"] svg text.wg-mark { font-size: 13px; font-weight: 600; }
+[data-widget="weighted"] svg text.wg-mark.ok { fill: var(--green); }
+[data-widget="weighted"] svg text.wg-mark.no { fill: var(--red); }
+[data-widget="weighted"] .wg-no { color: var(--red); font-weight: 600; }

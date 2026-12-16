@@ -1,0 +1,19 @@
+/* Figure "sipp-search" (widgets/08-sipp-search.js): the grid and the space-time diagram side by side when there is room */
+@media (min-width: 700px) {
+  figure[data-widget="sipp-search"]:not(.fs) svg.ss-grid,
+  figure[data-widget="sipp-search"]:not(.fs) svg.ss-st { display: inline-block; vertical-align: top; width: calc(50% - 8px); max-width: none; }
+  figure[data-widget="sipp-search"]:not(.fs) svg.ss-grid { margin-right: 12px; }
+  figure[data-widget="sipp-search"]:not(.fs) svg.sv + svg.sv { margin-top: 0; }
+}
+[data-widget="sipp-search"] .ss-seen { fill: color-mix(in srgb, var(--primary) 16%, transparent); stroke: none; }
+[data-widget="sipp-search"] .ss-seen-dot { fill: var(--primary); opacity: .55; }
+[data-widget="sipp-search"] .ss-tablewrap { overflow-x: auto; }
+[data-widget="sipp-search"] .ss-open th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12.5px; padding: 4px 10px;
+  border-bottom: 1px solid var(--border); }
+[data-widget="sipp-search"] .ss-open td:first-child { color: var(--ink); }
+[data-widget="sipp-search"] .ss-open tr.ss-next td { background: var(--faint); }
+[data-widget="sipp-search"] .ss-tag { font: 600 11px var(--mono); border-radius: 999px; padding: 0 7px; margin-left: 4px; border: 1px solid; }
+[data-widget="sipp-search"] .ss-tag.new { color: var(--green); }
+[data-widget="sipp-search"] .ss-tag.improved { color: var(--accent); }
+[data-widget="sipp-search"] .ss-play[hidden] { display: none; }
+[data-widget="sipp-search"] .ss-play { border: 1px solid var(--border); border-radius: 10px; padding: 2px 12px; margin: 10px 0; }

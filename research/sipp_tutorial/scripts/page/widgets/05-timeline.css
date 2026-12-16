@@ -1,0 +1,10 @@
+/* Figure "timeline" (widgets/05-timeline.js) */
+[data-widget="timeline"] .tl-col { fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-dasharray: 5 3; }
+[data-widget="timeline"] .tl-cell { fill: none; stroke: var(--ink); stroke-width: 2.2; }
+[data-widget="timeline"] .tl-read { border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
+                                    padding: 8px 13px; margin: 10px 0; font-size: 14px; min-height: 7.5em; }
+[data-widget="timeline"] .tl-read p { margin: 3px 0; }
+[data-widget="timeline"] .tl-read .tl-big { font: 600 14.5px var(--mono); }
+[data-widget="timeline"] .tl-read .tl-change { color: var(--muted); }
+[data-widget="timeline"] .cal { font-family: 'Latin Modern Math', 'STIX Two Math', 'Cambria Math', 'TeX Gyre Termes Math', serif;
+                                font-style: normal; font-weight: 400; font-size: 1.05em; }

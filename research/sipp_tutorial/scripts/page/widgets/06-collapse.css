@@ -1,0 +1,19 @@
+/* Figure "collapse" (widgets/06-collapse.js) */
+[data-widget="collapse"] .co-node { fill: var(--muted); transition: transform .8s ease-in-out, opacity .25s ease .65s; }
+[data-widget="collapse"] .co-link { stroke: var(--muted); stroke-width: 1; opacity: .7; transition: opacity .4s; }
+[data-widget="collapse"] .co-node-big { fill: var(--card); stroke: var(--safe-line); stroke-width: 2.4; opacity: 0;
+                                        transition: opacity .3s ease; }
+[data-widget="collapse"].co-folded .co-node { opacity: 0; }
+[data-widget="collapse"].co-folded .co-link { opacity: 0; }
+[data-widget="collapse"].co-folded .co-node-big { opacity: 1; transition: opacity .35s ease .6s; }
+[data-widget="collapse"] .co-bar-time { fill: var(--tape); }
+[data-widget="collapse"] .co-bar-sipp { fill: var(--safe-line); }
+[data-widget="collapse"] .co-bar-time, [data-widget="collapse"] .co-bar-sipp { transition: width .2s; }
+[data-widget="collapse"] svg text.co-lab { font: 600 14px var(--sans); fill: var(--ink); }
+[data-widget="collapse"] svg text.co-lab2 { font-size: 11.5px; fill: var(--muted); }
+[data-widget="collapse"] svg text.co-val { font: 700 14px var(--mono); fill: var(--ink); }
+[data-widget="collapse"] svg text.co-axis { font-size: 12px; fill: var(--muted); }
+[data-widget="collapse"] .co-modes .btn { padding: 5px 12px; }
+@media (prefers-reduced-motion: reduce) {
+  [data-widget="collapse"] .co-node, [data-widget="collapse"] .co-node-big, [data-widget="collapse"] .co-link { transition: none; }
+}

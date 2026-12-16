@@ -1,0 +1,11 @@
+/* Figure "dominance" (widgets/09-dominance.js) */
+[data-widget="dominance"] .do-dot-e { fill: var(--primary); stroke: var(--card); stroke-width: 1.5; }
+[data-widget="dominance"] .do-dot-l { fill: var(--card); stroke: var(--strong); stroke-width: 2.4; }
+[data-widget="dominance"] svg text.do-tlab { font-size: 12px; font-weight: 600; fill: var(--strong); }
+[data-widget="dominance"] .do-table td { vertical-align: top; }
+[data-widget="dominance"] .do-table tr:first-child td { color: var(--muted); font-family: var(--sans); font-size: 13px; }
+[data-widget="dominance"] .do-table tr.do-lost td { background: color-mix(in srgb, var(--red) 10%, transparent); }
+[data-widget="dominance"] .do-table small { color: var(--muted); font-family: var(--sans); }
+[data-widget="dominance"] .do-no { color: var(--red); }
+[data-widget="dominance"] .do-yes { color: var(--green); }
+[data-widget="dominance"] .do-verdict { font-size: 14px; margin: 10px 0; }

@@ -1,0 +1,22 @@
+/* Figure "successors" (widgets/07-successors.js) */
+[data-widget="successors"] .sc-pick { fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-dasharray: 5 3; }
+[data-widget="successors"] .sc-ring, [data-widget="sipp-search"] .sc-ring { fill: none; stroke: var(--ink); stroke-width: 1.4; }
+[data-widget="successors"] .sc-tctl .row { grid-column: 1 / -1; margin: 2px 0 0; }
+[data-widget="successors"] .sc-tval { white-space: pre; }
+[data-widget="successors"] .sc-verdict { border: 1px solid var(--border); border-left: 4px solid var(--ink); border-radius: 0 10px 10px 0;
+  background: var(--bg); padding: 8px 12px; margin: 10px 0; font-size: 14.5px; min-height: 4.5em; }
+[data-widget="successors"] .sc-tablewrap { overflow-x: auto; margin: 8px 0; }
+[data-widget="successors"] .sc-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+[data-widget="successors"] .sc-table th { font-weight: 600; text-align: left; color: var(--muted); font-size: 12px; padding: 3px 7px;
+  border-bottom: 1px solid var(--border); vertical-align: bottom; }
+[data-widget="successors"] .sc-table td { padding: 3px 7px; border-bottom: 1px solid var(--faint); white-space: nowrap; font-family: var(--mono); font-size: 12.5px; }
+[data-widget="successors"] .sc-table tr.sc-group td { font-family: var(--sans); font-size: 13px; color: var(--ink); background: var(--faint); white-space: normal; }
+[data-widget="successors"] .sc-table tr.sc-row { cursor: pointer; }
+[data-widget="successors"] .sc-table tr.sc-row:hover td { background: var(--faint); }
+[data-widget="successors"] .sc-table tr.sc-row.sel td { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+[data-widget="successors"] .sc-table tr.sc-row.sel td:first-child { box-shadow: inset 3px 0 0 var(--ink); }
+[data-widget="successors"] .sc-table tr.ok .sc-res { color: var(--green); font-family: var(--sans); font-weight: 600; }
+[data-widget="successors"] .sc-table tr.no .sc-res { color: var(--red); font-family: var(--sans); font-weight: 600; }
+[data-widget="successors"] .sc-pickbtn { font: 600 12.5px var(--sans); color: var(--primary); background: none; border: 0; padding: 0;
+  cursor: pointer; text-align: left; white-space: nowrap; }
+[data-widget="successors"] .sc-pickbtn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }

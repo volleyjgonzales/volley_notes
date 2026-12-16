@@ -1,0 +1,9 @@
+/* Figure "state-count" (widgets/09-state-count.js) */
+[data-widget="state-count"] .sc-time { fill: var(--tape); }
+[data-widget="state-count"] .sc-sipp { fill: var(--safe-line); }
+[data-widget="state-count"] svg text.sc-lab { font-size: 13px; fill: var(--ink); }
+[data-widget="state-count"] svg text.sc-val { font: 700 13px var(--mono); fill: var(--ink); }
+[data-widget="state-count"] svg text.sc-group { font: 600 11.5px var(--sans); fill: var(--muted); letter-spacing: .05em; text-transform: uppercase; }
+[data-widget="state-count"] svg text.sc-axis { font-size: 12px; fill: var(--muted); }
+[data-widget="state-count"] .sc-info { font-size: 14px; }
+[data-widget="state-count"] .sc-info p { margin: 4px 0; }

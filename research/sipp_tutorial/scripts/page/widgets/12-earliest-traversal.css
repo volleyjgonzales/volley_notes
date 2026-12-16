@@ -1,0 +1,13 @@
+/* Figure "earliest-traversal" (widgets/12-earliest-traversal.js) */
+[data-widget="earliest-traversal"] .et-minor { opacity: .5; }
+[data-widget="earliest-traversal"] .et-move { fill: var(--primary); }
+[data-widget="earliest-traversal"] .et-move.old { opacity: .3; }
+[data-widget="earliest-traversal"] .et-move.done { fill: var(--primary); stroke: var(--card); stroke-width: 1.5; }
+[data-widget="earliest-traversal"] .et-found { fill: none; stroke: var(--window); stroke-width: 2.4; }
+[data-widget="earliest-traversal"] .et-wait { stroke: var(--primary); stroke-width: 2.4; stroke-dasharray: 4 3; }
+[data-widget="earliest-traversal"] svg text.et-small { fill: var(--muted); }
+[data-widget="earliest-traversal"] svg text.et-now { fill: var(--ink); font-weight: 600; }
+[data-widget="earliest-traversal"] .et-info { line-height: 1.5; }
+[data-widget="earliest-traversal"] svg text.sv-axis { font-size: 16px; }
+[data-widget="earliest-traversal"] svg text.sv-tick { font-size: 15px; }
+[data-widget="earliest-traversal"] svg text.et-small { font-size: 14px; }
