@@ -11,13 +11,9 @@ Working notes for the refactor, outside the volley repo and never committed ther
 | `SW2-1126_scenario_files/` | Sub-ticket SW2-1126, stage A (merged 2026-10-29, PR #1007): the scenario files and the viewer. Code notes and scenario selection. |
 | `SW2-1135_scheduler_renames/` | Stage 2, phase B2 (SW2-1135): the renames, then small code-quality clean-ups. Code notes and the stage-2 review. |
 | `SW2-1203_tray_assignment/` | SW2-1203: the tray_assignment module. Plan (draft for approval, 2026-11-23) and survey of main `e63b9195b`. |
-| `SW2-484_tray_assignment_plan/` | SW2-484: tray assignment returning its plan, then a thin solver seam. Plan (draft for review, 2026-12-10), surveyed on main `786acabfd`. |
+| `SW2-484_tray_assignment_plan/` | [SW2-484 plan](SW2-484_tray_assignment_plan/plan.md) for merged PR #1153 and the [reconciled SW2-1461 design](SW2-484_tray_assignment_plan/pr2_design_final.md). See the running log for later design changes. |
 | `scheduler_problem_formulation.md` | Draft for review (2026-11-08): the scheduler as a MAPD-with-precedence problem instance, solver-agnostic, with today's pipeline as solver #1. |
-| `ordered_plan_prototype/` | Proposed sub-ticket (2026-11-08): replace the event DAG with an ordered plan plus explicit prerequisites. Proposal. |
-| `action_dependency_graph/` | Background study: from CBS to the action dependency graph, with figures. |
-| `scheduler_package/` | Reference material on the scheduler package. |
+| [Action dependency graph](../../research/action_dependency_graph/README.md) | Background study from CBS to the action dependency graph, with figures. |
+| [Scheduler package](../../presentations/scheduler_package/README.md) | Scheduler study site and decks. |
 
-Each further sub-ticket of the epic gets a folder of its own next to `SW2-1126_scenario_files/`, with
-its code notes. Stage 2 (phase B2) is next: create the ticket from
-`SW2-1135_scheduler_renames/`; the branch `jmg/SW2-1135/scheduler-renames-and-cleanups` exists; start the session as
-`PROMPT.md`'s header says.
+Each sub-ticket keeps its code notes in its own folder. See the [running log](SW2-482_notes.md) for the latest work.

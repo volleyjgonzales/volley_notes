@@ -1,6 +1,6 @@
 **I would revise the plan before moving the AGV.** The example table already assigns one request another node’s accuracy sample. Both recording paths can also report the same held tape readings. Together, those problems could produce an apparently repeatable result for the wrong stop or the wrong chassis angle. The ruler check needs to move outside the vehicle’s swept area before the run.
 
-I stopped at 20 findings. Each was appended with its evidence and proposed change to the [review progress file](/home/jon-gonzales/repos/volley_notes/tickets/SW2-1457_rotation_node_skew/codex_test_plan_review_progress.md). I reviewed the shell commands from the text and used only local files. No garage commands, network access, or SSH were used.
+I stopped at 20 findings. Each was appended with its evidence and proposed change to the review progress file (`codex_test_plan_review_progress.md` in Git at `0224f88`). I reviewed the shell commands from the text and used only local files. No garage commands, network access, or SSH were used.
 
 ## Findings, ordered by impact
 

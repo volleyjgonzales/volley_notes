@@ -14,8 +14,8 @@ literature, as a fixed **problem instance** that any solver can read. Goals:
 - make solvers swappable behind one interface, today's pipeline being the first;
 - turn the recorded scenario files into a benchmark that any solver can be run against.
 
-This is complementary to `ordered_plan_prototype/`: that proposal simplifies the inside of
-today's solver; this one defines the boundary around it. Recommended order: boundary first.
+The companion ordered-plan proposal covers the internal event order of today's solver. Find it in Git at
+`0224f88:tickets/SW2-482_scheduler_core_refactor/ordered_plan_prototype/proposal.md`. The recommended sequence is to define the solver boundary first.
 
 ## 2. Why the event DAG is not the right interface
 
@@ -205,8 +205,8 @@ Request ──► Instance (§4)                          solver-independent
   `DeviceIn` goals. Its `Result{fills, new_moves, edges}` is bindings, added tasks and precedences.
   The formulation generalises it to the whole scheduler; SW2-484 can adopt the vocabulary without
   waiting for the rest.
-- **The ordered-plan proposal** (`ordered_plan_prototype/`) simplifies solver #1's inside and is
-  independent of this boundary.
+- **The ordered-plan proposal** (see section 1) describes an internal change to solver #1 that can
+  proceed independently of this boundary.
 - **Scenario files** (SW2-1126) already hold an initial state, a request and the expected output.
   With an instance format they become a benchmark for any solver: success, makespan, extra
   moves, planning time.

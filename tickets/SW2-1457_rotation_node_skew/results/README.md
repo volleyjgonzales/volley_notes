@@ -4,8 +4,7 @@
 recorded on hito17 at Pecos node 8. It works from disk. It makes no network requests, and a
 Content-Security-Policy tag in the page blocks them. Open it in any browser.
 
-The page is built from the `.binpb` logs by `../scripts/build_results_page.py`. The design is in
-`../results_page_design.md`.
+The page is built from the `.binpb` logs by `../scripts/build_results_page.py`.
 
 ## Building it
 
@@ -17,7 +16,7 @@ All runs listed in `runs.yaml`:
 UV_OFFLINE=1 uv run tickets/SW2-1457_rotation_node_skew/scripts/build_results_page.py
 ```
 
-Only some runs, as the design plan has it (a `.binpb` file or a folder holding one):
+To build a subset of runs, pass a `.binpb` file or its containing folder.
 
 ```bash
 UV_OFFLINE=1 uv run tickets/SW2-1457_rotation_node_skew/scripts/build_results_page.py tickets/SW2-1457_rotation_node_skew/logs/telemetry/hito17_set1 tickets/SW2-1457_rotation_node_skew/logs/telemetry/hito17_set2 tickets/SW2-1457_rotation_node_skew/logs/telemetry/hito17_min_rate_3 -o tickets/SW2-1457_rotation_node_skew/results/rotation_results.html

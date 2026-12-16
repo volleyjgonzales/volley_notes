@@ -118,5 +118,3 @@ python3 scripts/diagrams/build.py 13 15_   # only figures whose file name starts
 | `registry.py`, `build.py`, `viewer.py`, `lightmode.py` | figure registry, build entry point, offline gallery (figure order and numbers are read from `site/src/content/*.html`), light theme | |
 
 All modules are in `scripts/diagrams/`. File-name numbers are stable ids, not the figure numbers in the tabs; each tab numbers its own figures in reading order.
-
-The Matplotlib scripts from earlier versions are kept in `scripts/legacy/` for reference only; they are superseded and refer to Markdown documents that no longer exist, so do not run them.

@@ -1,5 +1,7 @@
 # SW2-482 notes (running log; not committed)
 
+Historical file references in this log include interim reviews, posted drafts, patches, prototype notes and pre-rebase snapshots. Use `git show <revision>:<repo-relative-path>` from the repository root. Revision `0224f88` contains these records. New pre-rebase snapshots are kept locally and ignored by Git.
+
 ## Status
 
 - **Layout of this folder:** see `README.md`; the sub-ticket's code notes,

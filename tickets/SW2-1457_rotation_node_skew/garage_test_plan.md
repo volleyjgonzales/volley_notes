@@ -784,6 +784,6 @@ ssh ops@central-comb-5675-pecos 'pgrep -af "[d]ocker logs -f"; docker exec $(doc
 |---|---|
 | `scripts/rosbag_rotation_table.py` | Table 1: one row per order with Volley's node accuracy sample, from the rosbag |
 | `scripts/mqtt_tap_table.py` | Table 2: one row per order with the body yaw through the rest, from the raw capture |
-| `codex_test_plan_review.md`, `codex_test_plan_review_progress.md`, `test_plan_review_prompt.md` | The review of the first draft, its saved findings, and the brief |
+| `codex_test_plan_review.md` | The review of the first draft |
 | `scripts/rosbag_read_topics.py`, `scripts/rosbag_yaw_trace.py` | The readers used on 2026-12-11 |
 | `rosbag/`, `deployed/hito16/` | The 2026-12-10 sample and hito16's config, for comparison |

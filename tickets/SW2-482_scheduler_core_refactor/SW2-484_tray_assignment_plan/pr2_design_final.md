@@ -1,6 +1,6 @@
 # Swappable algorithms in tray and AGV assignment: reconciled design (2026-12-12)
 
-Inputs: AGV matcher spike, three independent designs (Fable, Opus, Codex) and one cross-review round in which each attacked the others (`design_round3_*.md` in this folder). Nothing here is implemented or approved yet.
+Inputs: AGV matcher spike, three independent designs (Fable, Opus, Codex) and one cross-review round in which each attacked the others (the `design_round3_*.md` inputs are in Git at `0224f88`). This document records the 2026-12-12 proposal. See the [epic log](../SW2-482_notes.md) for the implementation and later decisions.
 
 ## Evidence
 - Per-round matcher is not a decision: 392 matching problems in the scheduler suite, bottleneck and minimum-sum agree on all; only 6 are 2x2 or larger.

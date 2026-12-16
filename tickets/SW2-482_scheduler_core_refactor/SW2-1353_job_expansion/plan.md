@@ -1,9 +1,7 @@
 # SW2-1353 plan: move job expansion into a job_expansion module
 
-Status: **implemented 2026-12-04, seven local commits, not pushed** (see SW2-482_notes.md for hashes). Approved by Jon on 2026-12-04, with my picks on D1-D4 (section 8). Revision 2: Codex
-review 1 folded in. Work runs on `jmg/SW2-1353/job-expansion-module`, one Opus 5.5 agent per commit. Surveyed on
-`origin/main` `10951d605` (SW2-1203 merged as `c5ea6cbbc..1a904c450`). Design background:
-`../job_expansion_free_functions/survey.md` (design (a)).
+Status: **merged 2026-12-08** in PR #1130 as `8fa0cf517`. Jon approved the plan on 2026-12-04. The implementation followed design (a) from the November 23 free-function survey, available in Git at
+`0224f88:tickets/SW2-482_scheduler_core_refactor/job_expansion_free_functions/survey.md`. See the [running log](../SW2-482_notes.md) for the merge and follow-up work.
 
 Branch after approval: `jmg/SW2-1353/job-expansion-module` from `origin/main`. PR title
 `[SW2-1353] Move job expansion into a job_expansion module`.

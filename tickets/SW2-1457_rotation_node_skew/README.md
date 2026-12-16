@@ -641,9 +641,5 @@ re-read; items marked *inferred* are predictions about the vehicle that need a t
   kept.
 - `scripts/rosbag_read_topics.py`, `scripts/rosbag_yaw_trace.py`: the two readers. They need ROS 2 and the Volley
   workspace; they were run inside the `volley:user-develop-local` image with the workspace mounted.
-- `review2_prompt.md`: the brief for the second review.
-- `codex_review2_progress.md`: the 21 findings the second review saved. There is no second report.
-
-- `codex_review.md`: the reviewer's full report.
-- `codex_review_progress.md`: the checkpoints the reviewer saved while working; the report covers the same ground.
-- `review_prompt.md`, `review_resume_prompt.md`: the briefs given to the reviewer.
+- `codex_review2_progress.md`: the 21 findings saved by the second review.
+- `codex_review.md`: the first review's full report.
