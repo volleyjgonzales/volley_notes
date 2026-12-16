@@ -1,0 +1,12 @@
+Plans **40 and 145 now plan**, producing 103 and 130 commands respectively. Plan **226 still fails** on `a3 2@90 → 366@90`. Tray 314 blocks the strafe `337@90 → 367@90`, and bay 1 closes the other short approach through landing 336.
+
+Your dependency trace was right. `AddAgvPickupMove` passed the unmasked path to `OrderPickupAfterBlockingTrays`. Its old `GetTrayOnNode` lookup found t108 at 125, then `AddDependency(blocking_tray_move, pickup_move)` made a1’s departure wait for t108’s first move. The same code gated a5’s departure on t207. The collision table confirms that both bare AGVs can slide under those trays. Masking the original obstacles returned the same routes, all at 90°. [agv_assignment.cpp](/tmp/claude-1000/-home-jon-gonzales-volley/08e6f031-0105-481e-907f-77c5b893ba7f/scratchpad/wt_lift_chain/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp:395) · [move_ordering.cpp](/tmp/claude-1000/-home-jon-gonzales-volley/08e6f031-0105-481e-907f-77c5b893ba7f/scratchpad/wt_lift_chain/src/planner/scheduler/src/task_planning/agv_assignment/move_ordering.cpp:240)
+
+- **40, a1** `126→125→122→148→147→146→145→144→120` (45.8 s).
+- **145, a5** `327→326→325→322→349→309→308→307→306→305→304→303→302` (69.3 s).
+
+The uncommitted patch prefers a route through the initial tray layout if it costs at most **1.5×** the unmasked route. On fallback it adds waits only for tray-leg collisions along the selected poses and edges. Both drains passed with the original AGV departure ordering, so I removed the long-detour ordering prototype.
+
+**Checks:** Zero build warnings and 332 scheduler GTests passed. The recordings check had seven existing mismatches and one new mismatch, `QueuedRetrievesWithAgvUnderEmptyTrayInBay`. It still plans, with 167 → 156 actions and a 895.6 → 905.9 s critical path. Pickups that can slide under a tray or take a comparable clear route can change action order, timing, and subsequent assignments.
+
+**If a drain regresses**, capture the pickup event ID, both `node@heading` paths and durations, the selected path, and each emitted tray dependency with the colliding pose or edge. For the failed trip, capture candidate departure IDs, standing and cleared durations, `WouldCreateCycle` and the existing DAG chain if rejected. Include the final event order, `SCRATCH lift chain` lines, and the SIPP failure with its expansion count.

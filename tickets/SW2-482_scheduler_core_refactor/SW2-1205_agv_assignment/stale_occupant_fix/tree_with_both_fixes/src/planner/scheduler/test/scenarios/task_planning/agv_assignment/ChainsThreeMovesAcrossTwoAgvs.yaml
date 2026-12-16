@@ -1,0 +1,47 @@
+test: AgvAssignment.ChainsThreeMovesAcrossTwoAgvs
+description: >-
+  Scenario: On 275_sunrise_b, AGV 8 waits at P2066 and AGV 1 stands under tray 1 in bay B2068;
+  tray 2 stands on waypoint W2069 and tray 3 at P2077. The test builds three chained moves: tray 2
+  from W2069 to W2064, then tray 1 from B2068 to P2067, then tray 2 from W2064 into B2068. Test:
+  The test runs AssignAgvs directly on that DAG. Expected: AGV 1 takes the first two moves
+  and AGV 8 the third, and the stage reports success.
+initial_state: 275_sunrise_b/two_agvs_three_empty_trays
+input:
+  dag:
+    events:
+      - "Task ID: 0 TRAY_MOVE Tray ID: 2 Dest: 2064@90 Agv ID: Unassigned #0"
+      - "Task ID: 1 TRAY_MOVE Tray ID: 1 Dest: 2067@90 Agv ID: Unassigned #0"
+      - "Task ID: 2 TRAY_MOVE Tray ID: 2 Dest: 2068@0 Agv ID: Unassigned #0"
+    edges:
+      - [0, 1]
+      - [1, 2]
+    first_event_by_tray: {}
+output:
+  dag:
+    events:
+      - "Task ID: 0 AGV_MOVE Agv ID: 1 Discrete Change: a1 Lower lift #0"
+      - "Task ID: 0 AGV_MOVE Agv ID: 1 Discrete Change: a1 Raise lift #0"
+      - "Task ID: 0 AGV_MOVE Agv ID: 1 Discrete Change: a1 |Src: 2068@0 |Dst: 2069@0 #0"
+      - "Task ID: 0 TRAY_MOVE Tray ID: 2 Dest: 2064@90 Agv ID: 1 #0"
+      - "Task ID: 1 AGV_MOVE Agv ID: 1 Discrete Change: a1 Lower lift #0"
+      - "Task ID: 1 AGV_MOVE Agv ID: 1 Discrete Change: a1 Raise lift #0"
+      - "Task ID: 1 AGV_MOVE Agv ID: 1 Discrete Change: a1 |Src: 2064@90 |Dst: 2068@0 #0"
+      - "Task ID: 1 TRAY_MOVE Tray ID: 1 Dest: 2067@90 Agv ID: 1 #0"
+      - "Task ID: 2 AGV_MOVE Agv ID: 8 Discrete Change: a8 Lower lift #0"
+      - "Task ID: 2 AGV_MOVE Agv ID: 8 Discrete Change: a8 Raise lift #0"
+      - "Task ID: 2 AGV_MOVE Agv ID: 8 Discrete Change: a8 |Src: 2066@90 |Dst: 2064@90 #0"
+      - "Task ID: 2 TRAY_MOVE Tray ID: 2 Dest: 2068@0 Agv ID: 8 #0"
+    edges:
+      - [0, 6]
+      - [1, 3]
+      - [2, 1]
+      - [3, 0]
+      - [5, 7]
+      - [6, 5]
+      - [6, 10]
+      - [7, 4]
+      - [7, 11]
+      - [9, 11]
+      - [10, 9]
+      - [11, 8]
+    first_event_by_tray: {}

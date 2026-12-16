@@ -1,0 +1,181 @@
+diff --git a/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/assignment_state.hpp b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/assignment_state.hpp
+index b735302ae..eae83712c 100644
+--- a/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/assignment_state.hpp
++++ b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/assignment_state.hpp
+@@ -25,13 +25,19 @@ struct AssignmentContext {
+   AssignmentContext& operator=(AssignmentContext&&) = delete;
+ };
+ 
++struct NodeOccupancy {
++  uint16_t agv_id = 0;
++  ScheduleEventSPtr departure = nullptr;
++};
++
+ struct AgvAssignmentState {
+   AssignedPlan plan;
+   EventDag pending_events;
+   DiscreteGarageState working_state;
+   std::unordered_map<uint16_t, ScheduleEventSPtr> last_event_by_agv = {};
+   std::unordered_map<uint16_t, ScheduleEventSPtr> last_pickup_move_by_agv = {};
+-  std::unordered_map<uint32_t, uint16_t> last_occupying_agv_by_node = {};
++  std::unordered_map<uint32_t, NodeOccupancy> last_occupancy_by_node = {};
++  std::unordered_map<uint16_t, uint32_t> occupied_node_by_agv = {};
+   std::unordered_map<uint16_t, motion_planner::Interval::Duration> busy_duration_by_agv = {};
+   std::unordered_map<ScheduleEventSPtr, motion_planner::Interval::Duration> earliest_start_by_event = {};
+   std::unordered_map<uint16_t, ScheduleEventSPtr> held_bay_transition_by_agv = {};
+diff --git a/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp b/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp
+index 71e20545e..81c5cdb1d 100644
+--- a/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp
++++ b/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp
+@@ -147,7 +147,9 @@ AssignedPlan CopyInputPlan(const Input& input) {
+   for(const auto agv_id : context.assignable_agv_ids) {
+     state.busy_duration_by_agv[agv_id] = motion_planner::Interval::Duration::zero();
+     state.assignable_agv_ids.insert(agv_id);
+-    state.last_occupying_agv_by_node[state.working_state.GetAgv(agv_id).value().pose.node_id] = agv_id;
++    const auto node_id = state.working_state.GetAgv(agv_id).value().pose.node_id;
++    state.last_occupancy_by_node[node_id] = {.agv_id = agv_id};
++    state.occupied_node_by_agv[agv_id] = node_id;
+   }
+   return state;
+ }
+@@ -174,21 +176,43 @@ void ChainAgvEvent(AgvAssignmentState& state, uint16_t agv_id, const ScheduleEve
+   }
+ }
+ 
++void RecordDepartureFromOccupiedNode(AgvAssignmentState& state, uint16_t agv_id, uint32_t destination_node_id,
++    const ScheduleEventSPtr& departure) {
++  const auto occupied_node_it = state.occupied_node_by_agv.find(agv_id);
++  if(occupied_node_it == state.occupied_node_by_agv.end() ||
++      occupied_node_it->second == destination_node_id) {
++    return;
++  }
++  const auto occupancy_it = state.last_occupancy_by_node.find(occupied_node_it->second);
++  if(occupancy_it != state.last_occupancy_by_node.end() && occupancy_it->second.agv_id == agv_id) {
++    occupancy_it->second.departure = departure;
++  }
++}
++
+ /// Fails if the prior occupant has no events, so the caller can pick another assignment.
+ [[nodiscard]] stdx::Result OrderArrivalAfterPriorOccupant(AgvAssignmentState& state,
+     uint32_t destination_node_id, uint16_t arriving_agv_id, const ScheduleEventSPtr& arrival) {
+-  const auto prior_agv_it = state.last_occupying_agv_by_node.find(destination_node_id);
+-  if(prior_agv_it != state.last_occupying_agv_by_node.end() && prior_agv_it->second != arriving_agv_id) {
+-    const auto prior_event_it = state.last_event_by_agv.find(prior_agv_it->second);
+-    if(prior_event_it == state.last_event_by_agv.end()) {
+-      // Nothing to gate the arrival on, and the dispatcher would reject the plan, so fail here and let
+-      // the caller pick another AGV or relocate the idle occupant.
+-      return stdx::Unexpected("a{} cannot arrive at node {}: a{} is idle there with no scheduled departure",
+-          arriving_agv_id, destination_node_id, prior_agv_it->second);
++  const auto prior_occupancy_it = state.last_occupancy_by_node.find(destination_node_id);
++  if(prior_occupancy_it != state.last_occupancy_by_node.end() &&
++      prior_occupancy_it->second.agv_id != arriving_agv_id) {
++    const auto& prior_occupancy = prior_occupancy_it->second;
++    if(prior_occupancy.departure != nullptr) {
++      state.plan.event_dag.AddDependency(prior_occupancy.departure, arrival);
++    }
++    else {
++      const auto prior_event_it = state.last_event_by_agv.find(prior_occupancy.agv_id);
++      if(prior_event_it == state.last_event_by_agv.end()) {
++        // Nothing to gate the arrival on, and the dispatcher would reject the plan, so fail here and let
++        // the caller pick another AGV or relocate the idle occupant.
++        return stdx::Unexpected("a{} cannot arrive at node {}: a{} is idle there with no scheduled departure",
++            arriving_agv_id, destination_node_id, prior_occupancy.agv_id);
++      }
++      state.plan.event_dag.AddDependency(prior_event_it->second, arrival);
+     }
+-    state.plan.event_dag.AddDependency(prior_event_it->second, arrival);
+   }
+-  state.last_occupying_agv_by_node[destination_node_id] = arriving_agv_id;
++  RecordDepartureFromOccupiedNode(state, arriving_agv_id, destination_node_id, arrival);
++  state.last_occupancy_by_node[destination_node_id] = {.agv_id = arriving_agv_id};
++  state.occupied_node_by_agv[arriving_agv_id] = destination_node_id;
+   return {};
+ }
+ 
+diff --git a/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_assignment_plan_tests.cpp b/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_assignment_plan_tests.cpp
+index 5d48ca345..3de74c142 100644
+--- a/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_assignment_plan_tests.cpp
++++ b/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_assignment_plan_tests.cpp
+@@ -226,4 +226,62 @@ TEST(AgvAssignmentPlan, FailsArrivingOnIdleOccupant) {
+   EXPECT_FALSE(tray_move->GetAgvId().has_value());
+ }
+ 
++TEST(AgvAssignmentPlan, OrdersArrivalAfterPriorOccupantsDeparture) {
++  auto ctx = LoadContext("275_sunrise_b/two_agvs_empty_tray_at_8");
++  const auto departure =
++      MakeAgvPoseMove(0, kAgv1, ConstructGaragePose(2102, 90), ConstructGaragePose(2101, 90));
++  const auto later_move =
++      MakeAgvPoseMove(0, kAgv1, ConstructGaragePose(2101, 90), ConstructGaragePose(2100, 90));
++  const auto tray_move = MakeTrayMove(0, kTray2, ConstructGaragePose(2134, 90));
++  const auto arrival =
++      MakeAgvPoseMove(0, kAgv2, ConstructGaragePose(2134, 90), ConstructGaragePose(2102, 90));
++  ctx.event_dag.AddEvent(departure);
++  ctx.event_dag.AddEvent(later_move);
++  ctx.event_dag.AddEvent(tray_move);
++  ctx.event_dag.AddEvent(arrival);
++  ctx.event_dag.AddDependency(departure, later_move);
++  ctx.event_dag.AddDependency(tray_move, arrival);
++
++  const auto plan = Assign(ctx);
++
++  ASSERT_TRUE(plan.has_value()) << plan.error();
++  const auto& event_dag = plan.value().event_dag;
++  const auto assigned_move = std::dynamic_pointer_cast<TrayMove>(event_dag.GetEvent(2));
++  ASSERT_NE(assigned_move, nullptr);
++  ASSERT_TRUE(assigned_move->GetAgvId().has_value());
++  EXPECT_EQ(assigned_move->GetAgvId().value(), kAgv2);
++  EXPECT_TRUE(event_dag.HasDependency(departure, arrival));
++  EXPECT_FALSE(event_dag.HasDependency(later_move, arrival));
++}
++
++TEST(AgvAssignmentPlan, PlansPickupPastTrayFetchedFromNodeItsAgvLeft) {
++  auto ctx = LoadContext("275_sunrise_b/agv_under_tray_at_p2143_agv_at_w2126_tray_at_p2140");
++  const auto eviction =
++      MakeAgvPoseMove(0, kAgv1, ConstructGaragePose(2143, 90), ConstructGaragePose(2144, 90));
++  const auto fetch_tray_left_behind = MakeTrayMove(0, kTray1, ConstructGaragePose(2128, 90));
++  const auto fetch_tray_past_it = MakeTrayMove(0, kTray2, ConstructGaragePose(2139, 90));
++  const auto approach =
++      MakeAgvPoseMove(0, kAgv2, ConstructGaragePose(2126, 90), ConstructGaragePose(2128, 90));
++  ctx.event_dag.AddEvent(eviction);
++  ctx.event_dag.AddEvent(fetch_tray_left_behind);
++  ctx.event_dag.AddEvent(fetch_tray_past_it);
++  ctx.event_dag.AddEvent(approach);
++  ctx.agv_evictions.insert(eviction);
++  ctx.first_event_by_tray[kTray1] = fetch_tray_left_behind;
++  ctx.first_event_by_tray[kTray2] = fetch_tray_past_it;
++
++  const auto plan = Assign(ctx);
++
++  ASSERT_TRUE(plan.has_value()) << plan.error();
++  const auto& event_dag = plan.value().event_dag;
++  const auto plan_fetch_tray_left_behind = std::dynamic_pointer_cast<TrayMove>(event_dag.GetEvent(1));
++  const auto plan_fetch_tray_past_it = std::dynamic_pointer_cast<TrayMove>(event_dag.GetEvent(2));
++  ASSERT_NE(plan_fetch_tray_left_behind, nullptr);
++  ASSERT_NE(plan_fetch_tray_past_it, nullptr);
++  ASSERT_TRUE(plan_fetch_tray_left_behind->GetAgvId().has_value());
++  ASSERT_TRUE(plan_fetch_tray_past_it->GetAgvId().has_value());
++  EXPECT_EQ(plan_fetch_tray_left_behind->GetAgvId().value(), kAgv2);
++  EXPECT_EQ(plan_fetch_tray_past_it->GetAgvId().value(), kAgv1);
++}
++
+ }  // namespace volley::scheduler::test
+diff --git a/src/planner/scheduler/test/src/stages/agv_assignment_tests.cpp b/src/planner/scheduler/test/src/stages/agv_assignment_tests.cpp
+index d05828685..77ec07eed 100644
+--- a/src/planner/scheduler/test/src/stages/agv_assignment_tests.cpp
++++ b/src/planner/scheduler/test/src/stages/agv_assignment_tests.cpp
+@@ -163,11 +163,11 @@ TEST(AgvAssignment, ChainsThreeMovesAcrossTwoAgvs) {
+   EXPECT_EQ(run.PlanEvent(tray_move_2)->GetAgvId().value(), 1);
+   EXPECT_EQ(run.PlanEvent(tray_move_3)->GetAgvId().value(), 8);
+ 
+-  // The transitive reduction at the end of AssignAgvs drops the direct tray-move edges:
+-  // the per-AGV chains and the node-arrival dependencies already order them (the apply loop
+-  // below checks the order).
++  // The transitive reduction at the end of AssignAgvs drops the edge between AGV 1's two moves, which
++  // its chain already orders; AGV 8 only waits for AGV 1 to leave W2064, so the input edge into its move
++  // stays (the apply loop below checks the order).
+   EXPECT_FALSE(ctx->event_dag.HasDependency(run.PlanEvent(tray_move_1), run.PlanEvent(tray_move_2)));
+-  EXPECT_FALSE(ctx->event_dag.HasDependency(run.PlanEvent(tray_move_2), run.PlanEvent(tray_move_3)));
++  EXPECT_TRUE(ctx->event_dag.HasDependency(run.PlanEvent(tray_move_2), run.PlanEvent(tray_move_3)));
+ 
+   // Apply the events and check where everything ends up.
+   const auto new_total_ordering_or = ctx->event_dag.GetTopologicalOrdering();

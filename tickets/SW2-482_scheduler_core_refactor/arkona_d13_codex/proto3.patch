@@ -1,0 +1,72 @@
+diff --git a/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp b/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp
+index 00c711cba..f0b95059c 100644
+--- a/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp
++++ b/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp
+@@ -15,8 +15,10 @@
+ #include <interfaces/msg/garage_pose.hpp>
+ #include <interfaces/msg/scheduler_job.hpp>
+ #include <memory>
++#include <motion_planner/collision_ids.hpp>
+ #include <motion_planner/interval.hpp>
+ #include <motion_planner/static_path_planning.hpp>
++#include <motion_planner/traversability_mask.hpp>
+ #include <optional>
+ #include <planner_core/event_dag.hpp>
+ #include <planner_core/schedule_events.hpp>
+@@ -44,6 +46,8 @@ namespace volley::scheduler::task_planning::agv_assignment {
+ 
+ namespace {
+ 
++constexpr double kMaxPickupDetourDurationRatio = 1.5;
++
+ struct ClassifiedAgvIds {
+   std::vector<uint16_t> assignable;
+   std::vector<uint16_t> unassignable;
+@@ -387,14 +391,32 @@ std::shared_ptr<AgvMove> FindStandbyMove(const GarageServices& services, const I
+       !arrival_order) {
+     return stdx::Unexpected("Failed to assign AGVs: {}", arrival_order.error());
+   }
+-  const auto pickup_path = motion_planner::FindPosePath(
+-      context.services.motion_graph, agv.pose, pickup_pose, context.services.cost_model);
++  const auto& [motion_graph, collision_table, cost_model, layout] = context.services;
++  const auto pickup_path = motion_planner::FindPosePath(motion_graph, agv.pose, pickup_pose, cost_model);
+   if(pickup_path.empty()) {
+     return stdx::Unexpected("assigned event cost is infeasible");
+   }
+-  // Without this, pickup_move can pass a node before its tray is moved and ValidateEventSequence rejects the
+-  // plan.
+-  OrderPickupAfterBlockingTrays(context.input.initial_state, pickup_path, pickup_move, tray_move, state.plan);
++  const auto pickup_duration =
++      motion_planner::ComputePathDuration(pickup_path, motion_graph, cost_model, IsCarryingTray(agv));
++
++  // Assignment's working state may have moved trays that the pickup does not yet wait for.
++  const auto& initial_state = context.input.initial_state;
++  motion_planner::IgnoredObstacles ignored;
++  for(const auto& [other_agv_id, other_agv] : initial_state.GetAgvs()) {
++    ignored.agvs.insert(other_agv_id);
++  }
++  const auto tray_mask = motion_planner::BuildTraversabilityMask(
++      motion_planner::kAgvCollisionId, initial_state, collision_table, ignored);
++  const auto tray_aware_path =
++      motion_planner::FindPosePath(motion_graph, agv.pose, pickup_pose, cost_model, &tray_mask);
++  const auto tray_aware_duration = motion_planner::ComputePathDuration(
++      tray_aware_path, motion_graph, cost_model, /*is_agv_carrying_tray=*/false);
++  const bool is_tray_aware_path_comparable =
++      !tray_aware_path.empty() && tray_aware_duration <= pickup_duration * kMaxPickupDetourDurationRatio;
++  if(!is_tray_aware_path_comparable) {
++    // Keep waits for tray moves along the short route, including trays the AGV can slide under at rest.
++    OrderPickupAfterBlockingTrays(initial_state, pickup_path, pickup_move, tray_move, state.plan);
++  }
+   state.last_pickup_move_by_agv[agv_id] = pickup_move;
+ 
+   if(const auto applied = pickup_move->ApplyTo(state.working_state); !applied) {
+@@ -404,8 +426,7 @@ std::shared_ptr<AgvMove> FindStandbyMove(const GarageServices& services, const I
+     LOG_ERROR(context.logger, "{}", error_message);
+     return stdx::Unexpected("AGV Assignment failure: {}", error_message);
+   }
+-  return motion_planner::ComputePathDuration(
+-      pickup_path, context.services.motion_graph, context.services.cost_model, IsCarryingTray(agv));
++  return pickup_duration;
+ }
+ 
+ struct LiftChange {

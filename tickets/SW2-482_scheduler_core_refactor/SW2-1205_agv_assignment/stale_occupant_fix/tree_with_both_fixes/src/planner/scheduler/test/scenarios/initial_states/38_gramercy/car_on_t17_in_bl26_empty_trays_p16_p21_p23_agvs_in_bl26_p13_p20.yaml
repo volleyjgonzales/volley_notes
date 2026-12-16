@@ -1,0 +1,137 @@
+agvs:
+- id: 1
+  state: 5  # active
+  pose: {node_id: 26, heading: 90}
+- id: 2
+  state: 5  # active
+  pose: {node_id: 13, heading: -90}
+- id: 3
+  state: 5  # active
+  pose: {node_id: 20, heading: 90}
+trays:
+- id: 6
+  pose: {node_id: 6, heading: -90}
+  payload_id: 00000000-0000-0000-0000-000000000005
+- id: 12
+  pose: {node_id: 13, heading: -90}
+  payload_id: 00000000-0000-0000-0000-000000000006
+- id: 13
+  pose: {node_id: 12, heading: -90}
+  payload_id: 00000000-0000-0000-0000-000000000004
+- id: 14
+  pose: {node_id: 19, heading: -90}
+  payload_id: 00000000-0000-0000-0000-000000000002
+- id: 15
+  pose: {node_id: 25, heading: -90}
+  payload_id: 00000000-0000-0000-0000-000000000001
+- id: 16
+  pose: {node_id: 16, heading: 90}
+- id: 17
+  pose: {node_id: 26, heading: 90}
+  payload_id: 00000000-0000-0000-0000-000000000009
+- id: 19
+  pose: {node_id: 14, heading: -90}
+  payload_id: 00000000-0000-0000-0000-000000000003
+- id: 20
+  pose: {node_id: 20, heading: -90}
+  payload_id: 00000000-0000-0000-0000-000000000007
+- id: 21
+  pose: {node_id: 21, heading: 90}
+- id: 23
+  pose: {node_id: 23, heading: 90}
+- id: 25
+  pose: {node_id: 15, heading: -90}
+  payload_id: 00000000-0000-0000-0000-000000000008
+bays:
+- id: 26
+  state: 4  # awaiting insert job
+ev_chargers:
+- id: 21
+  state: 2  # ready to charge
+- id: 23
+  state: 2  # ready to charge
+- id: 25
+  state: 2  # ready to charge
+vertical_conveyors:
+- id: 1
+  state: {value: 1}  # idle
+  gates:
+  - floor: 0
+    state: {value: 0}
+  - floor: 1
+    state: {value: 1}
+  current_floor: 1
+  requested_floor: 1
+payloads:
+- payload:
+    id: 00000000-0000-0000-0000-000000000001
+    mass: 1800.0
+    length_m: 4.266200065612793
+    width_m: 2.2090001106262207
+    height_m: 1.399999976158142
+  tray_id: 15
+  reciprocal_to_tray: true
+- payload:
+    id: 00000000-0000-0000-0000-000000000002
+    mass: 1800.0
+    length_m: 4.266200065612793
+    width_m: 2.2090001106262207
+    height_m: 1.399999976158142
+  tray_id: 14
+  reciprocal_to_tray: true
+- payload:
+    id: 00000000-0000-0000-0000-000000000003
+    mass: 1800.0
+    length_m: 4.266200065612793
+    width_m: 2.2090001106262207
+    height_m: 1.399999976158142
+  tray_id: 19
+  reciprocal_to_tray: true
+- payload:
+    id: 00000000-0000-0000-0000-000000000004
+    mass: 1800.0
+    length_m: 4.266200065612793
+    width_m: 2.2090001106262207
+    height_m: 1.399999976158142
+  tray_id: 13
+  reciprocal_to_tray: true
+- payload:
+    id: 00000000-0000-0000-0000-000000000005
+    mass: 1800.0
+    length_m: 4.266200065612793
+    width_m: 2.2090001106262207
+    height_m: 1.399999976158142
+  tray_id: 6
+  reciprocal_to_tray: true
+- payload:
+    id: 00000000-0000-0000-0000-000000000006
+    mass: 1800.0
+    length_m: 4.266200065612793
+    width_m: 2.2090001106262207
+    height_m: 1.399999976158142
+  tray_id: 12
+  reciprocal_to_tray: true
+- payload:
+    id: 00000000-0000-0000-0000-000000000007
+    mass: 1800.0
+    length_m: 4.266200065612793
+    width_m: 2.2090001106262207
+    height_m: 1.399999976158142
+  tray_id: 20
+  reciprocal_to_tray: true
+- payload:
+    id: 00000000-0000-0000-0000-000000000008
+    mass: 1800.0
+    length_m: 4.266200065612793
+    width_m: 2.2090001106262207
+    height_m: 1.399999976158142
+  tray_id: 25
+  reciprocal_to_tray: true
+- payload:
+    id: 00000000-0000-0000-0000-000000000009
+    mass: 1800.0
+    length_m: 4.266200065612793
+    width_m: 2.2090001106262207
+    height_m: 1.399999976158142
+  tray_id: 17
+  reciprocal_to_tray: true

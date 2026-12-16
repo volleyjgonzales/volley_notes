@@ -1,0 +1,194 @@
+diff --git a/src/planner/scheduler/src/task_planning/agv_assignment/move_ordering.cpp b/src/planner/scheduler/src/task_planning/agv_assignment/move_ordering.cpp
+index c8e9f8d3e..9f19583bd 100644
+--- a/src/planner/scheduler/src/task_planning/agv_assignment/move_ordering.cpp
++++ b/src/planner/scheduler/src/task_planning/agv_assignment/move_ordering.cpp
+@@ -8,7 +8,6 @@
+ #include <interfaces/msg/agv_lift_changed.hpp>
+ #include <interfaces/msg/agv_pose_changed.hpp>
+ #include <interfaces/msg/garage_pose.hpp>
+-#include <motion_planner/static_path_planning.hpp>
+ #include <motion_planner/traversability_mask.hpp>
+ #include <optional>
+ #include <planner_core/event_dag.hpp>
+@@ -23,6 +22,8 @@
+ 
+ #include "scheduler/garage_services.hpp"
+ #include "scheduler/task_planning/agv_assignment/agv_assignment.hpp"
++#include "scheduler/travel_duration.hpp"
++#include "scheduler/utils.hpp"
+ 
+ namespace volley::scheduler::task_planning::agv_assignment {
+ 
+@@ -30,6 +31,7 @@ namespace {
+ 
+ // Bounded by the edges that could be added; ValidateEventSequence is the backstop.
+ constexpr size_t kMaxAgvMoveOrderingPasses = 256;
++constexpr double kMinAgvDetourDurationRatio = 1.5;
+ 
+ ScheduleEventSPtr FindAgvDepartureFromNode(const EventDag& event_dag,
+     const std::vector<EventDag::Vertex>& ordering, size_t after_position, uint16_t agv_id, uint32_t node_id) {
+@@ -37,12 +39,15 @@ ScheduleEventSPtr FindAgvDepartureFromNode(const EventDag& event_dag,
+     const auto event = event_dag.GetEvent(ordering[position]);
+     if(const auto* agv_move = dynamic_cast<const AgvMove*>(event.get())) {
+       const auto* pose_change = std::get_if<interfaces::msg::AgvPoseChanged>(&agv_move->GetStateChange());
+-      if(agv_move->GetAgvId() == agv_id && pose_change != nullptr && pose_change->node_id_curr == node_id) {
++      if(agv_move->GetAgvId() == agv_id && pose_change != nullptr && pose_change->node_id_curr == node_id &&
++          pose_change->node_id_next != node_id) {
+         return event;
+       }
+     }
+     else if(const auto* tray_move = dynamic_cast<const TrayMove*>(event.get())) {
+-      if(tray_move->GetAgvId() == agv_id) {
++      const auto destination = tray_move->GetDestination();
++      if(tray_move->GetAgvId() == agv_id && destination.has_value() &&
++          destination.value().node_id != node_id) {
+         return event;
+       }
+     }
+@@ -53,7 +58,6 @@ ScheduleEventSPtr FindAgvDepartureFromNode(const EventDag& event_dag,
+ [[nodiscard]] ScheduleEventSPtr FindBlockingAgvDeparture(const GarageServices& services,
+     const EventDag& event_dag, const std::vector<EventDag::Vertex>& ordering, size_t position,
+     const ScheduleEventSPtr& event, const DiscreteGarageState& working_state) {
+-  // Only AGV reposition (pose-change) moves with a destination can be blocked by another AGV body.
+   const auto* agv_move = dynamic_cast<const AgvMove*>(event.get());
+   if(agv_move == nullptr) {
+     return nullptr;
+@@ -70,51 +74,34 @@ ScheduleEventSPtr FindAgvDepartureFromNode(const EventDag& event_dag,
+   const auto& agv = agv_opt.value();
+   const auto& destination = destination_opt.value();
+   const auto collision_id = CollisionEntityIdFromAgvState(agv, working_state, services.layout);
++  const bool is_carrying_tray = IsCarryingTray(agv);
+ 
+-  // Same collision model as ValidateEventSequence: `ignore_agvs` are absent; trays (slide-under),
+-  // disabled nodes and bays still count.
+-  const auto has_path_ignoring = [&](const std::unordered_set<uint16_t>& ignored_agv_ids) {
++  const auto compute_duration = [&](const std::unordered_set<uint16_t>& ignored_agv_ids) {
+     const auto traversability_mask = motion_planner::BuildTraversabilityMask(
+         collision_id, working_state, services.collision_table, {.agvs = ignored_agv_ids});
+-    return !motion_planner::FindPosePath(
+-        services.motion_graph, agv.pose, destination, services.cost_model, &traversability_mask)
+-                .empty();
++    return ComputeTravelDuration(services, agv.pose, destination, is_carrying_tray, &traversability_mask);
+   };
+ 
+-  // ValidateEventSequence ignores only the moving AGV, so a feasible path here needs no repair.
+-  if(has_path_ignoring({agv_id})) {
++  const auto standing_duration = compute_duration({agv_id});
++  if(standing_duration.has_value() && is_carrying_tray) {
+     return nullptr;
+   }
+ 
+-  // Infeasible even without other AGVs: trays or disabled nodes block it, and reordering cannot help.
+-  std::unordered_set<uint16_t> all_agvs {agv_id};
+-  for(const auto& [other_id, other_state] : working_state.GetAgvs()) {
+-    if(!other_state.disabled) {
+-      all_agvs.insert(other_id);
+-    }
+-  }
+-  if(!has_path_ignoring(all_agvs)) {
+-    return nullptr;
+-  }
+-
+-  // Gate this move on the first departure of an AGV whose absence alone clears the path.
+   for(const auto& [other_id, other_state] : working_state.GetAgvs()) {
+     if(other_id == agv_id || other_state.disabled) {
+       continue;
+     }
+-    if(!has_path_ignoring({agv_id, other_id})) {
+-      continue;
+-    }
+     const auto departure =
+         FindAgvDepartureFromNode(event_dag, ordering, position, other_id, other_state.pose.node_id);
+     if(!departure || event_dag.WouldCreateCycle(departure, event)) {
+-      // No departure, or gating on it would deadlock: the blocker leaves only after this move.
+       continue;
+     }
+-    if(event_dag.HasDependency(departure, event)) {
+-      continue;
++    const auto cleared_duration = compute_duration({agv_id, other_id});
++    if(cleared_duration.has_value() &&
++        (!standing_duration.has_value() ||
++            standing_duration.value() > cleared_duration.value() * kMinAgvDetourDurationRatio)) {
++      return departure;
+     }
+-    return departure;
+   }
+   return nullptr;
+ }
+diff --git a/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_move_ordering_tests.cpp b/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_move_ordering_tests.cpp
+index d16b64b33..bfddf978e 100644
+--- a/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_move_ordering_tests.cpp
++++ b/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_move_ordering_tests.cpp
+@@ -13,6 +13,8 @@
+ #include <interfaces/msg/garage_pose.hpp>
+ #include <interfaces/msg/tray_existence_changed.hpp>
+ #include <memory>
++#include <motion_planner/collision_ids.hpp>
++#include <motion_planner/traversability_mask.hpp>
+ #include <planner_core/event_dag.hpp>
+ #include <planner_core/schedule_events.hpp>
+ #include <rclcpp/logger.hpp>
+@@ -26,6 +28,7 @@
+ #include "scheduler/task_planning/agv_assignment/move_ordering.hpp"
+ #include "scheduler/test/initial_states.hpp"
+ #include "scheduler/test/task_planning/garage.hpp"
++#include "scheduler/travel_duration.hpp"
+ 
+ namespace volley::scheduler::test {
+ namespace {
+@@ -185,6 +188,55 @@ TEST(AgvMoveOrdering, WaitsForBlockerDeparture) {
+   EXPECT_EQ(ordered_dag.NumEdges(), 1u);
+ }
+ 
++TEST(AgvMoveOrdering, WaitsForDepartureThatAvoidsLongDetour) {
++  const auto start = ConstructGaragePose(2005, 90);
++  const auto pickup = ConstructGaragePose(2023, 90);
++  const auto blocker = ConstructGaragePose(2014, 90);
++  const auto state = PlaceAgvs(start, blocker);
++  ASSERT_TRUE(state.has_value()) << state.error();
++  const auto services = GetSunrise().garage.GetServices();
++  const auto standing_mask = motion_planner::BuildTraversabilityMask(
++      motion_planner::kAgvCollisionId, state.value(), services.collision_table, {.agvs = {kAgv1}});
++  ASSERT_TRUE(ComputeTravelDuration(services, start, pickup, false, &standing_mask).has_value());
++
++  const auto trip = MakeAgvPoseMove(0, kAgv1, start, pickup);
++  const auto departure = MakeAgvPoseMove(1, kAgv2, blocker, ConstructGaragePose(2013, 90));
++  auto plan = MakePlan({trip, departure});
++
++  const auto ordered_or =
++      agv_assignment::OrderAgvMovesAfterBlockingAgvs(services, state.value(), std::move(plan.event_dag));
++
++  ASSERT_TRUE(ordered_or.has_value()) << ordered_or.error();
++  EXPECT_TRUE(ordered_or.value().HasDependency(departure, trip));
++  EXPECT_EQ(ordered_or.value().NumEdges(), 1u);
++}
++
++TEST(AgvMoveOrdering, LeavesSmallDetourUngated) {
++  const auto start = ConstructGaragePose(2002, 90);
++  const auto pickup = ConstructGaragePose(2058, 90);
++  const auto blocker = ConstructGaragePose(2053, 90);
++  const auto state = PlaceAgvs(start, blocker);
++  ASSERT_TRUE(state.has_value()) << state.error();
++  const auto services = GetSunrise().garage.GetServices();
++  const auto standing_mask = motion_planner::BuildTraversabilityMask(
++      motion_planner::kAgvCollisionId, state.value(), services.collision_table, {.agvs = {kAgv1}});
++  const auto standing_duration = ComputeTravelDuration(services, start, pickup, false, &standing_mask);
++  const auto clear_duration = ComputeTravelDuration(services, start, pickup);
++  ASSERT_TRUE(standing_duration.has_value());
++  ASSERT_TRUE(clear_duration.has_value());
++  ASSERT_GT(standing_duration.value(), clear_duration.value());
++
++  const auto trip = MakeAgvPoseMove(0, kAgv1, start, pickup);
++  const auto departure = MakeAgvPoseMove(1, kAgv2, blocker, ConstructGaragePose(2054, 90));
++  auto plan = MakePlan({trip, departure});
++
++  const auto ordered_or =
++      agv_assignment::OrderAgvMovesAfterBlockingAgvs(services, state.value(), std::move(plan.event_dag));
++
++  ASSERT_TRUE(ordered_or.has_value()) << ordered_or.error();
++  EXPECT_EQ(ordered_or.value().NumEdges(), 0u);
++}
++
+ TEST(AgvMoveOrdering, LeavesFreeRouteUngated) {
+   const auto p2117 = ConstructGaragePose(2117, 90);
+   const auto state = PlaceAgvs(BayPose(), p2117);

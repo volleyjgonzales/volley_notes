@@ -1,0 +1,216 @@
+diff --git a/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/agv_assignment.hpp b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/agv_assignment.hpp
+index 5d7fe6302..52cb09a0e 100644
+--- a/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/agv_assignment.hpp
++++ b/src/planner/scheduler/include/scheduler/task_planning/agv_assignment/agv_assignment.hpp
+@@ -35,6 +35,12 @@ struct AssignedPlan {
+   EventDag event_dag;
+   std::unordered_map<uint16_t, ScheduleEventSPtr> first_event_by_tray = {};
+   std::unordered_set<ScheduleEventSPtr> agv_evictions = {};
++  std::unordered_map<ScheduleEventSPtr, ScheduleEventSPtr> cloned_event_by_input_event = {};
++
++  [[nodiscard]] ScheduleEventSPtr ResolveEvent(const ScheduleEventSPtr& input_event) const {
++    const auto clone = cloned_event_by_input_event.find(input_event);
++    return clone == cloned_event_by_input_event.end() ? input_event : clone->second;
++  }
+ };
+ 
+ [[nodiscard]] stdx::Expected<AssignedPlan> AssignAgvs(
+@@ -43,6 +49,6 @@ struct AssignedPlan {
+ [[nodiscard]] Input MakeInput(const PlanContext& ctx);
+ Input MakeInput(const PlanContext&&) = delete;
+ 
+-void StoreAssignedPlan(AssignedPlan&& assigned_plan, PlanContext& ctx);
++[[nodiscard]] stdx::Result StoreAssignedPlan(AssignedPlan&& assigned_plan, PlanContext& ctx);
+ 
+ }  // namespace volley::scheduler::task_planning::agv_assignment
+diff --git a/src/planner/scheduler/src/scheduler.cpp b/src/planner/scheduler/src/scheduler.cpp
+index f662f9281..c0fbc9ea1 100644
+--- a/src/planner/scheduler/src/scheduler.cpp
++++ b/src/planner/scheduler/src/scheduler.cpp
+@@ -179,7 +179,11 @@ interfaces::msg::PlanResponse Scheduler::Plan(
+   if(!agv_assignment_or) {
+     return fail_all_jobs("Failed AGV assignments: " + agv_assignment_or.error(), agv_assignment_or.error());
+   }
+-  task_planning::agv_assignment::StoreAssignedPlan(std::move(agv_assignment_or).value(), *ctx);
++  if(const auto stored =
++          task_planning::agv_assignment::StoreAssignedPlan(std::move(agv_assignment_or).value(), *ctx);
++      !stored.has_value()) {
++    return fail_all_jobs("Failed AGV assignments: " + stored.error(), stored.error());
++  }
+   if(const auto tray_repark_after_retrieve =
+           task_planning::CheckRetrievedTraysCanBeReparked(services_, *ctx, validated_state.value());
+       !tray_repark_after_retrieve) {
+diff --git a/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp b/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp
+index 71e20545e..e4aae92e3 100644
+--- a/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp
++++ b/src/planner/scheduler/src/task_planning/agv_assignment/agv_assignment.cpp
+@@ -24,6 +24,7 @@
+ #include <rclcppx/logging.hpp>
+ #include <stdx/expected.hpp>
+ #include <string>
++#include <unordered_map>
+ #include <unordered_set>
+ #include <utility>
+ #include <variant>
+@@ -101,15 +102,6 @@ bool IsAnyBayOpenedByRebalance(const Input& input) {
+   });
+ }
+ 
+-[[nodiscard]] ScheduleEventSPtr FindEventAtSameVertex(
+-    const EventDag& from, const EventDag& to, const ScheduleEventSPtr& event) {
+-  const auto vertex_opt = from.GetVertex(event);
+-  if(!vertex_opt.has_value()) {
+-    return event;
+-  }
+-  return to.GetEvent(vertex_opt.value());
+-}
+-
+ AssignedPlan CopyInputPlan(const Input& input) {
+   AssignedPlan plan {.event_dag = input.event_dag};
+   const auto [first_vertex, end_vertex] = plan.event_dag.GetVertices();
+@@ -126,12 +118,13 @@ AssignedPlan CopyInputPlan(const Input& input) {
+       continue;
+     }
+     plan.event_dag.Replace(event, clone);
++    plan.cloned_event_by_input_event.emplace(event, std::move(clone));
+   }
+   for(const auto& [tray_id, event] : input.first_event_by_tray) {
+-    plan.first_event_by_tray.emplace(tray_id, FindEventAtSameVertex(input.event_dag, plan.event_dag, event));
++    plan.first_event_by_tray.emplace(tray_id, plan.ResolveEvent(event));
+   }
+   for(const auto& event : input.agv_evictions) {
+-    plan.agv_evictions.insert(FindEventAtSameVertex(input.event_dag, plan.event_dag, event));
++    plan.agv_evictions.insert(plan.ResolveEvent(event));
+   }
+   return plan;
+ }
+@@ -666,14 +659,19 @@ Input MakeInput(const PlanContext& ctx) {
+   };
+ }
+ 
+-void StoreAssignedPlan(AssignedPlan&& assigned_plan, PlanContext& ctx) {
+-  auto&& [event_dag, first_event_by_tray, agv_evictions] = std::move(assigned_plan);
++stdx::Result StoreAssignedPlan(AssignedPlan&& assigned_plan, PlanContext& ctx) {
++  for(const auto& [entity, event] : ctx.last_event_by_entity) {
++    if(ctx.event_dag.Has(event) && !assigned_plan.event_dag.Has(assigned_plan.ResolveEvent(event))) {
++      return stdx::Unexpected("Assigned plan is missing an entity's last event: {}", event->ToString());
++    }
++  }
+   for(auto& [entity, event] : ctx.last_event_by_entity) {
+-    event = FindEventAtSameVertex(ctx.event_dag, event_dag, event);
++    event = assigned_plan.ResolveEvent(event);
+   }
+-  ctx.event_dag = std::move(event_dag);
+-  ctx.first_event_by_tray = std::move(first_event_by_tray);
+-  ctx.agv_evictions = std::move(agv_evictions);
++  ctx.event_dag = std::move(assigned_plan.event_dag);
++  ctx.first_event_by_tray = std::move(assigned_plan.first_event_by_tray);
++  ctx.agv_evictions = std::move(assigned_plan.agv_evictions);
++  return {};
+ }
+ 
+ }  // namespace volley::scheduler::task_planning::agv_assignment
+diff --git a/src/planner/scheduler/test/include/scheduler/test/task_planning/agv_assignment.hpp b/src/planner/scheduler/test/include/scheduler/test/task_planning/agv_assignment.hpp
+index a1c693ffc..567c4f566 100644
+--- a/src/planner/scheduler/test/include/scheduler/test/task_planning/agv_assignment.hpp
++++ b/src/planner/scheduler/test/include/scheduler/test/task_planning/agv_assignment.hpp
+@@ -63,18 +63,22 @@ struct AgvAssignmentRun {
+   EXPECT_EQ(ctx.agv_evictions, input_agv_evictions);
+ 
+   AgvAssignmentRun run;
+-  if(!assigned_plan_or) {
+-    run.result = stdx::Unexpected(assigned_plan_or.error());
++  if(assigned_plan_or.has_value()) {
++    auto& assigned_plan = assigned_plan_or.value();
+     for(const auto& event : input_dag.events) {
+-      run.plan_event_by_input_event.emplace(event, event);
++      run.plan_event_by_input_event.emplace(event, assigned_plan.ResolveEvent(event));
++    }
++    run.result = task_planning::agv_assignment::StoreAssignedPlan(std::move(assigned_plan), ctx);
++    if(run.result.has_value()) {
++      return run;
+     }
+-    return run;
+   }
+-  auto& assigned_plan = assigned_plan_or.value();
+-  for(EventDag::Vertex vertex = 0; vertex < input_dag.events.size(); ++vertex) {
+-    run.plan_event_by_input_event.emplace(input_dag.events[vertex], assigned_plan.event_dag.GetEvent(vertex));
++  else {
++    run.result = stdx::Unexpected(assigned_plan_or.error());
++  }
++  for(const auto& event : input_dag.events) {
++    run.plan_event_by_input_event.insert_or_assign(event, event);
+   }
+-  task_planning::agv_assignment::StoreAssignedPlan(std::move(assigned_plan), ctx);
+   return run;
+ }
+ 
+diff --git a/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_assignment_plan_tests.cpp b/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_assignment_plan_tests.cpp
+index 5d48ca345..12dfcf7df 100644
+--- a/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_assignment_plan_tests.cpp
++++ b/src/planner/scheduler/test/src/task_planning/agv_assignment/agv_assignment_plan_tests.cpp
+@@ -68,7 +68,7 @@ TEST(AgvAssignmentPlan, AddsApproachLiftAndLower) {
+   ASSERT_TRUE(plan.has_value()) << plan.error();
+   const auto& event_dag = plan.value().event_dag;
+   ASSERT_EQ(event_dag.NumVertices(), 4u);
+-  const auto assigned_move = std::dynamic_pointer_cast<TrayMove>(event_dag.GetEvent(0));
++  const auto assigned_move = std::dynamic_pointer_cast<TrayMove>(plan.value().ResolveEvent(tray_move));
+   const auto approach = std::dynamic_pointer_cast<AgvMove>(event_dag.GetEvent(1));
+   const auto raise = std::dynamic_pointer_cast<AgvMove>(event_dag.GetEvent(2));
+   const auto lower = std::dynamic_pointer_cast<AgvMove>(event_dag.GetEvent(3));
+@@ -148,22 +148,52 @@ TEST(AgvAssignmentPlan, CopiesFirstTrayEvents) {
+   EXPECT_EQ(first_move->GetAgvId().value(), kAgv1);
+ }
+ 
+-TEST(AgvAssignmentPlan, RebindsLastEventOnStore) {
++TEST(AgvAssignmentPlan, RebindsLastEventAfterVertexRemoval) {
+   auto ctx = LoadContext("275_sunrise_b/disabled_agv_in_bay");
++  interfaces::msg::AgvLiftChanged lift_changed;
++  lift_changed.agv_id = kAgv2;
++  lift_changed.raised = true;
++  const auto unrelated_lift = std::make_shared<AgvMove>(0, lift_changed);
++  ASSERT_TRUE(ctx.event_dag.AddEvent(unrelated_lift));
+   const auto tray_move = MakeTrayMove(0, kTray1, ConstructGaragePose(2067, 90));
+   ctx.AddChainedEvent(tray_move);
++  ctx.first_event_by_tray[kTray1] = tray_move;
+ 
+   auto plan_or = Assign(ctx);
+   ASSERT_TRUE(plan_or.has_value()) << plan_or.error();
+-  const auto assigned_move = plan_or.value().event_dag.GetEvent(0);
++  auto& assigned_plan = plan_or.value();
++  const auto assigned_move = assigned_plan.first_event_by_tray.at(kTray1);
+   ASSERT_NE(assigned_move, tray_move);
+-  agv_assignment::StoreAssignedPlan(std::move(plan_or).value(), ctx);
++  ASSERT_EQ(assigned_plan.event_dag.GetEvent(1), assigned_move);
++  assigned_plan.event_dag.Remove(unrelated_lift);
++  ASSERT_EQ(assigned_plan.event_dag.GetEvent(0), assigned_move);
++
++  const auto stored = agv_assignment::StoreAssignedPlan(std::move(assigned_plan), ctx);
+ 
++  ASSERT_TRUE(stored.has_value()) << stored.error();
+   const auto next_move = MakeTrayMove(1, kTray1, ConstructGaragePose(2075, 90));
+   ctx.AddChainedEvent(next_move);
+   EXPECT_TRUE(ctx.event_dag.HasDependency(assigned_move, next_move));
+ }
+ 
++TEST(AgvAssignmentPlan, FailsToStoreWhenLastEventWasRemoved) {
++  auto ctx = LoadContext("275_sunrise_b/disabled_agv_in_bay");
++  const auto tray_move = MakeTrayMove(0, kTray1, ConstructGaragePose(2067, 90));
++  ctx.AddChainedEvent(tray_move);
++  const auto last_event_by_entity_before = ctx.last_event_by_entity;
++
++  auto plan_or = Assign(ctx);
++  ASSERT_TRUE(plan_or.has_value()) << plan_or.error();
++  auto& assigned_plan = plan_or.value();
++  assigned_plan.event_dag.Remove(assigned_plan.ResolveEvent(tray_move));
++
++  const auto stored = agv_assignment::StoreAssignedPlan(std::move(assigned_plan), ctx);
++
++  EXPECT_FALSE(stored.has_value());
++  EXPECT_TRUE(ctx.last_event_by_entity == last_event_by_entity_before);
++  EXPECT_TRUE(ctx.event_dag.Has(tray_move));
++}
++
+ TEST(AgvAssignmentPlan, RejectsMissingTrayDestination) {
+   auto ctx = LoadContext("275_sunrise_b/disabled_agv_in_bay");
+   const auto tray_move = std::make_shared<TrayMove>(0);
