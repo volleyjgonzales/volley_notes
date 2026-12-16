@@ -1,0 +1,720 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AGV Servo Motors</title>
+<style>
+/* Palette matches investigations/hito_firmware/08-navigation-control.html (from specs/agv_requirements svgkit.py). */
+:root {
+  --bg: #F6F9FD; --card: #FFFFFF; --ink: #0F172A; --muted: #475569; --faint: #E9EFF8;
+  --border: #CFDDF2; --primary: #2563EB; --strong: #1E40AF; --accent: #EA580C;
+  --red: #DC2626; --green: #15803D; --tape: #94A3B8; --slate: #64748B; --violet: #7C3AED; --teal: #0D9488;
+  --shadow: 0 8px 28px rgba(15, 23, 42, .10);
+  --sans: 'IBM Plex Sans', system-ui, 'Segoe UI', Helvetica, Arial, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, Consolas, 'Courier New', monospace;
+  --m60: #0D9488; --m130: #2563EB;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0B1220; --card: #111A2E; --ink: #E2E8F0; --muted: #9FB0C8; --faint: #18233B;
+    --border: #26365A; --primary: #60A5FA; --strong: #93C5FD; --accent: #FB923C;
+    --red: #F87171; --green: #4ADE80; --tape: #64748B; --slate: #94A3B8; --violet: #A78BFA; --teal: #2DD4BF;
+    --shadow: 0 8px 28px rgba(0, 0, 0, .5); --m60: #2DD4BF; --m130: #60A5FA;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0B1220; --card: #111A2E; --ink: #E2E8F0; --muted: #9FB0C8; --faint: #18233B;
+  --border: #26365A; --primary: #60A5FA; --strong: #93C5FD; --accent: #FB923C;
+  --red: #F87171; --green: #4ADE80; --tape: #64748B; --slate: #94A3B8; --violet: #A78BFA; --teal: #2DD4BF;
+  --shadow: 0 8px 28px rgba(0, 0, 0, .5); --m60: #2DD4BF; --m130: #60A5FA;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { scroll-behavior: smooth; scroll-padding-top: 68px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--sans); }
+a { color: var(--primary); }
+code { font-family: var(--mono); font-size: .86em; background: var(--faint); padding: .08em .34em; border-radius: 4px; overflow-wrap: anywhere; }
+h1, h2, h3 { line-height: 1.25; margin: 0; }
+h2 { font-size: 22px; margin-bottom: 6px; }
+.sub { color: var(--muted); margin: 0 0 18px; }
+
+.topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 14px; height: 52px; padding: 0 16px;
+          background: color-mix(in srgb, var(--card) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
+.topbar strong { white-space: nowrap; }
+.topbar nav { display: flex; gap: 4px; overflow-x: auto; flex: 1; scrollbar-width: none; }
+.topbar nav a { color: var(--muted); text-decoration: none; font-size: 14px; padding: 4px 10px; border-radius: 6px; white-space: nowrap; }
+.topbar nav a:hover, .topbar nav a.on { color: var(--ink); background: var(--faint); }
+.btn { font: 500 14px var(--sans); color: var(--ink); background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+.btn:hover { border-color: var(--primary); }
+
+main { max-width: 1120px; margin: 0 auto; padding: 28px 16px 80px; }
+section { margin-top: 56px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; box-shadow: var(--shadow); }
+
+/* hero */
+.hero h1 { font-size: clamp(28px, 4vw, 40px); letter-spacing: -.01em; }
+.hero p { color: var(--muted); max-width: 760px; }
+.motors { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; margin-top: 22px; }
+.motor { display: grid; grid-template-columns: 132px 1fr; gap: 16px; align-items: start; border-top: 4px solid var(--c); }
+.motor img { width: 132px; height: 132px; object-fit: cover; border-radius: 10px; cursor: zoom-in; border: 1px solid var(--border); }
+.motor h3 { font-size: 20px; }
+.motor .model { font-family: var(--mono); font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.kpi { background: var(--faint); border-radius: 8px; padding: 6px 8px; }
+.kpi b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+.kpi span { font-size: 12px; color: var(--muted); }
+.tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 99px; background: var(--faint); color: var(--muted); margin-top: 6px; }
+.tag.warn { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+
+/* decoder */
+.decoder input { width: 100%; font: 500 18px var(--mono); padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--ink); }
+.decoder input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+.presets { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 18px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; font: 600 clamp(20px, 3.4vw, 30px) var(--mono); margin-bottom: 16px; }
+.chip { padding: 2px 6px; border-radius: 6px; border-bottom: 3px solid var(--c); background: color-mix(in srgb, var(--c) 10%, transparent); cursor: default; transition: background .15s; }
+.chip.sep { border: 0; background: none; color: var(--tape); padding: 2px 0; }
+.chip.hot, .chip:hover { background: color-mix(in srgb, var(--c) 28%, transparent); }
+.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.field { border-left: 3px solid var(--c); padding: 6px 10px; background: var(--faint); border-radius: 0 8px 8px 0; transition: transform .15s; }
+.field.hot { transform: translateX(4px); background: color-mix(in srgb, var(--c) 14%, var(--faint)); }
+.field small { color: var(--muted); display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.field b { font-variant-numeric: tabular-nums; }
+.field em { display: block; font-style: normal; font-size: 13px; color: var(--muted); }
+.err { color: var(--red); }
+
+/* tables */
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { font-size: 12.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+td.n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr.derived td { color: var(--violet); }
+tr.derived td:first-child::after { content: " derived"; font-size: 11px; border: 1px solid currentColor; border-radius: 99px; padding: 0 6px; margin-left: 6px; }
+body.hide-derived tr.derived { display: none; }
+tr.flag td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+.seg button { font: 500 14px var(--sans); border: 0; background: var(--card); color: var(--muted); padding: 6px 14px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button.on { background: var(--primary); color: #fff; }
+:root[data-theme="dark"] .seg button.on { color: #0B1220; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .seg button.on { color: #0B1220; } }
+label.chk { font-size: 14px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+
+/* charts / drawings */
+svg text { font-family: var(--sans); fill: var(--muted); }
+.chart { width: 100%; height: auto; touch-action: none; }
+.readout { font: 14px var(--mono); color: var(--muted); min-height: 1.6em; }
+.readout b { color: var(--ink); }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+@media (max-width: 820px) { .two { grid-template-columns: 1fr; } .motor { grid-template-columns: 96px 1fr; } .motor img { width: 96px; height: 96px; } }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
+.note { font-size: 13px; color: var(--muted); }
+.dimrow { cursor: pointer; }
+.dimrow:hover td, .dimrow.hot td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.dim.hot line, .dim.hot path { stroke: var(--accent) !important; stroke-width: 2.2; }
+.dim.hot text { fill: var(--accent) !important; font-weight: 700; }
+
+/* gallery */
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.gallery figure { margin: 0; }
+.gallery img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); cursor: zoom-in; background: #fff; }
+.gallery figcaption { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+dialog.lightbox { border: 0; padding: 0; background: transparent; max-width: 96vw; max-height: 94vh; }
+dialog.lightbox::backdrop { background: rgba(2, 6, 23, .85); }
+dialog.lightbox img { max-width: 96vw; max-height: 90vh; display: block; border-radius: 8px; background: #fff; }
+dialog.lightbox p { color: #E2E8F0; text-align: center; margin: 6px 0 0; font-size: 14px; }
+
+/* CAD */
+.cad { position: relative; height: 480px; border: 2px dashed var(--border); border-radius: 14px; overflow: hidden; background: var(--faint); }
+.cad.drag { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, var(--faint)); }
+.cad canvas { display: block; width: 100%; height: 100%; }
+.cad .empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 20px; color: var(--muted); pointer-events: none; }
+.cad .empty b { color: var(--ink); font-size: 18px; display: block; margin-bottom: 4px; }
+.cad .status { position: absolute; left: 12px; bottom: 10px; font: 13px var(--mono); color: var(--muted); background: color-mix(in srgb, var(--card) 85%, transparent); padding: 2px 8px; border-radius: 6px; }
+.cad .tools { position: absolute; right: 10px; top: 10px; display: flex; gap: 6px; }
+
+ul.qs { padding-left: 0; list-style: none; counter-reset: q; display: grid; gap: 10px; }
+ul.qs li { counter-increment: q; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px 10px 48px; position: relative; }
+ul.qs li::before { content: counter(q); position: absolute; left: 14px; top: 10px; width: 24px; height: 24px; border-radius: 50%; background: var(--faint); color: var(--muted); font-weight: 700; font-size: 13px; display: grid; place-items: center; }
+ul.qs li.hi::before { background: var(--accent); color: #fff; }
+footer { margin-top: 64px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--border); padding-top: 16px; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <strong>AGV servo motors</strong>
+  <nav id="nav">
+    <a href="#overview">Overview</a><a href="#vehicle">On the Hito</a><a href="#decoder">Model code</a><a href="#specs">Specs</a><a href="#curves">Torque curves</a>
+    <a href="#mech">Mounting</a><a href="#conn">Connectors</a><a href="#cad">CAD viewer</a><a href="#photos">Photos</a><a href="#questions">Open questions</a>
+  </nav>
+  <button class="btn" id="theme" title="Toggle light/dark">◐</button>
+</header>
+
+<main>
+<section id="overview" class="hero" style="margin-top:0">
+  <h1>Tongyi 48 V DC servo motors</h1>
+  <p>The Hito AGV uses two kinds of Tongyi servo motor, read off the nameplate photos Brandon sent on 2026-12-08. Each of its two steer-drive wheels (front and back) has one of each. The firmware confirms the roles: the 3 kW motor is traction and the 0.4 kW motor is steering (<a href="#vehicle">details</a>). Tongyi (同毅自动化, Suzhou/Shanghai, <a href="http://www.tyzdh.com.cn/">tyzdh.com.cn</a>) was spun out of Tongji University's robotics lab and makes AGV drive wheels, low-voltage servo drives and motors. All figures come from the nameplates and Tongyi's 2025-10 selection manual unless marked <span style="color:var(--violet)">derived</span>.</p>
+  <div class="motors" id="motorCards"></div>
+</section>
+
+<section id="vehicle">
+  <h2>On the Hito</h2>
+  <p class="sub">From the Hito firmware (<code>tongyi_steer_wheel.cpp</code>, <code>config/iconfig.yaml</code> in the repo, which a vehicle's own copy may override). Full write-up: <a href="vehicle_usage.md">vehicle_usage.md</a>.</p>
+  <div class="two">
+    <div class="card">
+      <h3 style="font-size:17px;color:var(--m130)">Traction · TY130SV × 2</h3>
+      <p class="note" style="margin:4px 0 12px">CANopen profile velocity (mode 3) · nodes 3 (front), 5 (back) on <code>can1</code> · 32:1 · Ø200 mm wheel</p>
+      <label class="chk" style="display:flex;justify-content:space-between"><span>Vehicle speed</span><b id="vOut" style="color:var(--ink)"></b></label>
+      <input type="range" id="vIn" min="0" max="1200" step="10" value="1000" style="width:100%">
+      <svg class="chart" id="vBar" viewBox="0 0 440 74" aria-label="Motor speed against rating"></svg>
+      <div class="fields" id="vFields" style="grid-template-columns:repeat(2,1fr)"></div>
+    </div>
+    <div class="card">
+      <h3 style="font-size:17px;color:var(--m60)">Steering · TY60SV × 2</h3>
+      <p class="note" style="margin:4px 0 12px">CANopen profile position (mode 1) · nodes 4 (front), 6 (back) · 315:1 · clamped to ±120° · no homing (absolute encoder)</p>
+      <label class="chk" style="display:flex;justify-content:space-between"><span>Wheel angle</span><b id="aOut" style="color:var(--ink)"></b></label>
+      <input type="range" id="aIn" min="-120" max="120" step="1" value="90" style="width:100%">
+      <svg class="chart" id="aDial" viewBox="0 0 440 150" aria-label="Steering angle"></svg>
+      <div class="fields" id="aFields" style="grid-template-columns:repeat(2,1fr)"></div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:18px">
+    <div class="tablewrap"><table>
+      <thead><tr><th>Firmware behaviour</th><th>What it means</th></tr></thead>
+      <tbody>
+        <tr class="flag"><td>No brake control, and drives are never disabled</td><td>With no motor brakes, a parked AGV is held only by the traction servos' zero-speed loop. E-stop, STO and fault behaviour are outside the code: check the schematic.</td></tr>
+        <tr class="flag"><td>Top speed 1000 mm/s (800 loaded)</td><td>1000 mm/s is 3056 motor rpm, 2 % over the 3000 rpm rating. That's on the knee of the 48 V curve, where continuous torque has already dropped to roughly 70 % of rated (by the digitized curve, so approximate). Thrust at top speed is limited. The per-wheel <code>max_speed: 500</code> is loaded but never used.</td></tr>
+        <tr class="flag"><td>No current or torque limit written</td><td>The rated-current values (72 / 11 A) are loaded but unused, and a loader bug stores both into the traction field. Protection is whatever the drives are configured for.</td></tr>
+        <tr><td>Acceleration</td><td>Navigation ramps the speed command (<code>run_speed_acc 0.2</code>, <code>dec 0.12</code>). The drive's own 0x6083/0x6084 are never written.</td></tr>
+        <tr><td>Faults</td><td>No frame for 3 s → VDA5050 "Drive offline" (FATAL), then NMT start. Statusword bit 3 → reset with 0x86 then 0x06. Drive error codes only reach the HMI.</td></tr>
+        <tr><td>PDO mapping</td><td>Never written by firmware, so it lives in the drive parameters. A replacement drive must be configured to match.</td></tr>
+      </tbody></table></div>
+  </div>
+</section>
+
+<section id="decoder">
+  <h2>Model-number decoder</h2>
+  <p class="sub">Type any Tongyi servo model. Hover a segment to see what it means. The key is from manual p.13. The <code>-S</code> suffix isn't in Tongyi's key, so its reading here is inferred.</p>
+  <div class="card decoder">
+    <input id="modelIn" spellcheck="false" autocomplete="off" aria-label="Model number">
+    <div class="presets" id="presets"></div>
+    <div class="chips" id="chips"></div>
+    <div class="fields" id="fields"></div>
+  </div>
+</section>
+
+<section id="specs">
+  <h2>Specifications</h2>
+  <p class="sub">Side-by-side comparison. Highlighted rows are worth checking on the vehicle.</p>
+  <div class="card">
+    <div class="toolbar"><label class="chk"><input type="checkbox" id="derivedChk" checked> Show derived values (my arithmetic, not Tongyi's)</label></div>
+    <div class="tablewrap"><table id="specTable"></table></div>
+  </div>
+</section>
+
+<section id="curves">
+  <h2>Torque–speed envelope</h2>
+  <p class="sub">Digitized from the catalog plots (about ±5 %). Move along the chart to read torque, shaft power and estimated phase current.</p>
+  <div class="card">
+    <div class="toolbar">
+      <div class="seg" id="curveSeg"><button data-k="m60">TY60SV · 0.4 kW</button><button data-k="m130" class="on">TY130SV · 3 kW</button></div>
+      <label class="chk"><input type="checkbox" id="powerChk" checked> Shaft power</label>
+    </div>
+    <svg class="chart" id="curveSvg" viewBox="0 0 900 420" role="img" aria-label="Torque speed chart"></svg>
+    <div class="readout" id="curveRead">&nbsp;</div>
+    <div class="legend">
+      <span><i style="background:var(--red)"></i>Peak / intermittent (瞬时工作区域)</span>
+      <span><i style="background:var(--primary)"></i>Continuous (连续工作区域)</span>
+      <span><i style="background:var(--violet)"></i>Shaft power at the continuous limit</span>
+    </div>
+  </div>
+</section>
+
+<section id="mech">
+  <h2>Mounting and shaft</h2>
+  <p class="sub">Drawn to scale from the catalog dimension tables (no-brake variants). Hover a row to highlight that dimension on the drawing.</p>
+  <div class="card">
+    <div class="toolbar">
+      <div class="seg" id="mechSeg"><button data-k="m60">TY60SV</button><button data-k="m130" class="on">TY130SV</button><button data-k="both">Overlay at same scale</button></div>
+    </div>
+    <div class="two">
+      <svg class="chart" id="mechSvg" viewBox="0 0 520 380" role="img" aria-label="Flange and side view"></svg>
+      <div class="tablewrap"><table id="mechTable"></table>
+        <p class="note">The shaft tolerance is printed as SD −0.005/−0.015 (roughly g6). The 60 motor's nameplate suffix <code>S99.16.7</code> suggests a non-catalog shaft. <b>Measure it before ordering a spare.</b></p></div>
+    </div>
+  </div>
+</section>
+
+<section id="conn">
+  <h2>Connectors</h2>
+  <p class="sub">From the catalog drawings. Leads are ≥600 mm. The pinout isn't in the selection manual. It should be in the drawing set or the IxL-II drive manual.</p>
+  <div class="card tablewrap"><table>
+    <thead><tr><th>Circuit</th><th>TY60SV-04030</th><th>TY130SV-30030</th></tr></thead>
+    <tbody>
+      <tr><td>Power U/V/W/PE</td><td>HX62007-4P housing, HX62007-PT terminals</td><td>LCA60-M97016-M housing, 99029-M terminals. Three glanded leads (red/blue/yellow in the photo)</td></tr>
+      <tr><td>Encoder feedback</td><td>Molex 43025-1600 (Micro-Fit 3.0, 16-pin) with 43030-0001 terminals</td><td>Same Molex 43025-1600 / 43030-0001</td></tr>
+      <tr><td>Brake (if fitted)</td><td colspan="2">Molex 39012025 / 45750-1111. Not fitted on either motor.</td></tr>
+      <tr><td>Cable</td><td>Power 3 × 1.5 mm², encoder 14 × 0.12 mm², 600 ±100 mm</td><td>Power 8 AWG, 600 ±100 mm</td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:18px">Pinouts from Tongyi's per-model drawings (<code>sources/drawings/</code>). Encoder plug: Molex 43025-1608 with 43030-0005 terminals on both motors. Power leads on both: <b>yellow = U, blue = V, red = W</b>.</p>
+  <div class="two">
+    <div class="card tablewrap"><h3 style="font-size:16px;color:var(--m60);margin-bottom:8px">TY60SV encoder (Tamagawa-protocol serial, absolute)</h3><table>
+      <thead><tr><th>Pin</th><th>Colour</th><th>Function</th></tr></thead><tbody>
+      <tr><td>1</td><td>Red</td><td>+5 V</td></tr><tr><td>2</td><td>White</td><td>VB− (battery)</td></tr><tr><td>3</td><td>Brown</td><td>VB+ (battery)</td></tr>
+      <tr><td>4</td><td>Blue</td><td>SD+ (serial data)</td></tr><tr><td>5</td><td>Black</td><td>GND</td></tr><tr><td>6</td><td>Yellow</td><td>SD−</td></tr></tbody></table>
+      <p class="note"><b>VB± is the multi-turn backup battery.</b> The firmware doesn't home the steering, so a flat battery means a lost steering angle at power-up.</p></div>
+    <div class="card tablewrap"><h3 style="font-size:16px;color:var(--m130);margin-bottom:8px">TY130SV encoder (incremental 2500 PPR + halls)</h3><table>
+      <thead><tr><th>Pin</th><th>Colour</th><th>Function</th></tr></thead><tbody>
+      <tr><td>1 / 2</td><td>Blue / blue-black</td><td>A+ / A−</td></tr><tr><td>3 / 4</td><td>Green / green-black</td><td>B+ / B−</td></tr>
+      <tr><td>5 / 6</td><td>Yellow / yellow-black</td><td>Z+ / Z−</td></tr><tr><td>7, 9, 11</td><td>Brown, grey, white</td><td>U+, V+, W+ (halls)</td></tr>
+      <tr><td>13 / 14</td><td>Red / black</td><td>+5 V / GND</td></tr><tr><td>8, 10, 12, 15, 16</td><td></td><td>not connected</td></tr></tbody></table>
+      <p class="note">2500 PPR is 10,000 counts/rev in quadrature, but the firmware assumes 65,536 counts/rev for odometry. The drive must be scaling. Confirm it.</p></div>
+  </div>
+</section>
+
+<section id="cad">
+  <h2>CAD viewer</h2>
+  <p class="sub">Tongyi's STEP models for both motors are in <code>cad/</code> next to this page (standard no-brake variants, SolidWorks 2023 exports). They're loaded on demand and not embedded. You can also drop any <b>STEP / IGES / BREP / STL</b> file on the box. It's read in your browser and not uploaded.</p>
+  <div class="toolbar"><button class="btn" data-cad="cad/TY130SV-30030BA.step">Load TY130SV-30030BA (traction)</button><button class="btn" data-cad="cad/TY60SV-04030BB.step">Load TY60SV-04030BB (steering)</button>
+    <span class="note">The buttons need the page served over http (e.g. <code>python3 -m http.server</code> in this folder). Opened as a file, drag the .step from <code>cad/</code> instead.</span></div>
+  <div class="cad" id="cadBox">
+    <div class="empty" id="cadEmpty"><div><b>Drop a CAD file here</b>or <button class="btn" id="cadPick" style="pointer-events:auto">choose a file…</button><br><span class="note">STEP/IGES are converted with OpenCascade (WASM, about 8 MB, loaded the first time you use it)</span></div></div>
+    <div class="tools" id="cadTools" hidden><button class="btn" id="cadFit">Fit</button><button class="btn" id="cadWire">Edges</button><button class="btn" id="cadClear">Clear</button></div>
+    <div class="status" id="cadStatus" hidden></div>
+    <input type="file" id="cadFile" accept=".step,.stp,.iges,.igs,.brep,.stl" hidden>
+  </div>
+  <p class="note">From Tongyi's 167 MB drawing archive (<a href="http://www.tyzdh.com.cn/uploads/20250206/%E5%90%8C%E6%AF%85%E7%94%B5%E6%9C%BA39abca147bd9e9f6b26856b168d446b9.rar">download</a>). The archive has STEP files for 60/80/130/180 frames, with and without brake, and a PDF drawing per model variant. The models are catalog shapes: the 60 on our AGV has a custom variant, drawing (045), that isn't in the archive.</p>
+</section>
+
+<section id="photos">
+  <h2>Photos and manual pages</h2>
+  <p class="sub">Click to enlarge.</p>
+  <div class="gallery" id="gallery"></div>
+</section>
+
+<section id="questions">
+  <h2>Open questions</h2>
+  <ul class="qs">
+    <li class="hi"><b>No holding brake on either motor, and no brake control in the firmware.</b> Only the traction servos' zero-speed loop holds the AGV. What happens on an e-stop, STO or drive fault, or on a slope with the power off?</li>
+    <li class="hi"><b>Steering encoder battery.</b> The TY60SV's multi-turn absolute encoder keeps its turn count on a backup battery (VB±), and the firmware never homes the steering. Where is the battery, and what happens when it runs flat?</li>
+    <li class="hi"><b>Encoder counts versus the firmware.</b> The firmware assumes 65,536 counts/rev, but the encoders give 10,000 (130, 2500 PPR ×4) and 131,072 (60, 17-bit). Check the drives' position scaling. Traction odometry depends on it.</li>
+    <li class="hi"><b>The 60 motor is a custom variant.</b> Its nameplate reads <code>-S99.16.7-DN45(045)</code>. The trailing (nnn) is Tongyi's drawing variant number: the standard drawing is <code>S99.30.14(000)</code>, a 30 mm × Ø14 shaft. Variant 045 isn't in the public archive, so ask Tongyi for drawing 045 before ordering a spare.</li>
+    <li class="hi"><b>CAN node clash in the repo config.</b> The lift is also on <code>can1</code> nodes 5 and 6, the same as the back wheel. Read the vehicle's own <code>iconfig.yaml</code>.</li>
+    <li>Which drive model runs them? The firmware just says "TongYi". The BOM's FD124S/FD164S look like Kinco part names and may be the lift drives. If it's an IxL-II, its manual has the pinout.</li>
+    <li>Is the nameplate current the DC-bus current or the RMS phase current? That changes the derived efficiency.</li>
+    <li>Inertia, winding R/L and back-EMF aren't published. Ask Tongyi if we need to model or tune the motors.</li>
+  </ul>
+</section>
+
+<footer>
+  Sources: nameplate photos (Slack DM from Brandon, 2026-12-08); <a href="sources/tongyi_selection_manual_2025-10_motor_section_p15-21.pdf">manual motor section (PDF, Chinese)</a>;
+  <a href="http://www.tyzdh.com.cn/download.html">Tongyi download center</a>. Text notes: <a href="README.md">README.md</a>, <a href="specs.md">specs.md</a>.
+</footer>
+</main>
+
+<dialog class="lightbox" id="lightbox"><img alt=""><p></p></dialog>
+
+<script>
+const M = {
+  m60: {
+    key: 'm60', name: 'TY60SV-04030BB', label: 'Steering motor', role: '2× steering · 315:1',
+    nameplate: 'TY60SV-04030BB-S99.16.7-DN45(045)', photo: 'images/brandon_TY60SV-04030BB_label.jpg',
+    P: 400, V: 48, I: 10.5, T: 1.27, Tpk: 2.54, n: 3000, nmax: 3150, enc: 'Tamagawa multi-turn absolute', kg: 1.25,
+    cont: [[0, 1.27], [3000, 1.27], [3150, 0.64]], peak: [[0, 2.54], [2600, 2.54], [3000, 1.93], [3150, 0.64]],
+    mech: { S: 60, pilot: 50, pcd: 70, hole: 5.5, L: 99, Lb: 126, SL: 30, SD: 14, tap: 'M5 × 12', key: '16 × 5 × 5', flangeT: 7 },
+    serial: 'RY-C-045 2510300035', built: '2025-10-30',
+    dwg: { Iratedtol: '11 ±10 %', Ke: '7.5 ±10 % V/krpm', Kt: '0.11 N·m/A', J: '0.34 × 10⁻⁴ kg·m²', poles: '10 (5 pole pairs)', R: '0.24 Ω ±10 %', L: '0.73 mH ±20 %', tau: '3.04 ms', enc: 'SRMA34-M16S17BIT-SY-C-5V: 17-bit single-turn, 16-bit multi-turn, battery-backed', ip: 'IP54 (excluding shaft)' },
+  },
+  m130: {
+    key: 'm130', name: 'TY130SV-30030BA', label: 'Traction motor', role: '2× traction · 32:1 · Ø200 wheel',
+    nameplate: 'TY130SV-30030BA-S147.35.22(…', photo: 'images/brandon_TY130SV-30030BA_label.jpg',
+    P: 3000, V: 48, I: 72, T: 9.55, Tpk: 19, n: 3000, nmax: 3100, enc: 'Incremental magnetic', kg: 7.6,
+    cont: [[0, 9.55], [3000, 9.55], [3100, 5]], peak: [[0, 19], [2500, 19], [2850, 15], [3000, 9.55], [3100, 5]],
+    mech: { S: 130, pilot: 110, pcd: 145, hole: 9, L: 147, Lb: 175, SL: 35, SD: 22, tap: 'M6 × 15', key: '25 × 6 × 6', flangeT: 14 },
+    serial: 'SN-C-000? 20251119003', built: '2025-11-19',
+    dwg: { Iratedtol: '72 ±10 %', Ke: '8.5 ±10 % V/krpm', Kt: '0.13 N·m/A', J: '17.3 × 10⁻⁴ kg·m²', poles: '10 (5 pole pairs)', R: '15 mΩ ±10 %', L: '0.07 mH ±20 %', tau: '4.6 ms', enc: 'MJ40E2500N5: incremental 2500 PPR with U/V/W halls', ip: 'IP54 (excluding shaft)' },
+  },
+};
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const $ = s => document.querySelector(s);
+const el = (tag, attrs = {}, html = '') => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); e.innerHTML = html; return e; };
+const svgEl = (tag, attrs = {}) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+
+/* theme */
+$('#theme').onclick = () => {
+  const r = document.documentElement, dark = r.dataset.theme ? r.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  r.dataset.theme = dark ? 'light' : 'dark'; try { localStorage.setItem('motors-theme', r.dataset.theme); } catch {}
+  drawCurves(); drawMech(); drawVehicle(); drawSteer();
+};
+try { const t = localStorage.getItem('motors-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+
+/* motor cards */
+for (const m of Object.values(M)) {
+  const c = el('div', { class: 'card motor', style: `--c: var(--${m.key})` }, `
+    <img src="${m.photo}" alt="${m.name} nameplate" data-cap="${m.nameplate}">
+    <div><small style="color:var(--muted)">${m.label}</small><h3>${m.name}</h3><div class="model">${m.nameplate}</div>
+      <div class="kpis"><div class="kpi"><b>${m.P >= 1000 ? m.P / 1000 + ' kW' : m.P + ' W'}</b><span>rated</span></div>
+        <div class="kpi"><b>${m.T} N·m</b><span>rated · ${m.Tpk} peak</span></div><div class="kpi"><b>${m.I} A</b><span>at ${m.V} V</span></div></div>
+      <span class="tag">${m.enc} encoder</span> <span class="tag warn">no brake</span> <span class="tag">${m.role}</span></div>`);
+  $('#motorCards').append(c);
+}
+
+/* decoder */
+const KEY = {
+  frame: v => ({ 40: '40 mm', 60: '60 mm', 65: '65 mm', 80: '80 mm', 90: '90 mm', 110: '110 mm', 130: '130 mm', 180: '180 mm', 220: '220 mm' }[v] ?? `${v} mm (not in the catalog list)`),
+  series: { SV: 'Servo motor', EX: 'Explosion-proof servo motor' },
+  volt: { A: '24 VDC', B: '48 VDC', C: '72 VDC', D: '310 VDC (220 VAC)', E: '560 VDC (380 VAC)', F: '96 VDC', G: '110 VDC', H: '60 VDC' },
+  enc: { A: 'Incremental magnetic', B: 'Tamagawa-protocol multi-turn absolute', C: 'Posital multi-turn absolute', D: 'Hengstler mechanical multi-turn absolute', E: 'Incremental optical', F: 'Resolver' },
+};
+const COLORS = ['--slate', '--teal', '--violet', '--primary', '--green', '--accent', '--red', '--strong', '--tape'];
+function decode(s) {
+  s = s.trim().toUpperCase();
+  const re = /^(TY)(\d{2,3})(SV|EX)(-)(\d{3})(\d{2})(-?)([A-H])([A-F])(-Z\d+)?(-S[\d.]+)?(.*)$/;
+  const m = s.match(re); if (!m) return null;
+  const [, ty, frame, series, d1, pw, sp, d2, volt, enc, brake, sfx, rest] = m;
+  const W = +pw * 10, rpm = +sp * 100;
+  const parts = [
+    { t: ty, n: 'Brand', v: 'Tongyi', c: 0 },
+    { t: frame, n: 'Frame size', v: KEY.frame(frame), c: 1 },
+    { t: series, n: 'Series', v: KEY.series[series], c: 2 },
+    { t: d1, sep: 1 },
+    { t: pw, n: 'Rated power', v: W >= 1000 ? `${W / 1000} kW` : `${W} W`, e: `${pw} × 10 W`, c: 3 },
+    { t: sp, n: 'Rated speed', v: `${rpm} rpm`, e: `${sp} × 100 rpm`, c: 4 },
+    { t: d2, sep: 1 },
+    { t: volt, n: 'Rated voltage', v: KEY.volt[volt], c: 5 },
+    { t: enc, n: 'Encoder', v: KEY.enc[enc], c: 6 },
+  ];
+  parts.push(brake ? { t: brake, n: 'Holding brake', v: `${brake.slice(2)} VDC brake`, c: 7 } : { t: '', n: 'Holding brake', v: 'None (no -Z suffix)', c: 7, ghost: 1 });
+  if (sfx) {
+    const [L, SL, SD] = sfx.slice(2).split('.');
+    const cat = Object.values(M).find(x => x.mech.S === +frame && x.P === W);
+    let e = 'Inferred: body length L / shaft length SL / shaft Ø SD in mm. This suffix is not in Tongyi\'s key.';
+    if (cat) {
+      const ok = k => (({ L, SL, SD })[k] === undefined ? '' : (+({ L, SL, SD })[k] === cat.mech[k] ? ' ✓' : ` ≠ catalog ${cat.mech[k]}`));
+      e += ` Against the catalog: L ${L}${ok('L')}${SL ? `, SL ${SL}${ok('SL')}` : ''}${SD ? `, SD ${SD}${ok('SD')}` : ''}.`;
+    }
+    parts.push({ t: sfx, n: 'Custom suffix', v: `L ${L ?? '?'} · SL ${SL ?? '?'} · Ø${SD ?? '?'}`, e, c: 8 });
+  }
+  if (rest) parts.push({ t: rest, n: 'Unrecognized', v: 'Not in the key', e: (rest.includes('DN45') ? 'DN45: meaning unknown. ' : '') + (/\(\d{3}\)/.test(rest) ? `(${rest.match(/\((\d{3})\)/)[1]}) is Tongyi's drawing variant number: (000) is the standard drawing, and anything else is a customer variant.` : ''), c: 8 });
+  return parts;
+}
+function renderDecoder() {
+  const parts = decode($('#modelIn').value), chips = $('#chips'), fields = $('#fields');
+  chips.innerHTML = ''; fields.innerHTML = '';
+  if (!parts) { fields.innerHTML = '<p class="err">Doesn\'t match the Tongyi pattern TY&lt;frame&gt;SV-&lt;power&gt;&lt;speed&gt;&lt;voltage&gt;&lt;encoder&gt;[-Z&lt;brake&gt;].</p>'; return; }
+  parts.forEach((p, i) => {
+    if (!p.t && !p.ghost) return;
+    if (p.t) { const ch = el('span', { class: 'chip' + (p.sep ? ' sep' : ''), style: `--c: var(${COLORS[p.c ?? 0]})`, 'data-i': i }, p.t.replace(/&/g, '&amp;').replace(/</g, '&lt;')); chips.append(ch); }
+    if (!p.sep) fields.append(el('div', { class: 'field', style: `--c: var(${COLORS[p.c]})`, 'data-i': i }, `<small>${p.n}</small><b>${p.v}</b>${p.e ? `<em>${p.e}</em>` : ''}`));
+  });
+  const hot = (i, on) => document.querySelectorAll(`#decoder [data-i="${i}"]`).forEach(e => e.classList.toggle('hot', on));
+  document.querySelectorAll('#decoder [data-i]').forEach(e => { e.onmouseenter = () => hot(e.dataset.i, true); e.onmouseleave = () => hot(e.dataset.i, false); });
+}
+for (const s of ['TY130SV-30030BA-S147.35.22', 'TY60SV-04030BB-S99.16.7-DN45(045)', 'TY130SV-30020BD-Z48', 'TY80SV-07530AE']) {
+  const b = el('button', { class: 'btn' }, s); b.onclick = () => { $('#modelIn').value = s; renderDecoder(); }; $('#presets').append(b);
+}
+$('#modelIn').value = 'TY130SV-30030BA-S147.35.22'; $('#modelIn').oninput = renderDecoder; renderDecoder();
+
+/* spec table */
+const rows = [
+  ['Rated power', m => `${m.P} W`],
+  ['Rated voltage', m => `${m.V} VDC`],
+  ['Rated current', m => `${m.I} A nameplate · ${m.dwg.Iratedtol} drawing`],
+  ['Rated torque', m => `${m.T} N·m`],
+  ['Peak torque', m => `${m.Tpk} N·m${m.key === 'm130' ? ' (19.1 on the drawing)' : ''}`],
+  ['Rated speed', m => `${m.n} rpm`],
+  ['Max speed (end of curve)', m => `≈${m.nmax} rpm`],
+  ['Torque constant Kt', m => m.dwg.Kt],
+  ['Back-EMF constant Ke', m => m.dwg.Ke],
+  ['Rotor inertia', m => m.dwg.J],
+  ['Poles', m => m.dwg.poles],
+  ['Line-line resistance', m => m.dwg.R],
+  ['Line-line inductance', m => m.dwg.L],
+  ['Electrical time constant', m => m.dwg.tau],
+  ['Winding / insulation', () => 'Y (star) / class F'],
+  ['Torque constant from nameplate', m => `≈${(m.T / m.I).toFixed(3)} N·m/A`, 'derived'],
+  ['Current at peak torque', m => `≈${Math.round(m.Tpk / (m.T / m.I))} A`, 'derived'],
+  ['Shaft power check', m => `${(m.T * m.n * Math.PI / 30).toFixed(0)} W`, 'derived'],
+  ['Electrical input at rating', m => `≈${(m.V * m.I).toFixed(0)} W → ${(100 * m.T * m.n * Math.PI / 30 / (m.V * m.I)).toFixed(0)} % eff. if the A is bus current`, 'derived'],
+  ['Encoder', m => m.dwg.enc, 'flag'],
+  ['Holding brake', () => 'None', 'flag'],
+  ['Weight', m => `${m.kg} kg`],
+  ['Environment', m => `−40 to 50 °C · ${m.dwg.ip} on the drawing (the manual says IP65)`],
+  ['Certifications', () => 'CE (EN IEC 60034-1, 61000-6-2), UL 1004-1/-6'],
+  ['Serial / build date', m => `${m.serial} · ${m.built}`],
+];
+$('#specTable').innerHTML = `<thead><tr><th>Parameter</th><th style="color:var(--m60)">TY60SV-04030BB</th><th style="color:var(--m130)">TY130SV-30030BA</th></tr></thead><tbody>` +
+  rows.map(([k, f, t]) => `<tr class="${t === 'derived' ? 'derived' : t === 'flag' ? 'flag' : ''}"><td>${k}</td><td class="n">${f(M.m60)}</td><td class="n">${f(M.m130)}</td></tr>`).join('') + '</tbody>';
+$('#derivedChk').onchange = e => document.body.classList.toggle('hide-derived', !e.target.checked);
+
+/* torque curves */
+let curveKey = 'm130';
+const interp = (pts, x) => { if (x > pts.at(-1)[0]) return null; for (let i = 1; i < pts.length; i++) if (x <= pts[i][0]) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i]; return y0 + (y1 - y0) * (x - x0) / (x1 - x0); } return pts.at(-1)[1]; };
+function drawCurves() {
+  const m = M[curveKey], svg = $('#curveSvg'), showP = $('#powerChk').checked; svg.innerHTML = '';
+  const W = 900, H = 420, pl = 64, pr = showP ? 70 : 24, pt = 28, pb = 48, xmax = 3600, ymax = Math.ceil(m.Tpk * 1.25 / (m.Tpk > 5 ? 5 : .5)) * (m.Tpk > 5 ? 5 : .5);
+  const Pmax = Math.ceil(m.P * 1.25 / (m.P > 1000 ? 500 : 100)) * (m.P > 1000 ? 500 : 100);
+  const X = v => pl + v / xmax * (W - pl - pr), Y = v => H - pb - v / ymax * (H - pt - pb), YP = v => H - pb - v / Pmax * (H - pt - pb);
+  const grid = css('--border'), mut = css('--muted');
+  for (let x = 0; x <= xmax; x += 600) { svg.append(svgEl('line', { x1: X(x), x2: X(x), y1: pt, y2: H - pb, stroke: grid })); const t = svgEl('text', { x: X(x), y: H - pb + 20, 'text-anchor': 'middle', 'font-size': 13 }); t.textContent = x; svg.append(t); }
+  const ystep = ymax / 5;
+  for (let y = 0; y <= ymax + 1e-9; y += ystep) { svg.append(svgEl('line', { x1: pl, x2: W - pr, y1: Y(y), y2: Y(y), stroke: grid })); const t = svgEl('text', { x: pl - 8, y: Y(y) + 4, 'text-anchor': 'end', 'font-size': 13 }); t.textContent = +y.toFixed(2); svg.append(t); }
+  const lab = (x, y, s, a = 'middle', rot) => { const t = svgEl('text', { x, y, 'text-anchor': a, 'font-size': 13, ...(rot ? { transform: `rotate(-90 ${x} ${y})` } : {}) }); t.textContent = s; svg.append(t); };
+  lab((pl + W - pr) / 2, H - 8, 'Speed [rpm]'); lab(16, (pt + H - pb) / 2, 'Torque [N·m]', 'middle', 1);
+  if (showP) { for (let p = 0; p <= Pmax; p += Pmax / 5) { const t = svgEl('text', { x: W - pr + 8, y: YP(p) + 4, 'font-size': 13, fill: css('--violet') }); t.textContent = p >= 1000 ? (p / 1000).toFixed(1) + 'k' : p; svg.append(t); } lab(W - 12, (pt + H - pb) / 2, 'Shaft power [W]', 'middle', 1); }
+  const path = (pts, f = Y) => pts.map(([x, y], i) => (i ? 'L' : 'M') + X(x).toFixed(1) + ' ' + f(y).toFixed(1)).join(' ');
+  const area = pts => path(pts) + ` L${X(pts.at(-1)[0])} ${Y(0)} L${X(0)} ${Y(0)} Z`;
+  svg.append(svgEl('path', { d: area(m.peak), fill: css('--red'), 'fill-opacity': .08 }));
+  svg.append(svgEl('path', { d: area(m.cont), fill: css('--primary'), 'fill-opacity': .12 }));
+  svg.append(svgEl('path', { d: path(m.peak), fill: 'none', stroke: css('--red'), 'stroke-width': 2.5 }));
+  svg.append(svgEl('path', { d: path(m.cont), fill: 'none', stroke: css('--primary'), 'stroke-width': 2.5 }));
+  if (showP) { const pp = []; for (let n = 0; n <= m.cont.at(-1)[0]; n += 25) pp.push([n, interp(m.cont, n) * n * Math.PI / 30]); svg.append(svgEl('path', { d: path(pp, YP), fill: 'none', stroke: css('--violet'), 'stroke-width': 2, 'stroke-dasharray': '6 4' })); }
+  // traction: Hito vehicle-speed axis and its configured speeds
+  if (curveKey === 'm130') {
+    for (const v of [0.2, 0.4, 0.6, 0.8, 1.0, 1.2]) { const t = svgEl('text', { x: X(mmsToRpm(v * 1000)), y: pt - 6, 'text-anchor': 'middle', 'font-size': 11, fill: css('--m130') }); t.textContent = v.toFixed(1) + ' m/s'; svg.append(t); }
+    for (const [v, s] of [[HITO.vLoaded, '800 loaded'], [HITO.vEmpty, '1000 empty']]) {
+      svg.append(svgEl('line', { x1: X(mmsToRpm(v)), x2: X(mmsToRpm(v)), y1: pt, y2: H - pb, stroke: css('--accent'), 'stroke-dasharray': '2 4', 'stroke-width': 1.5 }));
+      const t = svgEl('text', { x: X(mmsToRpm(v)) - 4, y: pt + 14, 'text-anchor': 'end', 'font-size': 11, fill: css('--accent') }); t.textContent = s + ' mm/s'; svg.append(t);
+    }
+  }
+  // rated point
+  svg.append(svgEl('circle', { cx: X(m.n), cy: Y(m.T), r: 5, fill: css('--card'), stroke: css('--primary'), 'stroke-width': 2 }));
+  lab(X(m.n) - 8, Y(m.T) - 10, `rated ${m.T} N·m @ ${m.n}`, 'end');
+  // cursor
+  const cur = svgEl('g', { visibility: 'hidden' }); const cl = svgEl('line', { y1: pt, y2: H - pb, stroke: mut, 'stroke-dasharray': '3 3' });
+  const d1 = svgEl('circle', { r: 4, fill: css('--red') }), d2 = svgEl('circle', { r: 4, fill: css('--primary') }); cur.append(cl, d1, d2); svg.append(cur);
+  const hit = svgEl('rect', { x: pl, y: pt, width: W - pl - pr, height: H - pt - pb, fill: 'transparent' }); svg.append(hit);
+  const kt = m.T / m.I;
+  const move = ev => {
+    const r = svg.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width * W, n = Math.max(0, Math.min(xmax, (x - pl) / (W - pl - pr) * xmax));
+    const tc = interp(m.cont, n), tp = interp(m.peak, n); cur.setAttribute('visibility', 'visible'); cl.setAttribute('x1', X(n)); cl.setAttribute('x2', X(n));
+    if (tp != null) { d1.setAttribute('cx', X(n)); d1.setAttribute('cy', Y(tp)); d2.setAttribute('cx', X(n)); d2.setAttribute('cy', Y(tc)); }
+    const w = n * Math.PI / 30;
+    const vs = curveKey === 'm130' ? ` (Hito ${(n / mmsToRpm(1000)).toFixed(2)} m/s)` : ` (wheel ${(n / HITO.gT * 6).toFixed(0)} °/s)`;
+    $('#curveRead').innerHTML = tp == null ? `<b>${n.toFixed(0)} rpm</b>${vs}: beyond the published envelope (max ≈${m.nmax} rpm at 48 V)` :
+      `<b>${n.toFixed(0)} rpm</b>${vs} · continuous <b style="color:var(--primary)">${tc.toFixed(2)} N·m</b> (${(tc * w).toFixed(0)} W, ≈${(tc / kt).toFixed(0)} A) · peak <b style="color:var(--red)">${tp.toFixed(2)} N·m</b> (${(tp * w).toFixed(0)} W, ≈${(tp / kt).toFixed(0)} A)`;
+  };
+  hit.addEventListener('pointermove', move); hit.addEventListener('pointerdown', move);
+  hit.addEventListener('pointerleave', () => { cur.setAttribute('visibility', 'hidden'); });
+}
+document.querySelectorAll('#curveSeg button').forEach(b => b.onclick = () => { curveKey = b.dataset.k; document.querySelectorAll('#curveSeg button').forEach(x => x.classList.toggle('on', x === b)); $('#curveRead').innerHTML = '&nbsp;'; drawCurves(); });
+$('#powerChk').onchange = drawCurves;
+
+/* mechanical drawing */
+let mechKey = 'm130';
+function drawMech() {
+  const svg = $('#mechSvg'); svg.innerHTML = '';
+  const keys = mechKey === 'both' ? ['m130', 'm60'] : [mechKey];
+  const ref = M[mechKey === 'both' ? 'm130' : mechKey].mech;
+  // One uniform scale (px per mm) for both views so the drawing really is to scale.
+  const s = Math.min(250 / (ref.S * 1.25), 470 / (ref.S * 1.2 + ref.SL + ref.L + 40));
+  const fx = 20 + ref.S * s * 0.62, fy = 190;             // front view centre
+  const sideX0 = fx + ref.S * s * 0.62 + 24 + ref.SL * s; // flange face in side view
+  const ink = css('--ink'), mut = css('--muted'), acc = css('--accent');
+  const label = (x, y, t, o = {}) => { const e = svgEl('text', { x, y, 'font-size': 12, 'text-anchor': 'middle', ...o }); e.textContent = t; return e; };
+  const t1 = label(fx, 22, 'Flange (front)'); t1.setAttribute('font-weight', 600); svg.append(t1);
+  const t2 = label(sideX0 + ref.L * s / 2, 22, 'Side view'); t2.setAttribute('font-weight', 600); svg.append(t2);
+  for (const k of keys) {
+    const d = M[k].mech, col = css('--' + k), g = svgEl('g'); svg.append(g);
+    const h = d.S * s / 2, ch = d.S * .12 * s;
+    const sq = `M${fx - h + ch} ${fy - h} L${fx + h - ch} ${fy - h} L${fx + h} ${fy - h + ch} L${fx + h} ${fy + h - ch} L${fx + h - ch} ${fy + h} L${fx - h + ch} ${fy + h} L${fx - h} ${fy + h - ch} L${fx - h} ${fy - h + ch} Z`;
+    g.append(svgEl('path', { d: sq, fill: col, 'fill-opacity': .08, stroke: col, 'stroke-width': 1.6 }));
+    const dims = svgEl('g'); g.append(dims);
+    const dim = (name, ...els) => { const e = svgEl('g', { class: 'dim', 'data-d': k + ':' + name }); els.forEach(x => e.append(x)); dims.append(e); return e; };
+    dim('pcd', svgEl('circle', { cx: fx, cy: fy, r: d.pcd / 2 * s, fill: 'none', stroke: mut, 'stroke-dasharray': '5 4' }));
+    const holes = []; for (let a = 45; a < 360; a += 90) { const r = d.pcd / 2 * s, x = fx + r * Math.cos(a * Math.PI / 180), y = fy + r * Math.sin(a * Math.PI / 180); holes.push(svgEl('circle', { cx: x, cy: y, r: Math.max(2, d.hole / 2 * s), fill: css('--card'), stroke: col, 'stroke-width': 1.4 })); }
+    dim('hole', ...holes);
+    dim('pilot', svgEl('circle', { cx: fx, cy: fy, r: d.pilot / 2 * s, fill: 'none', stroke: col, 'stroke-width': 1.4 }));
+    dim('SD', svgEl('circle', { cx: fx, cy: fy, r: d.SD / 2 * s, fill: col, 'fill-opacity': .35, stroke: col, 'stroke-width': 1.4 }));
+    dim('S', svgEl('line', { x1: fx - h, x2: fx + h, y1: fy + h + 16 + (k === 'm60' && keys.length > 1 ? -14 : 0), y2: fy + h + 16 + (k === 'm60' && keys.length > 1 ? -14 : 0), stroke: col, 'marker-start': 'url(#ar)', 'marker-end': 'url(#ar)' }),
+      label(fx, fy + h + 30 + (k === 'm60' && keys.length > 1 ? -14 : 0), `□${d.S}`, { fill: col }));
+    // side view: flange at x0, body to the right, shaft to the left
+    const sy = fy, bodyH = d.S * s, Lp = d.L * s, SLp = d.SL * s, SDp = d.SD * s, sxs = 1;
+    const X = v => sideX0 + v;
+    const inner = k === 'm60' && keys.length > 1;          // overlay: put the small motor's labels below
+    dim('L', svgEl('rect', { x: X(0), y: sy - bodyH / 2, width: Lp * sxs, height: bodyH, fill: col, 'fill-opacity': .08, stroke: col, 'stroke-width': 1.6, rx: 3 }),
+      svgEl('line', { x1: X(0), x2: X(Lp), y1: sy + bodyH / 2 + 14 + (k === 'm60' && keys.length > 1 ? -14 : 0), y2: sy + bodyH / 2 + 14 + (k === 'm60' && keys.length > 1 ? -14 : 0), stroke: col, 'marker-start': 'url(#ar)', 'marker-end': 'url(#ar)' }),
+      label(X(Lp / 2), sy + bodyH / 2 + 28 + (k === 'm60' && keys.length > 1 ? -14 : 0), `L ${d.L}`, { fill: col }));
+    g.append(svgEl('rect', { x: X(0), y: sy - d.pilot / 2 * s, width: 3, height: d.pilot * s, fill: col, 'fill-opacity': .6 }));
+    dim('SL', svgEl('rect', { x: X(-SLp), y: sy - SDp / 2, width: SLp * sxs, height: SDp, fill: col, 'fill-opacity': .35, stroke: col, 'stroke-width': 1.4 }),
+      label(X(-SLp / 2), inner ? sy + SDp / 2 + 14 : sy - SDp / 2 - 8, `SL ${d.SL}`, { fill: col }));
+    dim('SDside', label(X(-SLp) - 6, inner ? sy + 18 : sy + 4, `Ø${d.SD}`, { fill: col, 'text-anchor': 'end' }));
+  }
+  const defs = svgEl('defs'); const mk = svgEl('marker', { id: 'ar', viewBox: '0 0 10 10', refX: 5, refY: 5, markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse' });
+  mk.append(svgEl('path', { d: 'M0 0 L10 5 L0 10 z', fill: mut })); defs.append(mk); svg.prepend(defs);
+  const bar = 50 * s; svg.append(svgEl('line', { x1: 20, x2: 20 + bar, y1: 362, y2: 362, stroke: ink, 'stroke-width': 2 })); svg.append(label(20 + bar / 2, 356, '50 mm', { 'font-size': 11 }));
+  if (mechKey === 'both') svg.append(label(380, 362, 'teal = TY60SV, blue = TY130SV', { 'font-size': 11 }));
+
+  // table
+  const showK = mechKey === 'both' ? ['m60', 'm130'] : [mechKey];
+  const R = [['S', 'Flange square', d => `□${d.S}`], ['pilot', 'Pilot (spigot) Ø', d => `Ø${d.pilot}`], ['pcd', 'Bolt circle Ø', d => `Ø${d.pcd} ±0.1`], ['hole', 'Mounting holes', d => `4 × Ø${d.hole}`],
+    ['L', 'Body length L', d => `${d.L} (${d.Lb} with brake)`], ['SD', 'Shaft Ø SD', d => `Ø${d.SD}`], ['SL', 'Shaft length SL', d => `${d.SL}`], ['tap', 'Shaft end tap', d => d.tap], ['key', 'Key KL × KW × KH', d => d.key]];
+  $('#mechTable').innerHTML = `<thead><tr><th>mm</th>${showK.map(k => `<th style="color:var(--${k})">${M[k].name.split('-')[0]}</th>`).join('')}</tr></thead><tbody>` +
+    R.map(([id, n, f]) => `<tr class="dimrow" data-dim="${id}"><td>${n}</td>${showK.map(k => `<td class="n">${f(M[k].mech)}${k === 'm60' && (id === 'SD' || id === 'SL') ? ' <span title="nameplate suffix says 16 / 7" style="color:var(--accent)">⚠</span>' : ''}</td>`).join('')}</tr>`).join('') + '</tbody>';
+  document.querySelectorAll('.dimrow').forEach(r => {
+    const ids = r.dataset.dim === 'SD' ? ['SD', 'SDside'] : [r.dataset.dim];
+    const set = on => { r.classList.toggle('hot', on); ids.forEach(id => document.querySelectorAll(`.dim[data-d$=":${id}"]`).forEach(e => e.classList.toggle('hot', on))); };
+    r.onmouseenter = () => set(true); r.onmouseleave = () => set(false);
+  });
+}
+document.querySelectorAll('#mechSeg button').forEach(b => b.onclick = () => { mechKey = b.dataset.k; document.querySelectorAll('#mechSeg button').forEach(x => x.classList.toggle('on', x === b)); drawMech(); });
+
+/* on the Hito: kinematics from config/iconfig.yaml (gear 32, wheel 200 mm, steer gear 315, 65536 counts/rev) */
+const HITO = { gR: 32, wheel: 200, gT: 315, cpr: 65536, vEmpty: 1000, vLoaded: 800, steerVel: 3000, steerMax: 120 };
+const mmsToRpm = v => v / (Math.PI * HITO.wheel) * 60 * HITO.gR;
+function field(n, v, e, c = '--slate') { return `<div class="field" style="--c: var(${c})"><small>${n}</small><b>${v}</b>${e ? `<em>${e}</em>` : ''}</div>`; }
+function drawVehicle() {
+  const v = +$('#vIn').value, rpm = mmsToRpm(v), m = M.m130;
+  $('#vOut').textContent = `${(v / 1000).toFixed(2)} m/s`;
+  const svg = $('#vBar'); svg.innerHTML = '';
+  const max = 3800, X = r => 10 + r / max * 420, over = rpm > m.n, beyond = rpm > m.nmax;
+  svg.append(svgEl('rect', { x: 10, y: 22, width: 420, height: 16, rx: 8, fill: css('--faint') }));
+  svg.append(svgEl('rect', { x: X(m.n), y: 22, width: X(m.nmax) - X(m.n), height: 16, fill: css('--accent'), 'fill-opacity': .25 }));
+  svg.append(svgEl('rect', { x: 10, y: 22, width: Math.max(0, X(Math.min(rpm, max)) - 10), height: 16, rx: 8, fill: beyond ? css('--red') : over ? css('--accent') : css('--m130') }));
+  const tick = (r, t, y = 56, col = css('--muted')) => { svg.append(svgEl('line', { x1: X(r), x2: X(r), y1: 16, y2: 44, stroke: col, 'stroke-width': 1.5 })); const e = svgEl('text', { x: X(r), y, 'text-anchor': 'middle', 'font-size': 11, fill: col }); e.textContent = t; svg.append(e); };
+  tick(m.n, 'rated 3000', 12); tick(mmsToRpm(HITO.vLoaded), '800 loaded', 58); tick(mmsToRpm(HITO.vEmpty), '1000 empty', 70);
+  const wheelRpm = rpm / HITO.gR, tWheel = m.T * HITO.gR, Tpk = m.Tpk * HITO.gR;
+  const tc = interp(m.cont, rpm), tp = interp(m.peak, rpm);
+  $('#vFields').innerHTML =
+    field('Motor speed', `${rpm.toFixed(0)} rpm`, beyond ? 'Beyond the published 48 V envelope' : over ? `${((rpm / m.n - 1) * 100).toFixed(1)} % over the rating` : `${(rpm / m.n * 100).toFixed(0)} % of rated`, beyond ? '--red' : over ? '--accent' : '--m130') +
+    field('Wheel speed', `${wheelRpm.toFixed(1)} rpm`, `Command ${(rpm * 10).toFixed(0)} × 0.1 rpm`) +
+    field('Continuous thrust / wheel', tc == null ? '—' : `${(tc * HITO.gR / (HITO.wheel / 2000) / 1000).toFixed(2)} kN`, `${tWheel.toFixed(0)} N·m at the wheel when rated, before gear losses`) +
+    field('Peak thrust / wheel', tp == null ? '—' : `${(tp * HITO.gR / (HITO.wheel / 2000) / 1000).toFixed(2)} kN`, `${Tpk.toFixed(0)} N·m peak at the wheel`);
+}
+function drawSteer() {
+  const a = +$('#aIn').value, m = M.m60, svg = $('#aDial'); svg.innerHTML = '';
+  $('#aOut').textContent = `${a > 0 ? '+' : ''}${a}°`;
+  const cx = 220, cy = 128, R = 104, P = d => [cx + R * Math.sin(d * Math.PI / 180), cy - R * Math.cos(d * Math.PI / 180)];
+  const arc = (d0, d1, r = R) => { const [x0, y0] = [cx + r * Math.sin(d0 * Math.PI / 180), cy - r * Math.cos(d0 * Math.PI / 180)], [x1, y1] = [cx + r * Math.sin(d1 * Math.PI / 180), cy - r * Math.cos(d1 * Math.PI / 180)]; return `M${x0} ${y0} A${r} ${r} 0 ${Math.abs(d1 - d0) > 180 ? 1 : 0} 1 ${x1} ${y1}`; };
+  svg.append(svgEl('path', { d: arc(-120, 120), fill: 'none', stroke: css('--faint'), 'stroke-width': 14, 'stroke-linecap': 'round' }));
+  svg.append(svgEl('path', { d: arc(Math.min(0, a), Math.max(0, a) || 0.01), fill: 'none', stroke: css('--m60'), 'stroke-width': 14, 'stroke-linecap': 'round' }));
+  for (const d of [-120, -90, 0, 90, 120]) { const [x, y] = [cx + (R + 18) * Math.sin(d * Math.PI / 180), cy - (R + 18) * Math.cos(d * Math.PI / 180)]; const t = svgEl('text', { x, y: y + 4, 'text-anchor': 'middle', 'font-size': 11 }); t.textContent = `${d}°`; svg.append(t); }
+  // wheel drawn at the angle
+  const g = svgEl('g', { transform: `rotate(${a} ${cx} ${cy - 40})` });
+  g.append(svgEl('rect', { x: cx - 9, y: cy - 40 - 32, width: 18, height: 64, rx: 5, fill: css('--ink'), 'fill-opacity': .8 }));
+  g.append(svgEl('line', { x1: cx, x2: cx, y1: cy - 40 - 44, y2: cy - 40 - 34, stroke: css('--m60'), 'stroke-width': 3, 'marker-end': 'url(#ar2)' }));
+  const defs = svgEl('defs'), mk = svgEl('marker', { id: 'ar2', viewBox: '0 0 10 10', refX: 5, refY: 5, markerWidth: 5, markerHeight: 5, orient: 'auto-start-reverse' });
+  mk.append(svgEl('path', { d: 'M0 0 L10 5 L0 10 z', fill: css('--m60') })); defs.append(mk); svg.append(defs, g);
+  const turns = a / 360 * HITO.gT, counts = a / 360 * HITO.gT * HITO.cpr, degPerS = HITO.steerVel / HITO.gT * 6;
+  $('#aFields').innerHTML =
+    field('Motor turns', `${turns.toFixed(1)}`, 'Why it needs a multi-turn absolute encoder', '--m60') +
+    field('Target counts', `${Math.round(counts).toLocaleString()}`, '57,344 counts per wheel degree') +
+    field('Time from 0°', `${(Math.abs(a) / degPerS).toFixed(2)} s`, `At ${degPerS.toFixed(0)} °/s (profile velocity 3000 rpm), ignoring ramps`) +
+    field('Steering torque at the wheel', `${(m.T * HITO.gT).toFixed(0)} N·m`, `Rated × 315, before gear losses. Peak ${(m.Tpk * HITO.gT).toFixed(0)} N·m`);
+}
+$('#vIn').oninput = drawVehicle; $('#aIn').oninput = drawSteer;
+
+/* gallery + lightbox */
+const G = [
+  ['images/brandon_TY60SV-04030BB_label.jpg', 'Nameplate: TY60SV-04030BB (Brandon)'],
+  ['images/brandon_TY130SV-30030BA_label.jpg', 'Nameplate: TY130SV-30030BA (Brandon)'],
+  ['images/drawing_TY130SV-30030BA.jpg', 'Tongyi drawing TY130SV-30030BA-S147.35.22(000): params and pinout'],
+  ['images/drawing_TY60SV-04030BB.jpg', 'Tongyi drawing TY60SV-04030BB-S99.30.14(000): params and pinout'],
+  ['images/manual_p13_naming_key.jpg', 'Manual p.13: features and model key'],
+  ['images/manual_p14_sv_ratings_table.jpg', 'Manual p.14: SV ratings table'],
+  ['images/manual_p16_60_frame_drawing.jpg', 'Manual p.16: 60 frame drawing'],
+  ['images/manual_p18_130_frame_drawing.jpg', 'Manual p.18: 130 frame drawing'],
+];
+for (const [src, cap] of G) $('#gallery').append(el('figure', {}, `<img src="${src}" alt="${cap}" data-cap="${cap}" loading="lazy"><figcaption>${cap}</figcaption>`));
+const lb = $('#lightbox');
+document.addEventListener('click', e => { const i = e.target.closest('img[data-cap]'); if (i) { lb.querySelector('img').src = i.src; lb.querySelector('p').textContent = i.dataset.cap; lb.showModal(); } });
+lb.onclick = () => lb.close();
+
+/* nav highlight */
+const secs = [...document.querySelectorAll('main section')];
+const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.hash === '#' + e.target.id)); }), { rootMargin: '-40% 0px -55% 0px' });
+secs.forEach(s => io.observe(s));
+
+drawCurves(); drawMech(); drawVehicle(); drawSteer();
+</script>
+
+<!-- CAD viewer: three.js + occt-import-js, loaded on first use. Nothing is embedded; files are read locally. -->
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+<script type="module">
+const OCCT = 'https://cdn.jsdelivr.net/npm/occt-import-js@0.0.23/dist/';
+const box = document.getElementById('cadBox'), status = document.getElementById('cadStatus'), empty = document.getElementById('cadEmpty'), tools = document.getElementById('cadTools'), file = document.getElementById('cadFile');
+let T, viewer, occtP;
+const say = s => { status.hidden = !s; status.textContent = s || ''; };
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+async function getViewer() {
+  if (viewer) return viewer;
+  T = await import('three');
+  const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+  let renderer;
+  try { renderer = new T.WebGLRenderer({ antialias: true, alpha: true }); }
+  catch { throw new Error('WebGL is unavailable in this browser. Open the page in Chrome or Firefox with hardware acceleration on.'); }
+  renderer.setPixelRatio(devicePixelRatio);
+  box.prepend(renderer.domElement);
+  const scene = new T.Scene(), cam = new T.PerspectiveCamera(40, 1, 0.1, 1e6), ctl = new OrbitControls(cam, renderer.domElement);
+  ctl.enableDamping = true;
+  scene.add(new T.HemisphereLight(0xffffff, 0x445566, 1.6)); const dl = new T.DirectionalLight(0xffffff, 1.6); dl.position.set(1, 2, 3); cam.add(dl); scene.add(cam);
+  const group = new T.Group(); scene.add(group);
+  const resize = () => { const r = box.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); cam.aspect = r.width / r.height; cam.updateProjectionMatrix(); };
+  new ResizeObserver(resize).observe(box); resize();
+  (function loop() { requestAnimationFrame(loop); ctl.update(); renderer.render(scene, cam); })();
+  const fit = () => { const b = new T.Box3().setFromObject(group); if (b.isEmpty()) return; const c = b.getCenter(new T.Vector3()), r = b.getSize(new T.Vector3()).length() / 2;
+    const dist = r / Math.sin(T.MathUtils.degToRad(cam.fov / 2)) * 1.15 / Math.min(1, cam.aspect);
+    ctl.target.copy(c); cam.position.copy(c).add(new T.Vector3(1, .7, 1.2).normalize().multiplyScalar(dist)); cam.near = r / 100; cam.far = r * 100; cam.updateProjectionMatrix(); };
+  viewer = { scene, group, fit, edges: false };
+  return viewer;
+}
+function addMesh(geom, color) {
+  geom.computeBoundingBox(); if (!geom.attributes.normal) geom.computeVertexNormals();
+  const mat = new T.MeshStandardMaterial({ color: color ?? 0x8aa4c8, metalness: .35, roughness: .55, side: T.DoubleSide });
+  const mesh = new T.Mesh(geom, mat); viewer.group.add(mesh);
+  const e = new T.LineSegments(new T.EdgesGeometry(geom, 25), new T.LineBasicMaterial({ color: 0x1e293b, transparent: true, opacity: .55 }));
+  e.visible = viewer.edges; e.userData.edge = 1; viewer.group.add(e);
+}
+async function load(name, buf) {
+  try {
+    empty.hidden = true; say(`Loading ${name}…`);
+    await getViewer(); viewer.group.clear();
+    const ext = name.toLowerCase().split('.').pop();
+    if (ext === 'stl') {
+      const { STLLoader } = await import('three/addons/loaders/STLLoader.js');
+      const g = new STLLoader().parse(buf); g.deleteAttribute('normal'); // many exporters write zero normals; recompute
+      addMesh(g);
+    } else {
+      if (!occtP) { say('Loading the OpenCascade WASM (first time only)…'); occtP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = OCCT + 'occt-import-js.js'; s.onload = () => res(window.occtimportjs({ locateFile: f => OCCT + f })); s.onerror = rej; document.head.append(s); }); }
+      const occt = await occtP; say(`Tessellating ${name}…`);
+      const fn = { step: 'ReadStepFile', stp: 'ReadStepFile', iges: 'ReadIgesFile', igs: 'ReadIgesFile', brep: 'ReadBrepFile' }[ext];
+      if (!fn) throw new Error(`Unsupported format .${ext}`);
+      const r = occt[fn](new Uint8Array(buf), null); if (!r.success) throw new Error('OpenCascade could not read the file');
+      for (const m of r.meshes) {
+        const g = new T.BufferGeometry();
+        g.setAttribute('position', new T.Float32BufferAttribute(m.attributes.position.array, 3));
+        if (m.attributes.normal) g.setAttribute('normal', new T.Float32BufferAttribute(m.attributes.normal.array, 3));
+        g.setIndex(m.index.array);
+        addMesh(g, m.color ? new T.Color(...m.color) : undefined);
+      }
+    }
+    viewer.fit(); tools.hidden = false;
+    const b = new T.Box3().setFromObject(viewer.group).getSize(new T.Vector3());
+    say(`${name} · ${b.x.toFixed(1)} × ${b.y.toFixed(1)} × ${b.z.toFixed(1)} (file units)`);
+  } catch (err) { say('Error: ' + err.message); console.error(err); if (!viewer?.group.children.length) empty.hidden = false; }
+}
+const readFile = f => f.arrayBuffer().then(b => load(f.name, b));
+document.getElementById('cadPick').onclick = () => file.click();
+const fetchCad = q => { if (location.protocol === 'file:') { say('Loading from cad/ needs a local server (file:// blocks fetch). Drag the .step file in instead.'); return; }
+  say(`Fetching ${q}…`); fetch(q).then(r => { if (!r.ok) throw new Error(r.status + ' ' + q); return r.arrayBuffer(); }).then(b => load(q.split('/').pop(), b)).catch(e => say('Error: ' + e.message)); };
+document.querySelectorAll('[data-cad]').forEach(b => b.onclick = () => fetchCad(b.dataset.cad));
+file.onchange = () => file.files[0] && readFile(file.files[0]);
+box.addEventListener('dragover', e => { e.preventDefault(); box.classList.add('drag'); });
+box.addEventListener('dragleave', () => box.classList.remove('drag'));
+box.addEventListener('drop', e => { e.preventDefault(); box.classList.remove('drag'); const f = e.dataTransfer.files[0]; if (f) readFile(f); });
+document.getElementById('cadFit').onclick = () => viewer?.fit();
+document.getElementById('cadWire').onclick = () => { viewer.edges = !viewer.edges; viewer.group.children.forEach(c => c.userData.edge && (c.visible = viewer.edges)); };
+document.getElementById('cadClear').onclick = () => { viewer.group.clear(); tools.hidden = true; empty.hidden = false; say(''); };
+// ?cad=path loads a sidecar file next to the page (needs http://, not file://)
+const q = new URLSearchParams(location.search).get('cad');
+if (q) fetchCad(q);
+</script>
+</body>
+</html>
