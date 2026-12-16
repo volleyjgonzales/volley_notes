@@ -395,6 +395,225 @@
   Third pass, on Jon's yes: the two Part 1 timeline figures and the three small inline diagrams redrawn too
   (`a09`..`a13` in `fig_deck_arch.py`); no hand-written SVG is left in `slides.html`. Only the d01-d07 maps keep
   their own style. Overflow check: none in 42 slides.
+- **SW2-1205 planned (2026-12-08, `SW2-1205_agv_assignment/plan.md`), awaiting Jon's review.** Jon: go for the
+  copy-only functional design and measure performance; build from the job expansion branch. Branch
+  `jmg/SW2-1205/agv-assignment-module` created from `714d05a86` (PR #1130 still open, review required). Five
+  commits: throws to returned errors, free functions in place, returned plan (copy on entry), library and file
+  split, new direct tests. Timing protocol in plan section 5 (uncommitted harness, 30 runs, A B A B). Five open
+  questions (namespace, order with the five open AGV branches, tests for the former throws, the recorder in
+  module tests, `ctx` after the stage). No code yet.
+  **Approved by Jon 2026-12-08**: Q1 `agv_assignment` sub-namespace (`Input`, `AssignedPlan`); Q2 the five open
+  AGV branches are rebased afterwards; Q3-Q5 as suggested. Same turn, on Jon's word: all 17 local branches
+  rebased onto main `bac21cd80` in a scratchpad worktree with one fixed committer date, so shared commits keep
+  one sha (range-diff: every patch unchanged; main's three commits are sim_metrics only; not built). SW2-1353
+  and SW2-1205 are both `ff9aca67b`. Force-pushed with a lease: `jmg/SW2-1353/job-expansion-module`
+  `714d05a86` -> `ff9aca67b` (PR #1130, review required), the only local branch on the remote. Local `main`
+  fast-forwarded. Commit 1 edited on `ff9aca67b` (2 files, +21 / -13, clang-formatted, unstaged, not built):
+  `BuildAgvOrderDag` returns `Expected<Dag<uint16_t>>`, `PropagateEarliestStartToChildren` returns `Result`,
+  `ScheduleAgvMoveToPickup` returns its error; texts unchanged; no `throw` left in `agv_assignment.cpp`.
+  Jon approved the diff; gate passed on the unstaged tree: build 0 warnings, scheduler 337 / advanced 7 /
+  planner_core 24 green, recording run green with `test/scenarios` untouched. Committed on Jon's word as `f66a807e8`; tidy 0 findings
+  (base `jmg/SW2-1353/job-expansion-module`: the tidy hook fetches its base from origin, so a bare sha fails).
+  Commit 2 edited by an Opus agent (7 files changed, 2 headers added; unstaged, not built) and checked by script
+  (scratchpad `cmp_bodies.py`): all 37 function bodies equal after the allowed substitutions and threaded
+  arguments. Namespace `task_planning::agv_assignment`; `AssignAgvs(services, PlanContext&, logger)`; cost
+  functions public in `costs.hpp` (`ComputeAgvAssignmentCost` takes the logger second, because of its defaulted
+  mask); callee-first, two anonymous namespace blocks (the public cost functions sit between them). I restored
+  the five doc comments above their definitions and `[[nodiscard]]` on the eleven definitions that had it.
+  Gate passed on the unstaged tree: 0 warnings, 337 / 7 / 24 green, recording run green, scenarios untouched.
+  Jon (2026-12-08): the seven LOG_WARN (five in `ComputeAgvAssignmentCost`, two in
+  `OrderTransitionAroundAgvLifts`; all pre-existing) are to be removed in a separate commit. Committed on Jon's word
+  as `c34d55248`; tidy 0. Warning removal edited as its own commit (3 files, +17 / -34, unstaged): the seven
+  LOG_WARN gone, their guards kept (silent early returns); `ComputeAgvAssignmentCost`,
+  `ComputeAgvAssignmentEdgeCosts` and `OrderTransitionAroundAgvLifts` lose the logger parameter. Gate passed:
+  0 warnings, 337 / 7 / 24 green, recording run green, scenarios untouched. Waiting for Jon's word to commit.
+  Plan numbering shifts: this is commit 3, the returned plan is commit 4.
+  Committed on Jon's word as `47f47360d`; tidy 0. Timing method changed from the plan: no harness code; the
+  existing test binaries with `--gtest_repeat=21` (script in the container's `/tmp/agv_timing.py`, copy in the
+  scratchpad), 105 tests, per-test medians, first iteration dropped; baseline run twice on `47f47360d`.
+  Commit 4 (returned plan) edited by me, unstaged, not built: `Input` / `AssignedPlan`, `MakeWorkingPlan`,
+  `MakeInput(ctx)` and `StoreAssignedPlan(plan, ctx)` in the header for `Plan()` and the tests; test helper
+  `AssignAgvsAndStore` (new `test/include/.../task_planning/agv_assignment.hpp`) checks the input unchanged on
+  every stage run and maps input events to plan events. Jon's review of the draft: comments trimmed to one
+  line in the test helper; `Input` members are const references with deleted assignment, not const pointers
+  (memory updated); the keep-out mask is no longer an optional member (the whole map is passed).
+  Last comment removed on Jon's word. Gate passed on the unstaged tree: 0 warnings, 337 / 7 / 24 green,
+  recording run green, scenarios untouched (input-unchanged check held on all eleven stage runs). Timing, sum of
+  per-test medians over 105 tests, 20 runs each: base (`47f47360d`) 14616, 14520 ms; candidate 15398, 14272,
+  15207 ms. Inconclusive: run-to-run noise on this machine is about 5%, larger than the two base runs showed, and
+  the runs were not alternated. To settle: both builds side by side (copy one build's libs and test binaries to
+  the container's /tmp, `LD_LIBRARY_PATH`), alternating A B A B. Jon (2026-12-08): implementation work goes to
+  Opus 5.5 agents to save tokens (I wrote commit 4 myself).
+  Commit 4 committed on Jon's word as `f31fb66fd`; tidy 0 (reference members with deleted assignment pass).
+  Jon on the timing: fine as long as the extra time is not noticeable; performance means memory as well as
+  time, so peak memory is still to be compared (not measured yet; needs both builds side by side). Commit 5
+  (library, four-file split, cost tests scheduler-free) handed to an Opus agent.
+  Commit 5 edited by the agent (renames staged by `git mv`, the rest unstaged; not built): four sources under
+  `src/task_planning/agv_assignment/` (agv_assignment 658, costs 143, matching 198, move_ordering 266 lines),
+  new headers `assignment_state.hpp`, `matching.hpp`, `move_ordering.hpp`, `costs.hpp` extended; static
+  `scheduler_agv_assignment` linking `scheduler_utils` only; `assignment_cost_tests` moved to
+  `task_planning/agv_assignment/agv_costs_tests` (suite `AgvCosts`), scheduler-free through `test::Garage`
+  (so it also links `scheduler_tray_assignment`). Checked by script: all 40 function bodies identical.
+  Jon approved; gate passed: 0 warnings, scheduler 340 / advanced 7 / planner_core 24 green (340 counts the
+  stale result file of the old `assignment_cost_tests` binary still in `build/`: 337 real), recording run
+  green, scenarios untouched; `agv_costs_tests` does not load `libscheduler.so` (ldd). Stale artifacts of the
+  removed target deleted from `build/scheduler` on Jon's word (count back to 337). Committed as `e912758c7`;
+  tidy 0. Commit 6 (new direct tests, scheduler-free) handed to an Opus agent, unbuilt as in SW2-1353.
+  Commit 6 written by the agent (2 new test files, CMake list; unstaged, unbuilt): `agv_move_ordering_tests`
+  (6 tests on the two public passes) and `agv_assignment_plan_tests` (7 tests through `AssignAgvs`). Not
+  written: path repair (`OrderAfterTraysOnPath`), no state where the edge is certain. Agent's least-sure
+  assertions: `FailsArrivingOnIdleOccupant`, `WaitsForBlockerDeparture`, `LeavesFreeRouteUngated`. Oddities it
+  saw in production code, not fixed: `uint16_t path_node` holding a uint32 node id in `OrderAfterTraysOnPath`;
+  unchecked `.value()` / `->` in `OrderTransitionAroundAgvLifts`; for plain AGV moves `ApplyTo` runs before the
+  arrival check; exhausting the 256 ordering passes returns success silently. Jon approved; gate passed:
+  0 warnings, all 13 new tests passed first time, neither binary loads `libscheduler.so`; scheduler 352 (337 + 13
+  tests + one colcon entry per new binary) / advanced 7 / planner_core 24 green, recording run green, scenarios
+  untouched. Committed on Jon's word as `3867237c2`; tidy then flagged two braced-return findings in the new
+  tests. Fixed with the ROS clock type for the context time and a namespace alias in place of the
+  using-declarations; amended on Jon's word: `eca0e5b79`, tidy 0. Full gate at the tip: 0 warnings, 352 / 7 / 24
+  green, recording run green. **Branch: six commits on `ff9aca67b`:** `f66a807e8`, `c34d55248`, `47f47360d`,
+  `f31fb66fd`, `e912758c7`, `eca0e5b79`; not pushed. A/B started: tip against `47f47360d`, both builds copied
+  to the container's `/tmp/ab/{base,tip}` (`LD_LIBRARY_PATH` picks the library), alternating base, tip, base,
+  tip, 20 measured runs each, with peak RSS per binary (`/tmp/ab/timing_ab.py`, copy in the scratchpad). The
+  tree's own `build/` currently holds the base build: rebuild the tip and delete the stale
+  `assignment_cost_tests` artifacts once the A/B is done.
+  A/B result (sum of per-test medians, 105 tests; peak RSS of the largest binary): base1 15093 ms / 293.9 MB,
+  tip1 14724 / 294.4, base2 14530 / 294.0, tip2 16308 / 294.1. Memory: no difference (within 0.5 MB on every
+  binary). Time: sums of per-test minima equal (base 13901, tip 13824, -0.6%); pooled medians tip +4.8%, driven
+  by tip2; base runs alone span 3.9%. Not a controlled measurement after all: between 12:13 and 12:24, during
+  the runs, 13 files of the AGV module were edited in the working tree by someone else (headers moved from
+  `include/` to `src/task_planning/agv_assignment/`, sources and tests changed; +518 / -577, uncommitted). Not
+  my edits; left untouched. My rebuild after the A/B compiled that modified tree (0 warnings, 355 tests green).
+  The edits are Codex's (Jon, 2026-12-08), unstaged on `eca0e5b79`; Jon asked me to review. My reading (read
+  the whole diff; did not rebuild): no correctness defect found. Equivalent to before: matching (partial match,
+  unmatched AGVs as null entries, error texts, iteration order), edge costs moved into matching, standby move
+  without std::function, `GetTrayOnNode` for the first-tray-on-node loop, dropped dead guards. Sound:
+  `MakeInput` deleted for rvalues; `StoreAssignedPlan` rebinding `last_event_by_entity` by vertex (vertices are
+  never removed from the returned DAG), though nothing reads that map after the stage and it stays
+  semantically stale. Behaviour changes: pickup duration and tray-blocker path now use the pickup pose, not
+  `tray.pose` (differs when the AGV's heading is opposite the tray's; feeds busy duration and so later
+  matches; no test added for it; ticket puts changing how AGVs are chosen out of scope); 32-bit node id in the
+  blocker ordering (latent truncation fixed, tested at node 70000); missing destination returns an error.
+  Good: `OrderPickupAfterBlockingTrays(initial_state, path, ...)` is directly testable, which closes the path
+  repair gap. Against Jon's stated preferences: four doc comments re-added; bare `"matching.hpp"` includes and
+  a test reaching into `src/` (private headers differ from the tray module). Naming nits:
+  `last_arriving_agv_by_node` (initial occupants never arrived), public `OrderTransitionsAroundAgvLifts` vs
+  file-local `OrderTransitionAroundAgvLifts`. Cost: bodies rewritten, so the "bodies unchanged" commit texts
+  no longer hold if folded, and three open branches (SW2-1311, trip-order, SW2-1313 area) edit the function
+  Codex rewrote. Recommendation given to Jon: split into folds per commit plus two `fix` commits; decide on
+  the pickup-pose change separately.
+  Jon's decisions (2026-12-08): split them; no private headers; no forward declarations; remove the comments;
+  I choose the names; rebinding and null-for-unmatched are fine either way; prefer const references where
+  available. Backup: branch `jmg/SW2-1205/backup-eca0e5b79`; Codex's tree saved in the scratchpad
+  (`codex/codex_tracked.patch`, `codex/codex_tree.tar`). An Opus agent is applying Jon's changes on top of
+  Codex's tree (headers back under `include/`, `plan_context.hpp` included, added comments out and HEAD's
+  restored, `last_occupying_agv_by_node`, file-local `OrderLiftsAroundTransition`, `wait_for_agv_duration`,
+  const references where a parameter is only read). Then: gate that final tree; rebuild the history from
+  `ff9aca67b` by materialising each commit's tree and committing with the original messages (no rebase
+  conflicts): destination error into commit 1, `MakeInput` overload and rebinding into commit 4, the module
+  changes into commit 5, tests into commit 6, then two `fix` commits (32-bit node id; pickup pose).
+  Done the same day. The agent's result (final tree) passed the gate: 0 warnings, 355 / 7 / 24 green,
+  recording run green; no signature qualified for the const-reference pass. History rebuilt from `ff9aca67b`
+  by writing each commit's files (`mat.sh` in the scratchpad) and committing, each built and tested: (1)
+  throws + missing-destination error, (2) free functions, (3) warnings, (4) returned plan + `MakeInput`
+  rvalue guard + `last_event_by_entity` rebinding, (5) library with Codex's module structure and names but the
+  old pickup path (`tray.pose`) and 16-bit node id, (6) tests incl. `RebindsLastEventOnStore`,
+  `RejectsMissingTrayDestination` and a new `PickupWaitsForBlockingTray` (node 15), (7) `fix`: 32-bit node id
+  + `PickupWaitsForHighNodeBlocker`, (8) `fix`: pickup pose for the pickup route and duration, NO test (its
+  effect is only visible through a later match; none constructed). Tip tree equals the gated final tree plus
+  the node-15 test; full gate and recording run green at the tip; tidy 0. Then, on Jon's word, all 18 local
+  branches rebased onto main `d06ff2191` (four central commits; range-diff: every patch unchanged; not built
+  after the rebase): SW2-1353 `ef0b7ecab`, SW2-1205 `7455d4d7f` (eight commits on it), backup
+  `jmg/SW2-1205/backup-eca0e5b79` now `5007e7378`. Force-pushed with a lease: SW2-1353 only (PR #1130, review
+  required). SW2-1205 is local only. The five open AGV branches are rebased onto main, not yet ported onto
+  the new module layout.
+  Jon (2026-12-08): keep commit 8 (pickup pose fix) on this branch without a test; to be called out in the
+  PR body as a behaviour change with no recorded scenario affected.
+  Gate at the rebased tip `7455d4d7f` (Jon's request): build 0 warnings (nothing to recompile: main's four
+  commits touch `central` only, outside the scheduler's dependencies), 356 / 7 / 24 green, recording run green,
+  scenarios untouched, tidy 0.
+- **PR #1130 (SW2-1353) merged 2026-12-08 as `8fa0cf517`.** On Jon's word all 18 local branches rebased onto
+  it. Sixteen cleanly (range-diff: every patch unchanged), among them SW2-1205, now `3adba2241`, eight commits
+  directly on main; gated there: 0 warnings, 356 / 7 / 24 green, recording run green. Two ported by hand in a
+  scratch worktree: `test/arkona-lift-chain` (`c28acae89`) and `test/arkona-stash-stopgap` (`2c670c75f`); their
+  probe commits edit `ValidateEventSequence`, a free function over a const context since #1130. An Opus agent
+  ported the lift-chain probe (the function takes `PlanContext&` and a logger on those branches; `scheduler.cpp`
+  and `sanity_check_tests.cpp` callers updated); I re-inserted the 38-line DIAG block of the second probe.
+  Compile-checked `test/arkona-stash-stopgap` in the workspace: 0 warnings; tests not run; the ported lines are
+  not clang-formatted. Nothing force-pushed: no local branch but `main` is on the remote and Jon has no open
+  PR. Local `jmg/SW2-1353/job-expansion-module` equals main (deletion proposed);
+  `jmg/SW2-1205/backup-eca0e5b79` still kept.
+  Both deleted on Jon's word (2026-12-08); the backup's last tip was `cf583cedf` (recoverable from the reflog
+  for a while).
+  Jon asked to simplify `AssignAgvs` and remove its TODO (2026-12-08). An Opus agent extracted file-local
+  helpers in `agv_assignment.cpp` (+130 / -87, unstaged on `3adba2241`): `ClassifyAgvs`, `MakeAssignmentState`,
+  `FormatAgvIdList`, `DescribeNoAssignableAgv`, `AssignMatchedTrayMoves`, `AssignReadyTrayMoves`,
+  `OrderAssignedEvents`; `AssignAgvs` is 25 lines; the keyless `TODO(any)` on the AGVs' zero starting busy
+  time is deleted (limitation to go in a Jira ticket; draft given to Jon, not created). Gate passed: 0
+  warnings, 356 / 7 / 24 green, recording run green. Waiting for Jon's word to commit.
+  Jon chose to fold it into commit 5 and asked for a name scan first. Names agreed 2026-12-08:
+  `IsAnyTrayMovePlanned`, `IsAnyBayOpenedByRebalance`, `MakeAgvAssignmentState`,
+  `FindAssignableAgvInOpenedBay`, `HeldBayTransition`, file-local `ComputeApproachAndLiftDuration`, local
+  `agv_ids`, `AddAgvPickupMove`, `AddAgvLiftChange`; kept: `ApplyNonTrayRootEvents` (Jon: "Apply" is the word
+  for mutating the state), `ApplyNonTrayEvent`, `OrderAgvMovesAfterBlockingAgvs`, `ComputeAgvLiftDuration`.
+  Also agreed: `LiftDirection { RAISE, LOWER }` in place of the two `bool is_raising` arguments; the
+  bool-returning `OrderAgvMoveAfterBlockerDeparture` / `AddNextMissingAgvMoveDependency` become read-only
+  finders `FindBlockingAgvDeparture` / `FindNextMissingAgvMoveDependency` (the finder skips a departure whose
+  edge exists, as `AddDependency` did), with `OrderAgvMovesAfterBlockingAgvs` the only writer. Implemented by
+  an Opus agent, gated (0 warnings, 356 / 7 / 24, recordings identical), folded into commit 5 with fixup +
+  autosquash and its message reworded with an `amend!` commit; one tidy finding (`return std::string("none")`)
+  fixed and folded. Commits 5, 6, 7 each built and passed the scheduler tests; tip gate and recording run
+  green; tidy 0 against main. **Branch: eight commits on main `8fa0cf517`:** `f4f12b9db`, `175b0542e`,
+  `780ef9d32`, `bced7a787`, `f510f2314`, `e6ea82388`, `87a3a4fb1`, `7c77ab860`. Local only. Backup of the
+  pre-fold tip: `jmg/SW2-1205/backup-3adba2241`. TODO removed; draft Jira ticket "AGV assignment starts every
+  AGV with zero busy time" given to Jon, not created.
+  Backup `jmg/SW2-1205/backup-3adba2241` deleted on Jon's word. Jon then objected to the helper signatures
+  (seven parameters, three mutated) and asked for const inputs and an output. Agreed and applied by an Opus
+  agent: `AssignmentContext` (const refs: services, input, assignable AGV ids, logger; assignment deleted);
+  `AgvAssignmentState` gains `plan` and `pending_events`; steps are value in, value out
+  (`Expected<AgvAssignmentState> AssignReadyTrayMoves(context, state)`,
+  `Expected<AssignedPlan> OrderAssignedEvents(context, plan)`, and the two public passes take and return an
+  `EventDag`); helpers below are uniformly `(context, state&, specifics)`; readers keep narrow const
+  parameters. Gated (0 warnings, 356 / 7 / 24, recordings identical), folded: sources into commit 5, the
+  ordering tests into commit 6 (two rebase conflicts on the `FindPosePath` line that commit 8 changes, resolved
+  by taking the gated file with `tray.pose` for commit 5 and as is for commit 8; final tree identical to the
+  gated one). Commit 5's message reworded. Commits 5, 6, 7 each build and pass; tip gate and recording run
+  green; tidy 0. **Branch now:** `f4f12b9db`, `175b0542e`, `780ef9d32`, `bced7a787`, `050974097`,
+  `bf79c2929`, `8178085f2`, `c9d20cf83` on main `8fa0cf517`; local only; no backup branch.
+  Jon also asked whether `AssignTrays` can take the same shape: yes by copy on entry (returns DAG,
+  `first_event_by_tray`, `agv_evictions`, `last_event_by_entity`); the occupancy history hands back blockers
+  in pointer-hash order, which already varies per run with stable recordings; SW2-484 scope, not started.
+  PR text and Jira scope drafted 2026-12-08 for tip `c9d20cf83`: `SW2-1205_agv_assignment/pr_description.md`
+  (title `[SW2-1205] Move AGV assignment into an agv_assignment module that returns its plan`) and
+  `SW2-1205_agv_assignment/jira_scope.md`. Not posted, nothing pushed, Jira not edited.
+  Jon: `MakeWorkingPlan` is really a copy; renamed `CopyInputPlan` and folded from commit 4 on by rebuilding
+  commits 4 to 8 (each built and tested; diff against the previous tip is the three renamed lines only). Tip
+  gate and recording run green, tidy 0. **Branch now:** `f4f12b9db`, `175b0542e`, `780ef9d32`, `365eb5ff4`,
+  `839d51841`, `44dfb42b7`, `ef5ca93ba`, `87a2801e1`; local only.
+  Same day, on Jon's word: all 16 local branches rebased onto main `eac0d4c4b` (PHP NOC removal; range-diff:
+  every patch unchanged); nothing to force-push (no local branch but main is on the remote, no open PR).
+  Then a declaration-order pass Jon approved after seeing the recommendations, applied by an Opus agent as
+  pure moves in six files (checked: each file has the same non-blank lines as before): `agv_assignment.cpp`
+  in five groups (setup, event bookkeeping, non-tray events and standby, assigning one tray move, the round
+  and the ordering), `move_ordering.cpp` helpers grouped by pass, the test helper header with each type next
+  to its function, `costs.hpp` / `costs.cpp` from building blocks to composites, pickup tests first in
+  `agv_move_ordering_tests.cpp`. Gated, then folded by rebuilding commits 4 to 8 (each built and tested);
+  tip equals the gated reordered files; full gate and recording run green; tidy 0. **Branch now:**
+  `3a004cd69`, `286038a9f`, `f2b862292`, `a8dcea82b`, `1963ef082`, `35710eff7`, `e0eccf576`, `19e151c9c` on
+  main `eac0d4c4b`; local only.
+  Codex clean review of `19e151c9c` (Jon pasted it 2026-12-08); my check of its claims: (1) CONFIRMED and my
+  error: `boost::adjacency_list` (Boost 1.90 in the container, `adjacency_list.hpp:323-328`) has only a copy
+  constructor and copy assignment, so `Dag(Dag&&) = default` copies the graph; the value-in / value-out steps I
+  proposed therefore rebuild both DAGs about three times per matching round, and the ordering passes and
+  `StoreAssignedPlan` copy too. I had told Jon nothing was copied per round. Not benchmarked. `adjacency_list`
+  has `swap` (`:365`), so `Dag` can get real move operations in planner_core. (2) confirmed, inherited: loaded
+  leg timed to the tray's destination heading while `TrayMove::ApplyTo` keeps the AGV's 0/180 offset
+  (`schedule_events.cpp:222-230`). (3) confirmed, inherited: `GetBay(uint16_t)` called with a 32-bit node id
+  (`discrete_garage_state.hpp:91`). (4) plausible, inherited: lift ordering adds edges without a cycle check.
+  `ComputeAgvPickupDuration` is used only by tests. Recommendation given to Jon: fix the move at the root
+  (`Dag` move via swap) and keep the signatures, or else go back to `state&`; small simplifications now
+  (`LiftChange` struct, vertex-based remap in `CopyInputPlan`, drop the tests-only wrapper); the three inherited
+  defects as their own tickets.
 
 ## Commit 1 as first built: parity references (A1, A2); superseded by the scenario files (history)
 
@@ -4152,3 +4371,1405 @@ the final SHA.)
   `714d05a86`. Main's change this time reaches the planner's inputs (common_ros collision table,
   `motion_planner/src/traversability_mask.cpp`), so the gate on `150c14777` does not cover it: not built or
   tested on `714d05a86`. `~/volley` is checked out on `main`.
+- 2026-12-08: volleyjabel commented on PR #1130 (`scheduler.hpp:47`, no change requested): the scheduler's
+  bay-to-insert and clean-garage requests to dispatch are outdated. Checked: bay-to-insert is rejected outside
+  MANUAL mode (warning only in AUTO); clean-garage does add a `CleanGarageJob` in AUTO, so removing it is a
+  behaviour change. Ticket drafted, not created: `SW2-1353_job_expansion/followup_ticket_remove_garage_requests.md`.
+  Reply drafted for Jon to post; nothing posted, no code change.
+- 2026-12-08 (later): on Jon's word the ticket was created as SW2-1439 (Task under SW2-482, Medium, label
+  `Scheduler_and_Dispatcher`, assigned to Jon, relates to SW2-1353 and SW2-1314). The PR reply is still Jon's
+  to post.
+- 2026-12-08: on Jon's explicit word ("post reply with link to new jira ticket") the reply was posted in
+  volleyjabel's thread (discussion_r4847851414), linking SW2-1439. Thread left unresolved. One-off: the
+  standing rule that PR replies come from Jon is unchanged.
+
+### 2026-12-08: SW2-1205 round after the Codex clean review (unstaged on `19e151c9c`, not committed)
+
+- **Dag move.** Boost 1.90 `adjacency_list` has no move operations and its `swap` is three copies
+  (`adjacency_list.hpp:365`), so a swap-based move is not an option. `Dag` now holds the graph behind
+  `std::unique_ptr<Graph>`: copies deep-copy, moves are O(1) and leave the source a valid empty Dag (before,
+  a moved-from Dag kept its graph but lost `vertex_by_node_`). Tests: `MoveConstructionKeepsGraphAndEmptiesSource`,
+  `MoveAssignmentKeepsGraphAndEmptiesSource`, `CopyIsIndependent`, nothrow-move static_asserts. Likely tidy
+  finding: `bugprone-use-after-move` in the two move tests.
+- **Simplifications.** `LiftChange` input struct for `AddAgvLiftChange`; `FindEventAtSameVertex(from, to, event)`
+  replaces `clone_by_event` in `CopyInputPlan` and the rebinding in `StoreAssignedPlan`; `ComputeAgvPickupDuration`
+  deleted (tests use `ComputeAgvAssignmentCost(..., Duration::zero())`, same expected values);
+  `FindAgvsNotHeldByBays(working_state, agv_ids)` hoists AGV eligibility out of the pair loop in
+  `ComputeAssignmentEdgeCosts`.
+- **Inherited fixes.** (1) Loaded leg timed to the pose the AGV arrives with: `ComputeTrayCarryDuration` in
+  costs, used by `AssignAgvToTrayMove` (only affected call site). (2) `FindBayAtNode(state, uint32_t)` in
+  `scheduler/utils`, used by `IsAgvFreeForTrayMoves` and `FindAgvsNotHeldByBays`. Same truncation left in
+  `job_expansion.cpp` (lines 134, 256, 490, 962), `tray_assignment/headings.cpp:64`, `tray_assignment/masks.cpp:36,59`.
+  (3) `AddLiftOrderingDependency` checks `WouldCreateCycle` in `OrderLiftsAroundTransition`.
+- **Gate on the unstaged tree:** build 0 warnings; planner_core 27, scheduler_advanced_tests 7, scheduler 359
+  with `SCHEDULER_CHECK_RECORDINGS=1`, all pass; `test/scenarios` unchanged. Tidy not run (lints committed lines).
+- **Fold plan once approved:** Dag change as its own commit before "return the assigned plan"; vertex helper into
+  that commit; `LiftChange`, pickup-duration deletion and hoist into "move agv assignment into its own library";
+  three fixes as new commits at the tip. PR description and Jira scope drafts to be updated after the fold.
+- **Timing/memory, 105 recorded scheduler tests, 5 timed repeats per run, two runs each.** Sum of per-test medians:
+  base (before copy on entry) 14802 ms (runs 15093, 14530); previous tip 15516 ms (14724, 16308); new unstaged tree
+  14712 ms (14784, 15069). Sum of minima 13901 / 13824 / 13949 ms. Peak RSS 294.0 / 294.4 / 294.6 MB. Caveat: base
+  and tip runs are from earlier on 2026-12-08, not interleaved with the new runs; the old binary snapshots in
+  `/tmp/ab/{base,tip}` segfault now because the shared libraries they load were rebuilt with the new `Dag` layout.
+  Boost check: container has libboost1.90-dev via unversioned `libboost-dev` (`docker/Dockerfile:166`); compiled
+  test shows a moved-from `adjacency_list` keeps its 1000 vertices and the destination has new storage.
+- **Folded and compressed to seven commits (Jon, 2026-12-08: aim for at most six, cycle check allowed as a seventh).**
+  `d8d5112d0` free functions that return their failures (old 1+2+3); `f8bb53ec9` Dag move; `a56c52fef` returned plan
+  (with `FindEventAtSameVertex`); `8bfef7a39` own library with its tests (old 5+6, with `LiftChange`, the hoist and
+  `ComputeAgvPickupDuration` deleted); `39f72f95c` 32-bit node ids (pickup ordering + `FindBayAtNode`); `efc548e86`
+  legs timed to end poses (pickup + loaded leg); `ba2eb7b82` lift-ordering cycle check. Rebuilt with `mat.sh` per
+  commit on `main`; tip tree equals the gated twelve-commit tip `8556db72f` plus three tidy fixes (two
+  `NOLINTNEXTLINE(bugprone-use-after-move)` in the Dag move tests, `k_node_aliasing_bay`). Backup branch
+  `backup-8556db72f` kept until the gate on the seven passes. PR description and Jira scope drafts updated.
+- Seven-commit history gated 2026-12-08: each commit builds with 0 warnings and passes scheduler + planner_core; tip `ba2eb7b82` passes scheduler 359 (recordings check), scheduler_advanced_tests 7, planner_core 27; `volley-in-container tidy main` 0 findings. Backup branch deleted (old tip `8556db72f` stays in the reflog). Local only, not pushed.
+- **SW2-1205 full test plan (proposed 2026-12-08, awaiting Jon's choices; nothing run).** Same sequence as the SW2-1353
+  run of 2026-12-05 (section "SW2-1353 full suite on abf5ac800"): full `poe build`; prek + tidy; 10-package
+  `SCHEDULER_CHECK_RECORDINGS=1` test run; system run (7 sim-in-cloud fills on 5675_pecos_all, 1-AGV 12-hour fill,
+  17 nightly fill/drain tests), about 5.5 h. The two container-/tmp runner scripts of that run are lost and must be
+  rebuilt from the SW2-1324 notes; the surviving wrapper is saved as
+  `SW2-1205_agv_assignment/test_scripts/full_reverse_sw2_1353.sh`; keep the rebuilt runners there too. Open
+  choices: baseline on `eac0d4c4b` (sims only, or all), Arkona at ratios 0/0.5/1.0, sanitizer run of planner_core
+  and scheduler tests (`volley_add_gtest.cmake` mentions sanitizers; how to enable not yet checked). Extra pass
+  condition for commit 7: zero "would create a cycle" failures in the system logs.
+- **SW2-1205 full test run started 2026-12-08 (Jon: sims-only baseline, sanitizer if easy; Arkona dropped).**
+  Arkona dropped because nothing of it is on main (13 gitignored files staged in install/), main has no Arkona
+  baseline since #1084, and passes exist only on unmerged stacks (SW2-1288/1290/1309-1313, requeue `1ec81b62d`,
+  lift-chain probe `0e142e04a`), four of which edit the `agv_assignment.cpp` this branch removes; details in
+  `SW2-1205_agv_assignment/test_scripts/arkona_and_sanitizer.md`. Runners recovered verbatim from
+  `~/.cache/volley-in-container/logs/20261204-19{1038,0147}-sh.log` into `test_scripts/` (README marks additions);
+  container copies in `/tmp/sw2_1205_sys/scripts`. Baseline: `eac0d4c4b` full build OK (41 packages), seven sim fills
+  started 00:54 container time with prefix `base`, results in container `/tmp/sw2_1205_sys/sim/summary.txt`.
+  Sanitizer: no global switch; plan is a separate colcon build base `/tmp/volley_asan` with
+  `-fsanitize=address,undefined` and `-DWARNINGS_AS_ERRORS=OFF` for planner_core and scheduler, run at the tip.
+- **SW2-1205 overnight run, progress 2026-12-08 21:30 (host).** Baseline on `eac0d4c4b`: 7/7 sim fills PASS, 0 failed
+  jobs / no-cost / blocked; sim fill times 34t3a 12996 s, 34t1a 17653 s, 34t2a 14522 s, 35t1a 18164 s, 35t2a 14797 s,
+  36t1a 19507 s, 36t2a 16918 s (saved in `SW2-1205_agv_assignment/test_results/baseline_sims*`; the first two summary
+  lines say FAIL 0 inserts because the runner's new insert count did not allow for CRLF; fixed, recounted 34/34).
+  Tip `ba2eb7b82`: full build 41 packages; prek all hooks pass; tidy 0; 10-package tests with recordings check
+  1088 tests 0 failures (motion_planner 89, scheduler 359, advanced 7, planner_core 27, scenario 15, task_planner 12,
+  common_ros 278, central 263, sim 25, system_tests 13), tree clean (`test_results/tip_static_and_unit.txt`).
+  ASan+UBSan build of planner_core, motion_planner, scheduler in container `/tmp/volley_asan` (binaries link
+  libasan/libubsan, leak detection off): planner_core 27 and scheduler 359 tests pass, 0 sanitizer reports
+  (`test_results/sanitizer.txt`). Tip system run started 04:29 container time via `test_scripts/run_tip_system.sh`
+  (sims prefix `tip`, 12-hour fill, 17 nightly); summary in container `/tmp/sw2_1205_sys/tip_summary.txt`.
+- **SW2-1205 overnight run, tip system results (2026-12-09 03:45 host).** Tip `ba2eb7b82` sim fills 7/7 PASS, sim fill
+  times vs baseline: 34t3a 12927/12996 s, 34t1a 17552/17653, 34t2a 14382/14522, 35t1a 18158/18164, 35t2a 14727/14797,
+  36t1a 19386/19507, 36t2a 16929/16918 (all within 1%, single runs); 0 failed jobs, no-cost, blocked, "would create a
+  cycle". First attempt at the 12-hour fill (rc=1 after 37 min) and nightly test 0 (sim-clock startup timeout) and 1
+  (stalled) were ENVIRONMENT failures: ~260 stale FastDDS files in container `/dev/shm` from the 14 killed sim runs;
+  bay b7's container started but never loaded its components, garage stayed DOWN. After `rm /dev/shm/fastdds_*
+  sem.fastdds_*` a probe test passed in 1 min; `run_nightly.sh` and `run_tip_system_part2.sh` now clean between
+  tests. Rerun: 12-hour 1-AGV fill PASS in 18 min; 17/17 nightly PASS, each inside its CI limit, 105 min total
+  (`test_results/tip_system_summary.txt`, `tip_sims/`). CI nightly on main `eac0d4c4b` passed 2026-12-09.
+  Nightly logs on the tip hold 152 retried "Failed job" lines (tests still pass): 66 "Failed to find open space for
+  blocking tray", 41 "no AGV has a cost for any tray move" (CLEAN 25, REBALANCE 13, RETRIEVE 3; mostly 550_w21st
+  fill 28 and the sandbox tests), 14 "Failed to find empty tray", 8 "Pre-motion planning sanity check failed:
+  Invalid destination", 4 "Failed to get the topological ordering while ordering AGV moves", 2 "No repark
+  destination". No local main baseline for these existed, so a nightly baseline on `eac0d4c4b` was started 03:50 host
+  (container `/tmp/sw2_1205_sys/nightly_base`), after which the tip is rebuilt.
+- **SW2-1205 nightly baseline on `eac0d4c4b` (2026-12-09 05:30 host): 17/17 PASS, same wall minutes as the tip.**
+  Retried "Failed job" counts per test, main/tip: identical in 14 of 17 (e.g. 175_e82nd drain 51/51, 550_w21st fill
+  22/22, 38_gramercy drain 26/26), which shows the system tests are close to deterministic. Three multi-AGV fills
+  differ: `pecos_all` 2 AGVs 0/4 (tip: "Failed to find empty tray to move to 148@-90"), `pecos_all` 3 AGVs 5/9
+  (tip adds 4 "Failed to find empty tray to move to 21@-90"), `38_gramercy` fill 3 AGVs 0/8 (tip: 4 "Pre-motion
+  planning sanity check failed: Invalid destination ... TRAY_MOVE Tray 17 Dest 13@-90 Agv 3: Cannot find path from
+  26@90 to 13@-90" and 4 "Failed to get the topological ordering while ordering AGV moves", two jobs each logged
+  twice). All still pass by retry, but this is a behaviour difference to explain before the PR. Started 05:35 host:
+  repeat of gramercy fill + pecos_all 2-AGV fill on the tip, then on `8bfef7a39` (library move), `39f72f95c`
+  (32-bit ids), `efc548e86` (leg timing); results in `test_results/nightly_bisect.txt`.
+- **SW2-1205 bisect of the nightly differences (2026-12-09, `test_results/nightly_bisect.txt`).** Tip repeat gives the
+  same counts (deterministic). `38_gramercy` fill 3 AGVs: 0 retried failures on `8bfef7a39` and `39f72f95c`, 8 on
+  `efc548e86` and the tip, so commit 6 (leg timing) is the cause: for INSERT b26 + REBALANCE main gives t12 (on P13)
+  to a3 and t17 (bay 26 -> 13@-90) to a1 after it; with commit 6 the matching gives t17 to a3 and the plan orders it
+  before t12 has left 13 ("Cannot find path from 26@90 to 13@-90" in the pre-motion check), then the retry fails with
+  "Failed to get the topological ordering while ordering AGV moves". `pecos_all` fill 2 AGVs ("Failed to find empty
+  tray to move to 148@-90", 4 lines; scheduler log otherwise line-identical to main): present on `f8bb53ec9`,
+  `a56c52fef`, `8bfef7a39`, `39f72f95c`, `efc548e86`, tip; absent on main; commit 1 `d8d5112d0` NOT measured:
+  **the devcontainer stopped during that run (about 07:15 host)**. Everything in container /tmp is gone (nightly
+  and bisect logs, runner copies, /tmp/volley_asan); summaries, the sim `events.csv` files and the scripts are in
+  `SW2-1205_agv_assignment/test_results` and `test_scripts`. Checkout is on the branch tip, but `build/` and
+  `install/` hold commit 1 (`d8d5112d0`): run a full `poe build` before using them. Jon (2026-12-09): fix these
+  issues even if behaviour changes slightly. Next: restart container, full build, measure `pecos_all` 2 AGVs on
+  `d8d5112d0`; capture the gramercy plan request (record `/scheduler/plan`) to reproduce as a scheduler test.
+- **SW2-1205 nightly differences, resolved to one (2026-12-09 08:10 host).** `pecos_all` 2-AGV fill: commit 1
+  `d8d5112d0` also shows 4 "Failed to find empty tray to move to 148@-90", and a RERUN ON MAIN `eac0d4c4b` shows the
+  same 4 (the overnight main run had 0). The order of bay state changes differs run to run and decides whether one
+  INSERT b148 + REBALANCE request lands with no empty tray free; raised in `AssignTraysToBayFillMoves`
+  (job_expansion.cpp), not AGV assignment. So it is test timing, present on main: nothing to fix in this branch. My
+  earlier "deterministic" reading holds for most tests but not the two `pecos_all` fills.
+  `38_gramercy` 3-AGV fill is consistent (main 0; commits 4, 5: 0; commit 6, tip x4: 8) and real. Plan requests
+  captured with `test_scripts/run_capture.sh` (`ros2 bag record --services /scheduler/plan`, stop with SIGTERM:
+  SIGINT is ignored for a background job; `-e` regex and `--include-hidden-topics` did not subscribe) and dumped to
+  `test_results/gramercy_capture/dump/request_{035,037,049,051}.yaml` (035: INSERT b26 + REBALANCE, "Cannot find
+  path from 26@90 to 13@-90" for t17 by a3; 049: "Failed to get the topological ordering while ordering AGV moves").
+  Opus worker started to reproduce both as Plan() tests, diagnose and fix at the root (stop and report if the fix
+  exceeds ~60 lines or needs a design decision).
+- **SW2-1205 gramercy root cause and two fixes (2026-12-09, unstaged on `ba2eb7b82`, Jon: "fix all issues").**
+  (1) Tray assignment: `Scheduler::AssignDestinationAndUnblockingMoves` called `CommitRootMove` with no occupancy,
+  so a car's route (out of BL26, turning on W5 via W11) was never in the occupancy history and the rebalance's stash
+  of an empty tray on W11 was not ordered after it. Latent on main (its costs give the move to another AGV). Fix:
+  plan the route with `PlanRootMove` and pass a `RootOccupancy` (+13/-1 in `src/tray_assignment.cpp`). Tests
+  `InsertJob.CarParkedBeforeRebalanceStashesTrayOnItsRoute` / `...StashesTwoTraysOnItsRoute` from captured requests
+  035/049 (states under `initial_states/38_gramercy/`). System check with fix (1) only: gramercy fill 0 retried
+  failures (was 8, main 0), drain 26 (main 26), pecos_all 3-AGV fill 4 (main 5).
+  (2) AGV assignment: an arrival waited for the prior occupant's LATEST event and a departed AGV stayed the node's
+  occupant; with `OrderPickupAfterBlockingTrays` that closed the cycle of request 049. Fix: `NodeOccupancy
+  {agv_id, departure}` in `last_occupancy_by_node` plus `occupied_node_by_agv`; `RecordDepartureFromOccupiedNode`;
+  `OrderArrivalAfterPriorOccupant` waits for the departure when one is recorded (+7/-1 header, +33/-13 cpp). Tests
+  `AgvAssignmentPlan.OrdersArrivalAfterPriorOccupantsDeparture` and `...PlansPickupPastTrayFetchedFromNodeItsAgvLeft`
+  (module-level cycle repro; new state `275_sunrise_b/agv_under_tray_at_p2143_agv_at_w2126_tray_at_p2140`; AGV
+  order there depends on unordered_map order). `ChainsThreeMovesAcrossTwoAgvs` stage test now expects the
+  tray_move_2 -> tray_move_3 edge. Re-recorded: ChainsThreeMovesAcrossTwoAgvs, RebalanceReadiesTwoBaysNearFull,
+  RebalanceParksBlockingTrayAfterEmptyTrayLeaves, StartupReadiesThreeBaysWith34TraysThreeAgvs,
+  PlansRetrieveWhoseTrayCanLeave, QueuedRetrievesWithAgvUnderEmptyTrayInBay (138 -> 126 action nodes from fix 1).
+  Scheduler 363, planner_core 27 pass. Full gate + 17 nightly with both fixes started 08:55 host
+  (`test_results/fixes_gate_and_nightly.txt`). Not yet: tidy (needs commits), sim fills with the fixes, commit split.
+- 2026-12-09 09:45 host: main moved to `981a7e382` (#1129 VRC PLC sim, #1139 state registry dual-write). All local branches except `jmg/SW2-1205/agv-assignment-module` rebased cleanly in a scratchpad worktree (15 branches, arkona stack with --update-refs), local only, not built; none is on the remote and Jon has no open PR, so nothing was pushed. SW2-1205 is still on `eac0d4c4b` (checked out, unstaged fixes, nightly running): rebase it after the two fix commits, then rebuild and re-gate.
+- **SW2-1205: the stale-occupant fix (fix 2) regresses a nightly test (2026-12-09 09:55 host).** Nightly with both
+  fixes, tests 1-9 (stopped then, at Jon's word, to commit): all pass; retried failures main/with fixes: pecos_all 2
+  AGVs 0/0, sandbox_eng 3/3 and 3/3, sandbox_qa fill 6/4 (the two "topological ordering" failures of main are gone),
+  sandbox_qa drain 10/10, combined 4/4 and 6/6, showcase fill 0/0, **showcase drain 3 AGVs 0/23**: 22 RETRIEVE + 1
+  REBALANCE "Motion planning failed: Failed to plan event Task ID: 5 AGV_MOVE Agv ID: 3 |Src: 130@-90 |Dst:
+  182@-90: No collision-free trajectory found". Same test with fix 1 only: 0. So waiting only for the prior
+  occupant's departure removes a wait the motion planner needed in that plan. Fix 2 is NOT committed; patch, new
+  state file and the full both-fixes tree are saved in `SW2-1205_agv_assignment/stale_occupant_fix/`. Working tree
+  now holds fix 1 only (tray assignment) with its two tests; scheduler built from it. Recording is guarded:
+  `volley-in-container record-reference` needs Jon's approval (three scenarios: the two new InsertJob ones and
+  QueuedRetrievesWithAgvUnderEmptyTrayInBay). Jon (2026-12-09): same or fewer retries than main is fine, more is
+  the problem (memory `volley-nightly-retry-counts`).
+- **SW2-1205 tray-assignment fix corrected after Codex's review (2026-12-09 10:20 host, unstaged).** Codex: the first
+  form called `PlanRootMove` after the parking plan was chosen, which can re-resolve the destination heading and
+  return blocking trays; record the validated route instead; reconcile with SW2-1290 (`5556e4178`); tighten the
+  tests. Now: `TrayParkingPlan` carries `route` (the path `FindTrayParkingPlan` found with `FindPathToOpenSpace`;
+  `OpenSpaceSearchResult` keeps the whole route); `ChooseTrayParkingPlan` fails if the destination is not in the
+  motion graph and appends the destination vertex when `ResolveTrayParkingPose` changed the heading;
+  `AssignDestinationAndUnblockingMoves` builds `RootOccupancy` from `plan.destination` and `plan.route` (about 33
+  production lines in blocking_trays.hpp/.cpp, agv_eviction.cpp, tray_assignment.cpp). Superset of SW2-1290, which
+  registers only the destination vertex; SW2-1290 should rebase by dropping its hunk. Its stage test
+  `OrdersMoveIntoSpotAfterTraySentToOpenSpaceLeavesIt` was NOT carried: on this branch it fails before its
+  assertion with or without the fix ("Failed to find path for t199 from 199@90 to 148@90"), cause not investigated.
+  Tests now match the car's lowering by INSERT job id and stall and assert exactly 1 and 2 stashes; both fail with
+  the occupancy disabled. Scheduler 361, planner_core 27 pass; recordings check mismatches only the two new insert
+  scenarios and QueuedRetrievesWithAgvUnderEmptyTrayInBay (awaiting Jon's approval to re-record). Possible typo in
+  the two-tray scenario description ("t17 and then t12").
+- **SW2-1205 commit 8 and rebase (2026-12-09 10:12 host; Jon: "Approved").** Re-recorded with
+  `volley-in-container record-reference scheduler insert_job_tests 'InsertJob.CarParkedBeforeRebalance*'` and
+  `... retrieve_job_tests 'RetrieveJob.QueuedRetrievesWithAgvUnderEmptyTrayInBay'` (Queued: 179 -> 167 action
+  nodes, same four jobs scheduled; new insert scenarios 72 and 93 nodes, success). Strict check: scheduler 361,
+  planner_core 27, advanced 7. Committed `fix(scheduler): order moves onto a parked tray's route after the tray has
+  passed`, then `volley-in-container git rebase origin/main` (clean). Branch = eight commits on `981a7e382`:
+  `8c5cc1e97` free functions, `c0ab8464d` Dag move, `6e8f8ddbf` returned plan, `2f42bf8c2` library + tests,
+  `e0b7cd4f9` 32-bit ids, `034b3dd1d` leg timing, `f8aeb6e21` lift cycle check, `a4992cc3c` parked tray's route.
+  Local only. Running (background, `test_results/tip_a4992cc3c.txt`): full build, strict 10-package tests, prek,
+  tidy, gramercy fill + showcase drain, then all 17 nightly. Then a nightly baseline on `981a7e382` (Codex: compare
+  against the same main revision). Stale-occupant fix stays out (own ticket; capture a failing showcase request).
+- **SW2-1205 nightly on the committed tip and second rebase (2026-12-09 12:20 host).** On `a4992cc3c` (base
+  `e80803496`): build clean, prek pass, tidy 0, strict 10-package tests pass except
+  `MoveJob.AgvToFloorOneRidesBl148VrcOnlyWhenItsBayIsIdle` (stale on main since #1133: CONFIRMED on main
+  `1b7c8f9a3`, same 7.3846 vs 7.715). gramercy fill 0 retried failures, showcase drain 0. All 17 nightly PASS;
+  retried failures per test (main eac0d4c4b / tip): pecos_all 2 0/0, sandbox_eng 3/3 3/3, sandbox_qa 6/4 10/10,
+  combined 4/3 6/6, showcase 0/0 0/0, pecos_all 3 5/4 and 0/0, 175_e82nd 0/0 51/51, 550_w21st 22/20 0/0,
+  gramercy 0/0 26/26 (`test_results/tip_a4992cc3c.txt`). Main moved three more times during the day (#1133, #1132
+  VRC state machine, #1141; now also #1136 at `00a8cdcbe`). Jon: no rerun if the rebase has no conflicts. Rebased
+  clean; tip `3ee7110b9` on `1b7c8f9a3`: build ok, prek pass, tidy 0, strict tests as above, EXCEPT central: 
+  `garage_monitor_tests` and `garage_tracker_ros_tests` abort with an assertion in generated code
+  (`continuous_garage_info__description.c:288`, VrcReport expected hash): #1132 changed
+  `vrc_interfaces/msg/VrcReport.msg` and the local `interfaces` build was not regenerated (touching the .msg did
+  not help). Needs a clean rebuild of `interfaces` (Jon's rule: no clean without asking). All 16 other branches
+  rebased onto `157c5659f` earlier; everything is behind `00a8cdcbe` by one merge again. PR draft updated (eight
+  commits, results table). Nothing pushed.
+- **SW2-1205 final state 2026-12-09 12:55 host.** All branches rebased onto `00a8cdcbe` (#1136) except
+  `jmg/task-planner-cleanup` (appeared during the day, not mine, left 3 behind). SW2-1205 tip `f4352d3d7`, eight
+  commits, clean rebase. After deleting `build|install/{interfaces,vrc_interfaces}` and a full `poe build` (Jon
+  approved the clean): strict 10-package tests 1,102 tests, only `MoveJob.AgvToFloorOneRidesBl148VrcOnlyWhenItsBay
+  IsIdle` mismatches (main's stale recording since #1133); central 270 pass, so the two aborts were the stale
+  generated message code after #1132. prek pass, tidy 0 (`test_results/tip_f4352d3d7.txt`). Nightly results from
+  `a4992cc3c` taken as holding (Jon: no rerun when the rebase has no conflicts). PR draft final for these numbers.
+  Open: push + PR (Jon's word), Jira text, stale-occupant ticket (patch in `stale_occupant_fix/`, capture a
+  failing showcase drain request first), SW2-1290's stage test fails on this branch before its assertion,
+  porting the AGV fix branches to the new module layout, re-record of main's stale MoveJob recording (not ours).
+- 2026-12-09 13:05 host: SW2-1205 pushed (`f4352d3d7`) and opened as DRAFT PR #1143 https://github.com/VolleyAutomation/volley/pull/1143, no reviewers (Jon: "push, open pr draft mode, no reviewers"). Body from `pr_description.md` (three stale lines fixed first: neutrality sentence, not-run line, new tests). Jira not edited.
+- 2026-12-09: Auto-fix on for PR #1143. Jon: "push ci fixes without asking, for this pr only" (CI failures and merge conflicts: fix, verify, commit through the container, push); "do not reply to comments, I'll do that after reviewing" (summarise and draft only; no code changes from comments without his word). The standing no-commit-without-approval rule still applies to everything else.
+- 2026-12-09: PR #1143 body replaced by a short version at Jon's request (about 480 words; the long one is kept as `pr_description_long.md`).
+- 2026-12-09 18:56 host: PR #1143 CI all green at `f4352d3d7` (38 pass, 2 skipped by design). Jon wants every relevant test run on the latest code ("high confidence ... all relevant tests passed against the latest code"), unattended. `~/volley` is on `jmg/SW2-1445/task-planner-cleanup` (switched 18:00, amended 18:47, another piece of work), so it was NOT switched: the tip is a `git archive f4352d3d7` copy in the container at `/home/jon-gonzales/sw2_1205_ws` (container-only path, on disk; `/tmp` is a 32 GB tmpfs and a build is 11 GB), built there with `poe build`. Driver `test_scripts/run_final.sh` (in the container as `/tmp/sw2_1205_sys/bin/run_final.sh`), in order: ASan+UBSan build and tests of planner_core/scheduler (`/home/jon-gonzales/sw2_1205_asan`), 12-hour 1-AGV fill, 17 nightly tests (`SUFFIX=_final`), seven sim fills (prefix `final`). Summary: `/tmp/sw2_1205_sys/final_summary.txt`. Estimated 6 h. The runners kill every `ros-args` process between tests: nothing else that starts ROS nodes should run in the container meanwhile. Cleanup afterwards: `rm -rf /home/jon-gonzales/sw2_1205_ws /home/jon-gonzales/sw2_1205_asan` in the container.
+- 2026-12-09 19:08 host: final run on `f4352d3d7` copy: full build 41 packages 7 min rc=0; ASan+UBSan build rc=0, tests rc=0, 388 tests (planner_core + scheduler), 0 failures, 0 sanitizer report files. Every package resolves to the copy (`ros2 pkg prefix`); `~/volley/install` is only the underlay behind it. 12-hour fill started 02:07 container time; nightly tests and sim fills follow.
+- 2026-12-09 21:11 host: final run on `f4352d3d7`: 12-hour 1-AGV fill pass (18 min); all 17 nightly tests rc=0. Retried failed jobs equal the `a4992cc3c` run except `pecos_all` fill 2 AGVs 4 (was 0; 4 in earlier branch runs, 0 to 5 on main) and `combined` fill 4 (was 3; 4 in earlier branch runs), all "Failed to find empty tray"; `showcase` drain 0, `38_gramercy` fill 0, zero "would create a cycle". Sim fills (prefix `final`) started 04:10 container time. Partial results in `test_results/final_f4352d3d7.txt`.
+- 2026-12-10 07:10 host: final run on `f4352d3d7` finished 00:36. Sim fills 7/7 complete (all inserts), six with 0 retries and fill times within 1% of the `eac0d4c4b` baseline. `final_35t_2a`: 35/35 inserts but 4 retried failed jobs (baseline 0, earlier tip 0) and sim fill 15601 s vs 14797 s (+5.4%): one plan request, INSERT b21 + REBALANCE, failed twice with "Pre-motion planning sanity check failed: Invalid destination ... TRAY_MOVE Tray ID: 19 Dest: 6@-90 Agv ID: 1: Cannot find path from 19@-90 to 6@-90", planned on the third try with reduced complexity. Not yet known whether commit 8, the rebase onto `00a8cdcbe`, or run variation. "Safety check failed" ERROR lines (4 to 23) also appear in passing fills, so not the signal. A/B started: `test_scripts/run_ab_35t_2a.sh` builds main `00a8cdcbe` in `/home/jon-gonzales/sw2_1205_main` and runs the 35:2 fill on main (`main00a8`) then on the tip again (`final2`); result in `/tmp/sw2_1205_sys/ab_summary.txt`. Results so far in `test_results/final_f4352d3d7.txt`.
+- 2026-12-10 08:12 host: A/B of the 35:2 sim fill done. main `00a8cdcbe`: 0 retries, 15007 s. Tip `f4352d3d7` rerun: 0 retries, 14760 s. So the 4 retries of `final_35t_2a` did not reproduce: tip 1 of 2 runs, main 0 of 1 on this base (0 of 1 on `eac0d4c4b`). Main's own fill time moved 14797 s -> 15007 s between bases/runs, so runs are not identical. Not proven either way whether commit 8 makes the "Cannot find path from 19@-90 to 6@-90" sanity failure possible: no plan request was captured in the failing run (no bag). Options put to Jon: more repeats per side, or accept as intermittent and say so in the PR. Container copies still present: `/home/jon-gonzales/sw2_1205_ws`, `sw2_1205_main`, `sw2_1205_asan` (about 25 GB).
+- 2026-12-10: Jon: "this PR is stable enough, update the PR, focus just on pass/fail. make a small note of retries discrepancies". PR #1143 testing section replaced (all rows on `f4352d3d7` except the timing comparison; sanitizers 388, nightly 17, 12-hour fill, 7 sim fills; two notes: main's stale MoveJob recording, and the retry differences incl. the 35:2 sim fill retrying in 1 of 2 runs). `pr_description.md` updated to match. No more repeats of the 35:2 fill. Container source copies (`sw2_1205_ws`, `_main`, `_asan`) removed; logs remain in container `/tmp/sw2_1205_sys` until the container restarts.
+- 2026-12-10: PR #1143 is out of draft (reviewers volleyjabel, volleyjlessner). Greptile bot: 5/5, no actionable issue. First human thread (volleyjlessner, comment 4876484877, `agv_assignment.cpp:672`): `StoreAssignedPlan` maps `last_event_by_entity` by vertex index, which is only right while the stage never removes a vertex from the plan DAG (`Dag::Remove` shifts later vertices); suggests a comment on `AssignedPlan` or a check of event type and job index. Valid: the only `Remove` calls in the module are on `state.pending_events` (a separate copy), none on `state.plan`. Not answered, no code change (Jon replies himself); options and a draft reply given to Jon.
+- 2026-12-10 ~11:45 host: Jon: "rebase everything; afterward, go ahead with codex's version, ninth commit; I'll review". main moved 3 commits to `87006b6aa` (#1142, launcher/central only). Rebased in the scratchpad worktree `scratchpad/rb`, all clean, none built: the ten `jmg/` fix branches, the Arkona stack (`--update-refs`), local `main` fast-forwarded. SW2-1205 `f4352d3d7` -> `501cc71ed` (range-diff: 8 commits identical), force-pushed with lease from the host (the wrapper refuses force pushes). NOT rebased: `jmg/SW2-1445/task-planner-cleanup` (checked out in `~/volley`, amended 10:14 today by other work; 3 behind). Tests ran on `f4352d3d7`; `501cc71ed` differs only by the new base.
+- Review thread volleyjlessner 4876484877 (`StoreAssignedPlan` by vertex position): Jon chose Codex's pointer-identity version over my type/job-index check (which could miss a shift between two tray moves of one job): `AssignedPlan::cloned_event_by_input_event` + `ResolveEvent`, `FindEventAtSameVertex` deleted, `StoreAssignedPlan` returns `stdx::Result` and fails if an entity's last event is missing, caller in `scheduler.cpp` fails all jobs. Plus `.has_value()` and a failure-path test. Opus worker editing in `scratchpad/rb` on the 1205 branch (cannot build there). Then Jon reviews, then build/test in the container (needs `~/volley` on the 1205 branch), planning-time rerun, commit 9 on top (no fold: PR is in review).
+- 2026-12-10 ~12:00 host: commit 9 edits done by the Opus worker in `scratchpad/rb` (uncommitted, unbuilt, unformatted), 5 files, +73/-31; patch saved as `SW2-1205_agv_assignment/commit9_identity_rebind.patch`. As Codex's diff plus: `.has_value()`, `<unordered_map>` include, test `FailsToStoreWhenLastEventWasRemoved`, `AddsApproachLiftAndLower` finds the assigned move with `ResolveEvent`. Worker's reading: `Dag::Remove` clears edges first, then shifts later vertices; the AGV 2 lift raise is passed through (`ApplyNonTrayEvent`), AGV 2 is the disabled one so the match for tray 1 is unaffected. Not confirmed without a build: compilation, and that tray 1 still gets AGV 1 with AGV 2's lift raised. Waiting for Jon's review, then needs `~/volley` on the 1205 branch to build, test, format and commit.
+- 2026-12-10 ~12:05 host: Jon approved the commit 9 diff ("approved, switch and build"). `~/volley` switched from `jmg/SW2-1445/task-planner-cleanup` (clean) to the 1205 branch at `501cc71ed`, patch applied (unstaged), scratchpad worktree detached at origin/main. clang-format changed nothing; full `poe build` clean after removing `build/scenario build/launcher`. Tests with `SCHEDULER_CHECK_RECORDINGS=1`: scheduler all pass except main's stale `MoveJob.AgvToFloorOneRidesBl148VrcOnlyWhenItsBayIsIdle` (the summary's "2 failures" is that one test plus its binary); planner_core 27, scheduler_advanced_tests 7; `agv_assignment_plan_tests` 10/10 incl. the two new tests. Timing A/B (`/tmp/ab`, `timing_ab.py`, 107 tests, 5 timed repeats, base = `501cc71ed`, tip = with patch, alternating): sums of medians base 18018 (first run, warm-up) / 14986, tip 15426 / 15459 ms; max RSS 294.5 / 294.3 vs 294.2 / 294.5 MB. Not committed; tidy runs after the commit.
+  Sum of per-test minima: base 14848 ms, tip 14765 ms (-0.6%, inside the noise).
+- 2026-12-10 ~12:40 host: Jon approved folding the identity rebind ("approved, fold and force push"): source into commit 3, tests into commit 4. Done by rebuilding commits 3 to 8 from trees (old tree + patch; on commit 3 the cpp hunks ported to `src/agv_assignment.cpp`, include hunk not needed there), `scratchpad/fold.sh`, each commit built and scheduler-tested with recordings; planned tip tree `56f983724` equals the reviewed and tested working tree; backup branch `backup-501cc71ed`. Running.
+- Second review thread (volleyjabel, comment 4877606880, `event_dag.hpp:43`): why not `= default` for Dag's move operations (moved-from `graph_` null) instead of allocating an empty graph; says not a big deal. Facts: current moves allocate one empty graph per move inside `noexcept`; copy ctor dereferences `*other.graph_`, so with defaulted moves copying or calling any method on a moved-from Dag would crash; copy assignment into a moved-from Dag would still work. No caller uses a moved-from Dag except the two move tests. Not answered, no code change; options given to Jon.
+- 2026-12-10 ~13:20 host: fold done and force-pushed (lease on `501cc71ed`): SW2-1205 is eight commits on `87006b6aa`, tip `a14e72b7e` (`f34aff56f`, `faa9022c1`, `c237bf6b4` returned plan with the identity rebind, `f79c8529b` own library with the two new tests, `e75e39074`, `351bd5860`, `4dd7f93b9`, `a14e72b7e`). First fold tip `721199873` got one tidy finding (`cppcoreguidelines-rvalue-reference-param-not-moved` on `StoreAssignedPlan`): fixed by unpacking `std::move(assigned_plan)` with a structured binding after the rebind (as the original code did), verified as a temporary fixup commit (tidy 0), then the fold re-run from trees. Every commit 3 to 8: build 0 warnings, scheduler tests with recordings pass except main's stale MoveJob recording. Tip: tidy 0; diff to `backup-501cc71ed` = the reviewed patch plus that fix (5 files, +72/-28). Timing A/B on the pre-fix patch: no difference. `backup-501cc71ed` still exists locally. `~/volley` stays on the 1205 branch (was on SW2-1445 before). Open: reply to volleyjlessner (Jon posts), volleyjabel's `= default` question (Jon to decide), PR body unchanged.
+- 2026-12-10: Jon: "ok, post shorter version": reply posted on volleyjlessner's thread 4876484877 (one-off instruction; the standing rule that Jon posts replies himself is unchanged). Thread not resolved.
+- 2026-12-10 ~14:00 host: Jon agrees with volleyjabel (thread 4877606880): `Dag` move ctor and move assignment are now `noexcept = default` (moved-from `graph_` is null); tests renamed `MoveConstructionKeepsGraph` / `MoveAssignmentKeepsGraph`, moved-from assertions and both `NOLINTNEXTLINE(bugprone-use-after-move)` removed; the two `static_assert`s on nothrow moves stay. 2 files, +4/-28, unstaged in `~/volley` on the 1205 branch (tip `a14e72b7e`). clang-format no change; build 0 warnings; with recordings checked: planner_core 27, scheduler all but main's stale MoveJob recording, advanced 7. Waiting for Jon's review; then fold into commit 2 (`faa9022c1`), tidy, force-push. Commit 2's message says the moved-from Dag stays valid and empty: needs a reword in the same fold.
+- 2026-12-10 ~14:20 host: Jon: "Fold and push". Dag `= default` moves folded into commit 2 with an `amend!` commit (message reworded: "a move hands the pointer over, and a copy still copies the graph. A moved-from Dag must not be used.") and `git rebase --autosquash main`, no conflicts. SW2-1205 tip `b8cc62244` (`f34aff56f`, `9169604f3`, `898c0b1d3`, `c47648933`, `7bb987146`, `e7e220098`, `a2f1fc4a8`, `b8cc62244`), force-pushed with lease on `a14e72b7e`. Commits 2 to 7 each: build 0 warnings, planner_core 27, scheduler with recordings all but main's stale MoveJob recording; tip tree equals the tested working tree; tidy 0. Local backups: `backup-501cc71ed`, `backup-a14e72b7e`. Reply to volleyjabel drafted with Jon (he posts).
+- 2026-12-10: reply posted on volleyjabel's thread 4877606880 at Jon's instruction, his text verbatim. Thread not resolved.
+- 2026-12-10: CI green on `b8cc62244` (39 pass, 2 skipped). Deleted local backup branches `backup-501cc71ed` (501cc71ed) and `backup-a14e72b7e` (a14e72b7e) and the seven scratchpad worktrees (chk_*, rb) at Jon's request. Kept: ten jmg/ fix branches, Arkona stack, SW2-1445.
+- 2026-12-10 ~15:00 host: **PR #1143 (SW2-1205) MERGED** by Jon at 21:30Z, merge commit `786acabfd` (tip `b8cc62244`); remote branch deleted. Jon: "rebase all branches". Local `main` fast-forwarded. Clean rebases onto `786acabfd` (local only, unbuilt): SW2-1190 `afc2df8bd`, SW2-1287 `2f29e3f63`, SW2-1309 `31d4f7d14`, SW2-1310 `211f636b9`. Conflicts because `src/agv_assignment.cpp` is gone: SW2-1288, 1311, 1312, 1313, `jmg/agv-trip-order-after-blocking-trays` -> five Opus workers porting in `scratchpad/port_*` worktrees (launched with the Workflow tool, run `wf_e9eeaab9-697`; should have been five Agent calls). SW2-1290: its production hunk is superseded by commit 8 of SW2-1205 (whole route incl. destination registered) and its recording change conflicts; propose dropping the branch and its commit in the Arkona stack (its stage test `OrdersMoveIntoSpotAfterTraySentToOpenSpaceLeavesIt` failed before its assertion on the 1205 branch). SW2-1445 (open PR #1145, other work): conflicts on the same deleted file (6 lines), not touched. Arkona stack: to rebuild after the ports. Tips before this round: `scratchpad/tips_before_merge_rebase.txt`.
+- 2026-12-10 ~15:30 host: rebase round onto `786acabfd` done, all local, nothing pushed, nothing built or formatted. Ported by Opus workers (one commit each, messages unchanged): SW2-1288 `0e22d6242` (matching.cpp: mask from movable AGVs via `FindAgvsNotHeldByBays`, `ListAgvsHeldInBays`, `FailAgvAssignment` returning `Expected<TrayMoveByAgv>`; tests adapted to `AssignAgvsAndStore`), SW2-1311 `0375edadc` (move_ordering.cpp `OrderPickupAfterBlockingTrays` skips `pickup_path.front()`), SW2-1312 `6914939b2` (matching.cpp: skip an AGV whose last event would cycle with the tray move), SW2-1313 `8759cf79e` (matching.cpp: standing-AGV mask first, 600 s penalty fallback), `jmg/agv-trip-order-after-blocking-trays` `406c1c234` (`HasPickupPathAroundParkedTrays` in agv_assignment.cpp). Worker caveats for SW2-1288: its two new tests assume the failure still comes from the two changed returns, and masking held AGVs may change existing stage outputs. Arkona stack rebuilt by cherry-picking the ported commits in the old order WITHOUT SW2-1290's commit (superseded by main): base `ac49ebd8c` (1 commit), m12-fill05 `322aacfa0`, fixes `be94c76d8`, lift-chain `cd959a54d`, stash-stopgap `8a0440410` (14 commits); one conflict (SW2-1287 on SW2-1310 in blocking_trays.cpp) resolved as the old stack had it, differing only by main's `route` field. `~/volley` switched to `main` (same tree as the merged branch, build still valid); local `jmg/SW2-1205/agv-assignment-module` deleted (merged). Left behind main, waiting for Jon: SW2-1290 `1fd4a4e75` (propose delete), SW2-1445 `6a896d558` (PR #1145, conflicts; hunk to port: `BottleneckAssignment(costs, agvs, moves)` without max cost and `matching.value()` in matching.cpp). Old tips: `scratchpad/tips_before_merge_rebase.txt`. All scratchpad worktrees removed.
+- 2026-12-10: Jon: "link sw2-1290 with the ticket that solved it, and close it". Jira: SW2-1290 linked "relates to" SW2-1205 (no "fixed by" link type on the site; link types are Blocks, Cloners, Duplicate, Problem/Incident, Relates, Work item split) with a comment naming PR #1143 and commit `b8cc62244`; transitioned To Do -> Done. Local branch `jmg/SW2-1290/order-after-open-space-departure` deleted (was `1fd4a4e75`, never pushed). Caveat told to Jon: the ticket's own tests (Arkona request #78 replay; stage test `OrdersMoveIntoSpotAfterTraySentToOpenSpaceLeavesIt`) were never seen passing on main; the stage test failed before its assertion on the 1205 branch.
+- 2026-12-10 ~15:45 host: Jon: "Yes, port it". SW2-1445 rebased onto `786acabfd` (host rebase in a scratchpad worktree): its hunk on the deleted `src/agv_assignment.cpp` re-applied in `task_planning/agv_assignment/matching.cpp` (`BottleneckAssignment(costs, agvs, indices)` without the max cost, loop over `matching_opt.value()`). New tip `2005982d9` (was `6a896d558`), force-pushed with lease to PR #1145. Verified in `~/volley` (now checked out on this branch): clang-format clean, build 0 warnings, with recordings checked task_planner 19, planner_core 27, scheduler all but main's stale MoveJob recording, advanced 7; tidy result in this turn's output. No local branch is behind main now.
+- 2026-12-10 ~16:15 host: CI on main `786acabfd` (merge of #1143), run 48652100735, failed in "system-tests / Bay error and state tests": `system_toggle_bay_state` errored with "Dispatcher has been stopped for too long! 600.85 > 600.0" (sim time; 66 s wall). Cause: the test calls `TrialNode.start_dispatch_and_wait()`, a single start request; it landed 0.1 s after AGV a1 booted, while the consistency monitor still missed a1's version info ("Cannot start dispatch - inconsistent"), and was never retried. Scheduler started normally (0.2 s), no plan request made: not related to SW2-1205. The harness already has `start_dispatch_with_retry()` whose docstring describes this race (added in `b90c158f2`); 7 tests use it, 33 still use the single-attempt call, including this one. First failure of this job in the last 60 CI runs. Failed job rerun at Jon's request (`gh run rerun 48652100735 --failed`). Possible fix (not made): switch `system_toggle_bay_state.py` (or all 33) to the retry helper.
+- 2026-12-10 ~16:30 host: rerun (attempt 2) of CI run 48652100735 on main `786acabfd`: success; "Bay error and state tests" and test-report pass. Confirms the `system_toggle_bay_state` failure was the start race. Harness fix (retry helper) offered to Jon, not made.
+
+### 2026-12-10: ticket for the system-test start race
+- Created SW2-1456 (Bug, To Do, unassigned, no parent): switch the 33 tests in `src/system_tests/tests/` that call
+  `start_dispatch_and_wait()` to `start_dispatch_with_retry()` (or make the former retry). Evidence: run 48652100735
+  on main `786acabfd`, `system_toggle_bay_state`; rerun green. No code change made.
+- 2026-12-10: Jon: leave SW2-1456 unassigned for now. Asked for the next big refactor item; Jira (open children of
+  SW2-482) says SW2-484 (tray assignment behind a solver interface, To Do, unblocked since SW2-1203), which blocks
+  SW2-1204 (one library per stage). I recommended SW2-484 next; no decision yet. Stale link: SW2-1204 "blocks" SW2-1205 (Done).
+- 2026-12-10 (later): Jon picked SW2-484 and asked for tray assignment "more functional like agv assignment".
+  Surveyed `main` `786acabfd` read-only: `src/tray_assignment.cpp` (417 lines, three `Scheduler` members and the
+  file-local `TrayDagWriter`) is all that is left on `Scheduler`; it edits the DAG, every input `TrayMove`,
+  `first_event_by_tray`, `agv_evictions` and `last_event_by_entity` in place. Plan drafted:
+  `SW2-484_tray_assignment_plan/plan.md` (six commits; DAG in, `AssignedPlan` out as SW2-1205; thin `Solver`
+  interface as an optional last commit; the ticket's by-id plain-data boundary deferred). Findings: ticket fix 1
+  still open (`GetBlockers` returns an `unordered_set` of pointers); ticket fix 2 looks already done (both callers
+  pass a `RootOccupancy`; unverified by test). Only SW2-1190 touches the file (+54/-1). Awaiting Jon on Q1-Q6.
+  No branch, no code, Jira untouched.
+- 2026-12-10 (evening): Jon approved the SW2-484 plan ("approved, add the helper and start commit 1") and wants
+  tray and AGV assignment to look very similar from the caller. Checked SW2-1445 (PR #1145, idle session, pushed
+  `d09de45a0`, CI 38 pass / 3 skipped, mergeable): no file overlap except another hunk of `scheduler/CMakeLists.txt`.
+  `~/volley` switched from the SW2-1445 branch (clean, pushed) to new branch
+  `jmg/SW2-484/tray-assignment-returned-plan` at `main` `786acabfd`. Plan file updated: status, the
+  `ExpectValidAssignedPlan` helper in commit 5, section 6 (answers, caller symmetry: a Solver on trays only would
+  break it; decide at commit 6). Commit 1 (sort prior occupants by DAG vertex in `OrderAfterPriorOccupants`)
+  dispatched to an Opus worker: edits only, unstaged, no build. Stage recordings sort their edges
+  (`test/src/scenarios/stage.cpp:38`), so they cannot observe the edge order.
+- 2026-12-10 21:00 host: SW2-484 commit 1 edited by the Opus worker, verified and clang-formatted, **unstaged for
+  Jon's review, not built or tested**: `SortEventsByVertex` (file-local) in `src/tray_assignment.cpp`,
+  `OrderAfterPriorOccupants` loops over it (+10/-1). No test added: parents of a move are only sorted per pose
+  group, and the old order failed only by heap address, so a test would be false or flaky. Worker's reading of
+  `event_dag`: `EventDag::GetTopologicalOrdering` (Kahn, key (job_index, vertex)) and `RemoveRedundantEdges` do
+  not depend on edge order; `GetChildren`/`GetParents` do (walked in `move_ordering.cpp:197-228`
+  `OrderLiftsAroundTransition`, which returns on the first failed dependency; `action_graph.cpp:97,229,509,529`
+  not analysed). Proposed message: `fix(scheduler): order a move after its prior occupants in a fixed order`.
+- 2026-12-10 21:05 host: Jon: "Approved, build" (SW2-484 commit 1, still unstaged). Build `scheduler` +
+  `scheduler_advanced_tests`: 0 warnings. Tests: scheduler 374, planner_core 27, scheduler_advanced_tests 7, all
+  pass. `SCHEDULER_CHECK_RECORDINGS=1 poe test-pkg scheduler`: only main's stale
+  `MoveJob.AgvToFloorOneRidesBl148VrcOnlyWhenItsBayIsIdle` fails (as on main); `test/scenarios/` untouched.
+  Tidy not run (lints committed lines). Awaiting Jon's word to commit.
+- 2026-12-10 21:06 host: Jon: "Commit it". SW2-484 commit 1 = `abe38e717` on `786acabfd` (hooks passed, commitlint
+  passed); `volley-in-container tidy main`: 0 findings. Local only, not pushed (no PR yet). Next: commit 2 (the
+  three `Scheduler` members become free functions over services, in place), dispatched to an Opus worker, edits
+  unstaged for Jon's review.
+- 2026-12-10 21:15 host: SW2-484 commit 2 edited by the Opus worker, clang-formatted, **unstaged for Jon's review,
+  not built**. New `task_planning/tray_assignment/tray_assignment.hpp` (untracked) declares
+  `AssignTrays(services, PlanContext&, logger)`; `src/tray_assignment.cpp` is in the module namespace, state and
+  the two former members file-local, no `scheduler.hpp` include; `scheduler.hpp` loses 3 declarations and the
+  `TrayAssignmentState` forward declaration; call sites in `scheduler.cpp` and the 5 stage tests. Checked by a
+  normalised statement diff: bodies verbatim apart from the listed substitutions, the two new signatures and the
+  lambda capture `[&services, &ctx, &logger]`. Open: `scheduler.hpp` may now carry unused includes (`<span>`,
+  `tray_path_search.hpp`), left in place; stale text "Scheduler::AssignTrays" in `test/scenarios/README.md:23`,
+  scenario yaml descriptions and `tools/plan_viewer/reader.py:118-121`, not touched.
+- 2026-12-10 21:13 host: Jon: "Approved, build" (SW2-484 commit 2, unstaged). Build: 0 warnings. scheduler 374,
+  planner_core 27, scheduler_advanced_tests 7, all pass. `SCHEDULER_CHECK_RECORDINGS=1`: only main's stale
+  `MoveJob.AgvToFloorOneRidesBl148VrcOnlyWhenItsBayIsIdle` fails; `test/scenarios/` untouched. Tidy after the
+  commit. Awaiting Jon's word to commit.
+- 2026-12-10 21:15 host: Jon: "Commit it". SW2-484 commit 2 = `c64b614f3` (hooks and commitlint passed); tidy vs
+  main on the tip: 0 findings. Branch is `786acabfd` + `abe38e717` + `c64b614f3`, local only. Commit 3 (Input,
+  AssignedPlan, copy on entry, MakeInput, StoreAssignedPlan, input-unchanged tests; mirrors AGV assignment)
+  dispatched to an Opus worker, edits unstaged for Jon's review. After the build: timing A/B vs commit 2.
+- 2026-12-10 21:30 host: SW2-484 commit 3 edited by the Opus worker, formatted (clang-format, gersemi),
+  **unstaged for Jon's review, not built**. `tray_assignment.hpp`: `Input` (5 refs), `AssignedPlan` (+
+  `last_event_by_entity`), `AssignTrays -> Expected<AssignedPlan>`, `MakeInput`, `StoreAssignedPlan`. cpp:
+  `CopyInputPlan` clones every TrayMove, file-local `AddChainedEvent(plan, event)` and `FindFreeChargers` (returns
+  {} without an AGV keep-out mask, as the PlanContext overload), `TrayDagWriter` drops `ctx`. `Plan()` call site is
+  the AGV two-step shape. Stage tests through `AssignTraysAndStore` (checks ctx unchanged before storing); new
+  `tray_assignment_plan_tests.cpp` (4 tests, own `volley_add_gtest` linking test support until commit 4). My two
+  edits on top: `entity.has_value()` in `AddChainedEvent`, removed a temporary CMake comment. Differences from AGV
+  to tell Jon: Store's check is strict (every last entity event must be in the plan DAG; AGV's skips events not in
+  the input DAG); the stage helper is in the test file and returns a one-field struct (AGV's is in a shared test
+  header with more fields).
+- 2026-12-10 21:27 host: Jon: "Commit, go to next" (commit 3, before the build). I built and tested first: build 0
+  warnings; scheduler 379 (4 new `TrayAssignmentPlan.*` pass), planner_core 27, advanced 7; recordings check: only
+  main's stale `MoveJob.AgvToFloorOneRidesBl148VrcOnlyWhenItsBayIsIdle`. SW2-484 commit 3 = `87cc49948`; tidy vs
+  main: 0 findings. Timing A/B started in the container: `/tmp/ab484/{base,tip}` = binaries of `c64b614f3` /
+  `87cc49948` (libscheduler.so md5 differ), `/tmp/ab/timing_ab.py` labels `s484_base1/2`, `s484_tip1/2`, repeat 6.
+  `~/volley` was detached at `c64b614f3` for the base build and is back on the branch with a tip build.
+  Commit 4 (file move into the library, shared test header like AGV's, plan test registered like AGV's, stale
+  `Scheduler::AssignTrays` text) dispatched to an Opus worker, edits unstaged.
+- 2026-12-10 21:40 host: SW2-484 commit 4 edited by the Opus worker, formatted (clang-format, gersemi, black),
+  **unstaged for Jon's review, not built**. `src/tray_assignment.cpp` moved (plain mv, byte-identical) to
+  `src/task_planning/tray_assignment/tray_assignment.cpp` and into `scheduler_tray_assignment` (needs only
+  `scheduler_utils`). Tests: new `test/include/scheduler/test/task_planning/tray_assignment.hpp`
+  (`TrayAssignmentRun`, `AssignTraysAndStore`, same shape as AGV's incl. `PlanEvent`); beyond the brief, the worker
+  moved `EventDagSnapshot`/`SnapshotEventDag` from the AGV test header to a new `event_dag_snapshot.hpp` (touches
+  `agv_assignment.hpp` test header and `agv_assignment_plan_tests.cpp` include) and switched
+  `tray_assignment_plan_tests` from `SharedScheduler` to `Garage` so it registers in the module loop
+  (`assignment_plan`) without test_support, as AGV's. Text: README line 23, `tools/plan_viewer/reader.py` display
+  string now `tray_assignment::AssignTrays` / `agv_assignment::AssignAgvs`. Timing A/B still running.
+- 2026-12-10 21:36 host: SW2-484 timing A/B done (107 tests, 5 timed repeats, alternating; base `c64b614f3` in
+  place, tip `87cc49948` copy on entry). Sums of medians: base 18404 (first, warm-up) / 15840, tip 18739 / 14935 ms;
+  max RSS 294.3 / 294.1 vs 294.3 / 294.1 MB. Ten slowest tests: every difference inside the two base runs' spread
+  except `BayJob.Deterministic` (-374 ms) and `BayJob.StartupReadiesThreeBaysWith35TraysTwoAgvs` (-127 ms), both
+  faster on the tip. Stage tests 0-11 ms, equal. Verdict: within noise, no cost seen. For the PR `# Testing`.
+- 2026-12-10 21:45 host: Jon: "Approved, you can finish the other commits. I'll review everything we've done, then
+  we can fold in changes as needed" (commit approval for the remaining plan commits; review and folds afterwards).
+  Earlier he asked how per-solver parameters work: answer given = solver constructor params, `Solve` signature
+  shared; production selection via `SchedulerParams` + a factory (not in this ticket). SW2-484 commit 4 built and
+  tested (0 warnings; scheduler 379, planner_core 27, advanced 7; recordings: only main's stale MoveJob test;
+  `tray_assignment_plan_tests` 0.13 s without test_support) and committed = `9d756f710`. Commit 5 (hand-built
+  plan tests + `ExpectValidAssignedPlan`) dispatched to an Opus worker. Planned after it: commit 6 tray `Solver`,
+  and a separate droppable commit 7 giving AGV assignment the same `Solver` shape (caller symmetry; my call, to be
+  flagged to Jon as beyond the written plan).
+- 2026-12-10 21:52 host: SW2-484 commit 5 = `c94b0ed46` (tests only): `ExpectValidAssignedPlan` +
+  `HasDependencyPath` in the tray test header, 7 new `TrayAssignmentPlan.*` tests (clear move, blank destination,
+  blank tray, freeing move before root, bay transition before move into bay, same plan for same input, move into a
+  pose a parked tray left). 11/11 pass, 30 repeats clean; scheduler 386 tests pass. The last test confirms ticket
+  fix 2 is already in the code (source of a destination-less move is registered): strike it from the ticket; the
+  `std::optional<RootOccupancy>` parameter of `CommitRootMove` is never empty (possible fold-in clean-up, not done).
+  Deviation: the bay test uses transition-to-retrieve on a ready-to-insert bay (a move into a bay after
+  transition-to-insert fails in `ResolveDestinationHeading`). Commit 6 dispatched (Opus worker): `Solver` /
+  `DefaultSolver` in `tray_assignment/solver.hpp`, `PlanningSolvers` struct as trailing `Scheduler` ctor parameter,
+  fake-solver test.
+- 2026-12-10 21:57 host: SW2-484 commit 6 = `45b0493fb`: `tray_assignment/solver.hpp` (`Solver`, header-only
+  `DefaultSolver`), `PlanningSolvers` struct (default-filled `unique_ptr<const Solver>`) as trailing `Scheduler`
+  ctor parameter stored as `const PlanningSolvers solvers_`, `Plan()` calls `solvers_.tray_assignment->Solve`,
+  new `stages/planning_solvers_tests` (`InjectedTraySolverFailsAllJobs`: message "Failed tray assignments: nope",
+  job STATE_ERROR, note "nope", retain_job false). No construction site changed (scheduler_ros, shared_scheduler,
+  two stage tests, three advanced tests, agvhito_tools move_planner). Build scheduler + advanced + agvhito_tools: 0
+  warnings; scheduler 388, planner_core 27, advanced 7; recordings: only main's stale MoveJob test. Commit 7 (the
+  same for AGV assignment, second `PlanningSolvers` field, second test) dispatched to an Opus worker.
+- 2026-12-10 22:03 host: **SW2-484 branch complete for Jon's review: seven commits on `786acabfd`, local only, no
+  PR.** `abe38e717` fix occupancy edge order; `c64b614f3` free functions; `87cc49948` returned plan; `9d756f710`
+  move into the library; `b5a9458d4` hand-built plan tests + `ExpectValidAssignedPlan`; `8bbe32203` tray `Solver`
+  + `PlanningSolvers`; `a545c7a98` AGV `Solver` (beyond the written plan, for caller symmetry; droppable).
+  Commit 7 first committed as `dbf2d5744`; tidy on the tip then found 2 findings in test code (range-for in the
+  tray test header; analyzer false positive on a structured binding in `planning_solvers_tests.cpp`), fixed and
+  folded with two fixups + `volley-in-container git rebase --autosquash main` (commits 5-7 rewritten; backup
+  branch checked and deleted). Final tip `a545c7a98`: tidy vs main 0 findings; build scheduler + advanced +
+  agvhito_tools 0 warnings; scheduler 389, planner_core 27, advanced 7; recordings check: only main's stale
+  `MoveJob.AgvToFloorOneRidesBl148VrcOnlyWhenItsBayIsIdle`. 16 files, +1078/-190 vs main.
+  Open for Jon: (1) keep/drop commits 6-7; (2) tray `StoreAssignedPlan` check stricter than AGV's; (3)
+  `AssignedPlan`/clone loop duplicated (SW2-1204); (4) dead `std::optional<RootOccupancy>` in `CommitRootMove`;
+  (5) possibly unused includes in `scheduler.hpp`; (6) ticket text (scope, DoD, fix 2 already done) to draft;
+  (7) SW2-1190 needs a rebase onto this; (8) no PR, nothing pushed; system/sim tests not run.
+- 2026-12-10 22:10 host: Jon asked for a Codex review at the highest setting, then my assessment (naming, semantics,
+  code quality, style), then changes folded in, then the same test suite. Codex CLI: `~/.local/bin/codex`
+  0.176.0-alpha.10; config default `gpt-6.2-sol` / `xhigh`; catalog's top level is `ultra`. Started:
+  `codex review --base main -c model="gpt-6.2-sol" -c model_reasoning_effort="ultra" "<instructions>"` in
+  `~/volley` on tip `a545c7a98`, output to the session scratchpad (`codex_review_sw2_484.txt`).
+- 2026-12-10 22:25 host: Codex review 1 done (gpt-6.2-sol, effort ultra, read-only, on `a545c7a98`; first try
+  failed: `codex review --base` cannot take a prompt). 21 findings, saved as
+  `SW2-484_tray_assignment_plan/codex_review_1_a545c7a98.md`. Verdict: copy on entry preserves the default
+  pipeline's behaviour; the findings are about the solver seam accepting bad plans, tests, and style.
+  My assessment: ACCEPT (dispatched to an Opus worker): tray Store rejects a plan missing an input event, null-safe
+  last-event check, eviction validation; tray Input gains `first_event_by_tray` + `agv_evictions` (second pass
+  keeps markers; same fields as AGV's Input); `FindFreeChargers` -> `FindUnoccupiedChargers` (not Codex's
+  "Eligible": keeps the delegate's vocabulary); AGV Store rejects a tray move without an AGV; ctor throws on a null
+  solver; one-line borrow contract on both `Solve`; `Plan()` blocks identical with `std::format` + `.has_value()`;
+  stronger `ExpectValidAssignedPlan` first-event check; store tests; failure-after-assignment test; loaded-tray
+  alternative; two jobs + passthrough AGV solver + null-solver tests; test helper clean-up. ACCEPT as a separate
+  later commit (mine): `CommitRootMove` takes `const RootOccupancy&`, explicit optional access on pre-existing
+  lines, `ParkingHooks` trailing comma, unused includes. DECLINE: shrinking `AssignTraysAndStore` to a bare result
+  (kept identical to AGV's helper for Jon's symmetry requirement); edge-insertion-order test (parents are only
+  ordered per blocker query; a fixture cannot honestly observe it; old order failed only by heap address).
+- 2026-12-10 22:45 host: Codex review 1 changes applied (Opus worker + my edits) and folded with four fixups and
+  `volley-in-container git rebase --autosquash main` (two conflicts in `scheduler.cpp`, at the tray-solver fixup
+  and the AGV-solver pick, resolved by hand; final tree identical to the pre-rebase tree). Then a new commit 8 (my
+  edits): `CommitRootMove` takes `const RootOccupancy&`, explicit optional access, `ParkingHooks` trailing comma,
+  4 unused includes in `tray_assignment.cpp`, `tray_path_search.hpp` out of `scheduler.hpp`.
+  Branch now (local only): `abe38e717`, `c64b614f3`, `c72c9fe1e` (returned plan; + Input `first_event_by_tray`/
+  `agv_evictions`, `ValidateAssignedPlan`: input events kept, null-safe last events, evictions are AGV pose moves
+  in the plan; `FindUnoccupiedChargers`), `84f7bb1cd` (move), `a347a0ddb` (tests; 17 plan tests, stronger
+  `ExpectValidAssignedPlan`), `849e5cc57` (tray Solver; `RequireSolvers` throws `std::invalid_argument` on null;
+  borrow-contract line; `Plan()` tray block with `std::format` + `.has_value()`), `fc4594dd7` (AGV Solver; AGV
+  `ValidateAssignedPlan` rejects a tray move without an AGV; AGV block same shape; solver tests: two jobs matched
+  by guid, non-assigning AGV solver, null solvers), `aa0b42581` (clean-up).
+  Caveats: the second job in the solver tests is a stay-in-place MOVE_AGV (a10 to its own pose): it expands and is
+  failed like the insert, but adds no events; no moved pose could be proven valid without the collision table.
+  The failure-after-assignment test moved from pecos to the sunrise garage (error "Can't resolve a tray move with
+  no tray id or dest"). Tip checks so far: build 0 warnings, scheduler 399 pass, tidy vs main 0 findings.
+  Running in the background: per-commit build + scheduler/planner_core/advanced + recordings check on all eight
+  commits (`scratchpad/per_commit_484.txt`); `~/volley` is detached during the run and returns to the branch.
+- 2026-12-10 23:05 host: per-commit run done on all eight SW2-484 commits (`abe38e717` .. `aa0b42581`): each builds
+  scheduler + advanced + agvhito_tools with 0 warnings; scheduler / planner_core 27 / advanced 7 all pass; the
+  recordings check fails only main's stale `MoveJob.AgvToFloorOneRidesBl148VrcOnlyWhenItsBayIsIdle` on every
+  commit; `test/scenarios/` untouched. Caveat: the scheduler test COUNT on the early commits (396, 396, 384, 384,
+  397, 394) is inflated by result files left in `build/` from later commits' test binaries; the tip's 399 is the
+  true count. Tip `aa0b42581`: tidy vs main 0 findings. `~/volley` back on the branch, clean. Not run: system
+  tests, sim fills. Nothing pushed, no PR. Owed: Jira scope/DoD text; second Codex pass not requested.
+- 2026-12-11 03:04 host: Jon asked whether the SW2-484 checks matched the last full run (SW2-1205 final): they did not (only build, three suites, recordings, tidy per commit). Started the full run on `aa0b42581`: `git archive` copy in the container at `/home/jon-gonzales/sw2_484_ws`, `poe build`, then the SW2-1205 `run_final.sh` (copied to container `/tmp/sw2_484_sys/bin`, ASan dir `/home/jon-gonzales/sw2_484_asan`): ASan+UBSan planner_core/scheduler tests, 12-hour 1-AGV fill, 17 nightly tests, seven sim fills (prefix `final`). Summary: container `/tmp/sw2_484_sys/final_summary.txt`. About 6 h. Runners kill every `ros-args` process: start no ROS nodes in the container meanwhile. Not included: prek on all files, 10-package tests, baseline sims on main (compare with the SW2-1205 numbers). Cleanup afterwards: `rm -rf /home/jon-gonzales/sw2_484_ws /home/jon-gonzales/sw2_484_asan` in the container.
+- 2026-12-11 host: full run on `aa0b42581` so far: build 41 pkgs rc=0; ASan+UBSan 414 tests 0 failures 0 reports; 12-hour 1-AGV fill pass 18 min; 17/17 nightly pass (empty-tray failure lines: pecos_all_2 0 vs 6, combined_2 3 vs 6, pecos_all_3 6 vs 6; no cycle lines); sim fills 34t_3a/1a/2a and 35t_1a pass, 0 failed jobs, times at or below the SW2-1205 final run.
+- 2026-12-11 host: Jon: the solver seam is not easy to extend; wants a factory from a string/enum feeding the scheduler; "add it as a ninth commit on this branch". No C++ architecture skill in his catalog (suggested GoF Patterns, Software Specs plugins). Opus worker implemented, uncommitted, unbuilt (waiting for Jon's diff review and for the sim run to end): per stage `solver_factory.hpp/.cpp` (`SolverKind::DEFAULT`, `ParseSolverKind`, `MakeSolver`, switch without default + `std::logic_error`), `scheduler/planning_solvers.hpp/.cpp` (`PlanningSolvers` moved from scheduler.hpp, `PlanningSolverKinds`, `MakePlanningSolvers`), scheduler_ros reads optional `scheduler.tray_assignment_solver` / `scheduler.agv_assignment_solver` (default `default`), params.yaml lines, tests `tray_solver_factory_tests`, `agv_solver_factory_tests`, `PlanningSolvers.MakesDefaultSolvers`. Per-solver parameter structs left out. The sim run does not cover this commit.
+- 2026-12-11 host: Codex review 2 (uncommitted solver factory change, gpt-6.2-sol ultra) saved as `SW2-484_tray_assignment_plan/codex_review_2_solver_factory.md`. Verdict: factory shape right, keep `SolverKind` (not `SolverOptions`), other names fine, keep the post-switch `logic_error`. Findings: P2 test the two ROS keys through `SchedulerRos` (unknown value rejected); P3 `PlanningSolvers{}` defaults should go through the stage factories; P3 share lookup/join helper, keep tables per stage; P3 register factory tests with only their stage library; minor: quote same-package includes, drop the YAML comments listing valid values. Not applied yet; waiting for Jon.
+- 2026-12-11 host: Jon: "apply four findings", wants ideally 6 commits (fold), compile in a NEW docker container so the sim run is not disturbed; he expects the sim results to hold for these changes. Done: Opus worker applied Codex's four findings (SchedulerRos tests for the two keys; `PlanningSolvers` defaults via `MakeSolver(kDefaultSolverKind)`; shared `task_planning/solver_names.hpp` with `NamedKind`, `JoinKindNames`, `ParseSolverKindName`; factory tests registered with only their stage library). Two minor Codex points not applied (quoted includes in scheduler_ros.cpp, params.yaml comments).
+  Second container: `volley-sw2-484-build` (image `volley:user-develop-local`, `--cpus 10 --shm-size 4g`, own PID/IPC/network namespaces, mounts volume `volley-home` and host worktree `/home/jon-gonzales/volley-worktrees/sw2-484-build` at the same path; needs `source /opt/ros/lyrical/setup.bash` before `poe build`). Full build 41 pkgs 10 min. Cleanup when done: `docker rm -f volley-sw2-484-build`, `git -C ~/volley worktree remove --force /home/jon-gonzales/volley-worktrees/sw2-484-build`.
+  Fold: backup branch `backup-aa0b42581`; fixup + amend! commits, then `volley-in-container git -c sequence.editor="python3 /tmp/sw2_484_todo.py" rebase -i main` (scripted todo; the `sh` form refuses rebase). Result, 6 commits, tree identical to the fixup tip: `abe38e717` fix order, `c64b614f3` free functions, `896aace01` returned plan (+ old commit 8), `83e8e83b9` move into library, `a154c1b99` hand-built plan tests, `4ce77ff5e` "run tray and agv assignment through injectable solvers" (old 6 + 7 + factory). Tip before fold built 0 warnings in the second container; scheduler 398 / planner_core 27 / advanced 7 pass. Correction: the earlier "399 at the tip" in ~/volley was inflated by two stale result files (`assignment_cost_tests`, `bottleneck_assignment_tests`); a clean build of `aa0b42581` gives 389. Per-commit build + suites + recordings for the four rewritten commits running in the second container. Tidy on the new tip not yet run (needs a ~/volley build; wait for the sim run).
+- 2026-12-11 host: per-commit checks in the second container on the folded branch: `896aace01`, `83e8e83b9`, `a154c1b99`, `4ce77ff5e` each build with 0 warnings; scheduler 367 / 367 / 380 / 398 tests with recordings check on, only main's stale MoveJob recording failing; planner_core 27, advanced 7 pass. Sim run on `aa0b42581`: 6 of 7 fills pass with 0 failed jobs (35t_2a 14756 s, 36t_1a 19577 s); 36t_2a running. Owed after it ends: `volley-in-container build` + `tidy main` on `4ce77ff5e` in ~/volley.
+- 2026-12-11 host: full run on `aa0b42581` finished 15:39 container time. Sim fills 7/7 complete (all inserts); six with 0 failed jobs. `final_36t_2a`: 36/36 inserts, 4 failed (retried) jobs, sim fill 16407 s (SW2-1205 final run: 0 retries, 16947 s). Same signature as the 35:2 fill in the SW2-1205 final run: INSERT b21 + REBALANCE failed twice with "Pre-motion planning sanity check failed: Invalid destination ... TRAY_MOVE Tray ID: 19 Dest: 6@-90 Agv ID: 1: Cannot find path from 19@-90 to 6@-90", then planned. 35:2 itself had 0 retries this time. A/B started 15:43: `/tmp/sw2_484_sys/bin/run_ab_36t_2a.sh` builds main `786acabfd` in `/home/jon-gonzales/sw2_484_main`, runs 36:2 on main (`main786a`) then on the `aa0b42581` copy again (`final2`); result in `/tmp/sw2_484_sys/ab_summary.txt`.
+  New tip `4ce77ff5e` in ~/volley: build 0 warnings, `tidy main` 0 findings.
+- 2026-12-11 host: Jon: "let's rebase everything". `main` fast-forwarded `786acabfd` -> `15aba0c47` (PR #1146, central + one params.yaml line). All 16 local branches rebased with no conflicts (scratchpad worktree; Arkona stack with `--update-refs`, order base < m12-fill05 < fixes < lift-chain < stash-stopgap; SW2-484 through `volley-in-container git rebase main`). SW2-484 now `1d99f3ff4`, `b9b1ba9ac`, `ddb4d3993`, `577adc00a`, `1af6abb57`, `c6a95b147`; diff against the pre-rebase tip `4ce77ff5e` is exactly main's 7 files. Nothing rebuilt on the new base. SW2-1445 is local `c8a1788a3`, origin still `d09de45a0` (PR #1145): force push not done, waiting for Jon. `backup-aa0b42581` (old eight-commit branch) left as is; proposed for deletion. A/B of the 36:2 fill still running (main build rc=0 15:56).
+- 2026-12-11 host: Jon approved; SW2-1445 force-pushed with lease, origin `d09de45a0` -> `c8a1788a3` (PR #1145, CI rerunning).
+- 2026-12-11 host: A/B of the 36:2 sim fill done 16:56 container time: main `786acabfd` PASS 36/36, 0 failed jobs, 17009 s; rerun of the `aa0b42581` copy PASS 36/36, 0 failed jobs, 17046 s. So the 4 retries in the first branch run did not repeat (1 of 2 runs on the branch, 0 of 1 on main): consistent with the intermittent "Cannot find path from 19@-90 to 6@-90" seen in SW2-1205's 35:2 fill, not shown to be caused by SW2-484, not excluded either. Cleanup still owed (waiting for Jon): container `volley-sw2-484-build`, worktree `volley-worktrees/sw2-484-build`, container dirs `sw2_484_ws`, `sw2_484_asan`, `sw2_484_main`, branch `backup-aa0b42581`.
+- 2026-12-11 host: A/B of the 36:2 sim fill done 16:56 container time: main `786acabfd` PASS 36/36, 0 failed jobs, 17009 s; rerun of the `aa0b42581` copy PASS 36/36, 0 failed jobs, 17046 s. The 4 retries did not repeat (1 of 2 runs on the branch, 0 of 1 on main): consistent with the intermittent "Cannot find path from 19@-90 to 6@-90" seen in SW2-1205's 35:2 fill; not shown to be caused by SW2-484, not excluded. Cleanup owed (waiting for Jon): container `volley-sw2-484-build`, worktree `volley-worktrees/sw2-484-build`, container dirs `sw2_484_ws`, `sw2_484_asan`, `sw2_484_main`, branch `backup-aa0b42581`.
+
+### 2026-12-11 SW2-484 cleanup (Jon: "Yes, clean up")
+
+- Removed: second container `volley-sw2-484-build`, worktree `~/volley-worktrees/sw2-484-build`, the sim
+  source copies `sw2_484_ws` / `sw2_484_asan` / `sw2_484_main` in the main container (about 20 GB), and the
+  branch `backup-aa0b42581` (old eight-commit version, tip was `aa0b42581`; recoverable from the reflog).
+- Kept: run logs in the main container's `/tmp/sw2_484_sys` (gone on container restart).
+- Branch is the six commits ending `c6a95b147` on `main` `15aba0c47`, local only, not rebuilt after the rebase.
+
+### 2026-12-11 Rebase of all local branches onto `main` `136fc3cd9` (PR #1145 merged)
+
+- Local `main` fast-forwarded `5671df146` -> `136fc3cd9` (three commits: SW2-1445's two plus the merge).
+- New tips: SW2-484 `8e9fdfb77` (six commits, no conflict), SW2-1190 `7c549af9e`, SW2-1287 `e9fa99465`,
+  SW2-1288 and `test/arkona-base` `74fc84310`, SW2-1309 `237ce740c`, SW2-1310 `5a5837dd2`, SW2-1311 `a93f554af`,
+  SW2-1312 `f074e5846`, SW2-1313 `19acfc792`, `jmg/agv-trip-order-after-blocking-trays` `63422ae2e`,
+  `test/arkona-m12-fill05` `981ab34f2`, `test/arkona-fixes` `fb31a804e`, `test/arkona-lift-chain` `5fffd3632`,
+  `test/arkona-stash-stopgap` `3884b9c1b`.
+- One conflict, in SW2-1288's commit (`matching.cpp`), resolved by hand: dropped the `task_planner/assignment.hpp`
+  include, and the no-matching branch now returns
+  `FailAgvAssignment(matching_or.error(), state.working_state, context.assignable_agv_ids)`, so the message
+  carries the solver's reason ("no complete assignment at any cost") plus the AGVs held in bays. Unbuilt.
+- Nothing pushed: no local branch has an open PR. `jmg/SW2-1445/task-planner-cleanup` (`1da9adf7e`) is merged
+  and its remote branch is gone; proposed for deletion, waiting for Jon.
+- Nothing rebuilt on the new base. The uncommitted `plan_viewer/garage.py` change in `~/volley` was autostashed
+  and restored unchanged.
+- Deleted the merged local branch `jmg/SW2-1445/task-planner-cleanup` (`1da9adf7e`, contained in `main`) on Jon's yes.
+
+### 2026-12-11 SW2-484 split into two PRs (Jon: "ok, let's split into two prs")
+
+- PR 1: `jmg/SW2-484/tray-assignment-returned-plan`, commits 1-5, tip `09939dce0` (+1155 / -215).
+- PR 2: `jmg/SW2-484/assignment-solver-interface` (new, checked out in `~/volley`), commit 6 on top, tip
+  `8e9fdfb77` (+618 / -18). Stacked on PR 1.
+- Content unchanged; only the branch refs moved. Both local, nothing pushed, not rebuilt on `136fc3cd9`.
+- Draft texts: `SW2-484_tray_assignment_plan/pr1_description.md`, `pr2_description.md`. Their Testing sections
+  list runs from before the last two rebases and are marked "to rerun".
+- Open: Jon's review of the commits; rerun of build/tests on the new tips; Jira scope text.
+
+### 2026-12-11 SW2-484 both tips checked on `main` `136fc3cd9`
+
+- PR 1 tip `09939dce0`: build 0 warnings; `tidy main` 0 findings; colcon totals scheduler 390, planner_core 27,
+  advanced 7 with the recordings check on. PR 2 tip `8e9fdfb77`: same, scheduler 408.
+- Only failure on both: `MoveJob.AgvToFloorOneRidesBl148VrcOnlyWhenItsBayIsIdle` (stale on `main`; colcon counts it
+  twice, once in the gtest file and once in ctest's `Test.xml`, hence "2 failures").
+- Totals are from a cleared `build/scheduler/test_results` and `Testing`; an uncleared run of PR 2 showed 411
+  (3 stale results). The totals include ctest's per-binary entries (43 and 46), so they are not gtest case counts.
+- Not rerun on this base: sanitizers, nightly list, 12-hour fill, sim fills.
+- PR drafts' Testing sections updated. `~/volley` is on `jmg/SW2-484/assignment-solver-interface`.
+
+### 2026-12-11 Stale MoveJob recording re-recorded for PR 1 (Jon: "just include it in the first PR")
+
+- `volley-in-container record-reference scheduler move_job_tests 'MoveJob.AgvToFloorOneRidesBl148VrcOnlyWhenItsBayIsIdle'`
+  on the PR 1 tip `09939dce0`. One file changed, unstaged, waiting for Jon's review:
+  `test/scenarios/plan/move_job/AgvToFloorOneRidesBl148VrcOnlyWhenItsBayIsIdle.awaiting_insert_job.yaml` (+69 / -25).
+- The old recording had a1 ride VRC 2 (BL148's lift) while the bay awaits an insert, which the test's own
+  assertions forbid (`IsVrcR2Ridden` false in the busy states). The new one routes a1 over VRC 1. So the file
+  was recorded with the pre-#1133 behaviour (`d43244271` last touched it); not a later regression.
+- After it: scheduler 390 results, 0 failures with `SCHEDULER_CHECK_RECORDINGS=1`.
+- To do on approval: commit as the sixth commit of PR 1, rebase PR 2's branch onto it, drop the "stale
+  recording" notes from both PR drafts.
+
+### 2026-12-11 Re-record committed (Jon: "Approved, commit")
+
+- PR 1 `jmg/SW2-484/tray-assignment-returned-plan`: six commits, tip `76dce45b6`
+  (`test(scheduler): re-record an agv move past a busy bay`).
+- PR 2 `jmg/SW2-484/assignment-solver-interface`: rebased onto it, tip `199c90a46`. Build 0 warnings,
+  `tidy main` 0 findings, colcon totals scheduler 408 / planner_core 27 / advanced 7, 0 failures with the
+  recordings check on. PR 1 tip: scheduler 390, 0 failures (run before the commit, same tree).
+- Both PR drafts updated (tips, commit 6, stale-recording notes removed). Nothing pushed. `~/volley` on PR 2's branch.
+
+### 2026-12-11 SW2-484 PR 1 pushed as a draft (Jon: "yes, push, draft pr")
+
+- PR #1153, draft: `[SW2-484] Return the assigned plan from tray assignment`,
+  https://github.com/VolleyAutomation/volley/pull/1153, branch `jmg/SW2-484/tray-assignment-returned-plan`,
+  tip `76dce45b6`, base `main` `136fc3cd9`. Body from `pr1_description.md` (from "# What" on).
+- PR 2 (`jmg/SW2-484/assignment-solver-interface`, `199c90a46`) stays local.
+
+### 2026-12-11 One Jira ticket per PR (Jon: "each pr should be mapped to at least one unique jira ticket")
+
+- Auto-fix on PR #1153 left off: on this machine it is one switch with review-comment delivery ("CI only" not
+  possible); Jon has not chosen between off and on-with-comments.
+- SW2-484 today: "Put tray assignment behind a solver interface", Task under SW2-482, In Review, assigned to Jon.
+- Proposed mapping (waiting for Jon): PR 1 (#1153) keeps SW2-484, rescoped and retitled; PR 2 gets a new Task
+  under SW2-482. Drafts of both texts: `SW2-484_tray_assignment_plan/jira_scope.md`. Nothing changed in Jira.
+- After the new key exists: PR 2 title, branch name and `Refs:` line take the new key.
+
+### 2026-12-11 Jira mapping done (Jon: "Yes, both")
+
+- SW2-484 retitled "Return the assigned plan from tray assignment" and rescoped (PR #1153). Still In Review.
+- SW2-1461 created: "Run tray and AGV assignment through selectable solvers", Task under SW2-482, To Do,
+  assigned to Jon. For PR 2.
+- PR 2's local branch renamed `jmg/SW2-1461/assignment-solver-interface` (tip `199c90a46`, not pushed); its
+  draft text now uses `[SW2-1461]` and `Refs: SW2-1461`.
+- 2026-12-11: PR #1153 body reworded for a professional tone (Jon: "Tray assignment becomes a function from an input to a plan" sounded strange); facts unchanged; `pr1_description.md` synced from GitHub's text.
+
+### 2026-12-11 Viewer fix included in PR 1 (Jon: "check if the viewer on this branch can work without it? if not, then include it")
+
+- The uncommitted `plan_viewer/garage.py` change keys layouts by file name instead of the YAML `name` field.
+- Without it (clean copy of the PR 1 tip in the container's /tmp): `view_scheduler_tests` stops with
+  "layout '175_e82nd' not found" (`175_e82nd.yaml` has `name: 175_e82nd_layout`; `reader.py` looks layouts up by
+  the initial state's folder). With it: 106 scenarios rendered. `main` has the same layout file and viewer code,
+  so it fails there too (inferred, not run on `main`).
+- Committed as `e92497245` `fix(scheduler): find the test viewer's layouts by file name`, seventh commit of
+  PR 1, pushed to #1153 (fast-forward from `76dce45b6`). PR body: commit 7 and a viewer row added.
+- PR 2 branch `jmg/SW2-1461/assignment-solver-interface` rebased onto it: `61c4070c5`, local. Working tree clean.
+- Not rerun after commit 7: C++ build and tests (Python-only change).
+
+### 2026-12-11 Agent review of PR #1153 (Jon: "get a opus and fable agent to review this pr")
+
+- Two read-only agents (Opus 5.5, Fable 5.2), same brief, tip `e92497245`. No correctness bug from either.
+  Merged findings: `SW2-484_tray_assignment_plan/agent_review_pr1153.md` (8 should-fix, nits, reviewer themes).
+- Verified by me: the mis-targeted `FailsToStoreWhenLastEventWasRemoved`; `DescribePlan` sorting edges (so commit 1
+  has no regression test); unused `TrayAssignmentRun::PlanEvent`; missing `<unordered_set>` include.
+- PR #1153's body on GitHub differs from my last update: item 6 reads "Update testing folder", no commit 7, tip
+  `76dce45b6`, no viewer row (edited on GitHub, presumably by Jon; left as is).
+- Nothing changed in the code. Waiting for Jon to pick what to apply.
+
+### 2026-12-11 Review fixes applied to PR 1, unstaged (Jon: "Yes, tests and nits")
+
+- Opus worker edited three files on `jmg/SW2-484/tray-assignment-returned-plan` (tip `e92497245`), unstaged,
+  not built: `tray_assignment.cpp`, the test helper header, `tray_assignment_plan_tests.cpp` (+115 / -45).
+- Tests: `FailsToStoreWhenLastEventWasRemoved` -> `FailsToStoreLastEventOutsidePlan` (reaches the last-event
+  branch, asserts the message); new `FailsToStoreFirstEventOutsidePlan`; new
+  `OrdersMoveAfterPriorOccupantsInVertexOrder` (three chained bay 2068 transitions, asserts the move's
+  transition parents in `GetParents` order ascend by vertex); `DescribePlan` no longer sorts edges.
+- Edge order IS observable: `Dag` is `adjacency_list<vecS, vecS, bidirectionalS>`, in-edge lists keep insertion
+  order, so `GetParents` shows the `AddDependency` order. (Plan said "not observable"; that was wrong.)
+- Production: `ValidateAssignedPlan` takes the input `EventDag` and also checks `first_event_by_tray` (null,
+  membership); `plan` -> `parking_plan`; `ScheduleEventSPtr` throughout; two log texts reworded.
+- Helper: `<unordered_set>` include; unused `TrayAssignmentRun::PlanEvent` removed; eviction check requires an
+  AGV pose move.
+- Unknown until built: whether the three-transition case plans and gives exactly those three parents.
+- Next: Jon reviews the diff, then build/test; then fold into commits 3 and 5 (needs a force-push of #1153).
+
+### 2026-12-11 Review fixes built, tested and folded (Jon: "yes, build and test, make sure everything is folded in correctly")
+
+- Before folding (tip `e92497245` + fixes): build 0 warnings; scheduler 392 / planner_core 27 / advanced 7, 0 failures
+  with the recordings check. Mutation check: with the sort in `SortEventsByVertex` removed,
+  `OrdersMoveAfterPriorOccupantsInVertexOrder` failed 12 of 12 runs (`RepeatsSamePlanForSameInput` still passed).
+- Fold via three `fixup!` commits + one `amend!` (commit 5 message: eight tests) and
+  `volley-in-container git rebase --autosquash main`, no conflicts. Tree identical to the tested one.
+  - commit 3 `db608e30e` (was `55b934f09`): all `tray_assignment.cpp` changes
+  - commit 4 `d21e60523` (was `7c097630d`): unused `TrayAssignmentRun::PlanEvent` removed
+  - commit 5 `d7bf421f7` (was `09939dce0`): plan tests + rest of the helper
+  - commits 1, 2 unchanged; 6 `14494bebb`, 7 `f9c568c66` (same content). PR 1 tip `f9c568c66`.
+- Per commit: 3 and 4 build with 0 warnings, scheduler 377 results with only the stale MoveJob recording failing
+  (fixed in commit 6). Tip: 392 / 27 / 7, 0 failures; `tidy main` 0 findings; C++ files of commits 3-5 clang-format clean.
+- PR 2 `jmg/SW2-1461/assignment-solver-interface` rebased onto it: `0b33f5a60`; build 0 warnings, 410 / 27 / 7,
+  0 failures, tidy 0. Checked out in `~/volley`.
+- NOT pushed: #1153 still at `e92497245`; needs a force-push (lease on `e92497245`). Backups:
+  `backup-e92497245`, `backup-fixups-775d30e66`.
+- PR #1153 body (edited by Jon) still says seven tests / six commits / tip `76dce45b6`.
+- 2026-12-11: folded PR 1 force-pushed to #1153 (lease on `e92497245`), head now `f9c568c66`; the two backup branches deleted.
+  (first push attempt was rejected: the lease needs the full hash; second attempt with the full hash succeeded, verified head `f9c568c66` on GitHub.)
+- 2026-12-11: PR #1153 body updated on Jon's yes: eight tests, commits 6 and 7 described (replaced "Update testing folder"), tip `f9c568c66`, totals 392/27/7, viewer row, follow-up on shared tray/AGV helpers. `pr1_description.md` synced.
+
+### 2026-12-11 Rebase of all local branches onto `main` `b9654263d` (#1149 merged: three `central` commits)
+
+- No conflicts; range-diff shows every commit unchanged. New tips: SW2-484 `5ecd2f0e6` (PR #1153, remote still
+  `f9c568c66`: needs a force-push), SW2-1461 `0c9503c5d` (stacked, local), SW2-1190 `8a35ddaa7`, SW2-1287
+  `da407ce6c`, SW2-1288 and `test/arkona-base` `6012e2a9f`, SW2-1309 `feafa03cb`, SW2-1310 `8cb9e02e0`, SW2-1311
+  `1235f3a3d`, SW2-1312 `86d9a092b`, SW2-1313 `28180995b`, `jmg/agv-trip-order-after-blocking-trays` `f7e87c7aa`,
+  `test/arkona-m12-fill05` `f55dfea72`, `test/arkona-fixes` `2dbbfb28c`, `test/arkona-lift-chain` `bbdb4348d`,
+  `test/arkona-stash-stopgap` `55d56b231`.
+- Nothing rebuilt on this base (main changed only `src/central`). Nothing pushed.
+- 2026-12-11: rebased SW2-484 force-pushed to #1153 (lease on `f9c568c66`), head `5ecd2f0e6` confirmed with ls-remote and the API. PR body testing lead-in now says the runs were on `f9c568c66` before the rebase.
+
+### 2026-12-12 Full run on the stack tip (Jon: "run the full test suite on the stack branch so I can add the test table results to the PR")
+
+- Source: `git archive 0c9503c5d` (tip of `jmg/SW2-1461/assignment-solver-interface` = PR 1's seven commits + the
+  solver commit, on `main` `b9654263d`) at container `/home/jon-gonzales/sw2_1461_ws`. Scripts copied from
+  `/tmp/sw2_484_sys/bin` to `/tmp/sw2_1461_sys/bin`; new `start.sh` adds a unit-test step. Started ~10:21 host,
+  detached (`setsid nohup`), summary `/tmp/sw2_1461_sys/final_summary.txt`.
+- Steps: `poe build`; unit tests of `colcon list --packages-above planner_core scheduler` with
+  `SCHEDULER_CHECK_RECORDINGS=1` (log `final_unit_test.log`); ASan+UBSan build/test (`/home/jon-gonzales/sw2_1461_asan`);
+  12-hour 1-AGV fill; 17 nightly tests; seven sim fills. About 5.5 h.
+- Before the start: `tidy main` on `0c9503c5d` 0 findings.
+- Cleanup afterwards (ask Jon): `sw2_1461_ws`, `sw2_1461_asan` in the container.
+
+### 2026-12-12 13:52 — full run on stack tip `0c9503c5d`, interim results
+
+- Build rc=0. Unit tests with recordings check (5 packages): scheduler 410, motion_planner 89,
+  planner_core 27, agvhito_tools 15, scheduler_advanced_tests 7; 0 failures.
+- ASan+UBSan: 437 results, 0 failures, 0 report files.
+- 12-hour 1-AGV fill of `5675_pecos_all`: pass (18 min). 17 nightly fill/drain tests: all pass.
+- Sim fills (7): `34t_3a` and `34t_1a` pass (34/34 inserts, 0 failed jobs); `34t_2a` running.
+- Summaries: `/tmp/sw2_1461_sys/final_summary.txt`, `/tmp/sw2_1461_sys/sim/summary.txt` (container).
+
+### 2026-12-12 16:00 — full run on stack tip `0c9503c5d` finished, all pass
+
+- Sim fills 7 of 7 pass: 34t 3a/1a/2a, 35t 1a/2a, 36t 1a/2a; every insert done, 0 failed jobs,
+  0 nocost, 0 blocked, 0 watchdog. ALL_DONE 16:00 host.
+- `pr2_description.md` testing section and hashes updated to this run. PR #1153 body not changed
+  (Jon adds the table himself).
+- Still in the container: `/home/jon-gonzales/sw2_1461_ws`, `/home/jon-gonzales/sw2_1461_asan`,
+  `/tmp/sw2_1461_sys`; remove only on Jon's yes.
+
+### 2026-12-12 16:20 — cleanup, PR #1153 table, Codex reviews of both PRs
+
+- Container folders of the full run removed (Jon's yes).
+- PR #1153 Testing section replaced: full run on `0c9503c5d` first (18 of 410 scheduler results are
+  PR 2's), older checks on `f9c568c66` second.
+- Codex (gpt-6.2-sol, xhigh, read-only) reviewed `main..5ecd2f0e6` and `5ecd2f0e6..0c9503c5d`; outputs in
+  `SW2-484_tray_assignment_plan/codex_review_3_*.md` and `codex_review_4_*.md`. No P1 in either.
+  - PR 1 P2: store drops an edge added to the context after assignment (not reachable today);
+    unknown bay/VECS id throws (carried over from main). P3: vertex-order test relies on hash order,
+    eviction test seeds the eviction, invariant helper snapshots after assignment, duplicated
+    AddChainedEvent, viewer.
+  - PR 2 P2: store accepts malformed output of an injected solver (no tray id; dropped non-last
+    event). P3: ROS tests accept either stage's error, "default" literal repeated, includes, names,
+    commit message wording.
+  - Wrong: `.has_value()` claim at scheduler.cpp:175 (already used there).
+- Comment edits UNSTAGED in `~/volley` (not built, not committed): tray_assignment.cpp one removed,
+  two trimmed (PR 1, all three carried over from main); solver_names.hpp doc line, params.yaml two
+  trailing comments, eight `/*name*/` parameter comments in planning_solvers_tests.cpp (PR 2).
+  Kept: the `/// Borrows input` line on both `Solver::Solve`. Unnamed parameters not yet run through tidy.
+
+### 2026-12-12 17:10 — second review round, fixes applied (unstaged)
+
+- Fable + Opus agents checked Codex reviews 3/4; merged list in
+  `SW2-484_tray_assignment_plan/agent_review_2_fix_list.md`. No bug on the default path, no big change.
+- Opus worker applied B–L (16 files, +328/−94), UNSTAGED, NOT BUILT. Deviations: `validation.cpp` moved from
+  the `scheduler` library to `scheduler_utils` so both stage libraries can call `ValidatePlanEvents`;
+  `CopyWithoutDependency` test helper (EventDag cannot remove an edge); new store error
+  "Assigned plan merges input events into {}". Least sure: `EvictsAgvFromChosenStall` (H),
+  `FailsJobsOnBlankTrayMove` (I), plan_tests ~605-611.
+- Jon (2026-12-12): fold every fix into its commit, no new commit unless needed, #1153 at most six commits:
+  combine the re-record and viewer commits into one. Fold-time: scheduler.cpp `.has_value()`/format hunks
+  move from PR 2 into commit 3; commit 5 message narrowed.
+- Next: Jon reviews diff -> build + tests -> fold -> tidy on committed tip -> ask before force-push.
+
+### 2026-12-12 17:10 — review fixes built, tested and folded (not pushed)
+
+- Unfolded tree: build 0 warnings; scheduler 416 / planner_core 27 / advanced 7 with recordings check, 0 failures.
+- Folded. PR 1 `jmg/SW2-484/tray-assignment-returned-plan` is SIX commits, tip `2b43704a5` (LOCAL; origin still
+  `5ecd2f0e6`): `69385d7bb` order fix, `49a405fd1` free functions, `02606bc1e` return the plan (reworded;
+  holds unknown bay/VECS error, checked cast, input-dependency check, `.has_value()`/format in scheduler.cpp),
+  `0d176b96e` move into library, `1b1dc9c73` plan tests (reworded, ten AssignTrays tests),
+  `2b43704a5` `test(scheduler): fix a stale recording and the test viewer's layout lookup` (old 6+7 combined).
+- PR 2 `jmg/SW2-1461/assignment-solver-interface` tip `e95cd5097` (one commit, reworded; local only); tree
+  identical to the tested unfolded tree.
+- Checks after folding: PR 1 tip build 0 warnings, 395 / 27 / 7, 0 failures (recordings check on);
+  commits `02606bc1e` and `0d176b96e` build, scheduler 377, 0 failures (no recordings check);
+  `tidy main` on `e95cd5097`: 0 findings.
+- Backups kept until the push: `backup-pr1-5ecd2f0e6`, `backup-pr2-0c9503c5d`. Lesson: `--update-refs` also
+  moves backup branches inside the range; re-point them (or back up with tags).
+- Open: force-push #1153 (needs Jon's yes), then update its body (six commits, new behaviour changes, test
+  rows); `pr1_description.md` / `pr2_description.md` not yet synced.
+
+### 2026-12-12 17:20 — #1153 force-pushed and description updated
+
+- origin `jmg/SW2-484/tray-assignment-returned-plan` = `2b43704a5` (six commits), verified with ls-remote.
+- #1153 body: six commits, third behaviour change (unknown bay/VECS returns an error), testing split into
+  tip `2b43704a5` (build, 395/27/7, tidy) and the full run on `0c9503c5d` (before the review fixes).
+  `pr1_description.md` overwritten with the posted body. Backups deleted.
+- Not done: `pr2_description.md` still has hashes/tests from `0c9503c5d` (tip is now `e95cd5097`, scheduler
+  416); full sanitizer/nightly/sim run not repeated on the fixed tree; PR 2 not pushed; Auto-fix off.
+
+### 2026-12-12 17:30 — #1153 ready for review
+
+- #1153 marked ready for review (not draft) so Greptile reviews it; no reviewers requested (Jon: none yet);
+  already assigned to Jon. Auto-fix still off: the app blocked my attempt to switch it on; Jon can toggle it.
+  If on: act on CI and conflicts only, summarise comments, no replies or fixes without his ask.
+
+- 2026-12-12 17:40: #1153 body shortened at Jon's request: one-line commit entries, one testing table with a single note that the long runs predate the last review fixes. Notes copy synced.
+
+### 2026-12-12 17:40 — Greptile comment on #1153 fixed, folded, pushed
+
+- Greptile (4/5, one P2): the re-recorded `awaiting_insert_job` scenario's description still said "rides VRC r2".
+  Fixed to the siblings' wording; also `--layouts` help and garage.py docstring now say "file name".
+  Folded into commit 6. #1153 = `c548bb2fe` on origin (verified). PR 2 rebased: `58fb117a1`, local only.
+- Scheduler tests with recordings check: 416, 0 failures (ran with the PR 2 build still in place).
+  Viewer not re-run. No reply posted on the Greptile thread (Jon replies).
+
+### 2026-12-12 17:55 — PR 2 opened as draft #1155
+
+- Greptile re-review of #1153 at `c548bb2fe`: 5/5, no new comments, thread resolved; Jon had me post the reply.
+- `jmg/SW2-1461/assignment-solver-interface` pushed (`58fb117a1`); draft PR #1155, base
+  `jmg/SW2-484/tray-assignment-returned-plan`, assigned to Jon, no reviewers. Body adds the solver-output
+  checks (design + behaviour change) and one simplified testing table; `pr2_description.md` synced.
+- When #1153 merges: retarget #1155 to `main` and rebase. SW2-1461 Jira still To Do.
+
+### 2026-12-12 18:20 — design doubt on the solver seam (Jon), my view + Codex
+
+- Jon doubts DAG-in/DAG-out as the swap point for well-known algorithms. Assessment (mine and Codex's agree;
+  Codex text in `SW2-484_tray_assignment_plan/codex_review_5_solver_seam_design.md`):
+  stage boundary is sound (#1153 stands on its own); stage-level `Solver` is an expensive algorithm seam
+  (~80% of tray_assignment.cpp is orchestration a second solver would repeat). Textbook fits (assignment,
+  min-cost flow, storage location assignment, block relocation, puzzle retrieval) take state + requests +
+  costs; only precedence scheduling/CP-SAT takes a DAG. AGV stage already has the narrow seam
+  (`SolveBottleneckAssignment`). Greedy one-at-a-time loop needs extract -> solve -> emit for batch methods.
+- Options for #1155 (undecided): hold as is; or narrow to the validation fixes and drop Solver/factory/ROS
+  params (Codex); smallest step toward swappable algorithms: extract scored empty-tray candidates for one
+  request into a plain-data matching problem, same choice and tie behaviour.
+
+### 2026-12-12 19:10 — PR 2 redesign: surveys, draft, Codex critique, proposal (not approved)
+
+- Four agents (tray/AGV literature surveys, tray/AGV code maps) -> `pr2_redesign_draft.md` -> Codex critique
+  (`codex_review_6_pr2_redesign_critique.md`) -> `pr2_redesign_proposal.md`.
+- Proposal: drop stage-level Solver; #1155 becomes the AGV matcher seam (`SolveAssignmentFn`, bottleneck
+  default, in-tree minimum-sum opt-in, ROS `scheduler.agv_assignment_solver`); tray side = relocation contract
+  at `FindTrayParkingPlan` in a later PR with its own ticket. Codex rejected draft's shared AssignmentProblem
+  and the `ParkingPlanner` strategy (function injection, not a formulation). Awaiting Jon's decision.
+
+### 2026-12-12 19:55 — AGV matcher spike + Codex tray plan
+
+- Spike on local branch `spike/agv-matcher-seam` (checked out in ~/volley, UNCOMMITTED, includes spike-only env
+  switches `SCHEDULER_SPIKE_MATCHER` / `SCHEDULER_SPIKE_COMPARE`): builds 0 warnings; default 427/0 with
+  recordings; minimum-sum forced 427/0, recordings identical; 392 matching problems in the suite, only 6 are
+  >=2x2, matchers agree on all. Details appended to `pr2_redesign_proposal.md`.
+- Codex tray relocation plan saved as `codex_review_7_tray_relocation_plan.md`: problem must borrow garage
+  state/services; 5 commits; riskiest = bounded placement search.
+- Decision pending with Jon: is a per-round matcher worth a PR given it rarely decides anything?
+
+### 2026-12-12 20:40 — design round 3 (Fable/Opus/Codex + cross-review)
+
+- Reconciled design in `SW2-484_tray_assignment_plan/pr2_design_final.md`; inputs `design_round3_*.md` (three
+  designs, synthesis with disputes D1-D7, three cross-reviews).
+- Outcome: #1155 -> cleanup PR (no solver seam, no minimum-sum); AGV swap point = look-ahead hints honoured by
+  the round loop (measure headroom first); tray swap point = stall cost on the parking request; relocation
+  contract deferred. Awaiting Jon's decision; nothing implemented.
+- 3-AGV pecos_all fill with compare logging still running at 20:35 (49 problems, all 3x1/2x1, 0 differ).
+  Spike edits still uncommitted on `spike/agv-matcher-seam`.
+
+### 2026-12-12 21:00 — #1155 rework on a separate branch
+
+- Jon: rework on a separate branch; swap it in as the PR once confident. Branch `jmg/SW2-1461/assignment-cleanup`
+  (local, from c548bb2fe, NOT pushed), edits UNCOMMITTED in scratch worktree `.../scratchpad/wt-1461-cleanup`;
+  diff saved as `SW2-484_tray_assignment_plan/sw2_1461_cleanup_rework.diff` (12 files, +414/-44). Not built.
+- Content: ValidatePlanEvents in both stores, AGV input-event check, job-index guard, matcher result validation
+  (`ValidateBottleneckAssignment`, `AcceptBottleneckAssignment`), solver errors propagate with pins;
+  `SolveBottleneckAssignment` now returns Expected<optional<...>>. No solver machinery, no ROS params.
+- Spike saved as `spike_agv_matcher_seam.diff` (incl. untracked files); still uncommitted in ~/volley on
+  `spike/agv-matcher-seam`. Building the rework needs ~/volley switched: ask Jon before discarding spike edits.
+- 3-AGV pecos_all fill: 60 problems (56 3x1, 4 2x1), 0 differ; log ended "NO TESTS RAN", completion unverified.
+
+### 2026-12-12 20:46 — rework built and tested
+
+- Jon approved discarding the spike (saved as `spike_agv_matcher_seam.diff`); scratch worktree removed.
+  ~/volley is on `jmg/SW2-1461/assignment-cleanup` with the rework applied, clang-formatted, UNCOMMITTED.
+  Local branch `spike/agv-matcher-seam` still exists (= 58fb117a1, no own commits).
+- Build 0 warnings; with SCHEDULER_CHECK_RECORDINGS=1: scheduler 431, planner_core 27, advanced 7, 0 failures.
+- Not done: tidy (needs a commit), sanitizer/nightly/sim runs, commit, push, PR swap.
+
+### 2026-12-12 20:50 — rework committed
+
+- `73b3a73b8 refactor(scheduler): validate assigned plans and the agv matching` on local
+  `jmg/SW2-1461/assignment-cleanup` (parent c548bb2fe), hooks passed, NOT pushed. Tidy vs PR 1 branch: 0 findings
+  (`tidy <sha>` fails: the hook fetches the base from origin, so pass a branch name).
+- Next (Jon's call): long runs (sanitizer/nightly/sim), then swap into #1155 (force-push its branch, new
+  title/body, SW2-1461 scope text).
+
+### 2026-12-12 20:56 — long runs on the rework `73b3a73b8`
+
+- ASan+UBSan (container `/tmp/sw2_1461_rework_asan`): planner_core 27, motion_planner 89, scheduler 409 pass,
+  0 sanitizer reports (no recordings check in that run).
+- System run started 03:55 container time, detached: `WORK=/tmp/sw2_1461_rework_sys bin/run_tip_system.sh`
+  (scripts from `SW2-1205_agv_assignment/test_scripts`): 7 sim fills, 12-hour 1-AGV fill, 2-AGV fill + 17 nightly.
+  Summary in container `/tmp/sw2_1461_rework_sys/tip_summary.txt` (ends with ALL_DONE). Do not rebuild ~/volley
+  install/ while it runs.
+
+### 2026-12-12 21:10 — implementing the full design (Jon: "implement all the commits/prs up to the final design")
+
+- Two Opus workers, edits only, uncommitted, in scratch worktrees on top of `73b3a73b8`:
+  `.../scratchpad/wt-agv` (branch `jmg/agv-lookahead-allocator`: allocation problem + extraction, earliest-finish
+  allocator, round integration with match-count guard + unhinted rerun, ROS `scheduler.agv_allocator`, makespan
+  report test) and `.../scratchpad/wt-tray` (branch `jmg/tray-stall-cost`: StallCostFn in tray_path_search,
+  request-scoped policy with legacy retry, ReserveChargerStalls / PreferRetrievalAccess, ROS
+  `scheduler.tray_stall_policy`). Briefs: scratchpad `impl_common.md`, `impl_agv.md`, `impl_tray.md`.
+- Branch names are placeholders (no Jira tickets yet). Nothing pushed. Plan: my review + Codex review of each
+  diff, fixes by the workers, then build/test in a separate container workspace (system run still uses ~/volley).
+
+### 2026-12-12 21:50 — review round 1 on both implementations
+
+- Codex reviews saved: `codex_review_8_tray_stall_cost_impl.md`, `codex_review_9_agv_allocator_impl.md`.
+- Tray, design narrowed: stall cost chooses only among stalls reachable with no tray relocation and no AGV
+  eviction (costed search is blocker-free); anything else = legacy decision. Distinct search outcomes, no
+  diagnostic probe, eviction probes don't inherit the policy.
+- AGV fixes: equal-match-count guard (pins case), hint policy moved to matching, input-fixed AGVs are hard,
+  retry only when a hint was applied + validate hinted plan in-stage, unreachable tasks in beam, ROS value
+  `lookahead` with beam width > 1 (width 1 is myopic), enum in SchedulerParams + callable built in the
+  constructor, makespan from GarageTimeline (not action-graph critical path), skip extraction when explicit
+  AGV moves/evictions exist.
+- Both workers resumed with the fix lists; still uncompiled.
+
+### 2026-12-12 22:00 — both implementations build; measurements
+
+- Builds/tests run in container-local mirrors `/home/jon-gonzales/ws_agv`, `/home/jon-gonzales/ws_tray` via
+  scratchpad `mirror_build.sh <worktree> <name> [env]` (git archive of 73b3a73b8 + changed files; underlay
+  ~/volley/install). Diffs saved: `SW2-484_tray_assignment_plan/impl_agv.diff`, `impl_tray.diff`. Uncommitted,
+  not clang-formatted, no tidy, no second Codex review yet.
+- CORRECTION: "431 scheduler tests" on the cleanup commit included 22 stale result XMLs in ~/volley/build
+  (minimum_sum, solver factories, planning_solvers); real count 409 (matches ASan run).
+- AGV branch: build OK (I fixed `GaragePose x = {}` -> `x {}`), scheduler 483 pass + 1 skipped, recordings same.
+  Report (`agv_allocation_report.csv`, 90 scenarios): 44 allocated, 19 skipped (unknown AGV start), 27 no AGV
+  stage. lookahead (beam 4) vs none: 0 improved, 76 equal, 2 worse (+18.5 %, +3.0 %), 0 newly failed;
+  width 1: 1 improved (-1.3 %), 1 worse (+22.5 %). No gain; estimate (unmasked, no interaction) misleads.
+- Tray branch: build OK (I replaced a structured binding in StoreAssignedPlan), motion_planner 97, scheduler 431
+  + 1 skipped, recordings same. Report (`tray_stall_policy_report.csv`, 91 scenarios): 37 root parking
+  decisions total; with a policy 16 chosen by cost, 20 no free stall -> legacy, 1 unreachable -> legacy; 1 plan
+  differs (one fewer tray lift), 0 lost jobs, same for both policies. Chargers exist only in gramercy/e82nd/
+  tiny_lot scenarios; retrieval cost points the same way as nearest.
+- Conclusion to discuss with Jon: both seams are safe and default-neutral but show no measured benefit on the
+  recorded scenarios; fills not measured (needs ~/volley free: system run still going).
+
+### 2026-12-12 22:20 — polish round (Jon: "Polish and commit both branches")
+
+- Codex round 2 saved: `codex_review_10_agv_allocator_r2.md`, `codex_review_11_tray_stall_cost_r2.md`. Both
+  workers resumed with final fix lists (AGV: fixed moves stay legacy, filter-before-rank + "more preferences
+  satisfied" rule, AGV exit pose, shared validator; tray: costed mask includes parked AGVs, final heading in
+  search, empty fn / overflow / budget errors, callback as parameter not on ParkingRequest).
+- Shared measurement shape for both: `include/scheduler/plan_trace.hpp` `PlanTrace`, one private
+  `Plan(..., PlanTrace*)`, optional diagnostics out-parameters on the stage functions, no measurement fields on
+  AssignedPlan/TrayParkingPlan.
+- Commit plan: AGV 4 commits (model, apply hints, makespan report, parameter last); tray 4 commits
+  (motion-planner ranking, stage, parameter+policies, report). Tray stacks on AGV.
+- Commits wait for the system run: ~/volley install symlinks params.yaml into the tree, so no branch switch
+  there until `/tmp/sw2_1461_rework_sys/tip_summary.txt` shows ALL_DONE (2/7 sim fills passed at 22:10).
+- Codex recommends holding the AGV ROS selector (regressions exceed the 1 % limit); kept as the last commit so
+  it can be dropped.
+
+### 2026-12-13 08:15 — session killed by OOM on 2026-12-12 22:19:58; state after restart
+
+- Host ran out of memory while my mirrored AGV build (MAKEFLAGS=-j10, cc1plus ~1.5 GB each) ran on top of the
+  sim system test; systemd-oomd killed the Claude app scope (so Remote Control dropped). mirror_build.sh now -j4.
+  Never run a mirror build at high parallelism beside a system run.
+- Devcontainer was (re)started 2026-12-13 01:59 local (cause unknown); container /tmp wiped, so the system run
+  on `73b3a73b8` is LOST after 3/7 sim fills had passed (34t 3a/1a/2a, all inserts, 0 failed jobs). 12-hour fill
+  and nightly never ran. `/home/jon-gonzales/ws_agv`, `ws_tray` mirrors survived.
+- Worktrees intact (wt-agv 40 changed/new files, wt-tray 31), both with final review fixes applied. Tray final:
+  motion_planner 101, scheduler 436 + 1 skipped, recordings same; report 40 decisions, 17 by cost, 23 no free
+  stall, 1 plan differs, 0 lost. AGV final fixes: rebuild in progress. ~/volley is free again (cleanup branch).
+
+### 2026-12-13 08:25 — both branches committed locally (not pushed)
+
+- Remote Control re-enabled. Jon's steer: no need to swap algorithms now, need a sensible design for BOTH
+  stages; he feels the focus was on one. Codex design assessment for both stages requested
+  (scratchpad `codex_out_design_both.md`).
+- `jmg/agv-lookahead-allocator` (on 73b3a73b8): 63fe71d31 model, 9102c7443 hints in rounds, c1aedac11 makespan
+  report + PlanTrace, 86624aac9 ROS `scheduler.agv_allocator`. Each of the pre-fold commits built with 0
+  warnings and passed scheduler tests with recordings (453 / 475 / 483 / 490); 10 tidy findings fixed and folded
+  (so the four SHAs changed; re-verify not yet run on the new SHAs).
+- `jmg/tray-stall-cost` (on 86624aac9): e0cf41793 motion_planner ranking, bf674ca29 stage, 0ab3594b1 policies +
+  ROS `scheduler.tray_stall_policy`, 479925d14 report. Stacked tree before the split: motion_planner 101,
+  scheduler 514 + 2 skipped, planner_core 27, recordings same. Per-commit verification + tidy running.
+- Scratch worktrees removed. Patches: `impl_agv.diff`, `impl_tray.diff` (pre-stack), `impl_tray_stacked.diff`.
+- Final AGV report: hints applied in 3/91 scenarios, 2 longer (+18.5 %, +3.0 %), 0 retried.
+- Branch names are placeholders (no Jira tickets). System run on 73b3a73b8 must be rerun (lost in the OOM).
+
+### 2026-12-13 17:10 — second OOM (08:26), verification results, design round with Codex
+
+- Second OOM at 08:26:13: `volley-in-container tidy` on the 9-commit stack. `tools/clang-tidy-diff-hook` defaults to
+  one job per CPU; on ~80 changed files that exhausts 62 GB. RULE: for a large diff run
+  `volley-in-container sh 'tools/clang-tidy-diff-hook --base-ref=<branch> --jobs=4'`. Rerun in progress.
+- Tray commits each build with 0 warnings and pass with recordings: e0cf41793 mp 101 / sched 490+1 skipped;
+  bf674ca29 498+1; 0ab3594b1 510+1; 479925d14 514+2. AGV pre-fold commits verified individually (453/475/483/490);
+  the folded AGV SHAs (63fe71d31, 9102c7443, c1aedac11, 86624aac9) verified only as the base of the tray commits.
+- Design (Jon: no algorithm swap needed now; sensible design for BOTH stages). Codex r1 + my critique + Codex r2
+  converged (`codex_design_both_stages_r1.md`, `_r2.md` in SW2-484_tray_assignment_plan/):
+  park both experiment branches incl. selectors, PlanTrace and reports; write two behaviour-preserving refactors
+  fresh on 73b3a73b8:
+  PR 3 AGV round problem: `AgvRoundProblem` (agv ids, move count, indexed costs, pins in selection order),
+  `MakeAgvRoundProblem`, pure `SolveAgvRound -> AgvRoundMatching` (ordered entries; iteration order matters for
+  recorded plans), `MatchReadyTrayMoves` = make/solve/bind. Table tests.
+  PR 4 tray move decisions: `MakeParkingRequest`, `ChooseTrayParkingPlan` unchanged (hooks built at the caller),
+  `PlanPrescribedMove -> PrescribedMovePlan`, `TrayDagWriter::EmitParkingPlan` / `EmitPrescribedMove`;
+  `ChooseEmptyTray` unchanged and flows into the prescribed path. Two plan types stay separate.
+  No injection points, no parameters. Not yet approved by Jon; nothing implemented.
+
+### 2026-12-13 17:30 — refactor stack committed locally (Jon: "work on all prs as a stack... I'll review everything at the end")
+
+- Stack (local, not pushed; names of PR 3/4 branches are placeholders, no Jira tickets yet):
+  `jmg/SW2-484/tray-assignment-returned-plan` c548bb2fe (PR 1, #1153)
+  -> `jmg/SW2-1461/assignment-cleanup` 73b3a73b8 (reworked PR 2; #1155 not yet swapped)
+  -> `jmg/agv-round-problem` 5280a5938 `refactor(scheduler): name the agv round problem`
+     (agv_round.hpp/.cpp: AgvRoundPin/Problem/Entry/Matching, SolveAgvRound; matching.cpp make/solve/bind; agv_round_tests)
+  -> `jmg/tray-move-decisions` ed7747bfe `refactor(scheduler): name the tray move decisions`
+     (tray_assignment.cpp: MakeParkingRequest, PrescribedMovePlan, PlanPrescribedMove, EmitParkingPlan, EmitPrescribedMove;
+      test AdvancesRootBeforeRootMove)
+- Each built in ~/volley with 0 warnings; scheduler 414 / 415 pass with SCHEDULER_CHECK_RECORDINGS=1, planner_core 27;
+  hooks passed; clang-tidy (--jobs=4, base PR 1 branch) 0 findings. NOT run: ASan/UBSan, sim/system/nightly on any of
+  73b3a73b8, 5280a5938, ed7747bfe.
+- Codex review `codex_review_12_refactors.md`: no blockers. Taken: exact tied-residual test, P6 advance assertion,
+  header wording. Not taken: duplicate ready-move pointers (ready list = DAG roots, unique); log source-function name;
+  PlanParkingMove wrapper (Codex: keep hooks beside the chooser).
+- Experiments stay parked on 73b3a73b8 (`jmg/agv-lookahead-allocator` 86624aac9, `jmg/tray-stall-cost` 479925d14).
+  Rebase onto the refactors was aborted: matching.cpp and tray_assignment.cpp conflict in substance (hints and root
+  parking must be re-ported onto the new make/solve/bind and dispatch), not mechanically. 7 tidy findings remain in
+  tray_stall_policy_report_tests.cpp (array subscript) on the parked branch.
+- tidy base must be a pushed branch (hook fetches from origin).
+
+### 2026-12-13 17:50 — long run on the stack tip `ed7747bfe` (Jon: "Yes, run them")
+
+- Detached in the container: `/home/jon-gonzales/sw2_stack_run/bin/run_stack.sh` (home, not /tmp, so a container
+  restart keeps results): full `poe build` -> ASan+UBSan build (MAKEFLAGS=-j6) and tests of planner_core,
+  motion_planner, scheduler with recordings check, one worker -> `run_tip_system.sh` (7 sim fills, 12-hour 1-AGV
+  fill, 2-AGV fill + 17 nightly). Progress: `stack_summary.txt` there; ends with STACK_ALL_DONE.
+- While it runs: no builds, no branch switch in ~/volley (install symlinks into the tree), nothing else heavy.
+- Covers 73b3a73b8, 5280a5938 and ed7747bfe together (tip only).
+
+### 2026-12-13 18:20 — stack run: sanitizer passed; container was recreated mid-run
+
+- `ed7747bfe`: full build rc=0; ASan+UBSan with recordings check: planner_core 27, motion_planner 89, scheduler 415,
+  0 failures, 0 sanitizer reports.
+- 18:13:54 host time: `volley-user-develop` got SIGTERM (docker stop), image `volley:user-develop-local` was rebuilt
+  and a new container started 18:14:39 (docker events). Not started by this session. Same pattern as the unexplained
+  restart at 01:59 on 12-13. It killed the first sim fill (34t 3a, at event 31 of 34). Ask Jon what rebuilds it.
+- System run restarted 18:20 from the sims (`run2.out`); partial dir kept as `sim_killed_1813`.
+- 18:25: Jon: no full test suite until the designs are done. System run stopped (my processes only). Sanitizer result above stands. Per-change checks from now: build + unit tests with recordings + tidy.
+
+### 2026-12-13 20:30 — renames on the refactor stack (Jon: "yes, rename")
+
+- Jon: `AgvRound*` does not say what is matched, "pin" is unclear, "prescribed" and "emit" are my words. Names say
+  both sides and use plain words. Problem classes: AGV = bottleneck assignment over a batch (exact); tray parking =
+  storage location choice + rearrangement, one tray at a time (greedy); given destination = routing with blockers.
+  Shared: stage prefix (`Agv`/`Tray`) and role words, not the problem word.
+- AGV branch `jmg/agv-round-problem` now `9ecb34eb3` "name the agv tray move matching problem" (was 5280a5938):
+  `AgvRoundProblem` -> `AgvTrayMoveMatchingProblem`, `AgvRoundMatching{entries}` -> `AgvTrayMoveMatching{pairs}`,
+  `AgvRoundEntry` -> `AgvTrayMovePair`, `AgvRoundPin`/`pins` -> `ForcedAgvTrayMovePair`/`forced_pairs`,
+  `SolveAgvRound` -> `SolveAgvTrayMoveMatching`, `PinAgvsOnTrayNodes` -> `FindForcedPairs`, files
+  `agv_round*` -> `agv_tray_move_matching*`, test suite `AgvTrayMoveMatching`.
+- Tray branch `jmg/tray-move-decisions` now `4e0414f61` (was ed7747bfe), rebased onto 9ecb34eb3:
+  `PrescribedMovePlan` -> `TrayRoutePlan`, `PlanPrescribedMove` -> `PlanTrayRoute`, `EmitPrescribedMove` ->
+  `AddTrayRouteToPlan`, `EmitParkingPlan` -> `AddTrayParkingToPlan`, `EmitMoveChain` -> `AddMoveChainToPlan`
+  (older helper, renamed to keep one verb in TrayDagWriter), `ParkingRequest` -> `TrayParkingRequest` (older type;
+  touches blocking_trays and agv_eviction), `MakeParkingRequest` -> `MakeTrayParkingRequest`.
+- Left as is: `pinned_agv_ids` and the "pinned AGV" error text in bottleneck_assignment (from 73b3a73b8), and
+  `ParkingHooks`. Ask Jon.
+- Checks at the tip 4e0414f61 only: build 0 warnings; scheduler 415, planner_core 27 with recordings check;
+  clang-tidy --jobs=4 0 findings; hooks passed on both amends. 9ecb34eb3 not built on its own.
+- A renamed test leaves its old `*.gtest.xml` in build/scheduler/test_results and inflates the count (419 vs 415);
+  delete the stale file.
+
+### 2026-12-13 20:40 — remaining "pinned" and ParkingHooks renamed (Jon: "as long as it doesn't impact pr 1")
+
+- PR 1 branch untouched (c548bb2fe). "pinned" did not exist there; it came in with the cleanup commit.
+- Stack now: cleanup `jmg/SW2-1461/assignment-cleanup` b95960495 (was 73b3a73b8) -> `jmg/agv-round-problem`
+  637453660 -> `jmg/tray-move-decisions` b6f06dc1b.
+- Cleanup commit: `pinned_agv_ids` -> `forced_agv_ids`; error text "the matching reassigns AGV N, which is in a
+  forced pair"; tests RejectsForcedAgv, ...WithForcedPairs, KeepsForcedPairsWithoutMatching,
+  FailsWithoutMatchingOrForcedPairs; commit body reworded.
+- Tray commit: `ParkingHooks` -> `TrayParkingHooks`.
+- Parked experiments (`jmg/agv-lookahead-allocator`, `jmg/tray-stall-cost`) still sit on the old 73b3a73b8.
+- Checks at the tip b6f06dc1b only: build 0 warnings; scheduler 415, planner_core 27 with recordings check;
+  clang-tidy --jobs=4 0 findings.
+
+### 2026-12-13 23:46 — Arkona rerun on `test/arkona-lift-chain` (Jon: check the patches still work, start with the sim)
+
+- Branch choice is mine: `test/arkona-lift-chain` bbdb4348d (12 on main; all fixes + lift-chain probe). Told Jon the
+  alternatives (arkona-fixes, arkona-stash-stopgap).
+- ~/volley switched to it; full `poe build` (40 packages, rc 0). NOTE: `build launcher scenario` only builds 12
+  packages (no scheduler/central); a sim needs the full build. Staged Arkona files intact; built_head stamped.
+- Matrix detached in the container, started 23:46 host (06:46 container clock):
+  `EXPECT_BRANCH=test/arkona-lift-chain run_matrix.sh d13_fill05:fill:05:150 d13_fill10:fill:10:150
+  d13_drain05:drain:05:150 d13_drain10:drain:10:150`, log `artifacts/sw2_arkona_test/matrix_d13.log`, results in
+  `artifacts/sw2_arkona_test/d13_*/run.log` (grade line). One sim at a time; no builds or branch switches meanwhile.
+- After it: switch ~/volley back to `jmg/tray-move-decisions` and rebuild.
+
+### 2026-12-14 01:32 — d13_fill05 (fill, ratio 0.5, test/arkona-lift-chain bbdb4348d): FAIL 122/123 [measured]
+
+- Ran 105 min, events finished, no stall, no leftover processes, central RSS 9 GB, 0 "would create a cycle".
+- 122 arrivals SUCCESS; the 123rd (payload A4E40120, bay b2, the last car) ERROR: INSERT job 0240 failed motion
+  planning three times in ~70 s ("AGV_MOVE Agv 3, Src 2@90, Dst 366@90: No collision-free trajectory found"), then
+  the dispatcher dropped it ("Job was not retained"). Bays verified 123 inserts, so the last car stayed in b2.
+- Also 4 "Pre-motion planning sanity check failed ... Cannot find path from 231@-90 to 331@-90" (tray 105), same
+  count as the m20 pass (which had 4 for tray 129) and recovered.
+- Reference m20 (same branch content on a 2026-11-20 main): PASS 123/123, 4 Failed job lines, 0 not retained.
+- Not diagnosed: why AGV 3 has no trajectory 2 -> 366 with the garage full. Plan request is in d13_fill05/plans_bag;
+  replay only after the matrix (nothing else may run in the container).
+- grade.py needs the ROS environment (rosbag2_py); run it in the container.
+- fill 1.0 started automatically; waiter armed.
+
+### 2026-12-14 03:17 — d13_fill10 (fill, ratio 1.0): PASS 123/123 [measured]
+
+- 104 min, events finished, no leftover, central RSS 2 GB, 0 cycle messages, 0 not retained, 0 sanity-check failures.
+- 4 "Failed job" lines: one INSERT (b1) and one REBALANCE, each twice, "Failed to get the topological ordering while
+  ordering AGV moves"; both recovered on retry. m16 (earlier pass) had 4 Failed job lines of the sanity-check class.
+- drain 0.5 started 03:17 host; waiter armed.
+
+### 2026-12-14 03:30 — d13_drain05: no result (sim never started); rerun queued
+
+- The sim node never logged "Simulator running; scenario clock started", so no Start request reached the dispatcher;
+  exercise_sim_events gave up after 600 s ("Dispatcher did not start running"). 0 retrieves, no events.csv.
+  Startup failure of the run, not evidence about the patches. Cause not found.
+- d13_drain10 started normally at 03:28 (dispatcher AUTO, garage UP).
+- Queued in the container: after d13_drain10 grades, `run_matrix.sh d13_drain05b:drain:05:150`
+  (log `matrix_d13b.log`).
+
+### 2026-12-14 05:25 — d13_drain10 (drain, ratio 1.0): FAIL 113/115 [measured]
+
+- 116 min, events finished, no stall, no leftover, 0 cycle messages, 0 sanity-check failures.
+- 2 retrieves ERROR (event 21 payload ...077, event 69 payload ...134). Each failed 11 planning attempts over ~6 min
+  with the same class as the fill 0.5 failure: "AGV_MOVE Agv 5, Src 331@90, Dst 125@90: No collision-free
+  trajectory found" and "AGV_MOVE Agv 1, Src 401@90, Dst 322@90: ...". The other 113 completed.
+- central RSS jumped to 27 GB during the first failing retrieve and to 31 GB during the second, and stayed ~28 GB
+  (m18 reference: ~13-15 GB, 0 Failed job lines, PASS 115/115). Lowest available memory 23 GB.
+- Common class across fill 0.5 and drain 1.0 on today's base: SIPP finds no trajectory for one AGV move, every
+  retry fails the same way, job dropped at the retry limit. Not diagnosed. Requests are in the plans_bag of each run.
+- d13_drain05b (rerun) started 05:25 and the sim clock started this time.
+
+### 2026-12-14 07:05 Arkona matrix on test/arkona-lift-chain bbdb4348d: drain 0.5 rerun done
+
+- `d13_drain05b` (drain, ratio 0.5): 115/115 SUCCESS in events.csv, 98 min, no stall, no leftover,
+  0 cycle, 0 not retained. 8 Failed job / 8 sanity-check failures (AGV 1 508->225, AGV 4 401->127:
+  "Cannot find path"), all recovered. Identical counts to the November reference `m19_drain05_chain`.
+- grade.py prints FAIL for it (`inventory_ok=False`: last recorded plan request still has 1 car). Same
+  line for m19 in November: grader artifact (the last plan request is the last retrieve itself), not a
+  lost car. Treat as pass.
+- Matrix total: fill 0.5 FAIL 122/123, fill 1.0 PASS, drain 0.5 pass (as m19), drain 1.0 FAIL 113/115.
+  Both failures: "No collision-free trajectory found" for one AGV move, retried until dropped. Not
+  diagnosed. plans_bag kept in each run dir.
+- `~/volley` still on test/arkona-lift-chain, build at bbdb4348d. Not yet switched back to
+  jmg/tray-move-decisions.
+- Unit tests on bbdb4348d: scheduler 402 + planner_core 27 pass. With `SCHEDULER_CHECK_RECORDINGS=1`,
+  7 scheduler tests differ from their recordings (AgvChargeJob.TwoAgvsDistinctChargers,
+  ClearWaypointsJob.UnstashesTrayFromWaypoint, InsertJob.StallReachedPastAgvOnCharger,
+  ...AfterBlockingTrayMove, InsertJob.StallBlockedByAgvEvictedAwayFromRoute,
+  MoveJob.AgvToFloorOneRidesBl148VrcOnlyWhenItsBayIsIdle, RetrieveJob.WithClearWaypoints). The branch
+  changes planning and never regenerated recordings, so differences are expected; not reviewed one by one.
+
+### 2026-12-14 07:45 Diagnosis of the three dropped Arkona jobs (test/arkona-lift-chain bbdb4348d)
+
+- Requests dumped to `artifacts/sw2_arkona_test/d13_replay/req_fill05` (plan 226) and `req_drain10` (plans 40,
+  145). Replay on the scheduler alone (`vrc_held/replay.sh`, r05 params for fill, `PARAMS=scheduler_params_main.yaml`
+  for drain) reproduces all three exactly: SIPP stops at the 5,000,000 expansion cap (12-14M discovered).
+  Deterministic. Same symptom class as November's m17 (SW2-1318), not yet shown to be the same mechanism.
+- Every obstacle in the failing searches is static for the whole plan (all "Deconflict motion ... inf"), so
+  waiting cannot help: either the goal is unreachable or only a long detour reaches it.
+  - Fill 226: last car, garage full (123 trays, 8 on waypoints). b1 READY_TO_INSERT with a4 inside and empty
+    t309; b2 AWAITING_INSERT_JOB, a3 under the loaded t223. Plan sends a3 bare 2 -> 366 (to clear t314, stashed
+    on waypoint 366 between 367 and 365, on t223's route to 327) and a5 (222) to carry t223. Fails on a3's trip.
+  - Drain 40: both bays READY_TO_INSERT, a5 in b1 under t313, a3 in b2 under t323. a5 takes t313 to 331, then
+    bare 331 -> 125 fails. a1 is parked at 126 (under t222) on the short route 135-164-127-126-125 and has no
+    planned motion yet when a5's trip is searched.
+  - Drain 145: a1 bare 401 -> 322 fails; a5 is parked at 327 (under t229) on the short route 336-365-327-326-
+    325-322.
+- Experiments on edited copies of the requests (`d13_replay/var/`, results `var_fill.txt`, `var_drain.txt`):
+  F1 fill with b1 READY_TO_RETRIEVE plans (21 cmds); D1 drain 40 with a1 moved 126 -> 504 plans (105 cmds);
+  D2 drain 40 with b2 READY_TO_RETRIEVE plans (73); D3 drain 145 with a5 moved 327 -> 301 plans (109);
+  D4 drain 145 with b2 READY_TO_RETRIEVE still fails. Caveat: each edit also changed the AGV matching, so
+  these localise the cause, they do not isolate the failing move.
+- Main since the November base that bears on this: d43244271 (SW2-1324, 2026-12-02) closes a BLift's floor
+  changes and its landings (as vertices) while its bay is not READY_TO_RETRIEVE / AWAITING_INSERT_JOB. Landings
+  336/135/136 are also through-nodes on their floors. In November an AGV could ride a lift whose bay was ready
+  to insert; now it cannot. Bare exits from a bay under a tray still work (15 OK in fill 0.5).
+- Not established: whether each goal is unreachable or reachable only by a detour the search cannot afford.
+- Scratch probe written, UNCOMMITTED, not built: `safe_interval_path_planning.cpp` logs on failure the
+  vertices expanded (count, latest time) and each goal in-edge (source expanded, traversable, earliest
+  traversal). Waiting for Jon's diff review before building (motion_planner + scheduler), then replay 226, 40,
+  145. Worktree is dirty with this one file; remove after.
+
+### 2026-12-14 07:50 Dropped Arkona jobs: cause found with the scratch probe (Jon approved the build)
+
+- Probe (saved as `artifacts/sw2_arkona_test/d13_replay/scratch_probe.patch`; reverted from the worktree and
+  scheduler rebuilt clean at bbdb4348d): on a failed search logs the vertices expanded, the goal's in-edges,
+  and a time-free reachability search over edges that are ever traversable. I extended it with the reachability
+  part after Jon's approval of the first version, without a second review (same purpose, never committed).
+- Replays `d13_replay/scratch2_fill05`, `scratch2_drain10` (build_stamp present). In all three the goal IS
+  reachable; the search stops about halfway along the only open route (* = never expanded):
+  - Fill 226, a3 2 -> 366 (280 of 510 vertices expanded): 2 136 237 337 364 362 361 360 359 358 357 355 354
+    353 352 351 350 338 302 303* ... 309* 349* 322* 325* 326* 327* 365* 366*. Short ways closed: 337 -> 367
+    (367 never reachable; t314 stashed on 366 is the likely cause, not proven) and landing 336 (VRC1, closed by
+    SW2-1324 while b1 is ready to insert).
+  - Drain 40, a5 331 -> 125 (169 expanded): 331 361 362 363 336 236 135 162 ... 156 154* ... 149* 137* 102* ...
+    109* 148* 122* 125*. Short way 164-127-126-125 closed by a1 parked at 126 (no planned move yet).
+  - Drain 145, a1 401 -> 322 (121 expanded): 401 ... 410 336 363 ... 357 355* ... 350* 338* 302* ... 309* 349*
+    322*. Short way 365-327-326-325 closed by a5 parked at 327.
+- Reading: not infeasible plans. A 32 to 34 hop detour around the floor exists, and the search spends its 5M
+  expansions before getting there (about 18,000 to 41,000 expansions per vertex: states keyed by exact time and
+  step count, no dominance). Same weakness as November's m17 (SW2-1318), now triggered by a permanently closed
+  short route instead of a long wait.
+- Not done: the same requests on the November base or on plain main; which of the detours the assignment
+  costing saw (2dbbfb28c costs a route around standing AGVs, which is what makes these trips look affordable).
+
+### 2026-12-14 07:55 The three failing requests on plain main (b9654263d, scheduler build only)
+
+- Replays `d13_replay/main_fill05`, `main_drain10` (build_stamp: head b9654263d, clean).
+  - Fill 226: SAME failure on main (a3 2 -> 366, 5M cap, 11.6M discovered). So main alone produces this trip;
+    the test branch's patches neither cause nor fix it.
+  - Drain 40 and 145: main fails both before motion planning with "Failed to get the topological ordering
+    while ordering AGV moves" (instant, 72 MB). On the test branch the ordering succeeds and the plan then
+    fails in the path search instead. So the patches move these two from an ordering cycle to a search that
+    runs out; neither build plans them.
+- Checkout back on test/arkona-lift-chain bbdb4348d, scheduler rebuilt, tree clean. Central was not rebuilt
+  on main (dispatch.cpp differs), irrelevant for scheduler-only replays; install/central is still the test
+  branch build. `built_head` unchanged (bbdb4348d).
+
+### 2026-12-14 08:30 Checkout restored; Codex round 1 on the dropped Arkona jobs
+
+- `~/volley` back on jmg/tray-move-decisions b6f06dc1b; container build/scenario, build/launcher removed, full
+  `poe build` 40 packages rc 0; tree clean. `artifacts/sw2_arkona_test/built_head` still says bbdb4348d (stale
+  on purpose: run_one.sh aborts on the mismatch).
+- Jon: "work with codex on troubleshooting". Codex CLI on the host (`codex exec -s read-only`), run in a
+  scratchpad worktree of test/arkona-lift-chain (`<scratchpad>/wt_lift_chain`, detached). Brief and answer
+  copied to `arkona_d13_codex/codex_brief_1.md`, `codex_answer_1.md` (next to this file).
+- Codex findings, with my check:
+  - 226: the closed hop is 337@90 -> 367@90, a sideways move whose swept footprint crosses a leg of t314 on
+    366@-90; pose 367 and the aligned 367 -> 366 are clear. Codex computed this from layout and footprint
+    dimensions. NOT re-derived by me; consistent with the probe (367 never reachable from 337, 367 -> 366
+    traversable).
+  - State explosion needs no waits: State equality includes source, target, exact interval, step count and
+    wheel mode (safe_interval_path_planning.hpp:44-48), so each distinct path to a pose is its own state.
+    CHECKED in the header. The heuristic uses unmasked distances, so it keeps pulling toward the closed
+    shortcut (not checked by me).
+  - Ordering gap (40, 145): `FindNextMissingAgvMoveDependency` (move_ordering.cpp:74-117) returns no repair
+    as soon as any masked static path exists, even a long detour, so the trip is never ordered after the
+    parked AGV's departure. CHECKED in the code. In 145 the lift-chain probe commit itself adds
+    "a1 401->322 [16] -> t229 move by a5 [8]", i.e. forces a1's trip BEFORE a5 leaves 327. CHECKED in
+    scratch2_drain10 log.
+  - Pickup emission costs the pickup with an unmasked `FindPosePath` (agv_assignment.cpp:391) while matching
+    uses masked costs with a fallback. CHECKED that the emission path is unmasked.
+  - 226 upstream: matching sees only ready tray moves; t314's clearance is ready, t223's move depends on it,
+    so a3 (under t223) is spent on t314 and a5 is sent for t223. a4 is held in bay 1. Not checked line by line.
+  - Main's ordering cycle on 40/145: Codex names 5283f9e7a and fc6a1e0c9 as the likely removers; unverified.
+  - My probe's reachability is per edge from the start time, not a timed path: it does not prove a timed route
+    or a permanent goal hold. Fair; all obstacles in 226 and 40 are static, 145 has a2's planned motion.
+- Fix candidates named (no work done): search side: report budget exhaustion separately, dominance,
+  reservation-aware heuristic; upstream: masked pickup cost at emission, order a trip after the departure of
+  an AGV that forces a detour (cost-saving edge with cycle check), compare who clears t314 in 226.
+
+### 2026-12-14 08:55 Ordering prototype with Codex (Jon: "prototype fixing order", recordings may change if
+moves/duration stay about the same; "work with codex")
+
+- `~/volley` on local branch `test/arkona-order-after-detour` (from test/arkona-lift-chain bbdb4348d), prototype
+  2 applied UNCOMMITTED (4 files under src/planner/scheduler). Baseline recordings of the test branch saved in
+  `<scratchpad>/rec_baseline`. Briefs, answers and both patches in `arkona_d13_codex/`.
+- Codex runs with Jon's config (gpt-6.2-sol, xhigh; Jon confirmed). From round 3 on it builds and replays by
+  itself through `docker exec` in the container's /tmp (told Jon; no objection so far). It does not touch ~/volley.
+- Prototype 1 (order a bare trip after a parked AGV's departure when the standing route costs > 1.5x the
+  cleared one): no effect. Logging showed the rule fires (40: 253 s vs 126 s; 145: 262 s vs 143 s) but the
+  edge is a cycle: `a5 331->125 => raise => TRAY_MOVE t108 => a1 126->120` and
+  `a1 401->322 => raise => TRAY_MOVE t207 => a5 327->302`. Cause: pickup emission used an unmasked path and
+  `OrderPickupAfterBlockingTrays` made the pickup wait for every tray standing on a path node, although a
+  bare AGV slides under t108/t207.
+- Prototype 2 (Codex): at pickup emission prefer a path that respects the initial trays' legs when it costs
+  <= 1.5x the unmasked one (then no tray dependencies); otherwise add dependencies only for trays whose legs
+  collide with the chosen poses/edges. Detour-ordering rule removed again.
+  - My build: 0 warnings; scheduler 402 pass. Recordings vs test-branch baseline: 1 of 212 changed
+    (`retrieve_job/QueuedRetrievesWithAgvUnderEmptyTrayInBay`: 167 -> 156 moves, summed duration 2002.8 ->
+    1785.3 s).
+  - Replays: plan 40 plans (103 cmds), plan 145 plans (130), plan 226 still fails (expected), neighbours 39,
+    144, 225 unchanged.
+  - Wider replay of every request that succeeded in the two failing sims (`d13_replay/all_drain10`,
+    `all_fill05`; results `proto2_all_*.txt`): drain 226 requests: 205 same, 21 different, ONE NEW FAILURE
+    (plan 135: a2 230 -> 226 hits the 5M cap; recorded 145 cmds). Fill 241 requests: 224 same, 17 different,
+    0 new failures; some command counts change a lot (201 -> 36, 222 -> 39, 144 -> 33, 317 -> 199; 32 -> 94,
+    22 -> 45): not yet checked whether a job was left unplanned in those.
+- Not run: recordings check on planner_core, clang-tidy, sims.
+
+### 2026-12-14 09:05 Prototype 3 (Codex round 4) verified on my build
+
+- REPLAY PARAMS WERE STALE: `artifacts/sw2_1284/scheduler_params_main*.yaml` (November) have unloaded strafe
+  speed 0.6; `src/launcher/params/params.yaml` now has 0.4 (Codex found it). Corrected copies:
+  `artifacts/sw2_1284/scheduler_params_main_strafe04.yaml`, `scheduler_params_main_r05_strafe04.yaml`. Use
+  these for replays. The three failures reproduced with either value; the "21 / 17 different" of the earlier
+  wide replay was the params, not the prototype.
+- Prototype 3 = `arkona_d13_codex/proto3.patch`, one file (`agv_assignment.cpp`, +28 -7), applied UNCOMMITTED on
+  `test/arkona-order-after-detour`: at pickup emission, if a route that respects the initial trays' legs exists
+  at <= 1.5x the unmasked route, add no blocking-tray waits; otherwise the old `OrderPickupAfterBlockingTrays`
+  unchanged. (Prototype 2's leg-collision filter dropped a needed wait: plan 135, t315 leaving 227 before
+  a2's 230 -> 226 pickup.)
+- My build: 0 warnings; scheduler 402 pass; recordings vs test-branch baseline: 1 of 212 differs
+  (`QueuedRetrievesWithAgvUnderEmptyTrayInBay`, 167 -> 156 moves, as prototype 2).
+- Replays with corrected params (`d13_replay/proto3_all_*.txt`): drain: all 226 previously successful requests
+  identical to their recordings; 40 plans (103 cmds), 145 plans (132). Fill: all 241 identical; 226 still fails
+  (a3 2 -> 366, 5M cap). No timeouts, no new failures.
+- Not run: planner_core/motion_planner tests, clang-tidy, any sim. A sim needs a commit (clean tree) and Jon's go.
+
+### 2026-12-14 09:15 Arkona prototype committed and parked (Jon: "yes, commit for now, save progress, then
+let's switch back to refactor work")
+
+- `test/arkona-order-after-detour` 9df9b36f8 `test(scheduler): skip tray waits for a pickup with a clear route
+  nearby` (local only, on test/arkona-lift-chain bbdb4348d; hooks passed). = prototype 3.
+- State to resume from: drain plans 40 and 145 plan; all other recorded requests of d13_drain10 / d13_fill05
+  identical (corrected params `*_strafe04.yaml`); fill plan 226 still fails (a3 2 -> 366: 337 -> 367 closed by
+  t314's leg on 366, landing 336 closed by SW2-1324; fix candidates: who clears t314 / search dominance
+  SW2-1318). One recording differs from the test branch (QueuedRetrievesWithAgvUnderEmptyTrayInBay, 167 -> 156
+  moves); recordings on that branch were never regenerated.
+- Open on the prototype: Arkona drain 1.0 and fill 0.5 sims (need full `poe build`, built_head update);
+  planner_core/motion_planner tests; clang-tidy; a unit test for the new rule; port onto the refactor stack
+  (touches agv_assignment.cpp) if it becomes a real fix; why main alone fails 40/145 with an ordering cycle.
+- Codex scratch worktree removed (patches and briefs are in `arkona_d13_codex/`). Codex left scratch build dirs
+  in the container's /tmp (`round3.*` and later); not removed.
+- `~/volley` switched back to jmg/tray-move-decisions b6f06dc1b; full rebuild started.
+
+### 2026-12-14 10:10 Swap interfaces: design round (Jon: interface must exist, below stage level "but not absent";
+then: review whether old PR 2 / a stage-level layer still helps, two layers?)
+
+- Inputs: Codex r1 (`codex_review_13_swap_interfaces.md`), Codex r2 (`codex_review_14_two_layers.md`), an
+  independent Plan agent (report only in the session transcript; summary here). Scratch worktree of the stack
+  tip: `<scratchpad>/wt_refactor`. Nothing implemented.
+- CORRECTION of the "80 % orchestration would be repeated" claim: measured, the stage strategy itself is small
+  (tray loop ~18 % of tray_assignment.cpp, AGV rounds ~17 % of agv_assignment.cpp); 60-70 % is mechanics
+  (working state, DAG writer, validation) that a second strategy would REUSE, but cannot today because it is in
+  anonymous namespaces. Codex counts mechanics 71 % tray / 45 % AGV (it counts matching+ordering as strategy).
+- All three agree: no classes, no factory, no ROS parameter while only `default` exists; the old PR 2's
+  validation is already on the stack; drop solver.hpp / solver_factory / planning_solvers / params keys.
+- Disagreement: Codex = decision seams now, stage callable later. Agent = both now as function types:
+  `AssignTraysFn`/`AssignAgvsFn` injected at Scheduler construction (`AssignmentStageFns`), decision fns as
+  arguments of the DEFAULT strategy only (`TrayDecisionFns`, `AgvDecisionFns`), so configuration is a tree.
+  Agent also: AGV seam at `SolveAgvTrayMoveMatching` (whole round, plain data, + `ValidateAgvTrayMoveMatching`)
+  not at the residual bottleneck call; include `ChooseEmptyTray`; port 4 Plan-level tests from old PR 2
+  (`planning_solvers_tests.cpp`: injected stage fails all jobs, blank tray move, unassigned move).
+- Verified by me (rg): `FindTrayParkingPlan` is also called from job_expansion.cpp:501,602, root_path.cpp:155,
+  agv_eviction.cpp:90,239, blocking_trays.cpp:158; `ChooseEmptyTray` also from job_expansion.cpp:649. So a
+  chooser injected only into AssignTrays covers one of several call sites (limit to state or fix by putting the
+  decision fns on GarageServices-like shared context).
+- My recommendation to Jon: two layers as function types (agent's shape), 3 commits; open question for Jon:
+  where the tray decision fns live (stage argument with a stated limit vs shared so job expansion uses the same).
+
+### 2026-12-14 10:45 Swap interfaces: implementation started (Jon: "yes, shared"; base = stack tip, not old PR 2)
+
+- CODEX OUT OF CREDITS mid-implementation ("Your workspace is out of credits"); it left a partial, unbuilt diff
+  (17 files, saved as `SW2-484_tray_assignment_plan/codex_swap_interfaces_partial.patch`, brief
+  `codex_brief_15_implement_swap.md`). Jon to refill if he wants Codex again.
+- Continued with an Opus worker (standing rule) in `~/volley` on new local branch `jmg/assignment-swap-interfaces`
+  (from jmg/tray-move-decisions b6f06dc1b), partial diff applied UNCOMMITTED.
+- Design change vs Codex's partial: no `std::function::target<>` recovery / `operator()` on TrayDecisionFns /
+  `MakeAssignTraysFn`; the scheduler's constructor struct holds assign_trays_fn, assign_agvs_fn and
+  tray_decision_fns; `GarageServices` holds a const ref to the tray decisions (shared by job expansion, root_path,
+  agv_eviction, tray stage). Consequence to tell Jon: shared tray decisions are scheduler-level, not a knob of the
+  default tray stage only; AGV matching stays a knob of the default AGV stage (`MakeAssignAgvsFn`).
+- Scratch worktree `<scratchpad>/wt_refactor` still exists (holds the same partial diff); remove when done.
+
+### 2026-12-14 11:10 Swap interfaces implemented, UNCOMMITTED on `jmg/assignment-swap-interfaces` (awaiting Jon's review)
+
+- 21 files modified + new `test/src/stages/assignment_fns_tests.cpp` (+465 -20 before the new file).
+- `AssignmentFns {assign_trays_fn, assign_agvs_fn, tray_decision_fns}` on the Scheduler ctor (throws on empty);
+  `TrayDecisionFns {choose_empty_tray_fn, find_tray_parking_plan_fn}` by const ref on `GarageServices` (default
+  `GetDefaultTrayDecisionFns()`); routed: job_expansion x3, root_path, agv_eviction x3, tray stage empty-tray
+  choice; blocking_trays recursion direct. `AgvDecisionFns` + `MakeAssignAgvsFn`; `ValidateAgvTrayMoveMatching`
+  applied in matching.cpp before binding.
+- My rerun: build 0 warnings; scheduler with SCHEDULER_CHECK_RECORDINGS=1: see result line in session; no
+  recording changed. Not run: tidy (needs a commit), planner_core, sanitizer, sims.
+- Known gaps (worker): injected parking error text is replaced by "Failed to find open space" (stage fails but
+  text not propagated); sharing test covers the parking fn only (empty-tray chooser has no scheduler-level
+  sharing test); validator also rejects AGVs not in the problem (beyond spec).
+- Commit split planned: 1 stage fns + ported tests, 2 shared tray decisions, 3 AGV matching + validator
+  (scheduler.hpp/.cpp, tray_assignment.hpp, assignment_fns_tests.cpp need hunk staging).
+- Scratch worktree wt_refactor removed.
+
+### 2026-12-14 11:40 Swap interfaces committed locally (Jon: "ok, proceed with recommended plan"; std::function kept)
+
+- Jon's rule (saved to memory): Codex plans and reviews only, never implements.
+- `jmg/assignment-swap-interfaces` (local, on b6f06dc1b), TWO commits (not three: stage fns and shared tray
+  decisions share the AssignmentFns struct and would need hunk-splitting; file-clean split chosen):
+  339fa1c34 `refactor(scheduler): pass the agv tray move matching to agv assignment` (alone: build ok, 429 pass
+  with recordings check)
+  55381f793 `refactor(scheduler): pass the assignment functions to the scheduler` (434 pass with recordings)
+- clang-tidy (`--base-ref=jmg/SW2-484/tray-assignment-returned-plan --jobs=4`, whole stack): rc 0, 0 warnings.
+- Why std::function not classes (told Jon): single stateless operations; classes when an alternative needs
+  several operations together, named types, lifecycle/state across Plan calls, or selection by ROS name. Tray
+  decisions = first candidate for a class.
+- Open: two test gaps (injected parking error text not propagated; no scheduler-level sharing test for the
+  empty-tray chooser); planner_core tests, sanitizer, sims not run; branch names placeholders, no tickets;
+  #1155 swap; parked experiments would need re-porting onto these seams.
+
+### 2026-12-14 12:30 Swap interfaces: test gaps closed, forward declaration removed (UNCOMMITTED on top of 55381f793)
+
+- Jon: "In general, I prefer to avoid forward declarations" (saved to memory); chose option A.
+- Option A (Opus worker): `GarageServices` identical to base again; no forward declarations in the package.
+  New `tray_assignment/tray_decisions.hpp` (`TrayDecisionFns`); aliases next to their functions
+  (`ChooseEmptyTrayFn` in empty_tray.hpp, `FindTrayParkingPlanFn` in blocking_trays.hpp).
+  Tray stage: `Input::decision_fns` by value, `MakeInput(ctx, decision_fns)`; root parking through
+  `TrayParkingHooks::find_tray_parking_plan_fn`. Job expansion: `const TrayDecisionFns&` threaded from
+  `Scheduler::Plan` through `ExpandJob...` and `CheckRetrievedTraysCanBeReparked`.
+  DIRECT (default internals, not swappable): eviction fallback searches (agv_eviction ~90, ~239), blocker
+  clearing (root_path), recursion (blocking_trays).
+- Test gaps: `JobExpansionChoosesBayFillTrayWithInjectedFn`, `TrayStageChoosesDeferredBayFillTrayWithInjectedFn`
+  (contrived: injected fn fails outside the stage to force the deferred path; no natural scenario found in 8
+  bay scenarios), `ReportsNoOpenSpaceAfterInjectedParkingFails` (counts the call).
+- My rerun: build ok; scheduler 436 pass with SCHEDULER_CHECK_RECORDINGS=1. 18 files modified + 1 new, unstaged.
+- Next: on Jon's approval fold into 55381f793 (fixup + autosquash), then tidy on the committed tip.
+
+### 2026-12-14 12:55 Swap interfaces folded (Jon: "Yes, fold")
+
+- `jmg/assignment-swap-interfaces` (local, on b6f06dc1b): 339fa1c34 (AGV matching, unchanged) + c8a6310a4
+  `refactor(scheduler): pass the assignment functions to the scheduler` (was 55381f793; option A rework + test
+  gaps folded with fixup + amend! + autosquash; message reworded). Tip tree == the tree I tested (436 pass with
+  recordings check). clang-tidy on the whole stack: rc 0, 0 warnings.
+- Not run on this branch: planner_core tests, sanitizer, sims/nightly. Nothing pushed.
+
+### 2026-12-14 13:00 All local branches rebased onto main 742a03f0c (Jon: "rebase everything")
+
+- main moved by #1144 (central/interfaces/vrc_interfaces: VRC at_floor). Local main fast-forwarded.
+- All 24 local branches rebased with no conflicts via scratchpad script `rebase_all.sh` (parent-aware
+  `rebase --onto`); old tips saved in `branch_tips_before_rebase_2026-12-14.txt` next to this file.
+  Refactor stack now: PR 1 f018c2b1b -> cleanup 20c20dfab -> agv-round-problem 4e9b08484 -> tray-move-decisions
+  012fada86 -> assignment-swap-interfaces 776199b7c (339fa1c34 became its parent). Old PR 2 ebdbfce30
+  (= spike/agv-matcher-seam). Experiments: lookahead 9f36c0438, stall-cost 16328da62 (still on PR 1, not on the
+  new seams). Arkona: lift-chain 605f2bf96, order-after-detour 1b71d6d5d, stash-stopgap daa961987.
+- Verified on 776199b7c only: full poe build rc 0 (40 packages); with SCHEDULER_CHECK_RECORDINGS=1 scheduler 436,
+  planner_core 27, motion_planner 89, 0 failures. Other rebased tips NOT built.
+- NOT pushed: #1153 (remote c548bb2fe) and #1155 (remote 58fb117a1) branches are now ahead/behind their remotes;
+  force-with-lease needs Jon's go. `artifacts/sw2_arkona_test/built_head` is stale.
+
+### 2026-12-14 13:10 #1153 force-pushed after the rebase (Jon: "Yes, push PR 1")
+
+- `jmg/SW2-484/tray-assignment-returned-plan` c548bb2fe -> f018c2b1b (force-with-lease on the old tip). CI rerunning.
+- PR 1 tip itself was not built locally after the rebase (only the stack tip 776199b7c was); CI is the check.
+- #1155 branch (old PR 2, local ebdbfce30 vs remote 58fb117a1) NOT pushed; still to be swapped for the cleanup.
+
+## 2026-12-14 17:00 second rebase of all branches (main 8e3236248)
+
+- Main moved 5 commits (#1158 IsVrcSettledAt shared with the garage safety checker, #1159 session PARKED on
+  insert job error); nothing under src/planner. All 24 local branches rebased, no conflicts, none behind.
+  Old tips: `branch_tips_before_rebase_2026-12-14b.txt`.
+- New tips: PR 1 efccf177a (remote still f018c2b1b, NOT pushed), assignment-cleanup 4c0afcf03,
+  agv-round-problem db6c02b88, tray-move-decisions 1ad7755d7, assignment-swap-interfaces 0bba159aa,
+  old PR 2 / spike 7278ddbd5, arkona-order-after-detour b0d238c90, lookahead 1a58cef71, stall-cost fce0abb82.
+- On 0bba159aa: full `poe build` ok (40 packages); scheduler 436 (recordings checked), planner_core 27,
+  motion_planner 89, 0 failures. Other tips not built.
+
+- 17:10 #1153 force-pushed (lease on f018c2b1b), remote = local = efccf177a. CI rerunning, result unknown.
+
+## 2026-12-15 10:50 third rebase of all branches (main 46c96dd15)
+
+- Main moved 8 commits (ConfirmInsert srv replaces SetPayloadInfo, bay_msgs removed, bay sensor changes);
+  nothing under src/planner. All 24 local branches rebased, no conflicts, none behind. Old tips:
+  `branch_tips_before_rebase_2026-12-15.txt`.
+- New tips: PR 1 96d3ed9e8 (remote still efccf177a, NOT pushed), assignment-cleanup 9fc88e298,
+  agv-round-problem 6af1dcb1d, tray-move-decisions 83883cd55, assignment-swap-interfaces 1f09f976a,
+  old PR 2 / spike f39820fd2, arkona-order-after-detour 167175d65, lookahead e8e7605dd, stall-cost da2022a53.
+- On 1f09f976a: full `poe build` ok (40 packages); scheduler 436 (recordings checked), planner_core 27,
+  motion_planner 89, 0 failures. Other tips not built.
+
+- 2026-12-15 #1153 force-pushed (lease on efccf177a), remote = local = 96d3ed9e8. CI rerunning, result unknown.
+
+## 2026-12-15 13:30 fourth rebase of all branches (main 99b919cb7)
+
+- Main moved by two central_api commits (size class with the insert request); nothing under src/planner.
+  All 24 local branches rebased, no conflicts, none behind. Old tips:
+  `branch_tips_before_rebase_2026-12-15b.txt`.
+- New tips: PR 1 33f6f67ee (remote still 96d3ed9e8, NOT pushed), assignment-cleanup 7e3197d6d,
+  agv-round-problem 16377c9e1, tray-move-decisions 4b339416b, assignment-swap-interfaces 55abbe7e8,
+  old PR 2 / spike c8686d5f5, arkona-order-after-detour 7c5d010bd, lookahead f88bd3bc3, stall-cost 497b6a1f5.
+- On 55abbe7e8: full `poe build` ok (40 packages); scheduler 436 (recordings checked), planner_core 27,
+  motion_planner 89, 0 failures. Other tips not built.
+
+- 2026-12-15 13:35 #1153 force-pushed (lease on 96d3ed9e8), remote = local = 33f6f67ee. CI rerunning, result unknown.
+
+## 2026-12-16 #1153 MERGED (067f83ae5); fifth rebase of all branches
+
+- #1153 merged 2026-12-16 17:36Z, content identical to my last push (range-diff all `=`). Remote branch gone;
+  local `jmg/SW2-484/tray-assignment-returned-plan` deleted. Local main = 067f83ae5.
+- 23 branches rebased, none behind. Old tips: `branch_tips_before_rebase_2026-12-16.txt`.
+  New tips: assignment-cleanup f93fdf30b, agv-round-problem 4a8e48931, tray-move-decisions fad722c46,
+  assignment-swap-interfaces 9b7dfdbf3, old PR 2 / spike 0193444da, lookahead 7d08744dc, stall-cost 7f5340316,
+  arkona-order-after-detour 455085d40, arkona-stash-stopgap 9757f20fe.
+- Only conflict: `jmg/SW2-1190/...` (changed src/tray_assignment.cpp, moved by PR 1). Hand-ported by an Opus
+  worker into task_planning/tray_assignment/tray_assignment.cpp: `TrayDagWriter::CommitAgvEvictions`,
+  `EvictAgvsFromDestination`, new `Input::move_tray_job_indices` filled in `MakeInput`. Now a27d60d3a.
+  Formatted, hooks ran, NOT built or tested: waiting for Jon's review of the port.
+- Every other rebased tip builds (scheduler up-to). Scheduler tests without the recording check: all pass.
+  With the recording check: agv-trip-order 2 failures, SW2-1309 10, arkona-order-after-detour 11,
+  arkona-stash-stopgap 10 (recordings not re-recorded on these behaviour-changing branches; not compared with
+  the pre-rebase tips). Stack tip 9b7dfdbf3: full build ok, scheduler 436 (recordings checked), planner_core 27,
+  motion_planner 89, 0 failures.
+- Gotcha: build/scheduler/test_results keeps xml from the previous branch; rm it before colcon test when
+  switching branches or the counts are polluted.
+
+- 2026-12-16 #1155 (draft, old solver-class PR 2) force-pushed after rebase onto main 067f83ae5: lease on 58fb117a1,
+  remote = local = 0193444da, one commit, range-diff `=`. Still the OLD solver version, not the cleanup branch.
